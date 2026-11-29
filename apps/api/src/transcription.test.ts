@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { toolName } from "@open-workspace/core/capability";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer } from "./testing.ts";
+import { accountsServer, kindGrant } from "./testing.ts";
 import { configureSpeech, finishedRecording } from "./transcription.testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorized recorded speech becomes a private, anchored transcript over HTTP and MCP (RAT-23/24)", async t => {
@@ -22,8 +22,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   assert.notEqual((await create(ada)).status, 200, "opening a recording or having no configured speech model must not transcribe it");
   await configureSpeech((id, input) => app.capability(id, input, ada), stub);
   const response = { task: "transcribe", text: "A short meeting. Agreed.", language: "en", duration: 0.12,
-    segments: [[0.01, 0.08, "A short meeting."], [0.05, 0.11, "Agreed."]].map(([start, end, text], id) =>
-      ({ type: "transcript.text.segment", id: String(id), start, end, text, speaker: id === 0 ? "ada" : "another-provider-label" })) };
+    segments: [
+      { type: "transcript.text.segment", id: "a", start: 0.01, end: 0.08, text: "A short meeting.", speaker: "ada", marks: ["unknownFlag", "overlap", "overlap"] },
+      { id: 1, seek: 1, start: 0.05, end: 0.11, text: "Agreed.", tokens: [14], temperature: 0, avg_logprob: -1.75, compression_ratio: 1, no_speech_prob: 1 },
+      { type: "transcript.text.segment", id: "c", start: 0.11, end: 0.12, text: "", speaker: "unknown", marks: ["inaudible", "uncertainSpeaker"] },
+      { type: "transcript.text.segment", id: "d", start: 0.11, end: 0.12, text: "", speaker: "unknown" },
+    ] };
   assert.ok((await fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "whisper-1", responses: [{ transcript: response }] }) })).ok);
   assert.notEqual((await create(visitor)).status, 200);
@@ -38,21 +42,35 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
     await delay(50);
   }
   assert.equal(answer?.body.state, "ready", JSON.stringify(answer?.body) + " / " + JSON.stringify((await app.database.work.tasks.get(transcript))?.error));
-  const overlapping = { segmentId: "mic-1:1", sourceTrack: "mic-1", speaker: { endpointId: "room-mic", label: "2" }, startMs: 1050, endMs: 1110, text: "Agreed.", language: "en" };
+  const overlapping = { segmentId: "mic-1:1", sourceTrack: "mic-1", speaker: { endpointId: "room-mic" }, startMs: 1050, endMs: 1110, text: "Agreed.", language: "en",
+    evidence: { model: "whisper-1", whisper: { avg_logprob: -1.75, no_speech_prob: 1 } } };
+  const inaudible = { segmentId: "mic-1:2", sourceTrack: "mic-1", speaker: { endpointId: "room-mic" }, startMs: 1110, endMs: 1120, text: "", language: "en",
+    evidence: { model: "whisper-1", marks: ["inaudible", "uncertainSpeaker"] } };
   assert.deepEqual(answer?.body.segments, [{ segmentId: "mic-1:0", sourceTrack: "mic-1", speaker: { endpointId: "room-mic", label: "1" }, startMs: 1010,
-    endMs: 1080, text: "A short meeting.", language: "en" }, overlapping]);
+    endMs: 1080, text: "A short meeting.", language: "en", evidence: { model: "whisper-1", marks: ["overlap"] } }, overlapping, inaudible]);
   assert.equal(answer?.body.sourceRevision, 3);
   assert.deepEqual(answer.body.you, { export: true, edit: true });
   const expectedRevision = answer.body.revision;
   const args = { transcript, expectedRevision };
   const exported = await app.capability("transcription.transcript.export", args, ada);
   assert.equal(exported.status, 200, JSON.stringify(exported.body));
-  assert.deepEqual(exported.body, { revision: expectedRevision, webvtt: "WEBVTT\n\nmic-1%3A0\n00:00:01.010 --> 00:00:01.080\n<v Microphone room-mic>A short meeting.</v>\n\nmic-1%3A1\n00:00:01.050 --> 00:00:01.110\n<v Microphone room-mic>Agreed.</v>\n\n" });
+  assert.deepEqual(exported.body, { revision: expectedRevision, webvtt: "WEBVTT\n\nmic-1%3A0\n00:00:01.010 --> 00:00:01.080\n<v Microphone room-mic>A short meeting.</v>\n\nmic-1%3A1\n00:00:01.050 --> 00:00:01.110\n<v Microphone room-mic>Agreed.</v>\n\nmic-1%3A2\n00:00:01.110 --> 00:00:01.120\n<v Microphone room-mic>[inaudible]</v>\n\n" });
   assert.equal((await app.capability("transcription.transcript.export", { ...args, expectedRevision: expectedRevision + 1 }, ada)).status, 409);
   const program = await app.app("Transcript reader", ada, "read");
   const result = await app.mcp("tools/call", { name: toolName("transcription.transcript.get"), arguments: { transcript } }, program.headers);
   assert.equal(result.body.result?.isError, undefined, JSON.stringify(result.body));
   assert.deepEqual(JSON.parse(result.body.result.content[0].text).segments, answer.body.segments);
+  for (const allowed of [transcript, "different-transcript"]) {
+    const delegated = await app.app("One transcript " + allowed, ada, { scope: "read", items: [
+      { ...kindGrant("transcription.transcript", "read"), resource: { kind: "transcription.transcript", id: allowed } },
+    ] });
+    const get = await app.mcp("tools/call", { name: toolName("transcription.transcript.get"), arguments: { transcript } }, delegated.headers);
+    if (allowed === transcript) assert.deepEqual(JSON.parse(get.body.result.content[0].text).segments, answer.body.segments);
+    else {
+      assert.equal(get.body.result.isError, true);
+      assert.ok(!JSON.stringify(get.body).includes("avg_logprob"));
+    }
+  }
   assert.notEqual((await app.capability("transcription.transcript.get", { transcript }, visitor)).status, 200);
   assert.deepEqual((await app.capability("transcription.transcript.find", { recording, sourceRevision: 3 }, ada)).body, { transcript });
   const mcpExport = (headers: typeof program.headers) => app.mcp("tools/call", { name: toolName("transcription.transcript.export"), arguments: args }, headers);
@@ -74,17 +92,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   assert.deepEqual(written.map(result => result.status).sort(), [200, 409], JSON.stringify(written));
   const winner = ["A short greeting.", "A short briefing."][written.findIndex(result => result.status === 200)];
   const first = (await app.capability("transcription.transcript.get", { transcript }, ada)).body;
-  assert.deepEqual(first.segments, [{ ...originalSegment, text: winner, speaker: { ...originalSegment.speaker, confirmedUserId: "visitor" } }, overlapping]);
+  assert.deepEqual(first.segments, [{ ...originalSegment, text: winner, speaker: { ...originalSegment.speaker, confirmedUserId: "visitor" } }, overlapping, inaudible]);
   assert.deepEqual([first.originalRevision, first.revision, first.edited.by], [expectedRevision, expectedRevision + 1, "ada"]);
   const writer = await app.app("Transcript editor", ada, "read write");
   const editMcp = await app.mcp("tools/call", { name: toolName("transcription.transcript.edit"), arguments: { ...base, expectedRevision: first.revision, confirmedUserId: null } }, writer.headers);
   assert.equal(editMcp.body.result?.isError, undefined, JSON.stringify(editMcp.body));
   const last = (await app.capability("transcription.transcript.get", { transcript }, ada)).body;
-  assert.deepEqual(last.segments, [{ ...originalSegment, text: winner }, overlapping]);
+  assert.deepEqual(last.segments, [{ ...originalSegment, text: winner }, overlapping, inaudible]);
   assert.equal(last.revision, expectedRevision + 2);
   const historical = async (revision: number) => app.mcp("tools/call", { name: toolName("transcription.transcript.get"), arguments: { transcript, revision } }, program.headers);
   const original = JSON.parse((await historical(expectedRevision)).body.result.content[0].text);
-  assert.deepEqual(original.segments, [originalSegment, overlapping]); assert.equal(original.edited, undefined);
+  assert.deepEqual(original.segments, [originalSegment, overlapping, inaudible]); assert.equal(original.edited, undefined);
   assert.deepEqual([original.revision, original.latestRevision, original.you.edit], [expectedRevision, last.revision, false]);
   const middle = JSON.parse((await historical(first.revision)).body.result.content[0].text);
   assert.deepEqual(middle.edited, first.edited); assert.deepEqual(middle.segments, first.segments);

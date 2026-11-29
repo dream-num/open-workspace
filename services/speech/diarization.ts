@@ -70,6 +70,19 @@ export function labelPassages(segments: SpeechSegment[], turns: Turn[]) {
     const present = turns.filter(turn => turn.start < passage.end && passage.start < turn.end);
     const majority = present.find(turn =>
       Math.min(turn.end, passage.end) - Math.max(turn.start, passage.start) > (passage.end - passage.start) / 2);
-    if (majority && present.every(turn => turn.speaker === majority.speaker)) passage.speaker = "speaker_" + majority.speaker;
+    if (majority && present.every(turn => turn.speaker === majority.speaker)) {
+      passage.speaker = "speaker_" + majority.speaker;
+    } else if (present.length) {
+      // Distinct sequential voices can make attribution uncertain without speaking simultaneously.
+      passage.marks = ["uncertainSpeaker"];
+      let longest: Turn | undefined;
+      for (const turn of present.sort((a, b) => a.start - b.start)) {
+        if (longest && turn.start < longest.end && turn.speaker !== longest.speaker) {
+          passage.marks = ["overlap", "uncertainSpeaker"];
+          break;
+        }
+        if (!longest || turn.end > longest.end) longest = turn;
+      }
+    }
   }
 }

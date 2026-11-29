@@ -102,6 +102,7 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
       const label = String(voices.indexOf(segment.speaker) + 1);
       return { segmentId: parts ? `mic-1:${i}:${index}` : "mic-1:" + index, sourceTrack: "mic-1", ...(parts && { sourceSegment: i }),
         speaker: { endpointId: "room-mic", ...(segment.speaker && { label: parts ? `${i + 1}.${label}` : label }) },
+        ...(segment.marks?.length && { evidence: { model, marks: segment.marks } }),
         language: segment.language ?? "en", text: segment.text.trim(),
         startMs: submissions[i].startMs + Math.round(segment.start * 1000), endMs: submissions[i].startMs + Math.round(segment.end * 1000) };
     });
@@ -129,7 +130,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(voices.delete(undefined), "ambiguous words retain only the microphone");
     assert.deepEqual([...voices].sort(), ["1", "2", "3", "4"]);
     assert.ok(expected.every(segment => segment.speaker.endpointId === "room-mic"));
-    t.diagnostic(JSON.stringify({ durationMs, passages: expected.length, attributed: expected.filter(p => p.speaker.label).length, voices: voices.size }));
+    const uncertain = expected.filter(p => p.evidence?.marks.includes("uncertainSpeaker"));
+    assert.ok(uncertain.length && uncertain.every(p => p.speaker.label === undefined));
+    t.diagnostic(JSON.stringify({ durationMs, passages: expected.length, attributed: expected.filter(p => p.speaker.label).length, voices: voices.size, uncertain: uncertain.length, overlap: expected.filter(p => p.evidence?.marks.includes("overlap")).length }));
   });
   for (const secondAt of bilingual ? [10_000, 25 * 60_000] : [32_000]) {
     test(engine + ": a second passage at " + secondAt / 1000 + " seconds keeps its original language and time with " + model + " (RAT-23)",

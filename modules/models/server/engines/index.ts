@@ -1,3 +1,4 @@
+import { transcriptMarks, type PassageEvidence } from "@open-workspace/core/call-artifacts";
 import type { TranscriptResult } from "@open-workspace/server-core/models";
 import { canonicalize } from "@open-workspace/intl/negotiate";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -79,8 +80,21 @@ export function bufferedSpeech(engine: SpeechEngine, request: SpeechRequest): Sp
 const trimmed = (address: string) => address.replace(/\/+$/, "");
 const languageOf = (tag: string | undefined) => tag?.split("-")[0].toLowerCase();
 
+function passageEvidence(part: Record<string, unknown>, model: string): PassageEvidence | undefined {
+  const reported = part.marks;
+  const marks = Array.isArray(reported) ? transcriptMarks.filter(mark => reported.includes(mark)) : [];
+  // The SDK validates the numeric-id Whisper verbose segment separately from diarized segments.
+  const whisper: NonNullable<PassageEvidence["whisper"]> = {};
+  if (typeof part.id === "number") {
+    if (typeof part.avg_logprob === "number" && Number.isFinite(part.avg_logprob)) whisper.avg_logprob = part.avg_logprob;
+    if (typeof part.no_speech_prob === "number" && part.no_speech_prob >= 0 && part.no_speech_prob <= 1) whisper.no_speech_prob = part.no_speech_prob;
+  }
+  if (!marks.length && !Object.keys(whisper).length) return;
+  return { model, ...(marks.length && { marks }), ...(Object.keys(whisper).length && { whisper }) };
+}
+
 /** Attach provider metadata only to its exact SDK passage. Anonymous voice numbers are local to this microphone. */
-function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>) {
+function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>, model: string) {
   const response = answer.responses.at(-1);
   const body = response && "body" in response ? response.body : undefined;
   const native = body && typeof body === "object" && "segments" in body && Array.isArray(body.segments) ? body.segments : [];
@@ -96,7 +110,8 @@ function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>) {
       speaker = voices.get(label) ?? voices.size + 1;
       voices.set(label, speaker);
     }
-    return { start, end, text, ...(language && { language }), ...(speaker && { speaker }) };
+    const evidence = passageEvidence(raw, model);
+    return { start, end, text, ...(evidence && { evidence }), ...(language && { language }), ...(speaker && { speaker }) };
   });
 }
 
@@ -119,7 +134,7 @@ export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
           ...("file" in request ? { timestampGranularities: ["segment" as const] } : {}),
           ...(Object.keys(options).length ? { providerOptions: { openai: options } } : {}),
         });
-        const segments = "file" in request ? recordingSegments(answer) : [];
+        const segments = "file" in request ? recordingSegments(answer, request.model) : [];
         return { text: answer.text, ...(segments.length ? { segments } : {}), ...(answer.language ? { language: answer.language } : {}), ...(answer.durationInSeconds !== undefined ? { seconds: answer.durationInSeconds } : {}) };
       } catch (error) {
         throw failureOf(error, request.signal);

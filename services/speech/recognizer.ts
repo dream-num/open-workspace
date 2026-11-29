@@ -13,7 +13,7 @@ export async function installedWhisper(directory: string): Promise<WhisperVarian
   return files.includes("tiny.en-encoder.int8.onnx") ? "tiny.en" : "tiny";
 }
 
-export interface SpeechSegment { start: number; end: number; text: string; language?: string; speaker?: string }
+export interface SpeechSegment { start: number; end: number; text: string; language?: string; speaker?: string; marks?: ("overlap" | "uncertainSpeaker")[] }
 export interface Recognition { text: string; language: string; duration: number; segments: SpeechSegment[] }
 export type Recognize = (file: File, signal: AbortSignal, language?: string) => Promise<Recognition>;
 

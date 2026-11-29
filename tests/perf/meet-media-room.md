@@ -62,7 +62,7 @@ The workload source was `9dbce98166a5ed6485a616aa311fed5003747e44` with mediasou
 
 ### Two simultaneous camera publishers
 
-Select `MEET_MEDIA_PROFILE=two-cameras` for the opt-in qualification. Two distinct signed-in presenters each send microphone and camera tracks and receive the other presenter. Each audience endpoint decodes the first presenter's microphone and both camera feeds. The workload checks the producer identity of each tile, then measures new packets, bytes and decoded frames from that tile within the common sample. For 500 people this is 998 video tiles. The same admission, leave and private-network checks apply to this profile.
+Select `MEET_MEDIA_PROFILE=two-cameras` for the opt-in qualification. Two distinct signed-in presenters each send microphone and camera tracks and receive the other presenter. Each audience endpoint decodes the first presenter's microphone and both camera feeds. The workload checks the producer identity of each tile, then measures new packets, bytes and decoded frames from that tile within the common sample. At 500 people this is 998 video tiles and 1,498 direct subscriptions before cross-worker pipes. The two-camera profile starts four native workers at the service default of 500 consumers each. The audio and single-camera profiles use two workers. Each run checks every configured worker port and records the actual consumer count. The same admission, leave and private-network checks apply to this profile.
 
 In the [two-host private LAN run](https://github.com/dream-num/open-workspace/actions/runs/46273033470), two publishers sent separate VP8 videos. The audience split evenly between the Mac and the 27-processor WSL machine. The Mac also ran both presenters, the API and two native media workers. The workload ran at `6fd99aa6030ef231e3e854f4ce9f41a84749db91` with Node v24.22.3, macOS Chrome 158.0.8127.89 and Linux Chromium 145.0.7632.6.
 
@@ -87,3 +87,15 @@ All receivers decoded both audio tones over UDP on the private LAN. Both stages 
 At 500, 228 people completed media setup before a browser page, context or browser closed while another receiver was connecting. There had been zero signaling disconnects. At the last checkpoint (198 joins), the first audience member was playing both cameras at 1280 × 720 with both audio tones. The director reported 154 MiB free and a load average of 5.4. The [27-processor receiver's samples](https://github.com/dream-num/open-workspace/actions/runs/46281773122/artifacts/15319121214) reached 9.217 GiB and 449 tasks inside the container, with 10.7 GiB still available to WSL. The 19-processor runner went offline before uploading its samples. The observed error does not distinguish a renderer exit, a broken browser control connection or a host or container resource limit.
 
 Qualification for 500 people with two cameras remains open in [#828](https://github.com/dream-num/open-workspace/issues/828). A repeat needs receiver telemetry that survives loss of either host. Capture each container's memory-limit and task-limit events, shared-memory use, browser exit and control connection status on the director. Stage intermediate room sizes before another 500-person attempt, keeping both presenters, both worker ports, all 998 fresh tiles and the common sample. WAN qualification is separate.
+
+### Four workers on the two available LAN hosts
+
+With `win1` offline, [the replacement run](https://github.com/dream-num/open-workspace/actions/runs/46288116182/job/141425298740) used `leon_mac` for both presenters, four native media workers and half the audience. The other half ran on `win-univer`. Each worker retained the service limit of 500 consumers. The [director archive](https://github.com/dream-num/open-workspace/actions/runs/46288116182/artifacts/15321391423) includes the workload revision, host inventory, receiver samples and complete reports for the three measured rooms.
+
+| People joined and left | Playing camera tiles | New decoded frames per tile | Counted consumers | Common sample |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 62 / 62 | 101–102 | 103 | 5.020 s |
+| 100 | 198 / 198 | 100–102 | 307 | 5.030 s |
+| 150 | 298 / 298 | 101–103 | 457 | 5.050 s |
+
+In each room, all participants decoded both audio tones, kept a verified UDP connection and left. The extra admission returned HTTP 409. Receivers used all four worker ports. At the 200-person stage the director stopped after losing contact with the Linux receiver. The runner also went offline before it could report its exit reason. The last received sample recorded 0.83 GiB of its 12 GiB container limit and zero out-of-memory events. Larger stages, including 500, did not run. The [open qualification](https://github.com/dream-num/open-workspace/issues/828) retains the full 998-tile requirement.

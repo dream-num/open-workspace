@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { addMailTest, releaseUrl, startMailTest, STALWART } from "./bin/mail.mjs";
+import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } from "./bin/mail.mjs";
 
 /*
  * `open-workspace add mail --test` (E1, MAIL-011, MAT-01) end to end on this machine, with the JMAP stand-in of
@@ -81,21 +81,46 @@ for (const backend of ["stand-in", "upstream"] as const) test(`${backend}: add m
   const env: Record<string, string | undefined> = {};
   const child = await startMailTest(data, env);
   assert.ok(child);
-  t.after(async () => { if (child.exitCode === null) { const exited = once(child, "exit"); child.kill("SIGTERM"); await exited; } });
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) { const exited = once(child, "exit"); child.kill("SIGTERM"); await exited; } });
   assert.deepEqual({ ...env, WORKSPACE_MAIL_STALWART_SECRET: env.WORKSPACE_MAIL_STALWART_SECRET === first.secret }, {
     WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: `http://127.0.0.1:${first.port}`, WORKSPACE_MAIL_STALWART_USER: "admin", WORKSPACE_MAIL_STALWART_SECRET: true,
   });
   const { stalwartClient } = await loadClient();
   const client = stalwartClient({ url: env.WORKSPACE_MAIL_STALWART_URL!, user: "admin", secret: first.secret });
-  for (let tries = 0; ; tries++) {
-    try { await client.domains(); break; } catch (error) { if (tries > 100) throw error; await new Promise((resolve) => setTimeout(resolve, 100)); }
-  }
+  await waitForMailTest(child, first);
   // Both runs' welcome messages are in Bob's inbox: nothing was lost when the instance stopped and started.
   assert.equal((await client.list("bob@openworkspace.test", 10)).filter((email) => email.subject === "Welcome to Open Workspace mail").length, 2);
   assert.deepEqual((await client.accounts()).map((account) => account.address).sort(), ["alice@openworkspace.test", "bob@openworkspace.test"]);
 
   // A deployment that names its own mail server keeps it, and nothing is started.
   assert.equal(await startMailTest(data, { WORKSPACE_MAIL_STALWART_URL: "https://mail.example.com" }), undefined);
+});
+
+test("mail readiness requires a domain list and detects a process exit during a pending request", { timeout: 5000 }, async (t) => {
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
+  t.after(() => { child.kill(); });
+  const connection = { port: 1, user: "test", secret: "fixture" };
+  let probes = 0;
+  const warmup: typeof fetch = async (_input, init) => {
+    assert.ok(init?.headers && init.body);
+    assert.equal(new Headers(init.headers).get("authorization"), "Basic " + Buffer.from("test:fixture").toString("base64"));
+    assert.equal(JSON.parse(String(init.body)).methodCalls[0][0], "x:Domain/get");
+    probes++;
+    return Response.json({ methodResponses: [["x:Domain/get", probes === 1 ? {} : { list: [] }, "ready"]] });
+  };
+  await waitForMailTest(child, connection, warmup);
+  assert.equal(probes, 2);
+  const started = Promise.withResolvers<void>();
+  const fetcher = (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    assert.ok(init?.signal);
+    const signal = init.signal;
+    started.resolve();
+    return new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  };
+  const waiting = waitForMailTest(child, connection, fetcher);
+  await started.promise;
+  child.stdin.end();
+  await assert.rejects(waiting, /Stalwart stopped before JMAP was ready \(0\)/);
 });
 
 test("add mail --test runs nothing whose checksum differs, and says which platforms it supports", async (t) => {

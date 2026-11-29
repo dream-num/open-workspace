@@ -78,10 +78,19 @@ for (const database of ["sqlite", "postgres"] as const) {
       await post(`/workspace-api/files/${doc.id}/unit`, {});
 
       // Both tasks run to their last step under the first worker, whose recording of their end the database holds back.
+      await sql("CREATE TABLE held_completions (task TEXT PRIMARY KEY, lease_owner TEXT NOT NULL)");
       await sql(client
-        ? `CREATE FUNCTION hold_end() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state = 'done' AND OLD.kind IN ('exchange.file.export', 'office.doc.write') THEN RETURN NULL; END IF; RETURN NEW; END $$;
+        ? `CREATE FUNCTION hold_end() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             IF NEW.state = 'done' AND OLD.kind IN ('exchange.file.export', 'office.doc.write') THEN
+               INSERT INTO held_completions VALUES (OLD.id, OLD.lease_owner) ON CONFLICT DO NOTHING;
+               RETURN NULL;
+             END IF;
+             RETURN NEW;
+           END $$;
            CREATE TRIGGER hold_end BEFORE UPDATE OF state ON tasks FOR EACH ROW EXECUTE FUNCTION hold_end()`
-        : "CREATE TRIGGER hold_end BEFORE UPDATE OF state ON tasks WHEN NEW.state='done' AND OLD.kind IN ('exchange.file.export', 'office.doc.write') BEGIN SELECT RAISE(IGNORE); END");
+        : `CREATE TRIGGER hold_end BEFORE UPDATE OF state ON tasks
+           WHEN NEW.state='done' AND OLD.kind IN ('exchange.file.export', 'office.doc.write')
+           BEGIN INSERT OR IGNORE INTO held_completions VALUES (OLD.id, OLD.lease_owner); SELECT RAISE(IGNORE); END`);
       const exported = await post<{ taskID: string }>(`/universer-api/exchange/${UniverType.UNIVER_SHEET}/export`, { unitID: sheet.id, format: "xlsx" });
       assert.ok(exported.taskID, JSON.stringify(exported));
       const conversion = exported.taskID;
@@ -98,8 +107,17 @@ for (const database of ["sqlite", "postgres"] as const) {
       const unitRevision = async () => (await post<{ revision: number }>(`/workspace-api/files/${doc.id}/unit`, {})).revision;
       for (const deadline = Date.now() + 90_000; ; await wait(100)) {
         const [a, b] = [await row(conversion), await row(edit.id)];
-        if (a?.state === "running" && b?.state === "running" && await unitRevision() === 2) break;
-        assert.ok(Date.now() < deadline, JSON.stringify({ a, b, log }));
+        const held = client ? (await client.query("SELECT task, lease_owner FROM held_completions")).rows
+          : sqlite!.prepare("SELECT task, lease_owner FROM held_completions").all();
+        if (held.length === 2) {
+          assert.deepEqual([a?.state, a?.attempts, b?.state, b?.attempts], ["running", 1, "running", 1]);
+          const ownerOf = (task: string) => held.find(entry => entry.task === task)?.lease_owner;
+          assert.equal(ownerOf(conversion), a.lease_owner);
+          assert.equal(ownerOf(edit.id), b.lease_owner);
+          assert.equal(await unitRevision(), 2);
+          break;
+        }
+        assert.ok(Date.now() < deadline, JSON.stringify({ a, b, held, log }));
       }
       await stop(firstWorker, "SIGKILL");
       await sql(client ? "DROP TRIGGER hold_end ON tasks; DROP FUNCTION hold_end()" : "DROP TRIGGER hold_end");

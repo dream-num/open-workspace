@@ -44,6 +44,7 @@
     "./config/memory": "./src/config/memory.ts",
     "./config/platform": "./src/config/platform.ts",
     "./config/repository": "./src/config/repository.ts",
+    "./config/sealer": "./src/config/sealer.ts",
     "./config/secrets": "./src/config/secrets.ts",
     "./config/service": "./src/config/service.ts",
     "./config/testing": "./src/config/testing.ts",

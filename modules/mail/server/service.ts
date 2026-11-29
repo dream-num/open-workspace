@@ -10,6 +10,8 @@ import {
   type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
   type DeliveryRecord, type MailCard, type ReportedDelivery, type MailCardCheck, type MailDelivery, type MailPreview,
 } from "@open-workspace/mail-contracts";
+import { signatureChanged, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
+import { vacationChanged, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { cleanHtml, fillPictures } from "./html.ts";
 import { addressesOf, parseMessage } from "./mime.ts";
@@ -23,7 +25,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import { holdToConfirmed } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
-import type { MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
+import type { MailBindingRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
 import type { MailRegions } from "./residency.ts";
 import type { MailSettings } from "./settings.ts";
 
@@ -33,6 +35,8 @@ import type { MailSettings } from "./settings.ts";
  * use. In test mode the test sends a message from Alice to Bob and one outside the demonstration domain, which the
  * instance must refuse (MAT-01). Web Mail, sending once and the stored bindings come with E2.
  */
+
+const ownsSettings = (row: MailBindingRecord) => row.provider === "stalwart" && row.state === "active" && !row.via && (!row.kind || row.kind === "personal");
 
 /** Where the test sends to check that mail leaves no further than the demonstration domain: `.invalid` never resolves. */
 export const OUTSIDE_ADDRESS = "check@outside.invalid";
@@ -228,15 +232,16 @@ export function createMail(deps: {
     const mode = await settings.mode(context.workspace);
     const found: Mailbox[] = [];
     const own = await regionalFor(context, "stalwart");
+    const bindings = await repository.bindings(context.workspace, context.actor.id);
+    const owned = new Set(bindings.filter(ownsSettings).map(row => row.address));
     const add = (address: string, name: string) => {
       if (!found.some((mailbox) => mailbox.address === address)) {
-        found.push({ address, name, provider: "stalwart", kind: "personal", rights: { read: true, sendAs: true, manage: true }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...own });
+        found.push({ address, name, provider: "stalwart", kind: "personal", ...(owned.has(address) && { personalSettings: true }), rights: { read: true, sendAs: true, manage: true }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...own });
       }
     };
     if (mode === "test" && isAdministrator(context)) {
       for (const { address, name } of await testMailboxes(await provider.client(context.workspace))) add(address, name);
     }
-    const bindings = await repository.bindings(context.workspace, context.actor.id);
     if (mode !== "off") for (const binding of bindings) if (binding.provider === "stalwart" && binding.state === "active") add(binding.address, context.actor.name || binding.address);
     // E3: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
     // waits to be reconnected is listed with its state, so that the menu can say so (MAT-06).
@@ -266,6 +271,15 @@ export function createMail(deps: {
       shared.push({ address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...await regionalFor(context, "stalwart") });
     }
     return [...own, ...shared];
+  }
+
+  async function ownStalwartMailbox(context: ExecutionContext, address: string) {
+    const rows = await repository.bindings(context.workspace, context.actor.id);
+    const own = rows.some(row => row.address === address && ownsSettings(row));
+    if (!own || await settings.mode(context.workspace) === "off") {
+      throw new WorkspaceError("forbidden", "Settings require your own active Stalwart mailbox.");
+    }
+    await deps.regions?.check(context, "stalwart");
   }
 
   /** The stored mailbox through which a person reaches shared ones at the provider: their first own one there. */
@@ -976,6 +990,43 @@ export function createMail(deps: {
 
     // --- E2: folders, labels, archive and the Trash ------------------------------------------------------------
 
+    async vacationGet(context: ExecutionContext, mailbox: string) {
+      const address = mailbox.trim().toLowerCase();
+      await ownStalwartMailbox(context, address);
+      const client = await provider.client(context.workspace);
+      const reply = await (await client.vacation(address)).get();
+      await ownStalwartMailbox(context, address);
+      return reply;
+    },
+    async vacationUpdate(context: ExecutionContext, input: VacationUpdate) {
+      const address = input.mailbox.trim().toLowerCase();
+      const authorize = () => ownStalwartMailbox(context, address);
+      await authorize();
+      const client = await provider.client(context.workspace);
+      const reply = await (await client.vacation(address)).update(input, authorize);
+      await deps.events?.publish(context, vacationChanged.type, { mailbox: address, enabled: input.enabled }, { subject: address });
+      await authorize();
+      return reply;
+    },
+    async signatureGet(context: ExecutionContext, mailbox: string) {
+      const address = mailbox.trim().toLowerCase();
+      const authorize = () => ownStalwartMailbox(context, address);
+      await authorize();
+      const client = await provider.client(context.workspace);
+      const signature = await (await client.signature(address)).get();
+      await authorize();
+      return signature;
+    },
+    async signatureUpdate(context: ExecutionContext, input: SignatureUpdate) {
+      const address = input.mailbox.trim().toLowerCase();
+      const authorize = () => ownStalwartMailbox(context, address);
+      await authorize();
+      const client = await provider.client(context.workspace);
+      const signature = await (await client.signature(address)).set(input.expectedState, input.text, authorize);
+      await deps.events?.publish(context, signatureChanged.type, { mailbox: address }, { subject: address });
+      await authorize();
+      return signature;
+    },
     /** Each folder and label with how many messages it holds and how many are unread, as Gmail's navigation shows them. */
     async folders(context: ExecutionContext, input: { mailbox: string }): Promise<MailFolderList & { mailbox: string }> {
       const { mailbox, access } = await use(context, input.mailbox);

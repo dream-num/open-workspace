@@ -95,6 +95,12 @@ In a Stalwart mailbox a person finds mail by sender, recipient, subject, words i
 **MAIL-026 P1 New mail**
 New mail in any bound mailbox is announced in the page and on a phone (K2, K3), and counted in the launcher.
 
+**MAIL-028 Personal vacation replies**
+In Web Mail, a person can read, schedule and end an automatic reply for their own Stalwart mailbox. Programs with a grant for that mailbox can carry out the same actions. A reply can start now or at a future instant, with an optional end, subject and plain-text message. A concurrent settings change requires a fresh read. An existing personal filter continues to run.
+
+**MAIL-029 Personal sender signature**
+A person who owns a bound Stalwart mailbox can set or clear a plain-text signature on its sending identity. Web Mail inserts it once into a fresh message, reply or forward. The person can edit or remove the text before sending. An existing or reopened draft keeps what the writer left in it. A program granted that mailbox can read or change the signature and compose its own signed message. A stale update is refused, and an independently configured HTML signature stays intact.
+
 ## 5. Delivery tracking
 
 **MAIL-030 P0 Per recipient**
@@ -232,6 +238,8 @@ Figures are proposals for the owner to confirm, measured on one machine.
 
 | Id | Scenario | What must be observed |
 | --- | --- | --- |
+| MAT-16 | Vacation reply in a personal mailbox | Read the provider settings, enable a dated reply and receive it in an independent local mailbox. End the reply and check the saved state. A different person, an app granted another mailbox and a stale change cannot update it. A custom active filter survives an attempted change. |
+| MAT-17 | Personal sender signature | Set the sender’s plain-text signature, compose and send a message, and read the signed text exactly once at a second real local mailbox. A saved draft preserves edits, another mailbox gets its own signature, and simultaneous edits fail on a stale state. |
 | MAT-20 | Handing a mailbox over | A leaver with a web session and a mail program's credentials loses both when the handover is done; the successor opens the kept mailbox from the avatar menu and reads its history; read-only by default and the old address's receiving follow the settings; the handover is audited |
 | MAT-21 | Bulk management | A previewed bulk change of members with some items failing shows each result exactly; retrying acts only on the failed items; what succeeded stays; the exported list matches the members' actual rights |
 | MAT-22 | Privacy features | Encrypted in transit and where stored; keys recovered on a new device; a password-protected message to someone outside expires and is withdrawn; replying from an alias leaves the main address out of the delivered headers |

@@ -339,6 +339,10 @@ test("GAT-32: a missing translated catalog preserves the embedded host check and
     await picker.getByRole("button", { name: "Select", exact: true }).click();
     await expect(page.locator("output")).toContainText(files[0]);
     expect(faults).toBeGreaterThan(1);
+
+    await page.unrouteAll({ behavior: "wait" });
+    await page.goto(new URL(embedRoutes.page("editor"), PAGE).href);
+    await expect(page.getByRole("alert")).toHaveText("请从公司应用打开文件选择器或编辑器。");
   } finally {
     try {
       if (installedOrigin) await allow(previous?.value, (await setting())!.version);

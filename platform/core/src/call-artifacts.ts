@@ -27,12 +27,21 @@ export interface Recording {
   timeline: { startedAt: number; durationMs?: number; gaps: { startMs: number; endMs: number }[] };
   revision: number;
 }
+export const transcriptMarks = ["overlap", "inaudible", "uncertainSpeaker"] as const;
+/** Attached to the recognizer's original time span, even after a person corrects its words or speaker. */
+export interface PassageEvidence {
+  model: string;
+  marks?: (typeof transcriptMarks)[number][];
+  /** Original Whisper verbose segment fields. These describe tokens and silence, respectively, not speaker identity. */
+  whisper?: { avg_logprob?: number; no_speech_prob?: number };
+}
 export interface TranscriptSegment {
   segmentId: string;
   /** The track inside the source recording, used to seek into the original audio. */
   sourceTrack: string;
   /** The stored recorder segment when this passage was recognized from one part of the track. */
   sourceSegment?: number;
+  evidence?: PassageEvidence;
   startMs: number;
   endMs: number;
   /** The source endpoint or speaker label does not assert a person's identity. */
@@ -109,7 +118,11 @@ export const recordingSchema = object({
   id, callId: id, mode: { enum: recordingModes }, state: { enum: recordingStates }, manifestRef: resource,
   timeline: object({ startedAt: number, durationMs: number, gaps: array(object(span)) }, ["startedAt", "gaps"]), revision: number,
 }, ["id", "callId", "mode", "state", "timeline", "revision"]);
-const transcriptSegments = array(object({ segmentId: id, sourceTrack: id, sourceSegment: number, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id }, ["segmentId", "sourceTrack", "startMs", "endMs", "speaker", "text", "language"]));
+const passageEvidence = object({
+  model: id, marks: array({ enum: transcriptMarks }),
+  whisper: object({ avg_logprob: { type: "number" }, no_speech_prob: { type: "number", minimum: 0, maximum: 1 } }, []),
+}, ["model"]);
+const transcriptSegments = array(object({ evidence: passageEvidence, segmentId: id, sourceTrack: id, sourceSegment: number, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id }, ["segmentId", "sourceTrack", "startMs", "endMs", "speaker", "text", "language"]));
 export const searchTranscript = {
   id: "transcription.transcript.search",
   input: { type: "object", properties: {

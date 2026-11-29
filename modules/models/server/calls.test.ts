@@ -68,6 +68,25 @@ async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => 
 }
 const ask = (text = "What did we decide?") => ({ use: "minutes.summary", messages: [{ role: "user" as const, content: text }] });
 
+test("a checked fallback can answer an invalid structured reply; only exhausted invalid replies are final", async () => {
+  const { service } = await setUp();
+  const request = { ...ask(), output: { type: "object", required: ["id"], properties: { id: { type: "string", enum: ["source"] } } } };
+  const primary = "gpt-4.1", fallback = "gpt-4.1-mini";
+  const configure = (model: string, response: object) => control("script", { model, responses: [response] });
+  const invalid = { text: '{"id":"unrelated"}' };
+  await configure(primary, invalid);
+  await configure(fallback, { text: '{"id":"source"}' });
+  assert.deepEqual((await service.generate(request, context)).output, { id: "source" });
+  await configure(primary, invalid);
+  await configure(fallback, { text: "malformed JSON" });
+  await assert.rejects(service.generate(request, context), { code: "invalid_input" });
+  await configure(primary, { status: 503 });
+  await configure(fallback, invalid);
+  await assert.rejects(service.generate(request, context), { code: "unavailable" });
+  assert.equal((await asked(primary)).length, 3);
+  assert.equal((await asked(fallback)).length, 3);
+});
+
 test("a failed provider deadline read inside the slot releases the waiting caller", { timeout: 3000 }, async t => {
   const { service, repository } = await setUp();
   const before = (await asked("gpt-4.1")).length;

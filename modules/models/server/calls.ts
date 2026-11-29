@@ -108,7 +108,7 @@ export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
 type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | string[];
-type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; denied?: WorkspaceError };
+type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; invalidOutput?: boolean; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
 interface Recording { pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; authorize?: () => Promise<void>; language?: string; hints?: string[] }
 interface Call {
@@ -450,7 +450,7 @@ export function createCalls(options: CallsOptions): Calls {
         if (!check(answer.output)) {
           const detail = `The answer does not fit the schema asked for: ${ajv.errorsText(check.errors)}.`;
           await record(call, candidate, attempt, started, "failed", detail, answer.usage);
-          return { ok: false, outcome: "failed", detail };
+          return { ok: false, outcome: "failed", detail, invalidOutput: true };
         }
       }
       await record(call, candidate, attempt, started, "done", undefined, answer.usage);
@@ -474,7 +474,7 @@ export function createCalls(options: CallsOptions): Calls {
         return { ok: false, outcome: stopped ? "cancelled" : "timeout", detail, temporary: !stopped };
       }
       await record(call, candidate, attempt, started, "failed", failure.message);
-      return { ok: false, outcome: "failed", detail: failure.message, temporary: failure.temporary };
+      return { ok: false, outcome: "failed", detail: failure.message, temporary: failure.temporary, invalidOutput: failure.kind === "invalid_output" };
     }
   }
 
@@ -573,6 +573,7 @@ export function createCalls(options: CallsOptions): Calls {
     let last = "";
     let retryAt: number | undefined;
     let temporary = false;
+    let onlyInvalidOutput = true;
     for (const [position, candidate] of list.entries()) {
       const index = position;
       // A model that asked to be left alone for less than the use waits is asked again once it may be; twice at most.
@@ -583,6 +584,7 @@ export function createCalls(options: CallsOptions): Calls {
           return notices.length && !Array.isArray(result) && ("usage" in result) ? { ...result, notices } : result;
         }
         if (outcome.denied) throw outcome.denied;
+        onlyInvalidOutput &&= outcome.invalidOutput === true;
         last = outcome.detail;
         if (current.delivered) throw new WorkspaceError("unavailable", `${nameOf(use)}: the model stopped in the middle of its answer. ${outcome.detail}`);
         if (outcome.outcome === "cancelled") throw new WorkspaceError("unavailable", `${nameOf(use)}: ${outcome.detail}`);
@@ -598,6 +600,7 @@ export function createCalls(options: CallsOptions): Calls {
     }
     // Models the policy kept the data from were not tried in their place: say so (AI-04).
     const message = `None of the models of ${nameOf(use)} answered. The last: ${last}${kept.length ? ` ${kept.join(" ")}` : ""}`;
+    if (onlyInvalidOutput) throw new WorkspaceError("invalid_input", "The available models returned values outside the requested schema.");
     if (retryAt !== undefined) throw new WorkspaceError("rate_limited", message, { retryable: true, retryAfter: Math.max(0, Math.ceil((retryAt - now()) / 1000)) });
     throw new WorkspaceError("unavailable", message, temporary ? { retryable: true } : {});
   }

@@ -27,7 +27,7 @@ A visitor supplies the published page identifier. These routes work without a wo
 | POST `/workspace-api/bookings/manage/get` | The guest's email link supplies the private `token` in the request body. The response describes that booking only. |
 | POST `/workspace-api/bookings/manage/cancel` | The same private `token` cancels the associated booking and returns its current state. |
 
-Availability and reservation also use the registry for authenticated programs as described below. Reading or cancelling an existing guest booking still requires the private link delivered to its recipient. Its bearer credential is accepted only by the two guest management HTTP routes.
+Availability and reservation also use the registry for authenticated programs as described below. A recipient with a matching verified account in the workspace can use the booking reference from their signed-in confirmation link with `calendar.booking.get` and `calendar.booking.cancel`. Their Copilot can propose cancelling the same reference and waits for confirmation under the default policy. The separate guest link continues to work for recipients without a verified account. Only the two guest HTTP routes accept its private credential.
 
 ## Owns
 

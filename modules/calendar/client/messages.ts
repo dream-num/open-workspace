@@ -41,6 +41,8 @@ export default {
   "calendar.booking.sent": "The confirmation goes to {email}.",
   "calendar.booking.taken": "The appointment changed or the time is taken. Choose an available time.",
   "calendar.booking.times": "Available times",
+  "calendar.booking.verifiedOnly": "Only the verified recipient can open this appointment here. You can also use the private guest link in your confirmation email.",
+  "calendar.booking.reference": "Booking reference: {reference}",
   "calendar.booking.unavailable": "This booking link is unavailable.",
   "calendar.cancel": "Cancel",
   "calendar.close": "Close",

@@ -6,6 +6,7 @@ import { API } from "@open-workspace/core/api";
 import { addDays, createTimeService, isPlainDate } from "@open-workspace/intl/time";
 import type { AppointmentSlot, GuestBookingInput, GuestBookingReceipt, ManagedBooking, PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
 import { appointmentIdSchema } from "@open-workspace/calendar-contracts/booking";
+import { BookingManagement, Receipt } from "./BookingManagement";
 import { bookingRequestId } from "./booking-request";
 import { appointmentTime } from "./format";
 import "./booking.css";
@@ -21,42 +22,8 @@ async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Pr
   return response.json();
 }
 
-function Receipt({ booking, zone }: { booking: GuestBookingReceipt; zone: string }) {
-  const locale = useLocale();
-  return <><h2>{booking.title}</h2><p>{appointmentTime(booking, zone, locale, true)}</p></>;
-}
-
-function Manage({ token }: { token: string }) {
-  const t = useT();
-  const [booking, setBooking] = useState<ManagedBooking>();
-  const [error, setError] = useState<number>();
-  const [attempt, retry] = useState(0);
-  const [confirming, confirm] = useState(false);
-  const [saving, save] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    setError(undefined);
-    void request<ManagedBooking>(`${endpoint}/manage/get`, { token }, controller.signal).then(setBooking, reason => {
-      if (!controller.signal.aborted) setError(Number(reason) || 503);
-    });
-    return () => controller.abort();
-  }, [token, attempt]);
-  async function cancel() {
-    save(true);
-    setError(undefined);
-    try { setBooking(await request<ManagedBooking>(`${endpoint}/manage/cancel`, { token })); confirm(false); }
-    catch (reason) { setError(Number(reason) || 503); }
-    finally { save(false); }
-  }
-  return <section className="cb-panel"><h1>{t(booking?.cancelled ? "calendar.booking.cancelled" : "calendar.booking.manage")}</h1>
-    {error && <p role="alert">{t(error === 404 ? "calendar.booking.unavailable" : "calendar.booking.failed")}</p>}
-    {booking ? <><Receipt booking={booking} zone={deviceTimeZone()}/>{!booking.cancelled && <>
-      {confirming ? <div className="cb-actions"><button autoFocus disabled={saving} onClick={() => confirm(false)}>{t("calendar.booking.keep")}</button>
-        <button disabled={saving} onClick={() => void cancel()}>{t("calendar.booking.confirmCancel")}</button></div>
-        : <button onClick={() => confirm(true)}>{t("calendar.booking.cancelAppointment")}</button>}
-    </>}</> : error ? (error !== 404 && <button onClick={() => retry(attempt + 1)}>{t("calendar.booking.retry")}</button>) : <p role="status">{t("calendar.booking.loading")}</p>}
-  </section>;
-}
+const manageGuest = (action: "get" | "cancel", token: string, signal?: AbortSignal) =>
+  request<ManagedBooking>(`${endpoint}/manage/${action}`, { token }, signal);
 
 function Available({ id }: { id: string }) {
   const t = useT(), locale = useLocale();
@@ -132,6 +99,6 @@ export default function GuestBooking({ route }: { route: string }) {
   useEffect(() => { document.title = t("calendar.booking.page"); }, [t]);
   const parts = route.split("/").slice(2);
   return <main className="cb-guest">{parts.length === 1 && publicId.test(parts[0]) ? <Available id={parts[0]}/>
-    : parts.length === 2 && parts[0] === "manage" && /^[A-Za-z0-9_-]{43}$/.test(parts[1]) ? <Manage token={parts[1]}/>
+    : parts.length === 2 && parts[0] === "manage" && /^[A-Za-z0-9_-]{43}$/.test(parts[1]) ? <BookingManagement key={parts[1]} reference={parts[1]} request={manageGuest}/>
     : <section className="cb-panel"><h1>{t("calendar.booking.unavailable")}</h1></section>}</main>;
 }

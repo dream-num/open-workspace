@@ -41,6 +41,8 @@ export default {
   "calendar.booking.sent": "确认邮件将发送至 {email}。",
   "calendar.booking.taken": "预约信息已更改或该时段已被预约，请重新选择可用时段。",
   "calendar.booking.times": "可用时段",
+  "calendar.booking.verifiedOnly": "只有邮箱已验证的预约收件人可以在此管理预约。你也可以使用确认邮件中的访客专属链接。",
+  "calendar.booking.reference": "预约编号：{reference}",
   "calendar.booking.unavailable": "此预约链接不可用。",
   "calendar.cancel": "取消",
   "calendar.close": "关闭",

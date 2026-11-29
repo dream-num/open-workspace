@@ -21,8 +21,23 @@ const reserve = {
   output: appointmentSchemas.receipt, acts: [{ ...published, act: "create", reaches: ["outside"] }], requires: { scopes: ["write"] },
 } satisfies CapabilityDefinition;
 
+const reservation = { resource: "calendar.booking", target: "booking" } as const;
+const ownBooking = {
+  ...base, id: "calendar.booking.get", kind: "query", effect: "none", openWorld: false,
+  description: "Read the appointment from the signed-in Calendar link in a booking confirmation. The booking UUID is a reference. Only its recipient's currently verified account in this workspace may read it.",
+  input: appointmentSchemas.reference, output: appointmentSchemas.managed, acts: [{ ...reservation, act: "read" }], requires: { scopes: ["read"] },
+} satisfies CapabilityDefinition;
+const cancelBooking = {
+  ...base, id: "calendar.booking.cancel", kind: "command", effect: "destructive", openWorld: false,
+  description: "Cancel this verified recipient's appointment and free its organizer's reserved time. Supply the booking UUID from the signed-in Calendar link, without the private guest token. Repeated cancellation leaves the appointment cancelled.",
+  input: appointmentSchemas.reference, output: appointmentSchemas.managed, acts: [{ ...reservation, act: "delete" }], requires: { scopes: ["write"] },
+} satisfies CapabilityDefinition;
+
 export function visitorBookingCapabilities(bookings: ReturnType<typeof publicBookings>): Capability[] {
   return [
+    { definition: ownBooking, run: (input, context) => bookings.recipient(input.booking as string, false, context) },
+    { definition: cancelBooking, run: (input, context) => bookings.recipient(input.booking as string, true, context),
+      authorizeResult: async (input, context) => { await bookings.recipient(input.booking as string, false, context); } },
     { definition: available, run: (raw, context) => bookings.page(raw.publicId as string, raw.date as string, raw.timeZone as string, context.requestId, context.workspace) },
     { definition: reserve, run: (raw, context) => bookings.book(raw.publicId as string, raw.booking as GuestBookingInput, context.requestId, context.workspace) },
   ];

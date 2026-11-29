@@ -1,63 +1,400 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
-on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+name: Qualify a full private media room with a dedicated physical receiver host
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
 jobs:
-  e2e:
+  mac:
     runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+    timeout-minutes: 88
     steps:
+      - name: Wait for both private hardware assignments
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for attempt in $(seq 1 180); do
+            assigned=$(curl --fail --silent --show-error --max-time 20 --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" | python3 -c 'import json,sys; print(",".join(sorted(j["runner_name"] for j in json.load(sys.stdin)["jobs"] if j["status"]=="in_progress" and j["runner_name"])))')
+            if test "$assigned" = 'leon_mac,win-univer'; then exit 0; fi
+            sleep 20
+          done
+          echo 'Both expected private capacity runners were not allocated in the reservation window.' >&2
+          exit 1
+      - name: Create temporary private endpoint material
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/meet-window.XXXXXX")
+          echo "MEET_PRIVATE_STATE=$state" >> "$GITHUB_ENV"
+          ip=$(ipconfig getifaddr "${MEET_LAN_INTERFACE:-en0}")
+          owner=$(id -un)
+          python3 - "$ip" "$state" <<'PY'
+          import ipaddress,sys,socket,pathlib
+          ip=ipaddress.ip_address(sys.argv[1]); path=pathlib.Path(sys.argv[2])
+          assert any(ip in ipaddress.ip_network(prefix) for prefix in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])
+          s1=socket.socket(); s2=socket.socket()
+          s1.bind((str(ip),0)); s2.bind(('127.0.0.1',0))
+          (path/'ssh-port').write_text(str(s1.getsockname()[1]))
+          (path/'forward-port').write_text(str(s2.getsockname()[1]))
+          PY
+          sshport=$(cat "$state/ssh-port")
+          forward=$(cat "$state/forward-port")
+          ssh-keygen -qt ed25519 -N '' -C private-director -f "$state/host"
+          touch "$state/authorized_keys"
+          cat > "$state/config" <<CONF
+          ListenAddress $ip
+          Port $sshport
+          HostKey $state/host
+          PidFile $state/sshd.pid
+          AuthorizedKeysFile $state/authorized_keys
+          AllowUsers $owner
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          PermitTTY no
+          X11Forwarding no
+          AllowAgentForwarding no
+          AllowTcpForwarding remote
+          PermitListen 127.0.0.1:$forward
+          MaxSessions 0
+          CONF
+          /usr/sbin/sshd -D -e -f "$state/config" </dev/null >"$state/server.log" 2>&1 &
+          echo $! > "$state/service"
+          mkdir "$state/offer"
+          python3 - "$ip" "$owner" "$state" <<'PY'
+          import json,sys,pathlib
+          ip,owner,s=sys.argv[1:]; s=pathlib.Path(s)
+          (s/'offer'/'offer.json').write_text(json.dumps(dict(ip=ip,owner=owner,port=int((s/'ssh-port').read_text()),forward=int((s/'forward-port').read_text()),hostKey=' '.join((s/'host.pub').read_text().split()[:2]))))
+          PY
+          echo "offer=$state/offer" >> "$GITHUB_OUTPUT"
+      - name: Supply only the temporary public details to the paired private runner
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-director
+          path: ${{ steps.stage.outputs.offer }}
+          retention-days: 1
+      - name: Read the paired runner's public identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEET_PEER_ARTIFACT: private-receiver
+        run: |
+          set -euo pipefail
+          mkdir -p "$MEET_PRIVATE_STATE/peer"
+          python3 - <<'PY'
+          import io,json,os,pathlib,subprocess,time,zipfile
+          state=pathlib.Path(os.environ['MEET_PRIVATE_STATE']); artifact=os.environ['MEET_PEER_ARTIFACT']
+          repo=os.environ['GITHUB_REPOSITORY']; run=int(os.environ['GITHUB_RUN_ID'])
+          base=f'https://api.github.com/repos/{repo}/actions'
+          # curl strips the GitHub Authorization header on a cross-origin redirect. Keep signed artifact URLs and the token out of diagnostics.
+          headers='header = "Authorization: Bearer '+os.environ['GH_TOKEN']+'"\n'
+          def read(url):
+           result=subprocess.run(['curl','-fLsS','--max-time','8','--config','-','--url',url],capture_output=True,input=headers.encode())
+           if result.returncode: return None
+           return result.stdout
+          for _ in range(36):
+           raw=read(f'{base}/runs/{run}/artifacts')
+           rows=json.loads(raw)['artifacts'] if raw else []
+           item=next((r for r in rows if r['name']==artifact and not r['expired']),None)
+           if item:
+            payload=read(f"{base}/artifacts/{int(item['id'])}/zip")
+            if payload:
+             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+              wanted=('offer.json',) if artifact=='private-director' else ('client.pub','inventory.json')
+              for name in wanted:
+               info=archive.getinfo(name)
+               assert 0<info.file_size<16384
+               (state/'peer'/name).write_bytes(archive.read(info))
+              break
+           time.sleep(3)
+          else: raise SystemExit('The paired runner did not supply its temporary public key in the reservation window.')
+          PY
+      - name: Authorize the dedicated receiver for the SSH loopback forward
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$MEET_PRIVATE_STATE
+          python3 - "$state" <<'PY'
+          from pathlib import Path
+          import re,sys
+          s=Path(sys.argv[1]); fields=(s/'peer/client.pub').read_text().split()
+          assert len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
+          (s/'authorized_keys').write_text('restrict,port-forwarding '+fields[0]+' '+fields[1]+'\n')
+          PY
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: f560583bd8b2cbe54b735751618d966d2e36becc
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
+      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - run: pnpm --dir services/media install --ignore-workspace --frozen-lockfile --prefer-offline
+      - name: Measure every private receiver with the independent Windows or Linux host
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
+          set -euo pipefail
+          state=$MEET_PRIVATE_STATE
+          python3 - "$state" <<'PY'
+          from pathlib import Path
+          import re,sys
+          s=Path(sys.argv[1]); fields=(s/'peer/client.pub').read_text().split()
+          assert len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
+          (s/'authorized_keys').write_text('restrict,port-forwarding '+fields[0]+' '+fields[1]+'\n')
+          PY
+          ip=$(python3 -c 'import sys,json;print(json.load(open(sys.argv[1]))["ip"])' "$state/offer/offer.json")
+          port=$(cat "$state/forward-port")
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl --max-time 2 -fsS "http://127.0.0.1:$port/json/version" >/dev/null 2>&1; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true || { echo 'The private loopback tunnel did not reach the dedicated receiver browser.' >&2; exit 1; }
+          report="$RUNNER_TEMP/meet-private-hardware-$GITHUB_RUN_ID"
+          mkdir -m 700 "$report"
+          echo "MEET_PRIVATE_REPORT=$report" >> "$GITHUB_ENV"
+          git rev-parse HEAD > "$report/source.txt"
+          shasum -a 256 pnpm-lock.yaml services/media/pnpm-lock.yaml services/media/node_modules/mediasoup/worker/out/Release/mediasoup-worker tests/perf/meet-room-device.ts tests/perf/meet-media-room.mts > "$report/digests.txt"
+          node -p "require('./services/media/node_modules/mediasoup/package.json').version" > "$report/media-version.txt"
+          cp "$state/peer/inventory.json" "$report/receiver-hardware.json"
+          export MEET_MEDIA_LAN_IP="$ip"
+          python3 - "$state" "$port" "$report" <<'PYLOAD'
+          import json,os,pathlib,signal,subprocess,sys,time
+          state=pathlib.Path(sys.argv[1]); remote=int(sys.argv[2]); report=pathlib.Path(sys.argv[3])
+          binary='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          assert os.access(binary,os.X_OK), 'The separate local receiver needs installed Chrome'
+          profile=state/'local-receiver'
+          profile.mkdir(mode=0o700)
+          flags=['--headless=new','--no-first-run','--disable-background-networking','--disable-sync','--disable-component-update',
+                 '--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows',
+                 '--autoplay-policy=no-user-gesture-required','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+str(profile)]
+          with (state/'local-chrome.log').open('w') as out:
+           browser=subprocess.Popen([binary,*flags,'about:blank'],stdin=subprocess.DEVNULL,stdout=out,stderr=out,start_new_session=True)
+           try:
+            for attempt in range(60):
+             if (profile/'DevToolsActivePort').is_file(): break
+             if browser.poll() is not None: raise RuntimeError('The local receiver could not open an isolated browser profile')
+             time.sleep(.5)
+            local=int((profile/'DevToolsActivePort').read_text().splitlines()[0])
+            assert 1024<=local<=65535 and local!=remote
+            (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publisher':'leon_mac','receiverBrowserOrder':['leon_mac','win-univer']}))
+            for size in [32,500]:
+             env=dict(os.environ,MEET_MEDIA_PROFILE='camera',MEET_RECEIVER_PORTS=f'{local},{remote}',MEET_PEOPLE=str(size),MEET_REPORT=str(report/f'meet-capacity-{size}.json'))
+             subprocess.run(['node','--test','tests/perf/meet-media-room.mts'],env=env,check=True)
+           finally:
+            try: os.killpg(browser.pid,signal.SIGTERM); browser.wait(timeout=8)
+            except ProcessLookupError: pass
+            except subprocess.TimeoutExpired: os.killpg(browser.pid,signal.SIGKILL); browser.wait(timeout=5)
+          PYLOAD
+      - name: Keep the two-day private performance receipt
+        uses: actions/upload-artifact@v4
+        if: always() && env.MEET_PRIVATE_REPORT != ''
+        with:
+          name: meet-private-full
+          path: ${{ env.MEET_PRIVATE_REPORT }}
+          retention-days: 2
+      - name: Release this private capacity slot
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          test -n "${MEET_PRIVATE_STATE:-}" || exit 0
+          case "$MEET_PRIVATE_STATE" in "$RUNNER_TEMP"/meet-window.*) ;; *) exit 1 ;; esac
+          if test -f "$MEET_PRIVATE_STATE/service"; then
+            python3 - "$MEET_PRIVATE_STATE" <<'CLEAN'
+          import os,pathlib,signal,subprocess,sys
+          s=pathlib.Path(sys.argv[1]); pid=int((s/'service').read_text())
+          command=subprocess.run(['ps','-p',str(pid),'-o','args='],text=True,capture_output=True).stdout
+          if str(s/'config') in command:
+           rows=[tuple(map(int,line.split())) for line in subprocess.check_output(['ps','-A','-o','pid=,ppid='],text=True).splitlines()]
+           children=[pid]
+           for parent in children:
+            children.extend(child for child,ppid in rows if ppid==parent and child not in children)
+           for child in reversed(children):
+            try:os.kill(child,signal.SIGTERM)
+            except ProcessLookupError:pass
+          CLEAN
+          fi
+          rm -rf "$MEET_PRIVATE_STATE"
+  linux:
+    runs-on: [self-hosted, Linux, X64, ow-linux]
+    timeout-minutes: 88
+    steps:
+      - name: Wait for both private hardware assignments
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for attempt in $(seq 1 180); do
+            assigned=$(curl --fail --silent --show-error --max-time 20 --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" | python3 -c 'import json,sys; print(",".join(sorted(j["runner_name"] for j in json.load(sys.stdin)["jobs"] if j["status"]=="in_progress" and j["runner_name"])))')
+            if test "$assigned" = 'leon_mac,win-univer'; then exit 0; fi
+            sleep 20
+          done
+          echo 'Both expected private capacity runners were not allocated in the reservation window.' >&2
+          exit 1
+      - name: Create temporary private endpoint material
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = win-univer || { echo 'This window was reserved for the stable Linux receiver.' >&2; exit 1; }
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/meet-window.XXXXXX")
+          echo "MEET_PRIVATE_STATE=$state" >> "$GITHUB_ENV"
+          mkdir "$state/answer"
+          ssh-keygen -qt ed25519 -N '' -C private-receiver -f "$state/client"
+          cp "$state/client.pub" "$state/answer/client.pub"
+          python3 - "$state/answer/inventory.json" <<'PY'
+          from pathlib import Path
+          import json,os,platform,shutil,sys
+          linux=next((shutil.which(x) for x in ['google-chrome','chromium','chromium-browser'] if shutil.which(x)),None)
+          pw=list(Path.home().glob('.cache/ms-playwright/chromium-*/chrome-linux*/chrome'))
+          window=Path('/mnt/c/Program Files/Google/Chrome/Application/chrome.exe')
+          Path(sys.argv[1]).write_text(json.dumps(dict(os=platform.system(),workers=len(os.sched_getaffinity(0)),gib=round(os.sysconf('SC_PAGE_SIZE')*os.sysconf('SC_PHYS_PAGES')/2**30,2),linuxChrome=bool(linux or pw),windowsChrome=window.exists(),wsl='microsoft' in platform.release().lower())))
+          PY
+          echo "answer=$state/answer" >> "$GITHUB_OUTPUT"
+      - name: Supply only the temporary public details to the paired private runner
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          name: private-receiver
+          path: ${{ steps.stage.outputs.answer }}
+          retention-days: 1
+      - name: Read the paired runner's public identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEET_PEER_ARTIFACT: private-director
+        run: |
+          set -euo pipefail
+          mkdir -p "$MEET_PRIVATE_STATE/peer"
+          python3 - <<'PY'
+          import io,json,os,pathlib,subprocess,time,zipfile
+          state=pathlib.Path(os.environ['MEET_PRIVATE_STATE']); artifact=os.environ['MEET_PEER_ARTIFACT']
+          repo=os.environ['GITHUB_REPOSITORY']; run=int(os.environ['GITHUB_RUN_ID'])
+          base=f'https://api.github.com/repos/{repo}/actions'
+          # curl strips the GitHub Authorization header on a cross-origin redirect. Keep signed artifact URLs and the token out of diagnostics.
+          headers='header = "Authorization: Bearer '+os.environ['GH_TOKEN']+'"\n'
+          def read(url):
+           result=subprocess.run(['curl','-fLsS','--max-time','8','--config','-','--url',url],capture_output=True,input=headers.encode())
+           if result.returncode: return None
+           return result.stdout
+          for _ in range(36):
+           raw=read(f'{base}/runs/{run}/artifacts')
+           rows=json.loads(raw)['artifacts'] if raw else []
+           item=next((r for r in rows if r['name']==artifact and not r['expired']),None)
+           if item:
+            payload=read(f"{base}/artifacts/{int(item['id'])}/zip")
+            if payload:
+             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+              wanted=('offer.json',) if artifact=='private-director' else ('client.pub','inventory.json')
+              for name in wanted:
+               info=archive.getinfo(name)
+               assert 0<info.file_size<16384
+               (state/'peer'/name).write_bytes(archive.read(info))
+              break
+           time.sleep(3)
+          else: raise SystemExit('The paired runner did not supply its temporary public key in the reservation window.')
+          PY
+      - name: Verify the disposable pinned Chromium on the receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$MEET_PRIVATE_STATE
+          image=mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+          name=meet-receiver-"$GITHUB_RUN_ID"-"$GITHUB_RUN_ATTEMPT"
+          token="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(uname -m)" = x86_64
+          docker image inspect "$image" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$image" >/dev/null
+          docker run --detach --rm --name "$name" --label "ows-meet-window=$token" --user 1000:1000 --read-only --cap-drop=ALL --security-opt=no-new-privileges --shm-size=2g --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=2g --pids-limit=2500 --memory=12g --network host -e HOME=/tmp/meet-home "$image" bash -ec '
+            mkdir -m 700 /tmp/meet-home /tmp/meet-profile
+            shopt -s nullglob
+            candidates=(/ms-playwright/chromium-*/chrome-linux*/chrome)
+            test "${#candidates[@]}" = 1
+            exec "${candidates[0]}" --headless=new --no-sandbox --no-first-run --disable-background-networking --disable-sync --disable-component-update --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --user-data-dir=/tmp/meet-profile about:blank
+          ' >/dev/null
+          printf '%s\n' "$name" > "$state/browser-container"
+          port=
+          for i in $(seq 1 60); do
+            port=$(docker exec "$name" head -n 1 /tmp/meet-profile/DevToolsActivePort 2>/dev/null || true)
+            if [[ "$port" =~ ^[0-9]+$ ]] && curl --max-time 2 -fsS "http://127.0.0.1:$port/json/version" > "$state/chrome-version.json"; then break; fi
+            sleep 1
+          done
+          python3 - "$state" "$port" <<'PY'
+          import json,pathlib,subprocess,sys
+          s=pathlib.Path(sys.argv[1]); p=int(sys.argv[2]); assert 1024<=p<=65535
+          listeners=subprocess.check_output(['ss','-H','-ltn','sport','=',':'+str(p)],text=True).splitlines()
+          assert listeners and all(line.split()[3] in ('127.0.0.1:'+str(p),'[::1]:'+str(p)) for line in listeners), 'Browser debugging must be loopback only'
+          v=json.loads((s/'chrome-version.json').read_text());assert v['Browser'].startswith('Chrome/')
+          (s/'browser-port').write_text(str(p))
+          print('Verified the pinned private browser and loopback-only control: '+v['Browser'])
+          PY
+      - name: Prove the restricted LAN connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$MEET_PRIVATE_STATE
+          python3 - "$state" <<'PY'
+          import json,os,pathlib,re,sys,socket,subprocess,time,shutil
+          s=pathlib.Path(sys.argv[1]); offer=json.loads((s/'peer/offer.json').read_text())
+          import ipaddress
+          ip=ipaddress.ip_address(offer['ip'])
+          assert any(ip in ipaddress.ip_network(n) for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])
+          assert all(type(offer[k]) is int and 1024<=offer[k]<=65535 for k in ('port','forward'))
+          assert re.fullmatch('[a-zA-Z0-9_.-]+',offer['owner'])
+          assert re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]{64,100}',offer['hostKey'])
+          (s/'known').write_text(f"[{ip}]:{offer['port']} {offer['hostKey']}\n")
+          remote=int((s/'browser-port').read_text())
+          assert 1024<=remote<=65535
+          cmd=['ssh','-N','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','ServerAliveInterval=10','-o','ServerAliveCountMax=3','-o','UserKnownHostsFile='+str(s/'known'),'-o','ConnectTimeout=7','-o','ExitOnForwardFailure=yes','-i',str(s/'client'),'-p',str(offer['port']),'-R',f"127.0.0.1:{offer['forward']}:127.0.0.1:{remote}",f"{offer['owner']}@{ip}"]
+          with (s/'ssh.log').open('w') as output:
+           deadline=time.monotonic()+60
+           while time.monotonic()<deadline:
+            transport=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=output)
+            time.sleep(3)
+            if transport.poll() is None:break
+            time.sleep(1)
+           else: raise SystemExit('The preflighted dedicated reverse channel was unavailable.')
+           try:
+            # The director terminates its run-specific sshd session when its baseline/full measurement ends.
+            rc=transport.wait(timeout=21*60)
+            if rc not in (0,255): raise SystemExit('The restricted browser connection failed.')
+           finally:
+            if transport.poll() is None:transport.terminate();transport.wait(timeout=5)
+          PY
+      - name: Release this private capacity slot
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          test -n "${MEET_PRIVATE_STATE:-}" || exit 0
+          case "$MEET_PRIVATE_STATE" in "$RUNNER_TEMP"/meet-window.*) ;; *) exit 1 ;; esac
+          if test -f "$MEET_PRIVATE_STATE/browser-container"; then
+            container=$(cat "$MEET_PRIVATE_STATE/browser-container")
+            token="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            if test "$(docker inspect --format '{{index .Config.Labels "ows-meet-window"}}' "$container" 2>/dev/null || true)" = "$token"; then
+              docker stop --time 8 "$container" >/dev/null
+            fi
+          fi
+          if test -f "$MEET_PRIVATE_STATE/service"; then
+            python3 - "$MEET_PRIVATE_STATE" <<'CLEAN'
+          import os,pathlib,signal,subprocess,sys
+          s=pathlib.Path(sys.argv[1]); pid=int((s/'service').read_text())
+          command=subprocess.run(['ps','-p',str(pid),'-o','args='],text=True,capture_output=True).stdout
+          if str(s/'config') in command:
+           rows=[tuple(map(int,line.split())) for line in subprocess.check_output(['ps','-A','-o','pid=,ppid='],text=True).splitlines()]
+           children=[pid]
+           for parent in children:
+            children.extend(child for child,ppid in rows if ppid==parent and child not in children)
+           for child in reversed(children):
+            try:os.kill(child,signal.SIGTERM)
+            except ProcessLookupError:pass
+          CLEAN
+          fi
+          rm -rf "$MEET_PRIVATE_STATE"

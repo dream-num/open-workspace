@@ -75,7 +75,7 @@ export interface ChatTargets {
   pairedParent?(workspace: string, address: PrivateChannelAddress, rule: string, native: string): Promise<string | undefined>;
   /** Verify the exact installed private channel and, for a received post, its named speaker. */
   privateChannel?(context: ExecutionContext, target: string, route: string, authorize: () => Promise<void>,
-    post?: { speaker: string; installationRevision: number; text: string }):
+    post?: { speaker: string; installationRevision: number; text: string; textLimit: number }):
     Promise<(PrivateChannelAddress & { name?: string; text?: string }) | undefined>;
   /** A webhook can impose a smaller text or encoded byte limit than native Chat. */
   /** Read one page for a stored standing rule after the caller and its exact source are authorized. */

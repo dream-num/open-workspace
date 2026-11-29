@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { after, test, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
@@ -237,3 +238,81 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((JSON.parse(overMcp.content[0].text) as PersonAccessExplanation).actions.open.allowed, false);
   });
 }
+
+test("the encrypted SQLite CLI backup restores native Office revisions, comments, drafts and attachments together", async context => {
+  const root = temporary("native-office-");
+  const settings = { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,exchange,office",
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_SECRET_KEY: secret };
+  const source = await accountsServer(context, { ...settings, WORKSPACE_DATA: temporary("original-") });
+  const owner = await source.person("ada", "owner");
+  await source.database.accounts.addAdministrator("ada@example.com", Date.now());
+  await source.database.accounts.claimAdministrator("ada@example.com", "ada");
+
+  const made = await source.call("POST", routes.files, { kind: "sheet", name: "Shipment", parentId: null }, owner);
+  assert.equal(made.status, 201);
+  const unitID = made.body.id as string;
+  const content = { id: unitID, sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Stock", cellData: { 0: { 0: { v: "SKU" } } } } } };
+  assert.equal((await source.call("PUT", routes.fileContent(unitID), { content, preview: "SKU" }, owner)).status, 200);
+  const write = (value: number) => source.capability("office.sheet.write", { id: unitID, cell: "B2", rows: [[value]] }, owner);
+  assert.equal((await write(24)).status, 200);
+  const worktreeID = "shipment-draft";
+  const ctx = { userID: "ada", memberID: "review", customData: {}, request: { unitID, threadIDs: ["question"] } };
+  const store = await source.database.collaboration();
+  const head = await store.database.getUnit(ctx, unitID);
+  assert.ok(head && head.headRevision > 1);
+  await store.comments.createRoot({ unitID, threadID: "question", authorUserID: "ada", content: "Confirm the quantity", mentions: [] }, ctx);
+  assert.equal((await store.worktrees.createWorktree(ctx, { record: { worktreeID, sid: "ada", status: "draft" }, units: [{
+    worktreeID, unitID, type: head.type, source: "trunk", baselineTrunkRevision: head.headRevision, draftHeadRevision: head.headRevision,
+    creatorID: "ada", createdAt: Date.now(), metadata: {},
+  }] })).status, "created");
+
+  const form = new FormData();
+  const bytes = Buffer.from([0, 1, 2, 128, 255]);
+  form.set("file", new Blob([bytes]), "receipt.bin");
+  const address = await source.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const upload = await fetch(address + "/universer-api/stream/file/upload?source=1&assign=ada", { method: "POST", headers: { ...owner, connection: "close" }, body: form });
+  assert.equal(upload.status, 200);
+  const { FileId: fileID } = await upload.json() as { FileId: string };
+  assert.ok(fileID);
+  async function nativeState(app: typeof source) {
+    const current = await app.database.collaboration();
+    const unit = await current.database.getUnit(ctx, unitID);
+    assert.ok(unit);
+    const snapshot = await current.database.getSnapshot(ctx, unitID);
+    const blocks = [];
+    for (const sheet of Object.values(snapshot?.workbook?.blockMeta ?? {})) {
+      for (const id of sheet.blocks) blocks.push(await current.database.getSheetBlock(ctx, unitID, id));
+    }
+    return { unit, snapshot, blocks, changes: await current.database.getChangesets(ctx, unitID, { from: 1 }),
+      history: await current.history.listRecords(ctx, unitID, { throughRevision: unit.headRevision, length: 20 }),
+      comments: await current.comments.listThreads(ctx.request, ctx), worktree: await current.worktrees.getWorktree(ctx, worktreeID),
+      file: await current.files.get(fileID, { ...ctx, request: { fileID } }) };
+  }
+  const before = await nativeState(source);
+  assert.ok(before.snapshot && before.blocks.length && before.blocks.every(block => block?.data.length));
+  assert.ok(before.changes?.length && before.history.records.length);
+  assert.ok(before.comments.length && before.worktree?.units.length && before.file?.size === bytes.length);
+  const keyFile = join(root, "backup.key"), set = join(root, "backup");
+  writeFileSync(keyFile, randomBytes(32).toString("base64"), { mode: 0o600 });
+  const cli = (data: string, args: string[]) => JSON.parse(execFileSync(process.execPath, [
+    fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url)), ...args, "--key-file", keyFile,
+  ], { env: { SystemRoot: process.env.SystemRoot, ...settings, WORKSPACE_DATABASE: "sqlite", WORKSPACE_STORAGE: "local", WORKSPACE_DATA: data },
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  assert.equal(cli(source.data, ["backup", "--to", set]).encrypted, true);
+  assert.equal(cli(source.data, ["backup", "verify", set]).opened, true);
+  assert.equal((await write(99)).status, 200);
+
+  const target = temporary("restored-");
+  const report = cli(target, ["restore", set, "--apart", "--address", "https://recovery.example.com"]) as RestoreReport;
+  assert.equal(report.state, "held");
+  const restored = await accountsServer(context, { ...settings, WORKSPACE_DATA: target });
+  assert.deepEqual(await nativeState(restored), before);
+  const signedIn = await signIn(restored, "ada");
+  assert.equal((await restored.capability("workspace.restore.release", { id: report.id }, signedIn)).status, 200);
+  assert.deepEqual((await restored.capability("office.sheet.read", { id: unitID, range: "A1:B2" }, signedIn)).body.values, [["SKU", null], [null, 24]]);
+  assert.deepEqual((await source.capability("office.sheet.read", { id: unitID, range: "B2" }, owner)).body.values, [[99]]);
+  const recoveredAddress = await restored.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const download = await fetch(recoveredAddress + "/universer-api/file/" + fileID + "/download", { headers: { ...signedIn, connection: "close" } });
+  assert.equal(download.status, 200);
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+});

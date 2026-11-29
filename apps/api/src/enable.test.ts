@@ -26,8 +26,8 @@ import { accountsServer, PAGE, suiteDirectories, type Headers } from "./testing.
  * machine joins it (CL-13's share). Through the capability, the running server checks the stores and moves as it next
  * starts; on the command line, with the server stopped, the move is made at once. The stores are a PostgreSQL of the
  * tests, the S3 stand-in (tests/support/s3-server.mjs) and the RESP stand-in for Valkey (tests/support/resp-server.mjs).
- * With native SDK transfer, the two editors also reopen a populated sheet and its embedded file. The scenario uses
- * the real S3 gateway when WORKSPACE_TEST_S3_ENDPOINT is set. Live broadcasts across collab nodes require a
+ * With native SDK transfer, the second node also reopens a populated sheet, its attachment, both document types and
+ * a slide. The scenario uses the real S3 gateway when WORKSPACE_TEST_S3_ENDPOINT is set. Live broadcasts across collab nodes require a
  * multi-node Univer license; collaboration-nodes.test.ts exercises that branch when available.
  */
 
@@ -106,7 +106,7 @@ test("cluster conversion refuses a destination claimed during the object copy", 
   assert.equal((await target.pool.query("SELECT name FROM workspaces WHERE id = 'outside'")).rows[0].name, "Another installation");
 });
 
-async function populateLocalSheet(app: Awaited<ReturnType<typeof accountsServer>>, id: string, owner: Headers) {
+async function populateLocalOffice(app: Awaited<ReturnType<typeof accountsServer>>, id: string, owner: Headers) {
   const content = { id, sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Budget", cellData: { 3: { 0: { v: "Stored in the snapshot" } } } } } };
   const saved = await app.call("PUT", `/workspace-api/files/${id}/content`, { content, preview: "Stored in the snapshot" }, owner);
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
@@ -133,7 +133,37 @@ async function populateLocalSheet(app: Awaited<ReturnType<typeof accountsServer>
   const record = await sdk.files.get(fileID, { ...ctx, request: { fileID } });
   assert.ok(unit && unit.headRevision > 0);
   assert.ok(record && record.assign === id && record.source === FileSource.UnitEmbedded && record.size === bytes.length);
-  return { fileID, bytes, ctx, record, unit, sdk, blockID, block };
+  const documents = [];
+  for (const kind of ["doc", "smartdoc"] as const) {
+    const text = `Before conversion: ${kind}`;
+    const created = await app.capability("office.document.create", { kind, name: `Existing ${kind}`, text }, owner);
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const read = await app.capability("office.doc.read", { id: created.body.id }, owner);
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    assert.equal(JSON.parse(read.body), text);
+    documents.push({ id: created.body.id, text });
+  }
+  const deck = await app.capability("office.document.create", { kind: "slide", name: "Budget review" }, owner);
+  assert.equal(deck.status, 200, JSON.stringify(deck.body));
+  const added = await app.capability("office.slide.add", { id: deck.body.id, slides: [
+    { title: "Quarterly results", body: "Revenue grew", notes: "Explain the seasonal change" },
+  ] }, owner);
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  const slide = { id: deck.body.id, slideId: added.body.slides[0].id };
+  const originalSlide = await app.capability("office.slide.read", slide, owner);
+  assert.equal(originalSlide.status, 200, JSON.stringify(originalSlide.body));
+  assert.equal(originalSlide.body.slides[0].notes, "Explain the seasonal change");
+  assert.ok(originalSlide.body.slides[0].elements.some((element: { text?: string }) => element.text === "Revenue grew"));
+  const units = [];
+  for (const file of [...documents, slide]) {
+    const opened = await app.call("POST", `/workspace-api/files/${file.id}/unit`, {}, owner);
+    assert.equal(opened.status, 200);
+    const context = { ...ctx, request: { unitID: file.id } };
+    const saved = await sdk.database.getUnit(context, file.id);
+    assert.ok(saved);
+    units.push({ id: file.id, context, saved });
+  }
+  return { fileID, bytes, ctx, record, unit, sdk, blockID, block, documents, slide, originalSlide: originalSlide.body, units };
 }
 
 test(nativeTransfer
@@ -148,7 +178,7 @@ test(nativeTransfer
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const id = made.body.id;
   assert.equal((await app.capability("drive.access.grant", { id, subject: { kind: "user", id: "grace" }, role: "editor" }, hedy)).status, 200);
-  const native = nativeTransfer ? await populateLocalSheet(app, id, hedy) : undefined;
+  const native = nativeTransfer ? await populateLocalOffice(app, id, hedy) : undefined;
   const before = (await app.capability("workspace.cluster.get", {}, olga)).body as ClusterView;
   assert.deepEqual([before.stores.database, before.stores.objects, before.stores.shared, before.nodes], ["sqlite", "local", false, []]);
   const address = `127.0.0.1:${await freePort()}`;
@@ -240,6 +270,7 @@ test(nativeTransfer
     assert.equal(existsSync(join(secondData, "files", fileID)), false);
     const target = await second.database.collaboration(sharedObjects);
     assert.deepEqual(await target.database.getUnit(ctx, id), unit);
+    for (const file of native.units) assert.deepEqual(await target.database.getUnit(file.context, file.id), file.saved);
     assert.deepEqual(await target.database.getSheetBlock(ctx, id, native.blockID), native.block);
     assert.deepEqual(await target.files.get(fileID, { ...ctx, request: { fileID } }), record);
     const opened = await second.call("POST", `/workspace-api/files/${id}/unit`, {}, grace);
@@ -250,6 +281,16 @@ test(nativeTransfer
     const downloaded = await fetch(`${origin}/universer-api/file/${fileID}/download`, { headers: { ...grace, connection: "close" } });
     assert.equal(downloaded.status, 200);
     assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes);
+    for (const document of native.documents) {
+      const read = await second.capability("office.doc.read", { id: document.id }, hedy);
+      assert.equal(read.status, 200, JSON.stringify(read.body));
+      assert.equal(JSON.parse(read.body), document.text);
+      const privateRead = await second.capability("office.doc.read", { id: document.id }, grace);
+      assert.ok([403, 404].includes(privateRead.status));
+    }
+    const slide = await second.capability("office.slide.read", native.slide, hedy);
+    assert.equal(slide.status, 200, JSON.stringify(slide.body));
+    assert.deepEqual(slide.body, native.originalSlide);
   }
   const roster = (await first.capability("workspace.cluster.get", {}, olga)).body as ClusterView;
   assert.deepEqual(roster.nodes.map((node: NodeView) => [node.name, node.reachable]), [["first", true], ["second", true]]);

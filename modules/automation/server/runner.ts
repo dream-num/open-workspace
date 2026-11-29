@@ -1,5 +1,5 @@
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
-import { needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
+import { chatStarter, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
@@ -416,8 +416,9 @@ export function startRunner(options: RunnerOptions) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
             }
           }
-          if (trigger?.type === ownMentionReceived && !await options.acceptsChat?.(runContext(run), definition, trigger))
-            throw new Stop("failed", fail("forbidden", "This linked mention is no longer available to the flow."));
+          if (trigger && (trigger.type === ownMentionReceived || chatStarter(definition)?.slackPair) &&
+              !await options.acceptsChat?.(runContext(run), definition, trigger))
+            throw new Stop("failed", fail("forbidden", "This linked chat source is no longer available to the flow."));
           const [name, task] = entryOf(list[index]);
           const pointer = taskPointer(at, index, name);
           const flow = await one(name, task, pointer, variables, iteration);

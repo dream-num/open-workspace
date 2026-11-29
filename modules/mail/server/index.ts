@@ -88,7 +88,13 @@ export const mail: ServerModule = {
     const service = createMail({
       settings, provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
-      ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
+      ...(memberships ? {
+        activeMember: (workspace: string, user: string, committing: boolean) => {
+          const lookup = async () => (await memberships.of(user)).some(org => org.id === workspace);
+          return committing && memberships.withTransactionReads ? memberships.withTransactionReads(lookup) : lookup();
+        },
+        people: (workspace: string, ids: string[]) => memberships.people(workspace, ids),
+      } : {}),
     });
     const sender = services.find(OUTBOUND_MAIL);
     const tasks = services.find(TASKS);
@@ -122,7 +128,15 @@ export const mail: ServerModule = {
     services.find(AUTHORIZATION)?.register({
       type: MAILBOX_RESOURCE,
       async resolve(workspace, ids, asked) {
-        const readable = new Set((await service.mailboxes({ ...asked, workspace }).catch(() => [])).filter((mailbox) => mailbox.rights.read).map((mailbox) => mailbox.address));
+        const readable = new Set<string>();
+        for (const mailbox of await service.mailboxes({ ...asked, workspace }).catch(() => [])) {
+          if (!mailbox.rights.read) continue;
+          if (mailbox.provider === "stalwart" && mailbox.kind === "delegated") {
+            if (!ids.some(id => id.trim().toLowerCase() === mailbox.address)) continue;
+            try { await service.folders({ ...asked, workspace }, { mailbox: mailbox.address }); } catch { continue; }
+          }
+          readable.add(mailbox.address);
+        }
         return new Map(ids.map((id): [string, Placement] => [id, readable.has(id.trim().toLowerCase()) && asked.actor.kind !== "system"
           ? { owner: asked.actor.id, parents: [], boundary: { id, role: "viewer" } } : { owner: "", parents: [], boundary: { id, hidden: true } }]));
       },

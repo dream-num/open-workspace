@@ -230,7 +230,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       (input, context) => deps.forward.ruleMembers(context, input as { conversation: string; rule: string; target: string; after?: string })),
     query({ ...forwardingRules.list, description: "Lists this conversation's automatic forwarding rules for its current members, with fixed destinations, direction and any reason forwarding stopped.",
       acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }] },
-      (input, context) => deps.rules.list(context, String(input.conversation), input.after as string | undefined, input.limit as number | undefined)),
+      (input, context) => deps.rules.list(context, String(input.conversation), input.after as string | undefined, input.limit as number | undefined, input.rule as string | undefined, input.incomingOnly === true)),
     administrative({ ...forwardingRules.adminList, kind: "query", effect: "none", idempotent: true,
       description: "Lists the organization's automatic forwarding rules for supervision, without reading the conversations, message contents, or private destination rosters.",
       acts: [{ act: "read", resource: CONVERSATION }] },

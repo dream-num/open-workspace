@@ -42,16 +42,20 @@ export function automaticMinutes(source: MeetingTranscriptSource, configuration:
   tasks.define({ kind: documentKind, queue: "minutes", description: "File the organizer's cited minutes as a private Smart Doc.",
     async run({ summary, transcript, revision }: Source & { summary: string }, { context, signal }) {
       await eligible(context, transcript, revision);
-      const draft = await registry.execute("minutes.summary.get", { summary }, context, signal) as { state: string; revision: number };
-      if (draft.state !== "ready") return;
-      // Replaying a filing task never creates a second file from a later human edit.
-      if (draft.revision !== queuedRevision + 1) return { summary };
-      const request = { summary, expectedRevision: draft.revision };
-      if (registry.definitions().some(def => def.id === minutesDocumentCommand.id)) {
-        const { file } = await registry.execute(minutesDocumentCommand.id, request, context, signal) as { file: string };
-        return { file };
-      }
-      return { summary };
+      return fileCitedMinutes(registry, summary, context, signal);
     } });
   return eligible;
+}
+
+export async function fileCitedMinutes(registry: CapabilityRegistry, summary: string, context: ExecutionContext, signal: AbortSignal) {
+  const draft = await registry.execute("minutes.summary.get", { summary }, context, signal) as { state: string; revision: number };
+  if (draft.state !== "ready") return;
+  // Replaying a filing task never creates a second file from a later human edit.
+  if (draft.revision !== queuedRevision + 1) return { summary };
+  const request = { summary, expectedRevision: draft.revision };
+  if (registry.definitions().some(def => def.id === minutesDocumentCommand.id)) {
+    const { file } = await registry.execute(minutesDocumentCommand.id, request, context, signal) as { file: string };
+    return { file };
+  }
+  return { summary };
 }

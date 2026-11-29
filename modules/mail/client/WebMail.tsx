@@ -118,7 +118,8 @@ function MailboxMenu({ mailboxes, current, onChoose, onAdd }: { mailboxes: Mailb
         <span className={`ml-avatar ${mailbox.kind}`} aria-hidden="true">{initial(mailbox.name || mailbox.address)}</span>
         <span className="ml-mailbox-names"><strong>{mailbox.name}</strong><span>{mailbox.address}</span>
           {mailbox.state === "reconnect" ? <em className="ml-attention">{t("mail.web.reconnectNeeded")}</em>
-            : mailbox.kind === "shared" && mailbox.provider === "stalwart" ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
+            : mailbox.kind === "delegated" && mailbox.provider === "stalwart" ? <em>{t("mail.web.retained")}</em>
+              : mailbox.kind === "shared" && mailbox.provider === "stalwart" ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
               : mailbox.provider !== "stalwart" ? <em>{t(`mail.provider.${mailbox.provider}`)}{mailbox.kind === "shared" ? ` · ${t("mail.web.sharedByProvider")}` : ""}</em> : null}</span>
         {unread[mailbox.address] ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: unread[mailbox.address] })}>{unread[mailbox.address]}</span> : null}
         {mailbox.address === current.address && <Check size={18} aria-hidden="true"/>}
@@ -277,6 +278,7 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
   const t = useT();
   const last = thread.messages[thread.messages.length - 1];
   const canSend = mailbox.rights.sendAs;
+  const retained = mailbox.provider === "stalwart" && mailbox.kind === "delegated";
   // E4: an attached message opened in place, and a message's original.
   const [opened, setOpened] = useState<{ message: string; attachment: string; name: string }>();
   const [original, setOriginal] = useState<string>();
@@ -300,7 +302,7 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
         </>;
       })()}
       <span className="ml-toolbar-gap"/>
-      <button type="button" className="ml-round" onClick={onUnread} aria-label={t("mail.web.markUnread")} title={t("mail.web.markUnread")}><Mail size={20}/></button>
+      <button type="button" className="ml-round" disabled={retained} onClick={onUnread} aria-label={t("mail.web.markUnread")} title={t(retained ? "mail.web.retained" : "mail.web.markUnread")}><Mail size={20}/></button>
     </div>
     <h2 className="ml-subject">{thread.subject || t("mail.web.noSubject")}</h2>
     {thread.messages.map((message) => <section key={message.id} className="ml-message" aria-label={t("mail.web.messageFrom", { from: message.from })}>
@@ -457,7 +459,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       if (!answer) return;
       setThread(answer.value);
       const unread = answer.value.messages.filter((message) => message.unread).map((message) => message.id);
-      if (unread.length) void mailApi.mark(address, unread, true).then(() => setList((shown) => shown && { ...shown, messages: shown.messages.map((message) => unread.includes(message.id) ? { ...message, unread: false } : message) }), () => undefined);
+      if (unread.length && !(current?.kind === "delegated" && current.provider === "stalwart")) void mailApi.mark(address, unread, true).then(() => setList((shown) => shown && { ...shown, messages: shown.messages.map((message) => unread.includes(message.id) ? { ...message, unread: false } : message) }), () => undefined);
     }, (failure) => setListProblem(errorText(failure)));
   }, [address, place.message, mailboxes, threadVersion]);
 
@@ -668,8 +670,8 @@ export default function WebMail({ app, route }: AppPageProps) {
                   <Tag size={18} aria-hidden="true"/><span>{label.name}</span>
                   {label.unread ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: label.unread })}>{label.unread}</span> : null}
                 </a>
-                <button type="button" className="ml-round small" onClick={() => setNaming({ label })} aria-label={t("mail.label.rename", { name: label.name })} title={t("mail.label.rename", { name: label.name })}><Pencil size={16}/></button>
-                <button type="button" className="ml-round small" onClick={() => deleteLabel(label)} aria-label={t("mail.label.delete", { name: label.name })} title={t("mail.label.delete", { name: label.name })}><X size={16}/></button>
+                <button type="button" className="ml-round small" disabled={Boolean(labelsWhy)} onClick={() => setNaming({ label })} aria-label={t("mail.label.rename", { name: label.name })} title={t("mail.label.rename", { name: label.name })}><Pencil size={16}/></button>
+                <button type="button" className="ml-round small" disabled={Boolean(labelsWhy)} onClick={() => deleteLabel(label)} aria-label={t("mail.label.delete", { name: label.name })} title={t("mail.label.delete", { name: label.name })}><X size={16}/></button>
               </div>;
             })}
             {labelsWhy && <p className="ml-why">{labelsWhy}</p>}

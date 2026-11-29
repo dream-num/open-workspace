@@ -71,6 +71,8 @@ export interface ChatPrivateInbox {
 export const CHAT_PRIVATE_INBOX = token<ChatPrivateInbox>("chat.private-inbox", "opted-in inbound messages for named private channels", "on-use");
 
 export interface ChatTargets {
+  /** Current local consent to this installed private channel. Checking a previously received post does not call Slack. */
+  privateChannelGrant?(context: ExecutionContext, target: string, route: string): Promise<(PrivateChannelAddress & { since: number }) | undefined>;
   /** Exact previously accepted root, including a thread that continues after the same rule resumes. */
   pairedParent?(workspace: string, address: PrivateChannelAddress, rule: string, native: string): Promise<string | undefined>;
   /** Update only the accepted private copy of a specific native message, under the rule's current authority. */

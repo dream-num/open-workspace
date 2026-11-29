@@ -412,7 +412,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     } finally {
       releaseOld.resolve();
       releaseNew.resolve();
-      await grace.unroute(fileUrl);
+      await grace.unrouteAll({ behavior: "wait" });
     }
 
     // A message with remote pictures and a tracking pixel shows neither until asked, then through the workspace (MAT-10).

@@ -157,6 +157,9 @@ export function chatForwarding(deps: ForwardDeps) {
     return { files };
   }
 
+  function textFits(place: Destination, text: string) {
+    return place.target ? (deps.targets()?.fits?.(place.target, text) ?? true) : text.length <= MESSAGE_LIMIT;
+  }
   async function plan(context: ExecutionContext, input: ForwardInput, includeContent = false, purpose: "rule" | "forward" = "forward") {
     const sources = new Map<string, CopySource | undefined>();
     async function prepare(id: string, name: string) {
@@ -185,7 +188,7 @@ export function chatForwarding(deps: ForwardDeps) {
       const pins: ForwardCopy[] = [];
       const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins, prepare);
       const text = refusal ? "" : [input.note, source.text, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
-      const fits = place.target ? (deps.targets()?.fits?.(place.target, text) ?? true) : text.length <= MESSAGE_LIMIT;
+      const fits = textFits(place, text);
       const blocked = refusal ?? (fits ? undefined : "textLimit");
       destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text, ...(blocked ? { refusal: blocked } : {}) } });
     }
@@ -279,7 +282,7 @@ export function chatForwarding(deps: ForwardDeps) {
     }
   }
 
-  return { plan, send, resolveDispatch, resolve, outsideRefusal, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
+  return { plan, send, resolveDispatch, resolve, outsideRefusal, textFits, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
     const resolved = await plan(context, input);
     return { preview: resolved.preview, destinations: resolved.destinations.map(entry => entry.shown) };
   } };

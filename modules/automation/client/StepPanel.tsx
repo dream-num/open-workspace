@@ -12,6 +12,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
+import { ChatSendAction } from "./ChatSendAction";
 import { SkillChoice } from "./SkillChoice";
 import { chipLabel, durationText, isTimed, scheduleLine, stepName, stepTitle, STARTER } from "./Chart";
 
@@ -358,6 +359,7 @@ function AgentOffer({ definition, onChange }: { definition: FlowDocument; onChan
 }
 
 export interface PanelProps {
+  file: string;
   definition: FlowDocument;
   node?: FlowNode;
   selected: string;
@@ -434,6 +436,7 @@ export function StepPanel(props: PanelProps) {
     const outside = connectionStepIds.includes(node.function.split(":")[0]);
     const finds = node.function.split(":")[0] === tableSteps.find.id;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
+    const chatSend = node.function.split(":")[0] === "chat.flowmessage.send";
     const asks = node.function.split(":")[0] === AGENT_STEP;
     // The Ask step's skills are chosen by name among the owner's, not typed (FLW-016).
     const skilled = node.function.split(":")[0] === "automation.ai.ask";
@@ -444,12 +447,17 @@ export function StepPanel(props: PanelProps) {
       {fn && fn.effect !== "none" && <p className="fl-panel-note">{t(`flows.effect.${fn.effect}`)}{fn.preview ? ` ${t("flows.effect.previews")}` : ""}</p>}
       <fieldset disabled={!editable}>
         <legend className="sr-only">{t("flows.panel.inputs")}</legend>
+        {chatSend && <ChatSendAction key={JSON.stringify([props.file, node.pointer, input])} file={props.file}
+          from={eventType === "chat.message.created" ? (definition.schedule as { on?: { one?: { with?: { data?: { conversation?: string } } } } }).on?.one?.with?.data?.conversation : undefined}
+          input={input} onChange={change} textControl={(value, onChange) => <PiecesInput value={value} onChange={onChange} variables={variables}
+            schema={{ type: "string" }} label={t("flows.chatMessage.text")}/>}
+          memberControl={onPick => <VariablePicker variables={variables} schema={{ type: "string" }} onPick={onPick}/>}/>}
         {outside && <ConnectionChoice input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
         {finds && <TableChoice value={input as TableValue} problem={problemAt(`${node.pointer}/with/file`)} onChange={(next) => {
           const { file: _file, sheet: _sheet, table: _table, name: _name, ...rest } = input;
           change({ ...rest, ...next });
         }}/>}
-        {Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {!chatSend && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
         {asks && <JsonField name={t("flows.agentStep.output")} hint={t("flows.agentStep.outputHint")} value={input.output}

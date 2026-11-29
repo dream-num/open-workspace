@@ -1042,7 +1042,7 @@ copilotScenario("document proofreading requires an editable saved selection thro
     revoked = true;
   };
   await script([{ text: "Guess without reading." }, { text: JSON.stringify({ text: corrected }) }], "gpt-4.1", model.port);
-  const asViewer = { capability: (action: string, args: object) => site.capability(action, args, viewer) };
+  const asViewer = { capability: (action: string, args: object = {}) => site.capability(action, args, viewer) };
   const during = await asViewer.capability("copilot.run.start", input);
   assert.equal(during.status, 200);
   const withheld = await until(asViewer, during.body.id, ended);

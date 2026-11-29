@@ -15,6 +15,12 @@ import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "
  * provider is registered and no key reaches pi. One pi `Agent` is made for a run and dropped when it ends.
  */
 
+const replyBody = { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } };
+
+function requireReplyBody(body: unknown): asserts body is { text: string } {
+  if (!body || typeof body !== "object" || !("text" in body) || typeof body.text !== "string" || !body.text.trim()) throw new Error("The model returned an empty reply draft.");
+}
+
 const zero = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
 
 /** What pi knows of the model: only the use. Which model serves it is the models module's business. */
@@ -85,14 +91,25 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const draft = source?.replyDraft;
         if (requestedDraft) throw new Error("The reply draft could not be saved.");
         const compose = draft && !needsSource;
+        const chatReply = source?.replyToChat && reads.length > 0;
         const offered = needsSource ? tools.filter(tool => tool.name === source.name) : tools;
         const messages = modelMessages(transcript.messages);
+        if (chatReply) messages.push({ role: "user", content: "In the text field write only my reply to the last message. Respond to the sender in my own words using details of what they said." });
         const request = { use: task.use, messages, ...(source && { authorize: () => source.authorize(reads) }),
           priority: "interactive" as const, ...(options?.signal ? { signal: options.signal } : {}) };
         modelCalls += 1;
-        const answer = await models.generate({ ...request, ...(offered.length ? { tools: offered } : {}), ...(needsSource || compose ? {} : { onText: add }) }, task.context);
-        // Withhold draft text and success claims until the authorized write has succeeded.
-        if (!needsSource && !compose && !text && answer.text) add(answer.text);
+        const answer = await models.generate({
+          ...request,
+          ...(offered.length && !chatReply && { tools: offered }),
+          ...(chatReply && { output: replyBody }),
+          ...(!needsSource && !compose && !chatReply && { onText: add }),
+        }, task.context);
+        if (chatReply) {
+          if (answer.toolCalls.length) throw new Error("The model returned a tool call instead of a Chat reply.");
+          const body = answer.output;
+          requireReplyBody(body);
+          add(body.text);
+        } else if (!needsSource && !compose && !text && answer.text) add(answer.text);
         let calls = answer.toolCalls;
         if (compose) {
           const proposed = calls.length === 1 && calls[0].name === draft.name ? calls[0] : undefined;
@@ -101,11 +118,11 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
             if (modelCalls >= task.maxTurns) throw new Error("The model call limit was reached before the reply could be prepared.");
             const result = await models.generate({ ...request,
               messages: [...messages, { role: "user", content: "Write the actual email reply to the sender in the text field. Return only the proposed email body in that field." }],
-              output: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } },
+              output: replyBody,
             }, task.context);
             body = result.output;
           }
-          if (!body || typeof body !== "object" || !("text" in body) || typeof body.text !== "string" || !body.text.trim()) throw new Error("The model returned an empty reply draft.");
+          requireReplyBody(body);
           if (proposed && (("mailbox" in body && body.mailbox !== draft.input.mailbox) || ("reply" in body && body.reply !== draft.input.reply))) throw new Error("The proposed reply belongs to a different conversation.");
           requestedDraft = true;
           calls = [{ id: proposed?.id ?? randomUUID(), name: draft.name, input: { ...draft.input, text: body.text } }];

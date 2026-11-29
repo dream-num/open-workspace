@@ -2,6 +2,8 @@
 
 How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). The whole design is [docs/design/copilot.md](../../docs/design/copilot.md); C1 is built as this page says, and so are voice input in the composer (V2, [docs/design/voice-input.md](../../docs/design/voice-input.md#7-copilot)), tidied transcripts and answers read aloud (V5), the Workspace Agent's identity and rules (WA1), its work on its own (WA2), its work with flows (WA4), and the skills a person writes (WA6); its routines (WA3) and the organization's own agent (WA5) are not.
 
+When drafting a Chat reply, the provider reads the selected conversation through the ordinary permission checks, then asks for only the reply body. The resulting text belongs to the person until they send it from Chat.
+
 ## Shape
 
 - `contracts/` (`@open-workspace/copilot-contracts`): `profile.ts`, the profile and its `agent.md` form, read item by item with what is wrong reported; `runs.ts`, the resolved context, sessions, runs, steps, asks, the run events, what a provider supports, the runs port `CopilotRuns` with its handle `COPILOT_RUNS`, the route of a run's events, how a prompt was given (`promptInputs`) and the name of the voice use (`COPILOT_VOICE_USE`); `speech.ts`, the name of the speech use (`COPILOT_SPEECH_USE`), what a voice reads of an answer (`spokenText`), a person's choice and an answer as audio.

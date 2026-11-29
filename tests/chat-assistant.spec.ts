@@ -107,10 +107,14 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     expect(JSON.stringify(turns)).not.toContain(unrelated);
     expect(JSON.stringify(turns)).not.toContain(original);
     const reply = "I will be ready Thursday at 14:00.";
-    await script([{ text: "An ungrounded draft from the title alone." }, { text: reply }]);
+    await script([{ text: "An ungrounded draft from the title alone." }, { text: JSON.stringify({ text: reply }) }]);
     await panel.getByText("Draft a Chat reply for me to review", { exact: true }).click();
     const useReply = panel.getByRole("button", { name: "Use in Chat draft" });
     await expect(useReply).toBeInViewport();
+    const composition = (await requests()).at(-1)!;
+    expect(composition.tools).toEqual([]);
+    expect(JSON.stringify(composition.messages)).toContain(source);
+    expect(JSON.stringify(composition.messages)).not.toContain(unrelated);
     const panelBox = await panel.boundingBox(), insertBox = await useReply.boundingBox();
     expect(panelBox?.width).toBeGreaterThan(280);
     expect(insertBox?.height).toBeGreaterThanOrEqual(32);

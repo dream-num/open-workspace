@@ -227,12 +227,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     const stamp = () => (Date.now() / 1000).toFixed(6);
     const ts = stamp();
+    assert.equal(await incoming("rule-consent-boundary", (rule.rule.createdAt / 1000).toFixed(6), "Ambiguous rule consent"), 200);
     assert.equal(await incoming("unsigned", ts, words, "another-signing-secret"), 401);
     assert.equal(await incoming("ordinary-01", ts), 200);
     assert.equal(await incoming("ordinary-01", ts), 200);
     assert.equal(await incoming("same-message-another-delivery", ts), 200);
     await flush();
     const history = () => mcp("chat.message.list", { conversation: room.id });
+    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Ambiguous rule consent"));
     const received = (await history()).messages.filter((item: { text: string }) => item.text === words);
     assert.equal(received.length, 1);
     const original = received[0];
@@ -252,6 +254,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const internal = await call("chat.conversation.create", { kind: "space", name: "Internal handover", people: ["native-reader"] });
     const toNative = { ...input, recipients: [target("conversation", internal.id)] };
     const approved = await call("chat.forward.preview", toNative, reader);
+    assert.equal(approved.destinations[0].originalAuthor, "Ada Chen (Slack)");
     const native = await mcp("chat.message.forward", { ...toNative, operation: "within-the-workspace", preview: approved.preview });
     const copied = await mcp("chat.message.get", { conversation: internal.id, message: native.deliveries[0].message });
     assert.equal(copied.forwarded.authorName, "Ada Chen (Slack)");
@@ -265,10 +268,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const earlier = stamp();
     assert.equal(await incoming("profile-withdrawn", earlier, "Withdrawn"), 200);
     await call(installations.update.id, { id, privateChannelMessages: false });
-    await call(installations.update.id, { id, privateChannelMessages: true });
+    const renewed = await call(installations.update.id, { id, privateChannelMessages: true });
+    assert.equal(await incoming("install-consent-boundary", (renewed.updatedAt / 1000).toFixed(6), "Ambiguous profile consent"), 200);
     assert.equal(await incoming("late-before-consent", earlier, "Authored under old consent"), 200);
     await flush();
-    assert.ok(!(await history()).messages.some((item: { text: string }) => ["Withdrawn", "Authored under old consent"].includes(item.text)));
+    assert.ok(!(await history()).messages.some((item: { text: string }) => ["Withdrawn", "Authored under old consent", "Ambiguous profile consent"].includes(item.text)));
     assert.equal(await incoming("member-removed", stamp(), "No longer in the private channel"), 200);
     const authorReads = stand.removeBoardAuthorBeforeMatrixPost();
     await flush();

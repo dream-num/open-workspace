@@ -12,7 +12,7 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
   isOn: (workspace: string) => Promise<boolean>): ChatPrivateInbox {
   async function active(workspace: string, address: PrivateChannelAddress, at: number) {
     const row = await chat.repository.incomingRule(workspace, address);
-    if (!row || row.removed || row.flow || row.rule.state !== "active" || row.activeSince > at || !row.routingVersion) return;
+    if (!row || row.removed || row.flow || row.rule.state !== "active" || row.activeSince >= at || !row.routingVersion) return;
     const target = row.rule.recipients[0];
     if (target.kind !== "target") return;
     const source = row.rule.source.conversation;
@@ -32,7 +32,7 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
     async binding(workspace, address, at, textLength) {
       if (textLength > MESSAGE_LIMIT) return;
       const row = await chat.repository.incomingRule(workspace, address);
-      if (row && !row.removed && !row.flow && row.rule.state === "active" && row.activeSince <= at) return { rule: row.rule.id, version: row.version };
+      if (row && !row.removed && !row.flow && row.rule.state === "active" && row.activeSince < at) return { rule: row.rule.id, version: row.version };
     },
     async receive(workspace, address, binding, message) {
       if (message.text.length > MESSAGE_LIMIT) return;

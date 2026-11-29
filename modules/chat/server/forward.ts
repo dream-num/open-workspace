@@ -194,11 +194,12 @@ export function chatForwarding(deps: ForwardDeps) {
       const text = refusal ? "" : [input.note, quoted, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
       const fits = textFits(place, text);
       const blocked = refusal ?? (fits ? undefined : "textLimit");
-      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text, ...(blocked ? { refusal: blocked } : {}) } });
+      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text,
+        ...(platform && !place.target && !blocked && { originalAuthor }), ...(blocked ? { refusal: blocked } : {}) } });
     }
     function fingerprint(entries: typeof destinations) {
       const canonical = entries.map(({ place, copies, pins, shown }) => ({
-        address: place.key, routingVersion: place.routingVersion, members: [...place.members].sort(), copies, pins, name: shown.name, text: shown.text, files: shown.files, refusal: shown.refusal,
+        address: place.key, routingVersion: place.routingVersion, members: [...place.members].sort(), copies, pins, name: shown.name, originalAuthor: shown.originalAuthor, text: shown.text, files: shown.files, refusal: shown.refusal,
       })).sort((a, b) => a.address.localeCompare(b.address));
       return createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, conversation.id, source.id, source.edited, input.note, canonical])).digest("hex");
     }

@@ -107,6 +107,8 @@ export interface EnqueueOptions {
   maxAttempts?: number;
   /** Not before this time. */
   runAfter?: number;
+  /** Park the original principal's task until its owning module signals that the source is ready. */
+  waitingFor?: string;
   /**
    * Internal to the module that queued the earlier task, never taken from a caller's input: an earlier task of the
    * same organization and kind, the module's own, whose principal this one runs as: its actor with the reach it was
@@ -494,9 +496,10 @@ export function createTasks(options: TaskOptions): Tasks {
       }
       const rootTask = parent?.[receiptRoot]?.id;
       const record: TaskRecord = {
-        id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
+        id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch",
+        state: enqueueOptions.waitingFor ? "waiting" : "queued", ...(enqueueOptions.waitingFor && { waitingFor: enqueueOptions.waitingFor }),
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
-        runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
+        runAfter: enqueueOptions.runAfter ?? (enqueueOptions.waitingFor ? Number.MAX_SAFE_INTEGER : at), ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
         actor: reach ? { ...context.actor, reach, ...(context[boundTargets] && { bindings: context[boundTargets] }), ...(rootTask && { rootTask }) } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
         // As the earlier task was asked for: the same principal, reach, scopes and app.

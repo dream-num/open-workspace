@@ -41,6 +41,23 @@ test("a task runs as the one who asked, in its turn, and answers with its output
   assert.deepEqual([seen[0].actor.id, seen[0].workspace, seen[0].taskId], ["ada", "acme", second.id]);
 });
 
+test("an owning module wakes the original principal's parked task exactly once", async () => {
+  const { tasks, advance } = setup();
+  const seen: string[] = [];
+  tasks.define(kind(async (_input, { context }) => { seen.push(context.actor.id); }));
+  const task = await tasks.enqueue("test.thing.do", {}, ada, { waitingFor: "The source to finish." });
+  assert.deepEqual([task.state, task.waitingFor], ["waiting", "The source to finish."]);
+  advance(86_400_000);
+  await tasks.tick();
+  assert.deepEqual(seen, []);
+  await tasks.wake(task.id);
+  await tasks.wake(task.id);
+  await tasks.tick();
+  await tasks.idle();
+  assert.deepEqual(seen, ["ada"]);
+  assert.equal(await tasks.wake(task.id), false);
+});
+
 test("one organization's tasks wait while another's run, past its share", async () => {
   const { tasks } = setup({ concurrency: 3, organizationShare: 1 });
   const running: string[] = [];

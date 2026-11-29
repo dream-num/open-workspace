@@ -118,17 +118,31 @@ export function createRecordings(options: RecordingServiceOptions) {
   let cached: { key: string; client: RecorderClient } | undefined;
   let parkTranscription: ((context: ExecutionContext, recording: string) => Promise<void>) | undefined;
   const transcriptionSetting = (workspace: string) => configuration.value<(typeof transcriptionAfter)[number]>("recording.transcription", placesOf(workspace));
+  const membershipOf = async (workspace: string, user: string) => (await options.memberships?.of(user))?.find(member => member.id === workspace);
+  async function organizerForTranscript(starter: ExecutionContext, organizer: string): Promise<ExecutionContext | undefined> {
+    const membership = await membershipOf(starter.workspace, organizer);
+    if (!membership || membership.role === "guest" || !options.memberships) return;
+    if (organizer === starter.actor.id) return starter;
+    const [person] = await options.memberships.people(starter.workspace, [organizer]);
+    if (person?.id !== organizer) return;
+    // The organization's recording policy requests this work. The co-host's session and program grant remain theirs.
+    return { workspace: starter.workspace, actor: { kind: "person", id: person.id, name: person.name }, role: membership.role,
+      scopes: ["read", "write"], channel: "automation", requestId: randomUUID(), correlationId: starter.correlationId ?? starter.requestId };
+  }
   const automatic: NonNullable<RecordingSpeechSource["automatic"]> = {
     onStart(park) { parkTranscription = park; },
     waitsForFiling: Boolean(filing),
     async revision(context, id) {
       const row = await repository.get(context.workspace, id);
-      if (!row || row.deletedAt !== undefined || row.transcription !== "follows" || context.actor.kind !== "person" || row.startedBy.id !== context.actor.id) return;
+      if (!row || row.deletedAt !== undefined || row.transcription !== "follows" || context.actor.kind !== "person") return;
       if (filing && row.drive?.owner !== context.actor.id) return;
       const setting = await transcriptionSetting(context.workspace);
       if (!setting || setting === "off" || !(row.state === "ready" || (row.state === "partial" && setting === "ready-or-partial"))) return;
       const schedule = await options.schedule?.(context.workspace, row.origin, row.startedAt ?? row.requestedAt);
-      if (schedule?.organizer === context.actor.id) return row.revision;
+      if (schedule?.organizer !== context.actor.id) return;
+      const membership = await membershipOf(context.workspace, context.actor.id);
+      if (!membership || membership.role === "guest") return;
+      return row.revision;
     },
   };
 
@@ -219,24 +233,24 @@ export function createRecordings(options: RecordingServiceOptions) {
         operationId: input.operationId ?? context.idempotencyKey ?? randomUUID(), requestedAt: at, revision: 1, updatedAt: at,
         tracks: [], marks: [], objects: [], gaps: [],
       };
-      let park: typeof parkTranscription;
-      if (parkTranscription && context.actor.kind === "person" && schedule?.organizer === context.actor.id) {
+      let organizer: ExecutionContext | undefined;
+      if (parkTranscription && context.actor.kind === "person" && schedule?.organizer) {
         const setting = await transcriptionSetting(context.workspace);
-        if (setting && setting !== "off") park = parkTranscription;
+        if (setting && setting !== "off") organizer = await organizerForTranscript(context, schedule.organizer);
       }
       let optionalRefusal: unknown;
-      const add = (admission: NonNullable<RecordingRecord["transcription"]>, prepare?: typeof parkTranscription) => repository.atomically(async (store) => {
+      const add = (admission: NonNullable<RecordingRecord["transcription"]>, as?: ExecutionContext) => repository.atomically(async (store) => {
         const kept = await store.add({ ...record, transcription: admission });
         if (kept.id === record.id) {
-          if (prepare) {
-            try { await prepare(context, record.id); }
+          if (as && parkTranscription) {
+            try { await parkTranscription(as, record.id); }
             catch (error) { optionalRefusal = error; throw error; }
           }
           await events.publish(context, "recording.call.changed", { call: record.call, recording: record.id, state: record.state }, { subject: record.call });
         }
         return kept;
       });
-      const added = await add(park ? "follows" : parkTranscription ? "not_requested" : "not_configured", park).catch(error => {
+      const added = await add(organizer ? "follows" : parkTranscription ? "not_requested" : "not_configured", organizer).catch(error => {
         // Optional work can be refused, for example at the queue limit. Its transaction rolled back; capture still starts.
         if (error !== optionalRefusal || !isWorkspaceError(error) || !["rate_limited", "forbidden", "not_enabled", "not_configured"].includes(error.code)) throw error;
         return add(error.code === "rate_limited" ? "queue_full" : "not_requested");

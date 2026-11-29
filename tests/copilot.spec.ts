@@ -223,7 +223,7 @@ test("a Sheets shortcut cannot follow a worksheet name to another tab", async ({
   const replacement = "Never send the replacement tab";
   await script([
     { toolCalls: [{ name: "office_sheet_read", arguments: { id, sheet: selection.sheet, range: selection.range } }] },
-    { text: "The original selection is no longer available." },
+    { text: "An answer without the original worksheet." },
   ]);
   // The native surface has already been captured. Rename its worksheet and create a different one with that name.
   await page.route("**/capabilities/copilot.run.start", async route => {
@@ -232,7 +232,9 @@ test("a Sheets shortcut cannot follow a worksheet name to another tab", async ({
     await route.continue();
   }, { times: 1 });
   await side.getByRole("listitem").filter({ hasText: "Explain the selected cells" }).click();
-  await expect(side.locator(".cp-text")).toHaveText("The original selection is no longer available.");
+  await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "failed");
+  await expect(side.getByRole("alert")).toContainText("The selected content could not be read");
+  await expect(side.locator(".cp-text")).toHaveCount(0);
   const exchanges = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
   expect(JSON.stringify(exchanges)).toContain("selected worksheet changed");
   expect(JSON.stringify(exchanges)).not.toContain(replacement);
@@ -420,9 +422,12 @@ test("the Docs rewrite shortcut refuses broader model requests and applies the r
 });
 
 test("an older Docs suggestion cannot replace the newer document and the selection shortcut needs a saved passage", async ({ page, request }) => {
-  const { id } = await selectOpeningPassage(page, request, "Original opening.", "Private note.");
+  const { id, range } = await selectOpeningPassage(page, request, "Original opening.", "Private note.");
   const side = await openPanel(page);
-  await script([{ text: "Proposed opening." }]);
+  await script([
+    { toolCalls: [{ name: "office_doc_read", arguments: { id, range } }] },
+    { text: "Proposed opening." },
+  ]);
   await side.getByRole("listitem").filter({ hasText: "Suggest a clearer version" }).click();
   await expect(side.locator(".cp-text")).toHaveText("Proposed opening.");
   await ok(request)("office.doc.write", { id, text: "Another editor's sentence.", mode: "replace" });

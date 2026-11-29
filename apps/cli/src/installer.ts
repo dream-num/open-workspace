@@ -168,11 +168,11 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
   }
   const variables: Record<string, string> = {};
   const set = (name: string, value: string) => { if (!env[name]?.trim()) variables[name] = value; };
+  const deployment = join(data, DEPLOYMENT_FILE);
   if (answers.settings && Object.keys(answers.settings).length) {
-    const file = join(data, DEPLOYMENT_FILE);
-    await writeFile(file, `${JSON.stringify(answers.settings, null, 2)}\n`, { mode: 0o600 });
-    set("WORKSPACE_CONFIG_FILE", file);
+    await writeFile(deployment, `${JSON.stringify(answers.settings, null, 2)}\n`, { mode: 0o600 });
   }
+  if (existsSync(deployment)) set("WORKSPACE_CONFIG_FILE", deployment);
   for (const [key, value] of Object.entries(installationAccountSettings(env, options.port, options.addresses))) set(key, value);
   set("WORKSPACE_MODULES", modulesOf(options.modules, new Set(installation.features)).join(","));
   if (first) io.say(words.installing(installation.features, data));

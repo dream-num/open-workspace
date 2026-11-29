@@ -67,6 +67,10 @@ test("the same choices are flags and a file, and nothing is asked (SET-001, SUT-
   assert.deepEqual(scripted.features, ["admin", "copilot", "drive", "identity", "mail", "models", "office"]);
   assert.equal(scripted.variables.WORKSPACE_CONFIG_FILE, join(root, "c", DEPLOYMENT_FILE));
   assert.deepEqual(JSON.parse(readFileSync(join(root, "c", DEPLOYMENT_FILE), "utf8")), { "workspace.mcpAdministration": true });
+  const restart = { data: scripted.data, yes: true, env: {}, catalog, modules, io: quiet.io };
+  assert.equal((await prepareStart(restart)).variables.WORKSPACE_CONFIG_FILE, scripted.variables.WORKSPACE_CONFIG_FILE);
+  const env = { WORKSPACE_CONFIG_FILE: join(root, "operator.json") };
+  assert.equal((await prepareStart({ ...restart, env })).variables.WORKSPACE_CONFIG_FILE, undefined, "the operator's explicit file keeps precedence");
   assert.ok(!quiet.said.some((line) => line.endsWith("? ") || line.endsWith(": ")), "nothing was asked");
   // Without a terminal and without flags, every built feature, as pnpm install does in CI.
   const unattended = person([], false);

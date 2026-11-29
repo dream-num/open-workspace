@@ -34,10 +34,10 @@ function run(args: string[], env: Record<string, string>, stdin = "") {
   });
 }
 /** The installed command's start, as apps/server/bin/open-workspace.mjs makes it, from the checkout's sources. */
-const installer = (answers: string, port: string) => `
+const installer = (selection: { answers: string } | { data: string; yes: true }, port: string) => `
   const { prepareStart } = await import(${JSON.stringify(new URL("../../cli/src/installer.ts", import.meta.url).href)});
   const { featureCatalog, featureOf, installed } = await import(${JSON.stringify(new URL("./modules.ts", import.meta.url).href)});
-  const prepared = await prepareStart({ answers: ${JSON.stringify(answers)}, port: ${JSON.stringify(port)}, env: {}, catalog: featureCatalog,
+  const prepared = await prepareStart({ ...${JSON.stringify(selection)}, port: ${JSON.stringify(port)}, env: {}, catalog: featureCatalog,
     io: { interactive: false, ask: async () => "", say: () => {}, now: Date.now },
     modules: installed.map((module) => ({ id: module.manifest.id, feature: featureOf[module.manifest.id], testing: module.manifest.testing, planned: module.manifest.state === "planned" })) });
   process.stdout.write(JSON.stringify(prepared));`;
@@ -69,13 +69,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: SUT-11 a 
   const answers = join(place, "answers.json");
   writeFileSync(answers, JSON.stringify({ data: join(place, "data"), features: ["office", "copilot", "mail"], settings: { "workspace.mcpAdministration": true } }));
   const port = String(await freePort());
-  const installed = await run(["--input-type=module", "-e", installer(answers, port)], {});
+  const installed = await run(["--input-type=module", "-e", installer({ answers }, port)], {});
   assert.equal(installed.code, 0, installed.err);
   const prepared = JSON.parse(installed.out) as { data: string; features: string[]; variables: Record<string, string> };
   assert.deepEqual(prepared.features, ["admin", "authorization", "copilot", "drive", "identity", "localization", "mail", "models", "office", "organization", "region"]);
   assert.equal(prepared.variables.WORKSPACE_AUTH, "accounts");
+  // Start the saved installation as a service would, without the original answer file.
+  const restarted = await run(["--input-type=module", "-e", installer({ data: prepared.data, yes: true }, port)], {});
+  assert.equal(restarted.code, 0, restarted.err);
+  const retained = JSON.parse(restarted.out) as typeof prepared;
   server = await compose(readConfig({
-    ...prepared.variables, WORKSPACE_DATA: prepared.data, PORT: port, HOST: "127.0.0.1", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off",
+    ...retained.variables, WORKSPACE_DATA: retained.data, PORT: port, HOST: "127.0.0.1", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off",
     ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
   }));
   await server.app.listen({ port: Number(port), host: "127.0.0.1" });

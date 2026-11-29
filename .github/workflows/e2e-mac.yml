@@ -302,8 +302,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        receiver: [1, 2]
-    runs-on: [self-hosted, Linux, X64, ow-linux]
+        label: [ow-meet-win1, ow-meet-win-univer]
+    runs-on: [self-hosted, Linux, X64, ow-linux, "${{ matrix.label }}"]
     timeout-minutes: 88
     steps:
       - name: Check the named hardware before pairing

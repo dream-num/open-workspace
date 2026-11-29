@@ -8,10 +8,11 @@ import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarge
 import { mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
 import { authorizationDetailType } from "@open-workspace/core/grant";
 import { routes } from "@open-workspace/core/api";
-import { chatPlatformCapabilities as installations, ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
+import { chatPlatformCapabilities as installations, chatPlatformEvents, ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
 import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testing";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CHAT_PLATFORMS, type ChatPlatform } from "@open-workspace/server-core/chat-platforms";
 import { CHAT_TARGETS, ruleActor, type ChatTargets } from "@open-workspace/server-core/chat-targets";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -129,10 +130,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const stand = platforms();
-    let events!: Events, tasks!: Tasks, secrets!: SecretStore;
+    let events!: Events, tasks!: Tasks, secrets!: SecretStore, platformRegistry!: { get(id: string): ChatPlatform | undefined };
     const observer: ServerModule = {
-      manifest: { id: "mentionsourcefixture", platform: 1, version: "1.0.0", testing: true, requires: [EVENTS, TASKS, SECRETS] },
-      start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); secrets = services.get(SECRETS); return {}; },
+      manifest: { id: "mentionsourcefixture", platform: 1, version: "1.0.0", testing: true, requires: [EVENTS, TASKS, SECRETS, CHAT_PLATFORMS] },
+      start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); secrets = services.get(SECRETS); platformRegistry = services.get(CHAT_PLATFORMS); return {}; },
     };
     const ws = await accountsServer(t, {
       WORKSPACE_URL: "https://workspace.test", WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "off",
@@ -214,6 +215,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const run = await call("automation.run.get", { id: runs[0].id });
     assert.ok(!/4830|U0ADA|delegation/.test(JSON.stringify(run)));
     assert.equal(run.event, hits[0].event);
+    const platform = platformRegistry.get("slack")!;
+    const connect = platform.connect.bind(platform);
+    const membershipOnly = t.mock.method(platform, "connect", (bot?: string) => {
+      const connector = connect(bot);
+      return { ...connector, speakerSigned: false, membership: () => connector.identify(), member: () => true };
+    });
+    try {
+      // The membership check succeeds, but the connector does not vouch for who wrote this message.
+      await post("membership-only", "quote outside the personal grant");
+      const raw = await events.list({ workspace: "default", type: chatPlatformEvents.mention.type, limit: 20 });
+      assert.ok(raw.some(entry => (entry.data as { deliveryId: string }).deliveryId === "membership-only"));
+      assert.equal((await events.list({ workspace: "default", type: ownMentionReceived, limit: 10 })).length, entries.length);
+      assert.deepEqual(await mcp(list, {}), []);
+      assert.deepEqual(await mcp(match, hits[0]), { matched: false });
+    } finally { membershipOnly.mock.restore(); }
     async function interceptDelivery(id: string, change: () => Promise<void>) {
       const denied = async () => (await tasks.list({ workspace: "default", limit: 200 }))
         .filter(task => task.kind === "identity.platform.target.send" && (task.output as { why?: string } | undefined)?.why === "not_allowed").length;

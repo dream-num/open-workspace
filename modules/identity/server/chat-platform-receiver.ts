@@ -154,7 +154,7 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
         await chat.grants!.bindDelivery(row.id, deliveryId, link.item);
         const receipt = await events.publish(context, chatPlatformEvents.mention.type,
           { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account, delegation: link.delegation }, { subject: row.id });
-        if (registered.conversations?.can.mentions && !mention.directMessage && !mention.outside) {
+        if (connector.speakerSigned && registered.conversations?.can.mentions && !mention.directMessage && !mention.outside) {
           const person = { kind: "person" as const, id: link.account, name: link.account };
           await events.publish({ ...context, actor: person, causationId: receipt.id }, chatPlatformEvents.ownMention.type,
             { receipt: receipt.id }, { subject: link.account });

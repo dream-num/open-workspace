@@ -15,6 +15,11 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, targets: Cha
     if (role && role !== "guest") return { ...as, role };
   }
 
+  function signsMentions(platform: string) {
+    const connector = chat.platforms.get(platform);
+    return Boolean(connector?.conversations?.can.mentions && connector.connect().speakerSigned);
+  }
+
   async function sources(as: ExecutionContext, targetId?: string) {
     const reader = await member(as);
     if (!reader) return [];
@@ -22,7 +27,7 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, targets: Cha
     if (!links.length) return [];
     const active = new Set<string>();
     for (const row of await chat.repository.installations(as.workspace)) {
-      if (!chat.platforms.get(row.platform)?.conversations?.can.mentions) continue;
+      if (!signsMentions(row.platform)) continue;
       for (const link of links.filter(link => link.speaker.platform === row.platform)) {
         if ((await currentMentionLink(chat, row, link.speaker, chat.now()))?.account === as.actor.id) { active.add(row.id); break; }
       }
@@ -60,7 +65,7 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, targets: Cha
     const data = signed.data as { account: string; deliveryId: string };
     if (data.account !== as.actor.id) return denied;
     const row = await chat.targets.get(as.workspace, input.target);
-    if (row?.connection !== "app" || row.installation !== signed.subject || !row.conversation || !chat.platforms.get(row.platform)?.conversations?.can.mentions) return denied;
+    if (row?.connection !== "app" || row.installation !== signed.subject || !row.conversation || !signsMentions(row.platform)) return denied;
     const installation = await chat.repository.installation(as.workspace, signed.subject);
     const claim = await chat.repository.delivery(signed.subject, data.deliveryId);
     const mention = claim?.mention;

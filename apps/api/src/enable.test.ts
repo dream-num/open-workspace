@@ -224,7 +224,7 @@ test("CL-13: a local SDK file alone stops cluster check and conversion and leave
   const port = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
   const form = new FormData();
   form.set("file", new Blob(["A private pending import"]), "brief.txt");
-  const upload = await fetch(port + "/universer-api/stream/file/upload?source=1&assign=olga", { method: "POST", headers: olga, body: form });
+  const upload = await fetch(port + "/universer-api/stream/file/upload?source=1&assign=olga", { method: "POST", headers: { ...olga, connection: "close" }, body: form });
   assert.equal(upload.status, 200);
   const { FileId } = await upload.json() as { FileId: string };
   assert.ok(FileId);
@@ -239,7 +239,7 @@ test("CL-13: a local SDK file alone stops cluster check and conversion and leave
   assert.equal(existsSync(pendingPath(data)), false);
   assert.equal(readNodeFile(data), undefined);
   assert.deepEqual(await sdk.files.get(FileId, ctx), file);
-  const download = await fetch(port + "/universer-api/file/" + FileId + "/download", { headers: olga });
+  const download = await fetch(port + "/universer-api/file/" + FileId + "/download", { headers: { ...olga, connection: "close" } });
   assert.equal(download.status, 200);
   assert.equal(await download.text(), "A private pending import");
 

@@ -758,7 +758,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       definition: {
         ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["read"] }, id: "mail.mailbox.watch",
         acts: [{ act: "follow", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
-        description: "Keeps the inbox of one of the caller's mailboxes watched for new mail for the next five minutes: the workspace listens for IMAP IDLE when offered or checks periodically, and publishes mail.message.arrived for new messages, which the live channel brings to an open Web Mail and subscriptions to programs. Call it again before it ends to go on watching. Answers until when, in milliseconds since 1970, and the fallback polling interval.",
+        description: "Keeps the inbox of one of the caller's mailboxes watched for new mail for the next five minutes: the workspace listens for JMAP state events or IMAP IDLE when offered or checks periodically, and publishes mail.message.arrived for new messages, which the live channel brings to an open Web Mail and subscriptions to programs. Call it again before it ends to go on watching. Answers until when, in milliseconds since 1970, and the fallback polling interval.",
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: mailboxField } },
         output: { type: "object", required: ["mailbox", "until", "every"], properties: { mailbox: { type: "string" }, until: { type: "integer" }, every: { type: "integer", description: "Seconds between fallback polls." } } },
       },

@@ -1,3 +1,4 @@
+import { readMailEvents } from "./jmap-events.ts";
 import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
@@ -45,6 +46,7 @@ interface JmapMailbox { id: string; name: string; role?: string | null; totalEma
 interface Session {
   apiUrl: string;
   accountId: string;
+  eventSourceUrl?: string;
   /** Where blobs go up and come down, as paths with `{accountId}`, `{blobId}`, `{name}` and `{type}` in them. */
   uploadUrl: string;
   downloadUrl: string;
@@ -180,8 +182,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     let response: Response;
     try {
       response = await fetcher(`${base}${path}`, {
-        ...init, headers: { ...init.headers as Record<string, string>, authorization: authorization(login), accept: "application/json" },
-        signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
+        ...init, headers: { accept: "application/json", ...init.headers as Record<string, string>, authorization: authorization(login) },
+        signal: init.signal ?? AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
       });
     } catch (error) {
       throw unavailable(`The mail server at ${base} does not answer: ${(error as Error).message}.`);
@@ -233,11 +235,11 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   async function session(address: string): Promise<Session> {
     const response = await http("/.well-known/jmap", as(address));
     if (!response.ok) throw unavailable(`The mail server has no mailbox ${address} (${response.status}).`);
-    const value = await response.json() as { apiUrl?: string; uploadUrl?: string; downloadUrl?: string; primaryAccounts?: Record<string, string>; accounts?: Session["accounts"] };
+    const value = await response.json() as { apiUrl?: string; eventSourceUrl?: string; uploadUrl?: string; downloadUrl?: string; primaryAccounts?: Record<string, string>; accounts?: Session["accounts"] };
     const accountId = value.primaryAccounts?.[MAIL];
     if (!value.apiUrl || !accountId) throw unavailable(`The mail server gave ${address} no mail account.`);
     return {
-      apiUrl: new URL(value.apiUrl, `${base}/`).pathname, accountId, accounts: value.accounts ?? {},
+      apiUrl: new URL(value.apiUrl, `${base}/`).pathname, accountId, accounts: value.accounts ?? {}, eventSourceUrl: value.eventSourceUrl,
       uploadUrl: value.uploadUrl ?? "/jmap/upload/{accountId}/", downloadUrl: value.downloadUrl ?? "/jmap/download/{accountId}/{blobId}/{name}?accept={type}",
     };
   }
@@ -463,6 +465,32 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     },
     async list(address: string, limit: number): Promise<MailSummary[]> {
       return (await this.search({ address }, { folder: "inbox", limit })).messages;
+    },
+    async watchInbox(access: MailboxAccess, signal: AbortSignal, listening: () => void, changed: () => void) {
+      const where = await reach(access);
+      if (!where.session.eventSourceUrl) return "unsupported" as const;
+      signal.throwIfAborted();
+      const template = where.session.eventSourceUrl.replaceAll("{types}", "Email").replaceAll("{closeafter}", "no").replaceAll("{ping}", "30");
+      const path = new URL(template, base);
+      const stalled = new AbortController();
+      let timeout = setTimeout(() => stalled.abort(), options.timeoutMs ?? TIMEOUT_MS);
+      // Ask for a 30-second RFC 8620 ping and fall back if two successive heartbeats are missed.
+      const activity = () => {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => stalled.abort(), 60_000);
+      };
+      try {
+        const response = await http(path.pathname + path.search, as(where.login), {
+          headers: { accept: "text/event-stream" }, redirect: "error", signal: AbortSignal.any([signal, stalled.signal]),
+        });
+        if (response.status !== 200 || !response.body || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "text/event-stream") {
+          await response.body?.cancel();
+          return;
+        }
+        activity();
+        listening();
+        await readMailEvents(response.body, where.accountId, changed, activity);
+      } finally { clearTimeout(timeout); }
     },
     /** Email/query with every condition given together, within a folder or the whole mailbox (MAIL-027). */
     async search(access: MailboxAccess, query: MailSearch): Promise<MailPage> {
@@ -1023,6 +1051,7 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
     },
     async list(workspace, mailbox, query) { return (await client(workspace)).list(mailbox, query.limit); },
     async send(workspace, mailbox, message, sendOptions) { return (await client(workspace)).send(mailbox, message, sendOptions); },
+    async watchInbox(workspace, mailbox, signal, listening, changed) { return (await client(workspace)).watchInbox(mailbox, signal, listening, changed); },
     async search(workspace, mailbox, query) { return (await client(workspace)).search(mailbox, query); },
     async thread(workspace, mailbox, id) { return (await client(workspace)).thread(mailbox, id); },
     async mark(workspace, mailbox, ids, seen) { return (await client(workspace)).mark(mailbox, ids, seen); },

@@ -186,7 +186,7 @@ export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
 export type SheetAction = typeof sheetActions[number];
 
 /** A finished proofreadPassage returns the replacement, or an empty answer when the selected text needs no change. */
-export const docActions = ["summarizePassage", "suggestRewrite", "proofreadPassage", "summarizeDriveDocument"] as const;
+export const docActions = ["summarizePassage", "suggestRewrite", "proofreadPassage", "summarizeDriveDocument", "referenceDocuments"] as const;
 export type DocAction = typeof docActions[number];
 
 const surfaceActions = { slideAction: slideActions, docAction: docActions, chatAction: chatActions, mailAction: mailActions, sheetAction: sheetActions };

@@ -27,7 +27,7 @@ import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
-import { selectedDocument, selectedDriveDocument } from "./doc-passage.ts";
+import { referencedDocuments, selectedDocument, selectedDriveDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
@@ -147,7 +147,7 @@ interface Live {
   /** Organization settings visible to the administrator in a setup conversation. */
   setup?: SetupSettings;
   identityVersion?: number;
-  bounded?: ReturnType<typeof mailConversation>;
+  bounded?: ReturnType<typeof mailConversation> & Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument">>;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
 }
@@ -451,6 +451,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.bounded?.summary && (entry.id === "mail.thread.get" || entry.id === "chat.message.list")) {
             return live.bounded.summary.capture(output, TOOL_TEXT);
           }
+          if (live.bounded?.captureDocument && entry.id === "office.doc.read") return live.bounded.captureDocument(output, TOOL_TEXT);
           if (live.bounded && entry.id === "office.sheet.read") return selectedSheetResult(output, TOOL_TEXT);
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
@@ -808,7 +809,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const outcome = gate && !gate.allow ? gate.outcome : event.isError ? "failed" : "done";
           const reason = gate && !gate.allow ? gate.reason : event.isError ? clip(event.text, 300) : undefined;
           if (step) Object.assign(step, { outcome, endedAt: now(), ...(reason ? { reason } : {}) });
-          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" ? { summary: clip(event.text, 300) } : {}) });
+          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" && !live.bounded?.captureDocument ? { summary: clip(event.text, 300) } : {}) });
           void save(live);
         }
       },
@@ -948,7 +949,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       let bounded: Live["bounded"];
       if (input.slideAction) bounded = selectedSlide(input.slideAction, resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
-      if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved, input.docAction === "proofreadPassage");
+      if (input.docAction === "referenceDocuments") bounded = referencedDocuments(resolved);
+      else if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved, input.docAction === "proofreadPassage");
       if (input.chatAction) bounded = chatConversation(input.chatAction, resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
@@ -1050,6 +1052,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
+          ...(input.docAction === "referenceDocuments" && { documents: resolved!.contentRefs.map(ref => ref.input) }),
           ...(bounded.summary && { summarizeConversation: bounded.summary.parts }),
           ...((input.chatAction === "summarizeChat" || input.chatAction === "summarizeUnreadChat") && { quoteChatMessages: true }),
           ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
@@ -1063,6 +1066,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             const current = await contexts.resolve(input.context!, actor);
             if (input.slideAction === "suggestSlideTitle") selectedSlide(input.slideAction, current);
             if (input.docAction === "proofreadPassage") selectedDocument(current, true);
+            if (input.docAction === "referenceDocuments") referencedDocuments(current);
             const ref = selectionRead.resource;
             if (!current.contentRefs.some(entry => entry.capability === selectionRead.capability &&
                 entry.resource.workspace === ref.workspace && entry.resource.type === ref.type && entry.resource.id === ref.id)) {

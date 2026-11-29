@@ -152,7 +152,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         : scripted?.text === undefined && tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
       const usage = { prompt_tokens: tokens((body.messages ?? []).map((message) => textOf(message.content)).join(" ")), completion_tokens: tokens(content) };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
-      const finish = calls ? "tool_calls" : "stop";
+      const finish = calls ? "tool_calls" : scripted?.finish ?? "stop";
       if (!body.stream) {
         return json(response, 200, {
           id: "chatcmpl-stub", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: body.model,

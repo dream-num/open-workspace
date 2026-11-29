@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Route } from "@playwright/test";
 import { configureSpeech, finishedRecording } from "../apps/api/src/transcription.testing.ts";
 import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
@@ -123,4 +123,72 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await panel.screenshot({ path: screenshot });
     await test.info().attach("recording-transcript-desktop", { path: screenshot, contentType: "image/png" });
   } finally { await db.close(); await stub.close(); await server.stop(); }
+});
+
+test("a recording owner follows its queue position and the speech service's earliest retry in the reader", async ({ page, request }) => {
+  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models", "embedded");
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const stub = await startModelStub({ onTranscription: () => held });
+  const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
+  try {
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toHaveCount(0);
+    await expect.poll(() => db.accounts.hasAdministratorSignIn()).toBe(true);
+    await expect.poll(async () => Boolean((await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.workspace?.id)).toBe(true);
+    const { principal } = await (await page.request.get(server.origin + "/workspace-api/session")).json();
+    const capability = async (id: string, data: object) => {
+      const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data, headers: { origin: server.origin } });
+      const body = await response.json();
+      expect(response.ok(), id + ": " + (body.code ?? response.status())).toBe(true);
+      return { status: response.status(), body };
+    };
+    await configureSpeech(capability, stub);
+    async function submit() {
+      const { id } = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+      return { recording: id, task: (await capability("transcription.transcript.create", { recording: id })).body.transcript as string };
+    }
+    const running = await submit();
+    const requests = async () => (await (await page.request.get(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; at: number }[])
+      .filter(entry => entry.path === "/v1/audio/transcriptions");
+    await expect.poll(async () => (await requests()).length).toBe(1);
+    const ahead = await submit(), selected = await submit();
+    // Keep the normal recording session but withhold the task's private metadata as an anonymous request would.
+    const taskUrl = server.origin + "/workspace-api/capabilities/workspace.task.get";
+    const refused = await request.post(taskUrl, { data: { id: selected.task }, headers: { origin: server.origin } });
+    expect([401, 403, 404]).toContain(refused.status());
+    let privateReads = 0;
+    const withhold = async (route: Route) => { privateReads++; await route.fulfill({ response: refused }); };
+    await page.route(taskUrl, withhold);
+    await page.goto("about:blank");
+    await page.goto(server.origin + "/#/file/" + selected.recording);
+    const panel = page.getByRole("region", { name: "Transcript" }), status = panel.getByRole("status");
+    await expect.poll(() => privateReads).toBe(1);
+    await page.waitForResponse(response => response.url().endsWith("/capabilities/transcription.transcript.get"));
+    await expect(status).toHaveText("Waiting for transcription");
+    expect(privateReads).toBe(1);
+    await page.unroute(taskUrl, withhold);
+    await page.reload();
+    await expect(status).toHaveText("1 task ahead in the transcription queue");
+    await capability("workspace.task.cancel", { id: ahead.task });
+    await expect(status).toHaveText("Next in the transcription queue");
+    expect(await requests()).toHaveLength(1);
+    expect((await capability("workspace.task.get", { id: running.task })).body.state).toBe("running");
+    expect((await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "whisper-1", responses: [{ status: 429, retryAfter: 6 }] } })).ok()).toBe(true);
+    release();
+    await expect(status).toContainText("Next attempt no earlier than");
+    const task = (await capability("workspace.task.get", { id: selected.task })).body;
+    expect(task.state).toBe("waiting");
+    const { context } = (await capability("localization.preferences.get", {})).body;
+    const expected = new Intl.DateTimeFormat(context.formatLocale, { timeZone: context.timeZone, hour: "numeric", minute: "numeric", second: "numeric", hourCycle: context.hourCycle }).format(task.runAfter);
+    await expect(status).toContainText(expected);
+    expect((await panel.boundingBox())?.width).toBe(960);
+    await test.info().attach("pending-recording-transcript", { body: await panel.screenshot(), contentType: "image/png" });
+    await expect(status).toHaveText("Transcription complete", { timeout: 20_000 });
+    const calls = await requests();
+    expect(calls).toHaveLength(3);
+    expect(calls[2].at).toBeGreaterThanOrEqual(task.runAfter);
+    await expect(panel.getByText("A short meeting.")).toBeVisible();
+  } finally { release(); await db.close(); await stub.close(); await server.stop(); }
 });

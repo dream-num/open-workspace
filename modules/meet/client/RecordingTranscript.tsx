@@ -1,14 +1,46 @@
 import { useEffect, useRef, useState } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
+import { finished, type TaskView } from "@open-workspace/core/task";
 import type { RecordingView, Transcript } from "@open-workspace/core/call-artifacts";
 
 import { RecordingMinutes } from "./RecordingMinutes";
 import { TranscriptPassages } from "./TranscriptPassages";
 import { useRecordingResult } from "./recording-result";
+
+function PendingTranscriptStatus({ id, state }: { id: string; state: "queued" | "running" }) {
+  const t = useT();
+  const [task, setTask] = useState<Pick<TaskView, "state" | "position" | "runAfter">>();
+  useEffect(() => {
+    let live = true, timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        // Transcription uses the same ID for its artifact and its private workspace task.
+        const task = await callCapability<TaskView>("workspace.task.get", { id });
+        if (!live) return;
+        // A decision wait can be woken early; its expiration is not a speech retry deadline.
+        const timedRetry = task.state === "retrying" || task.error?.code === "rate_limited" || task.error?.code === "unavailable";
+        setTask({ state: task.state, position: task.position, runAfter: timedRetry ? task.runAfter : undefined });
+        if (finished(task.state)) return;
+      } catch (error) {
+        if (!live) return;
+        setTask(undefined);
+        if (error instanceof CapabilityRefusal && ["forbidden", "unauthenticated", "not_found", "not_enabled"].includes(error.code)) return;
+      }
+      timer = setTimeout(() => void read(), 1000);
+    }
+    void read();
+    return () => { live = false; clearTimeout(timer); };
+  }, [id]);
+  if (task?.state === "queued" && task.position !== undefined) return t("meet.transcript.queuePosition", { count: task.position });
+  if ((task?.state === "waiting" || task?.state === "retrying") && task.runAfter !== undefined) {
+    return t("meet.transcript.retryTime", { time: task.runAfter });
+  }
+  return t(`meet.transcript.state.${task?.state === "running" ? "running" : state}`);
+}
 
 export function RecordingTranscript({ recording, play }: { recording: RecordingView; play(track: string, seconds: number): void }) {
   const t = useT();
@@ -54,7 +86,9 @@ export function RecordingTranscript({ recording, play }: { recording: RecordingV
     </>}
     {(problem || readProblem) && <p role="alert">{problem || readProblem}</p>}
     {result && <>
-      <p role="status">{t(`meet.transcript.state.${result.state}`)}</p>
+      <p role="status">{result.state === "queued" || result.state === "running"
+        ? <PendingTranscriptStatus key={result.id} id={result.id} state={result.state}/>
+        : t(`meet.transcript.state.${result.state}`)}</p>
       {result.state === "ready" && result.originalRevision !== undefined && result.latestRevision !== undefined && <>
         <p>{result.revision === result.originalRevision ? t("meet.transcript.original") : t("meet.transcript.version", { revision: result.revision })}
           {result.edited && <> · {t("meet.transcript.editedBy")} <PersonName id={result.edited.by}/></>}</p>

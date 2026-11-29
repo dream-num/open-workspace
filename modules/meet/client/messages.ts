@@ -213,6 +213,8 @@ export default {
   "meet.transcript.estimatedVoice": "Estimated voice {voice}",
   "meet.transcript.endpoint": "Microphone {endpoint}",
   "meet.transcript.silence": "No speech was recognized.",
+  "meet.transcript.queuePosition": "{count, plural, =0 {Next in the transcription queue} one {# task ahead in the transcription queue} other {# tasks ahead in the transcription queue}}",
+  "meet.transcript.retryTime": "Transcription is waiting. Next attempt no earlier than {time, date, medium}, {time, time, medium}.",
   "meet.transcript.state.queued": "Waiting for transcription",
   "meet.transcript.state.running": "Transcribing recording",
   "meet.transcript.state.ready": "Transcription complete",

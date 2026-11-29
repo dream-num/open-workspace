@@ -468,17 +468,18 @@ export default function WebMail({ app, route }: AppPageProps) {
     thread?.messages.some(message => message.id === place.message) ? thread : undefined;
   const selectedMessage = visibleThread && !draft ? place.message : undefined;
   const canDraftReply = current?.rights.sendAs === true && current.abilities?.some(ability => ability.ability === "drafts" && ability.available) === true;
+  const readableMailbox = current?.rights.read && !listProblem && !draft;
   useEffect(() => {
     if (!address || !selectedMessage) {
       // The general shell otherwise includes the whole route, including the user's mailbox or search terms.
-      return provideSurface(() => ({ moduleId: "mail", surfaceId: "mail", providerId: GENERAL_CONTEXT, resources: [] }), "editor");
+      return provideSurface(() => ({ moduleId: "mail", surfaceId: readableMailbox ? "mail:mailbox" : "mail", providerId: GENERAL_CONTEXT, resources: [] }), "editor");
     }
     const resource = { workspace: organization, type: MAILBOX_RESOURCE, id: address };
     return provideSurface(() => ({
       moduleId: "mail", surfaceId: "mail:conversation", providerId: providerId("mail", "thread"), resources: [resource], viewState: { canDraftReply },
       contentRefs: [{ resource, ...capability("mail.thread.get", { mailbox: address, message: selectedMessage }, "the open email conversation") }],
     }), "editor");
-  }, [organization, address, selectedMessage, canDraftReply]);
+  }, [organization, address, selectedMessage, canDraftReply, readableMailbox]);
 
   /** Switching mailboxes keeps what was being written as that mailbox's draft, and opens the other's inbox. */
   const added = (address: string) => { setAdding(undefined); loadMailboxes(); go({ mailbox: address, view: "inbox", query: "" }); };

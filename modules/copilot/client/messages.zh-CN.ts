@@ -1,5 +1,13 @@
 // Copilot's messages in Simplified Chinese.
 export default {
+  "copilot.mail.history": "询问以前的邮件",
+  "copilot.mail.historyQuestion": "询问 {mailbox} 中的邮件",
+  "copilot.mail.historyAsk": "查找答案",
+  "copilot.mail.historySearching": "正在搜索此邮箱…",
+  "copilot.mail.historyNone": "匹配的邮件中没有找到能回答此问题的内容。",
+  "copilot.mail.historySource": "打开邮件：{subject}",
+  "copilot.mail.historyUntitled": "无主题邮件",
+  "copilot.mail.historyError": "无法读取此邮箱。",
   "copilot.suggest.summarizeChatWithDocuments": "连同附加文档一起总结",
   "copilot.suggest.inlineDocumentSummary": "插入或刷新文档摘要",
   "copilot.doc.refreshSummary": "刷新文档摘要",

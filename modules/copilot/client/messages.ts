@@ -1,5 +1,13 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.mail.history": "Ask about earlier mail",
+  "copilot.mail.historyQuestion": "Question about {mailbox}",
+  "copilot.mail.historyAsk": "Find an answer",
+  "copilot.mail.historySearching": "Searching this mailbox…",
+  "copilot.mail.historyNone": "No supported answer was found in the matching messages.",
+  "copilot.mail.historySource": "Open email: {subject}",
+  "copilot.mail.historyUntitled": "Untitled email",
+  "copilot.mail.historyError": "Could not read this mailbox.",
   "copilot.suggest.summarizeChatWithDocuments": "Summarize with attached Docs",
   "copilot.suggest.inlineDocumentSummary": "Insert or refresh a document summary",
   "copilot.doc.refreshSummary": "Refresh document summary",

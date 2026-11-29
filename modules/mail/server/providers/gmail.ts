@@ -242,7 +242,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
       const before = replaces ? await draftWith(workspace, access, replaces) : undefined;
       if (replaces && !before) throw new WorkspaceError("invalid_input", `The message ${replaces} is not a draft.`);
       const files = await Promise.all((draft.attachments ?? []).map(async (file) => "bytes" in file ? file : { name: file.name, type: file.type, bytes: await provider.download(workspace, access, file) }));
-      const raw = writeMessage({ ...draft, send: "", to: draft.to }, files, { bcc: true, ...(access.via ? { sender: access.via } : {}) });
+      const raw = writeMessage(draft, files, { bcc: true, ...(access.via ? { sender: access.via } : {}) });
       let threadId: string | undefined;
       if (draft.inReplyTo) threadId = await ids(workspace, access, `rfc822msgid:${draft.inReplyTo}`, 1).then(async (answer) => answer.found[0] ? (await api<GmailMessage>(workspace, access, `/messages/${answer.found[0]}?format=minimal`)).threadId : undefined).catch(() => undefined);
       const message = { raw: raw.toString("base64url"), ...(threadId ? { threadId } : {}) };

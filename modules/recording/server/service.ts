@@ -210,7 +210,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     return true;
   }
 
-  async function start(context: ExecutionContext, input: { call: string; mode?: "audio" | "tracks"; operationId?: string }) {
+  async function start(context: ExecutionContext, input: { call: string; mode?: "audio" | "tracks"; operationId?: string; oncePerCall?: boolean }) {
     await permissions.record(context, input.call, "recording.start");
     const view = calls ? await calls.get(context, input.call) : undefined;
     if (!view) throw new WorkspaceError("not_found", "You are not in this call.");
@@ -241,7 +241,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       }
       let optionalRefusal: unknown;
       const add = (admission: NonNullable<RecordingRecord["transcription"]>, as?: ExecutionContext) => repository.atomically(async (store) => {
-        const kept = await store.add({ ...record, transcription: admission });
+        const kept = await store.add({ ...record, transcription: admission }, input.oncePerCall);
         if (kept.id === record.id) {
           if (as && parkTranscription) {
             try { await parkTranscription(as, record.id); }

@@ -176,7 +176,7 @@ export const mailActions = ["summarizeConversation", "draftReply"] as const;
 export type MailAction = typeof mailActions[number];
 
 /** Chat shortcuts read only the chosen timeline or thread. A reply stays with its author until they choose to send it. */
-export const chatActions = ["summarizeChat", "draftChatReply"] as const;
+export const chatActions = ["summarizeChat", "summarizeUnreadChat", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
 
 export const slideActions = ["summarizeSlide", "suggestSlideTitle"] as const;
@@ -186,7 +186,7 @@ export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
 export type SheetAction = typeof sheetActions[number];
 
 /** A finished proofreadPassage returns the replacement, or an empty answer when the selected text needs no change. */
-export const docActions = ["summarizePassage", "suggestRewrite", "proofreadPassage", "summarizeDriveDocument"] as const;
+export const docActions = ["summarizePassage", "suggestRewrite", "proofreadPassage", "summarizeDriveDocument", "referenceDocuments"] as const;
 export type DocAction = typeof docActions[number];
 
 const surfaceActions = { slideAction: slideActions, docAction: docActions, chatAction: chatActions, mailAction: mailActions, sheetAction: sheetActions };

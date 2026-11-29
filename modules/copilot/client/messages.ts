@@ -1,5 +1,7 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.suggest.summarizeUnreadChat": "Summarize unread messages",
+  "copilot.sight.unreadChat": "Can read unread messages in the selected Chat conversation when you ask",
   "copilot.admin.copilot.setup.name": "Setup help",
   "copilot.setup.help.intro": "What would you like to set up? You approve each change.",
   "copilot.setup.help.enableAbout": "Turn on Copilot for this organization using {model}. When someone asks, the model receives their question and the workspace information their tools return. Setup help also shares visible organization settings.",
@@ -22,6 +24,11 @@ export default {
   "copilot.setup.agent.waiting": "Choose a main model to talk to your agent.",
   "copilot.setup.agent.skipChanges": "Skip changes",
   "copilot.setup.agent.keep": "Keep this identity and continue",
+  "copilot.sources": "Sources",
+  "copilot.sources.count": "Sources ({count})",
+  "copilot.sources.find": "Find documents in Drive",
+  "copilot.sources.error": "Could not load documents from Drive.",
+  "copilot.sources.empty": "No matching documents.",
   "copilot.panelTitle": "Copilot",
   "copilot.pageTitle": "Ask Copilot",
   "copilot.newConversation": "New conversation",

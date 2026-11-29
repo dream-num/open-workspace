@@ -61,6 +61,8 @@ export interface AgentTask {
   sourceRead?: {
     name: string;
     input: Record<string, unknown>;
+    /** Explicit sources are read together before the tool-free answer. */
+    documents?: Record<string, unknown>[];
     authorize(readCalls: readonly string[]): Promise<void>;
     /** A Mail reply has one destination chosen by the app. Only its body comes from the model. */
     replyDraft?: { name: string; input: Record<string, unknown> };

@@ -32,12 +32,14 @@ export function chatConversation(action: ChatAction, context?: ResolvedContext) 
   const [source] = context?.contentRefs ?? [];
   const conversation = source?.resource.id;
   const thread = source?.input.thread;
-  if (context?.moduleId !== "chat" || context.providerId !== "chat.conversation" || context.contentRefs.length !== 1 ||
+  const unread = action === "summarizeUnreadChat";
+  const provider = unread ? "chat.unread" : "chat.conversation";
+  if (context?.moduleId !== "chat" || context.providerId !== provider || context.contentRefs.length !== 1 ||
       context.resources.length !== 1 || source?.resource.type !== "chat.conversation" || source.capability !== "chat.message.list" ||
-      !conversation || source.input.conversation !== conversation || (thread !== undefined && (typeof thread !== "string" || !thread))) {
+      !conversation || source.input.conversation !== conversation || (unread && (context.surfaceId !== "chat:home" || source.input.unreadOnly !== true || thread !== undefined)) || (thread !== undefined && (typeof thread !== "string" || !thread))) {
     throw new WorkspaceError("forbidden", "Open a readable Chat conversation before using this action.");
   }
-  const summarize = action === "summarizeChat";
+  const summarize = action !== "draftChatReply";
   return {
     ...(summarize && { summary: selectedConversationSummary(chatText) }),
     allows(entry: CatalogEntry) { return entry.id === "chat.message.list"; },
@@ -45,6 +47,7 @@ export function chatConversation(action: ChatAction, context?: ResolvedContext) 
       if (id !== "chat.message.list" || input.conversation !== conversation || input.thread !== thread) {
         throw new WorkspaceError("forbidden", "Only the open Chat conversation or thread can be read for this action.");
       }
+      if (unread) return { conversation, unreadOnly: true, forAssistant: true, limit: 200 };
       if (summarize) return { conversation, ...(thread && { thread }), limit: 200, forAssistant: true };
       return { ...input, forAssistant: true };
     },

@@ -212,3 +212,7 @@ For an outside app reading or changing its person's existing agent, Copilot look
 - [x] Check a delegated profile change on the stored agent and verify the rename without an audience grant (WAT-26).
 
 The two Sheets reading shortcuts limit the configured model to the active tab or selected A1 range. Workbook inventory and write tools stay outside these calls.
+
+- [x] Summarize the unread timeline and followed thread replies of one selected Chat Home conversation. Chat supplies the reader's unread subset to the existing bounded summary flow.
+
+The Docs panel's Sources control includes other readable Docs and Smart Docs files in a question (COP-03, COP-09). The selected documents are read through the ordinary Office capability, and access to every source is checked again before the answer. The HTTP, MCP and desktop cases are in [copilot.test.ts](../../apps/api/src/copilot.test.ts) and [copilot.spec.ts](../../tests/copilot.spec.ts).

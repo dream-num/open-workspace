@@ -11,7 +11,11 @@ export function sqliteRecordings(database: SqliteDatabase): RecordingRepository 
   const many = (sql: string, ...values: unknown[]) => (database.prepare(sql).all(...values) as unknown as RecordingRow[]).map(recordingOf);
   return repositoryOf<RecordingRepository>(database, {
     get(workspace, id) { return one("SELECT * FROM recording_recordings WHERE workspace_id=? AND id=?", workspace, id); },
-    add(recording) {
+    add(recording, oncePerCall) {
+      if (oncePerCall) {
+        const prior = one("SELECT * FROM recording_recordings WHERE workspace_id=? AND call_id=? LIMIT 1", recording.workspace, recording.call);
+        if (prior) return prior;
+      }
       // A call's recording in progress is the partial unique index's: a second one is not added, and the first is answered.
       database.prepare(`INSERT INTO recording_recordings (${recordingColumns}) VALUES (${placeholders}) ON CONFLICT DO NOTHING`).run(...recordingValues(recording) as never[]);
       return one("SELECT * FROM recording_recordings WHERE workspace_id=? AND id=?", recording.workspace, recording.id)

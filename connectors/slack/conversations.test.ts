@@ -68,3 +68,36 @@ test("a temporary directory outage can retry without exposing Slack's response",
   assert.deepEqual(slackConversations.members!.read(failure), { failed: "unavailable" });
   assert.deepEqual(slackConversations.privateSpeaker!.read(failure, "U123", "T123"), { failed: "unavailable" });
 });
+
+test("a paired receipt belongs to the marked bot post in the requested thread", () => {
+  const { receipt } = slackConversations.pairedText!;
+  const parent = "1700000000.000001", ts = "1700000000.000002", marker = "one-post";
+  const post = { type: "message", ts, user: "UBOT", blocks: [{ type: "rich_text", block_id: marker }] };
+  const read = (item: object, thread?: string) => receipt({ status: 200, body: JSON.stringify({ ok: true, messages: [item] }) }, "UBOT", marker, thread);
+  assert.deepEqual(read(post), { message: ts });
+  assert.deepEqual(read({ ...post, thread_ts: parent }, parent), { message: ts });
+  assert.deepEqual(read({ ...post, user: "UOTHER" }), {});
+  assert.deepEqual(read({ ...post, blocks: [{ type: "rich_text", block_id: "another" }] }), {});
+  assert.deepEqual(read({ ...post, thread_ts: parent }), {});
+  assert.deepEqual(read({ ...post, thread_ts: ts }, ts), {});
+  assert.deepEqual(read(post, parent), {});
+});
+
+
+test("a private revision addresses only the paired timestamp and treats repeated removal as complete", () => {
+  const api = slackConversations.pairedText!;
+  const ts = "1700000000.123456", channel = "GBOARD";
+  const edit = api.revise(channel, ts, "literal <@UOTHER>");
+  assert.ok(edit.kind === "request" && edit.url.endsWith("/chat.update"));
+  assert.deepEqual(JSON.parse(edit.body), { channel, ts, text: "literal &lt;@UOTHER&gt;", parse: "none", link_names: false,
+    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "literal <@UOTHER>" }] }] }] });
+  const remove = api.revise(channel, ts);
+  assert.ok(remove.kind === "request" && remove.url.endsWith("/chat.delete"));
+  assert.deepEqual(JSON.parse(remove.body), { channel, ts });
+  const ack = (body: object) => ({ status: 200, body: JSON.stringify(body) });
+  assert.deepEqual(api.revised(ack({ ok: true, channel, ts }), channel, ts, false), { sent: true });
+  assert.deepEqual(api.revised(ack({ ok: true, channel: "GOTHER", ts }), channel, ts, false), { failed: "unknown" });
+  const gone = ack({ ok: false, error: "message_not_found" });
+  assert.deepEqual(api.revised(gone, channel, ts, true), { sent: true });
+  assert.deepEqual(api.revised(gone, channel, ts, false), { sent: false });
+});

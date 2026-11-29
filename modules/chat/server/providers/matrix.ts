@@ -299,7 +299,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     if (app && await isService(workspace, event.sender) && typeof app.connector === "string" && typeof app.requester === "string"
         && typeof app.name === "string" && (app.task === undefined || typeof app.task === "string")
         && (app.state === undefined || (app.task && chatTaskStates.includes(app.state)))
-        && (app.sequence === undefined || (app.state && Number.isSafeInteger(app.sequence) && app.sequence >= 0))
+        && (app.sequence === undefined || ((app.state || (app.platform === "slack" && app.connector.startsWith("rule:"))) && Number.isSafeInteger(app.sequence) && app.sequence >= 0))
         && (app.kept === undefined || (app.state === "completed" && answerKeptReasons.includes(app.kept)))) {
       message.app = app;
       base.sender = app.connector;
@@ -390,13 +390,13 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       if (written?.type !== "message" || written.room !== roomId) throw new WorkspaceError("conflict", "The sent message is no longer available.");
       return written;
     },
-    async edit(workspace, roomId, sender, target, message, transaction) {
+    async edit(workspace, roomId, sender, target, message, transaction, authorize) {
       const mentionIds = await Promise.all(mentionedPeople(message.mentions).map((user) => matrixId(workspace, person(workspace, user))));
       const { "m.relates_to": _thread, ...replacement } = contentOf(message, mentionIds) as Record<string, unknown>;
       const subject = message.app ? service(workspace) : person(workspace, sender);
       const answer = await call<{ event_id: string }>(workspace, subject, "PUT", `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
         msgtype: "m.text", body: `* ${message.text}`, "m.new_content": replacement, "m.relates_to": { rel_type: "m.replace", event_id: target },
-      });
+      }, undefined, { authorize });
       const at = Date.now();
       // A retention worker may have already settled this transaction and redacted it.
       cache.delete(`${workspace}\u0000${answer.event_id}`);
@@ -469,9 +469,9 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       });
       return { eventId: answer.event_id, at };
     },
-    async redact(workspace, roomId, target, reason) {
+    async redact(workspace, roomId, target, reason, authorize) {
       // The service account removes what the workspace decided may be removed: an author's own, or a manager's choice.
-      await call(workspace, service(workspace), "PUT", `${room(roomId)}/redact/${encodeURIComponent(target)}/${encodeURIComponent(`r-${target}`)}`, reason ? { reason } : {})
+      await call(workspace, service(workspace), "PUT", `${room(roomId)}/redact/${encodeURIComponent(target)}/${encodeURIComponent(`r-${target}`)}`, reason ? { reason } : {}, undefined, { authorize })
         .catch((error: unknown) => { if (statusOf(error) !== 404 || errcodeOf(error) !== "M_NOT_FOUND") throw error; });
       cache.delete(`${workspace}\u0000${target}`);
     },

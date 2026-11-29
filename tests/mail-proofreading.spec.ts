@@ -49,10 +49,10 @@ test("a writer reviews, dismisses and applies corrections to the current draft w
     await call("models.connection.test", { id: connection.id });
     await call("models.default.set", { kind: "chat", model: { connection: connection.id, model } });
     await call("models.feature.enable", { feature: "mail.writing", expectedVersion: 0 });
-    async function prepare() {
+    async function prepare(proposed = corrected) {
       if (!stub) return;
       const response = await page.request.post("http://127.0.0.1:" + stub.port + "/stub/script", {
-        data: { model, responses: [{ text: JSON.stringify({ text: corrected }) }] },
+        data: { model, responses: [{ text: JSON.stringify({ text: proposed }) }] },
       });
       expect(response.ok()).toBe(true);
     }
@@ -129,6 +129,28 @@ test("a writer reviews, dismisses and applies corrections to the current draft w
     expect(words[1]).toContain("Cedar Dock");
     expect(words[1]).toContain("Friday");
     expect(words[1]).not.toMatch(/recieved|YX-154|Subject:|Dear Alice/i);
+    // Select a subset across repeated words, punctuation and paragraph boundaries. Nothing is sent or saved by the review itself.
+    if (stub) {
+      await review.getByRole("button", { name: "Close", exact: true }).click();
+      const several = "We recieved the files.\nWe recieved a late reply.";
+      await body.fill(several);
+      await prepare("We received the files!\nWe received a late reply.");
+      await help.click();
+      await composer.getByRole("button", { name: "Proofread this draft" }).click();
+      const replacements = review.getByRole("button", { name: "Replace “recieved” with “received”" });
+      await expect(replacements).toHaveCount(2);
+      await replacements.last().focus();
+      await page.keyboard.press("Space");
+      await expect(replacements.last()).toHaveAttribute("aria-pressed", "false");
+      await expect(body).toHaveValue(several);
+      await expect(review.locator(".ml-writing-proposal").last()).toHaveText("We received the files!\nWe recieved a late reply.");
+      await apply.click();
+      await expect(body).toHaveValue("We received the files!\nWe recieved a late reply.");
+      await expect(composer.getByRole("textbox", { name: "To", exact: true })).toHaveValue(bob);
+      await body.fill(original);
+      await ask();
+      await expect(apply).toBeVisible();
+    }
     const screenshot = info.outputPath("draft-proofreading.png");
     await composer.screenshot({ path: screenshot });
     await info.attach("draft-proofreading", { path: screenshot, contentType: "image/png" });

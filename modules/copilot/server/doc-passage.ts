@@ -46,3 +46,35 @@ export function selectedDriveDocument(context?: ResolvedContext) {
     },
   };
 }
+
+/** A person explicitly chose the open document and the other native documents to read together. */
+export function referencedDocuments(context?: ResolvedContext) {
+  const main = context?.resources[0];
+  if (!context || !main || context.moduleId !== "office" || context.surfaceId !== main.kind + ":" + main.ref.id ||
+      context.providerId !== "office." + main.kind || context.resources.length < 2 || context.refused.length ||
+      context.resources.some(({ ref, kind }) => ref.type !== "drive.file" || (kind !== "doc" && kind !== "smartdoc"))) {
+    throw new WorkspaceError("forbidden", "Select readable documents from the open document's workspace.");
+  }
+  const ids = new Set(context.resources.map(({ ref }) => ref.id));
+  if (ids.size !== context.resources.length) throw new WorkspaceError("invalid_input", "Select each source document once.");
+  context.selection = undefined;
+  context.viewState = undefined;
+  context.contentRefs = context.resources.map(({ ref }) => ({ resource: ref, capability: "office.doc.read", input: { id: ref.id }, description: "A selected source document" }));
+  let supplied = 0;
+  return {
+    captureDocument(output: unknown, perSource: number) {
+      if (typeof output !== "string") return { text: "A selected document could not be read.", isError: true, incompleteSource: true as const };
+      const text = JSON.stringify(output);
+      supplied += text.length;
+      if (supplied > ids.size * perSource) return { text: "The selected documents are too long to read together in full. Choose shorter sources.", isError: true, incompleteSource: true as const };
+      return { text, isError: false };
+    },
+    allows(entry: CatalogEntry) { return entry.id === "office.doc.read"; },
+    check(capability: string, given: Record<string, unknown>) {
+      if (capability !== "office.doc.read" || typeof given.id !== "string" || !ids.has(given.id) || Object.keys(given).length !== 1) {
+        throw new WorkspaceError("forbidden", "Only the selected documents can be read for this question.");
+      }
+      return { id: given.id };
+    },
+  };
+}

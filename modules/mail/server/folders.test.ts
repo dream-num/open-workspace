@@ -9,6 +9,7 @@ import type { ConfigValue } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryMail } from "./memory.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
+import { readMailEvents } from "./providers/jmap-events.ts";
 import { createMail } from "./service.ts";
 import { mailSettingsOf } from "./settings.ts";
 
@@ -35,12 +36,12 @@ const as = (id: string, role: "owner" | "member" = "member"): ExecutionContext =
   workspace: "default", role, actor: { kind: "person", id, name: id[0].toUpperCase() + id.slice(1) }, scopes: ["read", "write"], channel: "http", requestId: `request-${id}`,
 } as unknown as ExecutionContext);
 
-function setUp(context: TestContext, url: string) {
+function setUp(context: TestContext, url: string, watchEveryMs = 60_000, fetcher?: typeof fetch) {
   const values: Record<string, ConfigValue> = { "mail.stalwart.mode": "test", "mail.stalwart.url": url };
   const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async () => SECRET });
   const published: { type: string; data: Record<string, unknown> }[] = [];
   const mail = createMail({
-    settings, repository: memoryMail(), provider: stalwartProvider((workspace) => settings.connection(workspace)), watchEveryMs: 60_000,
+    settings, repository: memoryMail(), provider: stalwartProvider((workspace) => settings.connection(workspace), { fetch: fetcher }), watchEveryMs,
     events: { publish: async (_context: unknown, type: string, data: Record<string, unknown>) => { published.push({ type, data }); } } as never,
     people: async (_workspace, ids) => ids.map((id) => ({ id, name: id })), wait: async () => {},
   });
@@ -199,6 +200,69 @@ test("folders and labels count their mail, labels are made, put on, taken off an
   assert.equal(published.filter((event) => event.type === "mail.message.labeled").length, 2);
   // None of these events carries a subject or text.
   assert.ok(!JSON.stringify(published.filter((event) => event.type !== "mail.message.sent")).includes("Three"));
+});
+
+test("JMAP preserves multibyte account names across chunks and accepts CR, LF and CRLF", async () => {
+  const account = "inbox-\u{1f4e7}";
+  const source = "event: state\rdata: " + JSON.stringify({ "@type": "StateChange", changed: { [account]: { Email: "2" } } }) + "\r\n\n";
+  const stream = new ReadableStream<Uint8Array>({ start(controller) {
+    for (const byte of Buffer.from(source)) controller.enqueue(Uint8Array.of(byte));
+    controller.close();
+  } });
+  let state = 0;
+  await readMailEvents(stream, account, () => state++, () => {});
+  assert.equal(state, 1);
+});
+
+for (const failure of ["disconnection", "an oversized unterminated line", "oversized unknown fields"]) test(`JMAP filters account state events and polls after ${failure}`, async t => {
+  const url = await launch(t);
+  let events: ReadableStreamDefaultController<Uint8Array> | undefined, bob = "", offline = false;
+  let queries = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    const endpoint = new URL(String(input));
+    assert.equal(endpoint.origin, url, "credentials stay at the configured mail origin");
+    if (endpoint.pathname === "/events") {
+      assert.deepEqual(Object.fromEntries(endpoint.searchParams), { types: "Email", closeafter: "no", ping: "30" });
+      assert.equal(new Headers(init?.headers).get("accept"), "text/event-stream");
+      if (offline) return Response.error();
+      const stream = new ReadableStream<Uint8Array>({ start(controller) { events = controller; } });
+      return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8" } });
+    }
+    if (typeof init?.body === "string" && init.body.includes('"Email/query"')) queries++;
+    const answer = await fetch(input, init);
+    if (endpoint.pathname !== "/.well-known/jmap" || !answer.ok) return answer;
+    const session = await answer.json() as { primaryAccounts: Record<string, string> };
+    const login = Buffer.from(new Headers(init?.headers).get("authorization")!.slice(6), "base64").toString().split("%")[0];
+    if (login === BOB) bob = session.primaryAccounts["urn:ietf:params:jmap:mail"];
+    return Response.json({ ...session, eventSourceUrl: "https://public.invalid/events?types={types}&closeafter={closeafter}&ping={ping}" });
+  };
+  const { mail, published } = setUp(t, url, 100, fetcher);
+  const owner = as("hedy", "owner"), arrived = () => published.filter(event => event.type === "mail.message.arrived");
+  await mail.watch(owner, { mailbox: BOB });
+  await t.waitFor(() => assert.ok(events && queries >= 2 && bob));
+  const before = queries;
+  await mail.send(owner, { mailbox: ALICE, to: [BOB], subject: "Push", text: "First arrival" });
+  const emit = (text: string) => events!.enqueue(Buffer.from(text));
+  const state = (changed: object) => JSON.stringify({ "@type": "StateChange", changed });
+  emit("event: ping\r\ndata: {}\r\n\r\nevent: state\r\ndata: " + state({ other: { Email: "1" }, [bob]: { Mailbox: "1" } }) + "\r\n\r\n");
+  await new Promise(resolve => setTimeout(resolve, 270));
+  assert.equal(queries, before);
+  assert.equal(arrived().length, 0);
+  emit("event: sta"); emit("te\r");
+  const message = Buffer.from("\ndata: " + state({ ["other-\u{1f4e7}"]: { Email: "1" }, [bob]: { Email: "2" } }) + "\r\n\r\n");
+  const split = message.indexOf(Buffer.from("\u{1f4e7}")) + 1;
+  events!.enqueue(message.subarray(0, split));
+  events!.enqueue(message.subarray(split));
+  await t.waitFor(() => assert.equal(arrived().length, 1));
+  offline = true;
+  if (failure === "disconnection") events!.close();
+  else {
+    // Keep the connection open. Neither the last line nor the event ends before the reader must give up.
+    const chunk = failure === "an oversized unterminated line" ? "x".repeat(65_536) : "ignored: a value\n".repeat(4096);
+    for (let i = 0; i < 17; i++) emit(chunk);
+  }
+  await mail.send(owner, { mailbox: ALICE, to: [BOB], subject: "Poll", text: "Second arrival" });
+  await t.waitFor(() => assert.equal(arrived().length, 2));
 });
 
 test("new mail in a watched inbox is published as it arrives, and only new mail (MAIL-023)", async (t) => {

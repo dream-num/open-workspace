@@ -1,11 +1,12 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { chmod, copyFile, link, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, copyFile, link, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { getCACertificates } from "node:tls";
 import { promisify } from "node:util";
 import { createZstdDecompress } from "node:zlib";
 
@@ -88,13 +89,36 @@ async function waitForChat(chat, signal) {
   signal.throwIfAborted();
 }
 
+async function nativeTrust(home, env) {
+  if (env.SSL_CERT_FILE || env.SSL_CERT_DIR) return {
+    ...(env.SSL_CERT_FILE && { SSL_CERT_FILE: env.SSL_CERT_FILE }),
+    ...(env.SSL_CERT_DIR && { SSL_CERT_DIR: env.SSL_CERT_DIR }),
+  };
+  if (getCACertificates("system").length) return {};
+  // The native homeserver initializes TLS even for its private loopback listener.
+  const certificates = getCACertificates("default");
+  if (!certificates.length) throw new Error("Configure a trusted CA bundle for the private Chat homeserver.");
+  const bundle = join(home, "tls-roots.pem");
+  const stage = await mkdtemp(join(home, ".tls-roots-"));
+  try {
+    const file = join(stage, "roots.pem");
+    await writeFile(file, certificates.join("\n") + "\n", { mode: 0o600 });
+    await rename(file, bundle);
+  } finally { await rm(stage, { recursive: true, force: true }); }
+  return { SSL_CERT_FILE: bundle };
+}
+
 export async function startChat({ data, membership, heartbeatMs, env }) {
   const { chat, file } = membership;
   const close = new AbortController();
   const port = file.address.split(":")[1];
   const home = chat.directory;
+  const trust = await nativeTrust(home, env).catch(async error => {
+    await membership.close();
+    throw error;
+  });
   const native = {
-    PATH: env.PATH, TUWUNEL_SERVER_NAME: chat.serverName, TUWUNEL_DATABASE_PATH: join(home, "database"),
+    PATH: env.PATH, ...trust, TUWUNEL_SERVER_NAME: chat.serverName, TUWUNEL_DATABASE_PATH: join(home, "database"),
     TUWUNEL_HTTP__LISTEN__ADDRESS: '["127.0.0.1"]', TUWUNEL_HTTP__LISTEN__PORT: port,
     TUWUNEL_FEDERATION__ENABLE: "false", TUWUNEL_REGISTRATION__ENABLE: "false", TUWUNEL_JWT__ENABLE: "true",
     TUWUNEL_JWT__KEY: chat.jwtKey, TUWUNEL_JWT__ISSUER: JSON.stringify([chat.issuer]), TUWUNEL_JWT__AUDIENCE: JSON.stringify([chat.audience]),

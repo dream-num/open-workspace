@@ -13,7 +13,7 @@ import { chromium } from "@playwright/test";
 import { build } from "vite";
 import { accountsServer } from "../../apps/api/src/testing.ts";
 import { permittedProtocol } from "./meet-network-path.ts";
-import { roomCapacity } from "./meet-room-capacity.ts";
+import { receiverLayout, roomCapacity } from "./meet-room-capacity.ts";
 import { videoDelta } from "./meet-video-sample.ts";
 import { openSignaling } from "../../modules/meet/client/call/signaling.ts";
 import { createMediasoupEngine } from "../../services/media/mediasoup.ts";
@@ -68,6 +68,9 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   // Remote browsers run on dedicated hosts. Their control channels are authenticated tunnels terminating on loopback.
   const controls = (process.env.MEET_RECEIVER_PORTS || "").split(",").filter(Boolean).map(Number);
   const listenIp = process.env.MEET_MEDIA_LAN_IP || "127.0.0.1";
+  const explicitCounts = process.env.MEET_RECEIVER_COUNTS;
+  assert.ok(explicitCounts === undefined || controls.length, "Explicit counts require ordered receiver control ports");
+  const layout = receiverLayout(people, senders, controls.length || 1, explicitCounts);
   if (controls.length) {
     assert.ok(controls.length <= people - senders && controls.length <= 16 && new Set(controls).size === controls.length);
     assert.ok(controls.every(port => Number.isInteger(port) && port >= 1024 && port <= 65535), "Use distinct loopback control ports");
@@ -122,14 +125,10 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     for (const port of controls) receiverBrowsers.push(await chromium.connectOverCDP("http://127.0.0.1:" + port));
   } else receiverBrowsers.push(await chromium.launch({ channel: "chrome", args: flags }));
   const endpoints = new Set(), entered = [];
-  const hosts = receiverBrowsers.length;
-  // Round-robin listeners across hosts, retaining at most 32 independent receivers on any page.
-  const hostOf = person => person < senders ? -1 : (person - senders) % hosts;
-  const groupOf = person => person < senders ? person : senders + hostOf(person) + hosts * Math.floor((person - senders) / (32 * hosts));
-  const lastGroup = Math.max(...Array.from({ length: people }, (_, person) => groupOf(person)));
-  for (let i = 0; i <= lastGroup; i++) {
-    const page = await (i < senders ? sourceBrowser : receiverBrowsers[(i - senders) % hosts]).newPage();
-    const group = i;
+  const groupOf = person => layout.pageByPerson[person];
+  const hostOf = person => layout.browserByPage[groupOf(person)];
+  for (const [group, host] of layout.browserByPage.entries()) {
+    const page = await (host === -1 ? sourceBrowser : receiverBrowsers[host]).newPage();
     pages.push(page);
     await page.exposeFunction("signal", (person, method, input) => {
       assert.equal(groupOf(person), group);
@@ -254,6 +253,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const tiles = receipts.flatMap(row => [row.camera, row.secondCamera].filter(Boolean));
   const profile = senders === 2 ? "Two separate camera and microphone publishers see one another and every audience endpoint selects both cameras, "
     : camera ? "One microphone and camera publisher, both tracks selected by every receiver, " : "One two-tone Opus publisher, one selected audio track per receiver, ";
+  const receiverCounts = receiverBrowsers.map((_, host) => receipts.filter(receipt => hostOf(receipt.person) === host).length);
   const report = { people, extraJoinStatus: full.status, senders, receivers: receipts.length, callEpoch: epoch, left: progress.leave, joinMs, leaveMs: Math.round(performance.now() - stopped),
     publisher: publishers[0], ...(senders > 1 && { publishers }), routeProfile: route,
     profile: profile + (controls.length ? "private LAN" : "loopback") + (route === "service" ? " service offer (UDP preferred, TCP fallback)" : " UDP"),
@@ -261,7 +261,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       cameraTiles: tiles.length, cameraRtpBitsPerSecond: tiles.every(tile => tile.bytes !== null)
         ? Math.round(tiles.reduce((sum, tile) => sum + tile.bytes, 0) * 8000 / elapsed) : null }),
     node: process.version, browser: sourceBrowser.version(),
-    receiverBrowsers: receiverBrowsers.map((browser, index) => ({ version: browser.version(), receivers: receipts.filter(r => hostOf(r.person) === index).length })),
+    receiverBrowsers: receiverBrowsers.map((browser, index) => ({ version: browser.version(), receivers: receiverCounts[index] })),
     hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.length,
     consumers: describe.consumers, consumersPerWorker: describe.capacity.consumersPerWorker,
     sampleMs: Math.round(elapsed), rtpBitsPerSecond: Math.round(receipts.reduce((sum, r) => sum + r.bytes, 0) * 8000 / elapsed),
@@ -270,6 +270,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   if (process.env.MEET_REPORT) await writeFile(process.env.MEET_REPORT, JSON.stringify(report, null, 2) + "\n");
   const { receipts: _, ...summary } = report;
   t.diagnostic(JSON.stringify(summary));
+  assert.deepEqual(receiverCounts, layout.counts, "every receiver browser must deliver the full assigned audience");
   assert.equal(progress.closedBeforeMeasure, 0, "every admitted person stays connected throughout the sample");
   if (controls.length) {
     assert.equal(pathByPerson.size, receipts.length + senders);

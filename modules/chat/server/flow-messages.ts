@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { flowMessage, type FlowMessage, type FlowMessagePreview, type FlowMessageResult } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
-import type { RecipientRef } from "@open-workspace/core/recipient";
+import { chatFlowSource, type RecipientRef } from "@open-workspace/core/recipient";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { Authorization } from "@open-workspace/server-core/authorization";
@@ -28,7 +28,7 @@ function targetKind(recipient: RecipientRef) {
   return "chat.target";
 }
 function chatSource(event?: { type: string; subject?: string }) {
-  if (event?.type !== "chat.message.created" && event?.type !== "chat.forwardrule.message") return undefined;
+  if (!event || !chatFlowSource(event.type)) return undefined;
   if (!event.subject) throw refused();
   return event.subject;
 }

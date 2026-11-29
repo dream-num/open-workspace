@@ -1,5 +1,5 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
-import { recipientRefSchema, type RecipientRef } from "@open-workspace/core/recipient";
+import { chatFlowSend, recipientRefSchema, type RecipientRef } from "@open-workspace/core/recipient";
 
 export interface FlowMessage { recipients: RecipientRef[]; text: string }
 export interface FlowMessagePreview extends FlowMessage { flow: string; from?: string }
@@ -33,7 +33,7 @@ export const flowMessage = {
     input: object({ flow: id, from: id, recipients: { ...fields.recipients, minItems: 0 }, text: { type: "string" } }, ["flow", "recipients", "text"]), output,
   },
   send: {
-    id: "chat.flowmessage.send", version: 1, module: "chat", kind: "command", effect: "external", execution: "inline", openWorld: true, idempotent: true, preview: true,
+    id: chatFlowSend, version: 1, module: "chat", kind: "command", effect: "external", execution: "inline", openWorld: true, idempotent: true, preview: true,
     channels: ["automation"], leftOut: {
       http: "Send through automation.flow.run so the server can identify the flow, its current audience and the real start event.",
       mcp: "Make a flow with this action and run it using automation_flow_run. Inspect its example with chat_flowmessage_preview.",

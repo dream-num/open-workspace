@@ -1,3 +1,4 @@
+import { chatFlowSend, chatFlowSource } from "@open-workspace/core/recipient";
 import { useId, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowStarter, FlowTask } from "@open-workspace/automation-contracts";
 import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePath, type Piece, type Reference } from "@open-workspace/automation-contracts/expression";
@@ -436,7 +437,7 @@ export function StepPanel(props: PanelProps) {
     const outside = connectionStepIds.includes(node.function.split(":")[0]);
     const finds = node.function.split(":")[0] === tableSteps.find.id;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
-    const chatSend = node.function.split(":")[0] === "chat.flowmessage.send";
+    const chatSend = node.function.split(":")[0] === chatFlowSend;
     const asks = node.function.split(":")[0] === AGENT_STEP;
     // The Ask step's skills are chosen by name among the owner's, not typed (FLW-016).
     const skilled = node.function.split(":")[0] === "automation.ai.ask";
@@ -448,7 +449,7 @@ export function StepPanel(props: PanelProps) {
       <fieldset disabled={!editable}>
         <legend className="sr-only">{t("flows.panel.inputs")}</legend>
         {chatSend && <ChatSendAction key={JSON.stringify([props.file, node.pointer, input])} file={props.file}
-          from={eventType === "chat.message.created" || eventType === "chat.forwardrule.message" ? (definition.schedule as { on?: { one?: { with?: { data?: { conversation?: string } } } } }).on?.one?.with?.data?.conversation : undefined}
+          from={chatFlowSource(eventType) ? (definition.schedule as { on?: { one?: { with?: { data?: { conversation?: string } } } } }).on?.one?.with?.data?.conversation : undefined}
           input={input} onChange={change} textControl={(value, onChange) => <PiecesInput value={value} onChange={onChange} variables={variables}
             schema={{ type: "string" }} label={t("flows.chatMessage.text")}/>}
           memberControl={onPick => <VariablePicker variables={variables} schema={{ type: "string" }} onPick={onPick}/>}/>}

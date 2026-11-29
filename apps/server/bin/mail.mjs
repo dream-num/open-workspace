@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 /*
@@ -31,7 +31,7 @@ export const TEST_DOMAIN = "openworkspace.test";
 const PEOPLE = ["alice", "bob"];
 const OUTSIDE = "check@outside.invalid";
 
-const directory = (data) => join(data, "mail");
+const directory = (data) => resolve(data, "mail");
 const connectionFile = (data) => join(directory(data), "connection.json");
 const binaryOf = (data, version) => join(directory(data), `stalwart-${version}`, "stalwart");
 const secret = () => randomBytes(24).toString("base64url");
@@ -55,6 +55,22 @@ async function writePrivate(path, text) {
   const temporary = `${path}.${process.pid}.tmp`;
   await writeFile(temporary, text, { mode: 0o600 });
   await rename(temporary, path);
+}
+
+/** The local test always owns its store under this data directory, including after a restore elsewhere. */
+async function prepareConfiguration(data) {
+  const file = join(directory(data), "config.json");
+  const path = "data/stalwart.sqlite3";
+  if (!await exists(file)) {
+    await writePrivate(file, JSON.stringify({ "@type": "Sqlite", path }));
+    return;
+  }
+  const stored = JSON.parse(await readFile(file, "utf8"));
+  if (stored["@type"] === "Sqlite" && stored.path === path) return;
+  if (stored["@type"] !== "Sqlite" || typeof stored.path !== "string" || !isAbsolute(stored.path) || !stored.path.endsWith("/mail/" + path)) {
+    throw new Error("The local mail test requires its managed SQLite store. Connect a custom mail deployment separately.");
+  }
+  await writePrivate(file, JSON.stringify({ ...stored, path }));
 }
 
 /** Fetches the pinned archive, checks it and unpacks the binary, unless this version is there already. */
@@ -90,7 +106,7 @@ function run(binary, data, connection, recovery) {
     ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}`,
     ...(recovery ? { STALWART_RECOVERY_MODE: "true", STALWART_RECOVERY_MODE_BIND: "127.0.0.1", STALWART_RECOVERY_MODE_PORT: String(connection.port) } : {}),
   };
-  return spawn(binary, ["--config", join(directory(data), "config.json")], { env, stdio: ["ignore", "ignore", "pipe"] });
+  return spawn(binary, ["--config", join(directory(data), "config.json")], { cwd: directory(data), env, stdio: ["ignore", "ignore", "pipe"] });
 }
 
 async function stop(child) {
@@ -221,8 +237,7 @@ export async function addMailTest(options) {
   }
   connection.version = release.version;
   await writePrivate(connectionFile(data), JSON.stringify(connection, null, 2));
-  const config = join(directory(data), "config.json");
-  if (!await exists(config)) await writePrivate(config, JSON.stringify({ "@type": "Sqlite", path: join(directory(data), "data", "stalwart.sqlite3") }));
+  await prepareConfiguration(data);
   const request = admin(connection, fetcher);
 
   const recovery = run(binary, data, connection, true);
@@ -254,7 +269,8 @@ export async function startMailTest(data, env = process.env) {
   if (env.WORKSPACE_MAIL_STALWART_URL || !await exists(connectionFile(data))) return undefined;
   const connection = JSON.parse(await readFile(connectionFile(data), "utf8"));
   const binary = binaryOf(data, connection.version);
-  if (!await exists(binary)) return undefined;
+  if (!await exists(binary)) throw new Error("The installed mail executable is missing. Repair it with open-workspace add mail --test.");
+  await prepareConfiguration(data);
   env.WORKSPACE_MAIL_STALWART_MODE ??= "test";
   env.WORKSPACE_MAIL_STALWART_URL = `http://127.0.0.1:${connection.port}`;
   env.WORKSPACE_MAIL_STALWART_USER ??= connection.user;
@@ -262,7 +278,7 @@ export async function startMailTest(data, env = process.env) {
   const logFile = await open(join(directory(data), "stalwart.log"), "a", 0o600);
   const child = spawn(binary, ["--config", join(directory(data), "config.json")], {
     env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
-    stdio: ["ignore", logFile.fd, logFile.fd],
+    cwd: directory(data), stdio: ["ignore", logFile.fd, logFile.fd],
   });
   child.on("exit", () => { void logFile.close(); });
   process.on("exit", () => child.kill("SIGTERM"));

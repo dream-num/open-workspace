@@ -1,13 +1,19 @@
 name: Qualify a full private media room with two dedicated physical receiver hosts
 on:
-  push:
-    branches: [wp/private-meet-two-cameras-three-hosts-6fd99aa6]
+  workflow_dispatch:
+    inputs:
+      stages:
+        description: Room sizes for this attended private measurement
+        required: true
+        type: choice
+        default: '32'
+        options: ['32', '32,100', '32,100,150', '32,100,150,200', '32,100,150,200,250', '32,100,150,200,250,500']
 permissions:
   actions: read
   contents: read
 jobs:
   mac:
-    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/bp3-private-receiver-telemetry' }}
     runs-on: [self-hosted, macOS, ARM64, ow-mac]
     timeout-minutes: 88
     steps:
@@ -19,6 +25,16 @@ jobs:
             mac:leon_mac|linux:win-univer|linux:win1) ;;
             *) echo 'Unexpected physical runner; no connection was opened.' >&2; exit 1 ;;
           esac
+      - name: Read the private telemetry tool from this exact rehearsal commit
+        uses: actions/checkout@v4
+        with:
+          path: meet-private-tools
+          persist-credentials: false
+          sparse-checkout: .github/scripts/private-meet-telemetry.ts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Wait for all three private hardware assignments
         shell: bash
         env:
@@ -46,11 +62,10 @@ jobs:
           import ipaddress,sys,socket,pathlib
           ip=ipaddress.ip_address(sys.argv[1]); path=pathlib.Path(sys.argv[2])
           assert any(ip in ipaddress.ip_network(prefix) for prefix in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])
-          s1=socket.socket(); s2=socket.socket(); s3=socket.socket()
-          s1.bind((str(ip),0)); s2.bind(('127.0.0.1',0)); s3.bind(('127.0.0.1',0))
-          (path/'ssh-port').write_text(str(s1.getsockname()[1]))
-          (path/'forward-port').write_text(str(s2.getsockname()[1]))
-          (path/'forward-win1').write_text(str(s3.getsockname()[1]))
+          reserved=[]
+          for name in ('ssh-port','forward-port','forward-win1','telemetry-port','telemetry-win1'):
+           sock=socket.socket(); sock.bind((str(ip) if name=='ssh-port' else '127.0.0.1',0)); reserved.append(sock)
+           (path/name).write_text(str(sock.getsockname()[1]))
           PY
           sshport=$(cat "$state/ssh-port")
           forward=$(cat "$state/forward-port")
@@ -71,7 +86,7 @@ jobs:
           X11Forwarding no
           AllowAgentForwarding no
           AllowTcpForwarding remote
-          PermitListen 127.0.0.1:$forward 127.0.0.1:$(cat "$state/forward-win1")
+          PermitListen 127.0.0.1:$forward 127.0.0.1:$(cat "$state/forward-win1") 127.0.0.1:$(cat "$state/telemetry-port") 127.0.0.1:$(cat "$state/telemetry-win1")
           MaxSessions 0
           CONF
           /usr/sbin/sshd -D -e -f "$state/config" </dev/null >"$state/server.log" 2>&1 &
@@ -80,7 +95,7 @@ jobs:
           python3 - "$ip" "$owner" "$state" <<'PY'
           import json,sys,pathlib
           ip,owner,s=sys.argv[1:]; s=pathlib.Path(s)
-          (s/'offer'/'offer.json').write_text(json.dumps(dict(ip=ip,owner=owner,port=int((s/'ssh-port').read_text()),forward=int((s/'forward-port').read_text()),forwardWin1=int((s/'forward-win1').read_text()),hostKey=' '.join((s/'host.pub').read_text().split()[:2]))))
+          (s/'offer'/'offer.json').write_text(json.dumps(dict(ip=ip,owner=owner,port=int((s/'ssh-port').read_text()),forward=int((s/'forward-port').read_text()),forwardWin1=int((s/'forward-win1').read_text()),telemetry=int((s/'telemetry-port').read_text()),telemetryWin1=int((s/'telemetry-win1').read_text()),hostKey=' '.join((s/'host.pub').read_text().split()[:2]))))
           PY
           echo "offer=$state/offer" >> "$GITHUB_OUTPUT"
       - name: Supply only the temporary public details to the paired private runner
@@ -170,10 +185,10 @@ jobs:
           from pathlib import Path
           import re,sys
           s=Path(sys.argv[1]); entries=[]
-          for receiver,port in [('peer','forward-port'),('peer2','forward-win1')]:
-           fields=(s/receiver/'client.pub').read_text().split(); bind=int((s/port).read_text())
-           assert 1024<=bind<=65535 and len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
-           entries.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{bind}" {fields[0]} {fields[1]}')
+          for receiver,port,telemetry in [('peer','forward-port','telemetry-port'),('peer2','forward-win1','telemetry-win1')]:
+           fields=(s/receiver/'client.pub').read_text().split(); bind=int((s/port).read_text()); stats=int((s/telemetry).read_text())
+           assert 1024<=bind<=65535 and 1024<=stats<=65535 and bind!=stats and len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
+           entries.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{bind}",permitlisten="127.0.0.1:{stats}" {fields[0]} {fields[1]}')
           (s/'authorized_keys').write_text('\n'.join(entries)+'\n')
           PY
           mkdir "$state/accepted"
@@ -204,13 +219,12 @@ jobs:
         with:
           version: 10.33.4
       - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
       - run: cd "$MEET_PRIVATE_STATE/source" && pnpm install --frozen-lockfile --prefer-offline
       - run: cd "$MEET_PRIVATE_STATE/source" && pnpm --dir services/media install --ignore-workspace --frozen-lockfile --prefer-offline
-      - name: Measure every private receiver with the independent Windows or Linux host
+      - name: Measure the selected private room stages
         shell: bash
+        env:
+          MEET_PRIVATE_STAGES: ${{ inputs.stages }}
         run: |
           set -euo pipefail
           state=$MEET_PRIVATE_STATE
@@ -219,10 +233,10 @@ jobs:
           from pathlib import Path
           import re,sys
           s=Path(sys.argv[1]); entries=[]
-          for receiver,port in [('peer','forward-port'),('peer2','forward-win1')]:
-           fields=(s/receiver/'client.pub').read_text().split(); bind=int((s/port).read_text())
-           assert 1024<=bind<=65535 and len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
-           entries.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{bind}" {fields[0]} {fields[1]}')
+          for receiver,port,telemetry in [('peer','forward-port','telemetry-port'),('peer2','forward-win1','telemetry-win1')]:
+           fields=(s/receiver/'client.pub').read_text().split(); bind=int((s/port).read_text()); stats=int((s/telemetry).read_text())
+           assert 1024<=bind<=65535 and 1024<=stats<=65535 and bind!=stats and len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
+           entries.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{bind}",permitlisten="127.0.0.1:{stats}" {fields[0]} {fields[1]}')
           (s/'authorized_keys').write_text('\n'.join(entries)+'\n')
           PY
           ip=$(python3 -c 'import sys,json;print(json.load(open(sys.argv[1]))["ip"])' "$state/offer/offer.json")
@@ -238,6 +252,16 @@ jobs:
           report="$RUNNER_TEMP/meet-private-hardware-$GITHUB_RUN_ID"
           mkdir -m 700 "$report"
           echo "MEET_PRIVATE_REPORT=$report" >> "$GITHUB_ENV"
+          node "$GITHUB_WORKSPACE/meet-private-tools/.github/scripts/private-meet-telemetry.ts" record "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$(cat "$state/telemetry-port")" "$(cat "$state/telemetry-win1")" "$report/receiver-telemetry.jsonl" "$state/telemetry-ready" &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 25); do
+            test -f "$state/telemetry-ready" && break
+            kill -0 "$monitor" || exit 1
+            sleep 1
+          done
+          test -f "$state/telemetry-ready" || { echo 'No fresh cgroup, shared-memory and browser receipts from both receivers.' >&2; exit 1; }
+          printf '%s\n' "$GITHUB_SHA" > "$report/telemetry-source.txt"
           echo 6fd99aa6030ef231e3e854f4ce9f41a84749db91 > "$report/source.txt"
           shasum -a 256 pnpm-lock.yaml services/media/pnpm-lock.yaml tests/perf/meet-room-device.ts tests/perf/meet-media-room.mts tests/perf/meet-video-sample.ts tests/perf/meet-network-path.ts > "$report/digests.txt"
           shasum -a 256 < "$MEDIASOUP_WORKER_BIN" | awk '{print $1, "mediasoup-worker"}' >> "$report/digests.txt"
@@ -246,16 +270,25 @@ jobs:
           cp "$state/peer2/inventory.json" "$report/win1-hardware.json"
           export MEET_MEDIA_LAN_IP="$ip"
           python3 - "$state" "$port" "$report" <<'PYLOAD'
-          import json,os,pathlib,subprocess,sys,time
+          import json,os,pathlib,signal,subprocess,sys,time
           state=pathlib.Path(sys.argv[1]); report=pathlib.Path(sys.argv[3])
           first=int((state/'forward-port').read_text()); second=int((state/'forward-win1').read_text())
           assert first!=second and all(1024<=p<=65535 for p in [first,second])
           (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publishers':'leon_mac','receiverBrowserOrder':['win-univer','win1']}))
-          for size in [32,100,500]:
+          supported=[32,100,150,200,250,500]
+          stages=[int(n) for n in os.environ['MEET_PRIVATE_STAGES'].split(',')]
+          assert stages and stages==supported[:len(stages)]
+          for size in stages:
            env=dict(os.environ,MEET_RECEIVER_ROUTE='service',MEET_MEDIA_PROFILE='two-cameras',MEET_RECEIVER_PORTS=f'{first},{second}',MEET_PEOPLE=str(size),MEET_REPORT=str(report/f'meet-capacity-service-{size}.json'))
            logs=[]; started=time.monotonic()
-           proc=subprocess.Popen(['node','--test','tests/perf/meet-media-room.mts'],env=env)
+           proc=subprocess.Popen(['node','--test','tests/perf/meet-media-room.mts'],env=env,start_new_session=True)
            while proc.poll() is None:
+            journal=report/'receiver-telemetry.jsonl'
+            if (state/'telemetry-ready.lost').exists() or time.time()-journal.stat().st_mtime>14:
+             os.killpg(proc.pid,signal.SIGTERM)
+             try: proc.wait(timeout=8)
+             except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL);proc.wait()
+             raise RuntimeError('Fresh receiver telemetry was lost; stopped this stage.')
             table=subprocess.check_output(['ps','-Ao','pid=,ppid=,%cpu=,rss=,comm='],text=True)
             entries=[line.split(None,4) for line in table.splitlines() if len(line.split(None,4))==5]
             family={str(proc.pid)}
@@ -273,7 +306,9 @@ jobs:
             (report/f'director-{size}.json').write_text(json.dumps(logs))
             try: proc.wait(timeout=4)
             except subprocess.TimeoutExpired: pass
-           if proc.returncode:raise subprocess.CalledProcessError(proc.returncode,proc.args)
+           if proc.returncode:
+            time.sleep(4)  # Preserve the post-failure reachability and browser state on the director.
+            raise subprocess.CalledProcessError(proc.returncode,proc.args)
           PYLOAD
       - name: Keep the two-day private performance receipt
         uses: actions/upload-artifact@v4
@@ -306,7 +341,7 @@ jobs:
           fi
           rm -rf "$MEET_PRIVATE_STATE"
   linux:
-    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/bp3-private-receiver-telemetry' }}
     strategy:
       fail-fast: false
       matrix:
@@ -322,6 +357,16 @@ jobs:
             mac:leon_mac|linux:win-univer|linux:win1) ;;
             *) echo 'Unexpected physical runner; no connection was opened.' >&2; exit 1 ;;
           esac
+      - name: Read the private telemetry tool from this exact rehearsal commit
+        uses: actions/checkout@v4
+        with:
+          path: meet-private-tools
+          persist-credentials: false
+          sparse-checkout: .github/scripts/private-meet-telemetry.ts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Wait for all three private hardware assignments
         shell: bash
         env:
@@ -449,20 +494,31 @@ jobs:
         run: |
           set -euo pipefail
           state=$MEET_PRIVATE_STATE
+          node "$GITHUB_WORKSPACE/meet-private-tools/.github/scripts/private-meet-telemetry.ts" receive "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_NAME" "$(cat "$state/browser-port")" "$state/telemetry-listener" &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            test -s "$state/telemetry-listener" && break
+            kill -0 "$monitor" || exit 1
+            sleep 1
+          done
+          test -s "$state/telemetry-listener"
           python3 - "$state" <<'PY'
           import json,os,pathlib,re,sys,socket,subprocess,time,shutil
           s=pathlib.Path(sys.argv[1]); offer=json.loads((s/'peer/offer.json').read_text())
-          if os.environ['RUNNER_NAME']=='win1': offer['forward']=offer['forwardWin1']
+          if os.environ['RUNNER_NAME']=='win1': offer.update(forward=offer['forwardWin1'],telemetry=offer['telemetryWin1'])
           import ipaddress
           ip=ipaddress.ip_address(offer['ip'])
           assert any(ip in ipaddress.ip_network(n) for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])
-          assert all(type(offer[k]) is int and 1024<=offer[k]<=65535 for k in ('port','forward'))
+          assert all(type(offer[k]) is int and 1024<=offer[k]<=65535 for k in ('port','forward','telemetry'))
           assert re.fullmatch('[a-zA-Z0-9_.-]+',offer['owner'])
           assert re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]{64,100}',offer['hostKey'])
           (s/'known').write_text(f"[{ip}]:{offer['port']} {offer['hostKey']}\n")
           remote=int((s/'browser-port').read_text())
-          assert 1024<=remote<=65535
-          cmd=['ssh','-N','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','ServerAliveInterval=10','-o','ServerAliveCountMax=3','-o','UserKnownHostsFile='+str(s/'known'),'-o','ConnectTimeout=7','-o','ExitOnForwardFailure=yes','-i',str(s/'client'),'-p',str(offer['port']),'-R',f"127.0.0.1:{offer['forward']}:127.0.0.1:{remote}",f"{offer['owner']}@{ip}"]
+          telemetry=int((s/'telemetry-listener').read_text())
+          assert remote!=telemetry and all(1024<=v<=65535 for v in [remote,telemetry])
+          cmd=['ssh','-N','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','ServerAliveInterval=10','-o','ServerAliveCountMax=3','-o','UserKnownHostsFile='+str(s/'known'),'-o','ConnectTimeout=7','-o','ExitOnForwardFailure=yes','-i',str(s/'client'),'-p',str(offer['port']),'-R',f"127.0.0.1:{offer['forward']}:127.0.0.1:{remote}",
+               '-R',f"127.0.0.1:{offer['telemetry']}:127.0.0.1:{telemetry}",f"{offer['owner']}@{ip}"]
           with (s/'ssh.log').open('w') as output:
            deadline=time.monotonic()+60
            while time.monotonic()<deadline:

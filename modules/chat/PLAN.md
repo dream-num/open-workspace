@@ -138,4 +138,4 @@ BAT-05 covers the published HTTP/MCP, two database adapters, actual provider-bou
 - [x] For a flow, resolve the selected text and destinations independently of the rest of the input. Prove personal and shared behavior under both adapters, including replacing a queued destination before its credential can be used.
 - [x] Exercise the production flow editor and space settings, then confirm native messages through the ordinary timeline. The [desktop test](../../tests/flows-chat-message.spec.ts) exercises both before-save previews.
 
-The Chat event starter and a rule's transfer to a flow have separate acceptance.
+- [x] Open the same forwarding rule as an editable Flow, drain any accepted W14 send, and preserve both the current source manager and the original recipient’s standing audience. A later quote sends the selected name and number. Both adapters exercise a source withdrawn during the last credential read, the stopped receipt and a successful subsequent resume.

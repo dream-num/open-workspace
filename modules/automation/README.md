@@ -73,3 +73,5 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - What a model answers is data of the shape its step declares, checked before anything reads it, and never an instruction; an AI step is given no tools
 - A flow drafted from words is built by the server from what its person may use, and is a proposal until that person saves it and turns it on
 - A person's agent decides when a flow runs only when something the flow watches changed, and never turns a flow on
+
+A Chat manager can [customize a standing forwarding rule](../../docs/ui/chat.md#automatic-forwarding) in the regular Flow editor. Chat owns the ordered source position. Automation activates the verified revision and returns its durable run outcome. An outside delivery also needs its real provider receipt before Chat advances.

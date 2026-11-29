@@ -97,7 +97,7 @@ Proves: GAT-15 and GAT-16 for automation, GAT-17 for a schedule's calendar versi
 
 The native Chat starter uses the existing message-created event. The editor selects a readable conversation and can filter its sender, text and structured app mention. The worker rechecks the current account, source and message. Only the original event references enter the run. See the [desktop scenario](../../tests/flows-chat-source.spec.ts).
 
-Rule conversion, the shared recipient action, preview and verified outside-platform events are separate steps of this package.
+The recipient action, preview and ordered rule conversion are implemented. A converted rule opens in the ordinary editor with its fixed source and target and its message and permitted file links. Native and outside delivery are qualified on both databases. Incoming outside-platform events have separate acceptance.
 
 ## Every step
 

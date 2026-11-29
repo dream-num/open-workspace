@@ -25,7 +25,7 @@ const core = "urn:ietf:params:jmap:core", mail = "urn:ietf:params:jmap:mail";
 const run = (bin, args, input) => execFileSync(bin, args, { input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 120000 });
 const docker = (...args) => run("docker", args);
 function stop(name) { const a = spawnSync("docker", ["rm", "-f", "-v", name], { stdio: "ignore" }); return a.status; }
-function call(path, { method = "GET", who = address, secret = password, content, type = "application/json" } = {}) {
+function call(path, { method = "GET", who = address, secret = password, content, type = "application/json" } = {}, redirects = 0) {
   const url = new URL(path, base);
   assert.equal(url.origin, base);
   const opts = [
@@ -34,9 +34,17 @@ function call(path, { method = "GET", who = address, secret = password, content,
     "header=" + JSON.stringify("Content-Type: " + type),
   ];
   if (content !== undefined) opts.push("data-binary=" + JSON.stringify(content));
-  const out = run("docker", ["exec", "-i", container, "curl", "-sS", "--max-time", "3", "-K", "-", "-w", "\\n%{http_code}"], opts.join("\n") + "\n");
+  const out = run("docker", ["exec", "-i", container, "curl", "-sS", "--max-time", "3", "-K", "-", "-w", "\\n%{redirect_url}\\n%{http_code}"], opts.join("\n") + "\n");
   const end = out.lastIndexOf("\n");
-  return { status: Number(out.slice(end + 1)), body: out.slice(0, end) };
+  const location = out.lastIndexOf("\n", end - 1);
+  const status = Number(out.slice(end + 1));
+  if (method === "GET" && [301,302,307,308].includes(status)) {
+    assert.ok(redirects < 2);
+    const next = new URL(out.slice(location + 1, end), url);
+    assert.equal(next.origin, base, "JMAP discovery remains on the private listener");
+    return call(next, { method, who, secret, content, type }, redirects + 1);
+  }
+  return { status, body: out.slice(0, location) };
 }
 function jmap(calls, admin = false) {
   const res = call("/jmap/", { method: "POST", ...(admin && { who: "admin", secret: adminSecret }),

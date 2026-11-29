@@ -23,3 +23,10 @@ test("continuous competing hypotheses require a timed hand-off without inventing
   assert.throws(() => mergeWindowPassages([cue("1", "a phrase", 0, 100)], [cue("2", "different", 50, 120)], "mic", 50, 100),
     { code: "unsupported" });
 });
+
+test("overlapping repeats cannot use the same opposite cue as an anchor in either direction", () => {
+  const left = [cue("lead", "Lead", 0, 55), cue("a", "Again", 55, 70), cue("b", "Again", 70, 85), cue("tail", "Tail", 85, 105)];
+  const right = [cue("edge", "Cut", 50, 55), cue("ab", "Again", 55, 85), cue("after", "After", 85, 120)];
+  assert.throws(() => mergeWindowPassages(left, right, "mic", 50, 100), { code: "unsupported" });
+  assert.throws(() => mergeWindowPassages(right, left, "mic", 50, 100), { code: "unsupported" });
+});

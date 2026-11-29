@@ -26,11 +26,14 @@ export function mergeWindowPassages(previous: TranscriptSegment[], next: Transcr
       ...next.filter(p => p.startMs >= boundary || !original.some(peer => intersects(p, peer)))];
   }
   // Speech spans the entire overlap. An identical timed cue can anchor a hand-off without changing either provider interval.
+  const matches = (a: TranscriptSegment, b: TranscriptSegment) => a.text.trim() && a.language === b.language && a.text === b.text &&
+    a.startMs < b.endMs && a.endMs > b.startMs;
   for (const left of original) {
-    if (left.endMs <= start || left.startMs >= end) continue;
-    const right = next.find(p => p.endMs > left.startMs && p.startMs < left.endMs && p.language === left.language &&
-      p.text === left.text && p.text.trim() && p.startMs >= start && p.endMs <= end && left.startMs >= start && left.endMs <= end);
-    if (!right) continue;
+    if (left.startMs < start || left.endMs > end) continue;
+    const candidates = next.filter(right => matches(left, right));
+    if (candidates.length !== 1) continue;
+    const [right] = candidates;
+    if (right.startMs < start || right.endMs > end || original.filter(peer => matches(right, peer)).length !== 1) continue;
     // Keep simultaneous voices together; a cut through someone else's cue is not an established boundary.
     if (original.some(p => p.startMs < left.endMs && p.endMs > left.endMs) ||
         next.some(p => p.startMs < right.endMs && p.endMs > right.endMs)) continue;

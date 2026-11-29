@@ -25,6 +25,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - Outside connections for flows: the services administrators authorize, the steps that call through them and wait for their callbacks, and the approvals before calling out ([DESIGN.md](DESIGN.md#outside-connections))
 - The Flows app: the launcher entry and the panel beside Copilot's in every app, Discover, My flows and Activity, the flowchart editor and the checks before turning on ([decision 0034](../../docs/decisions/0034-flows.md))
 
+The **Send message** step previews the selected text for every destination before the author applies it. It accepts a fixed recipient or a member ID from flow data. Me belongs to an individually owned, unshared flow. Programs inspect the same result with `chat.flowmessage.preview` and run the action through `automation.flow.run`. See [the measured editor](../../docs/ui/flows.md#preview-a-chat-message).
+
 ## Offers to others
 
 - `automation.flow.create`, `list`, `update`, `delete` and `automation.run.list`; the starter and step lists built from the registry

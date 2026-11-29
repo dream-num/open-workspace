@@ -229,3 +229,10 @@ Built with WA4 on 2026-11-25: the starter "When my agent decides", the step "Ask
 | What the agent decided | Under the starter's panel, a list headed "What your agent decided": each decision in words with its time, the reasons as a hint line, when it runs and how many sources it read; 8 px between entries, a 1 px line of `outline-variant` under each | The panel's hint lines above; the interface pack's tokens |
 | Ask my agent | A card named so, as every step's; in its panel, the task and the tools as the form made from its schema, and "Shape of the answer" as a JSON text area with its hint | The step cards and the connections' JSON field above |
 
+
+
+### Preview a Chat message
+
+In the step picker, **Send message** opens the recipient picker and the ordinary flow field editor. The author can type text, insert individual values from the starter or a previous step, and use a member ID from the data. A personal flow also offers Me. For expressions, example values are entered locally. Only the resulting text and recipient references are submitted for preview. Each recipient gets a separate rendering. **Use this message** applies the reviewed selection to the draft.
+
+In the [desktop production scenario](../../tests/flows-chat-message.spec.ts), the author selected a sales room and Me. The customer and quote number appeared twice; the quote amount stayed in the browser's example. At 1440 × 900 the Apply control measured 145 × 40 CSS pixels. The action uses the existing Workspace Studio step editor and its measured controls above. The per-destination privacy preview is specific to Open Workspace. Playwright retains the screenshot with its test.

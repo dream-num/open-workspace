@@ -86,6 +86,8 @@ Someone who may only view sees a "View only" pill after the move button, 28px hi
 
 ## On a phone
 
+Docs, Smart Docs and Sheets expose the pinned SDK's compact editing history bar. The workspace still draws its own desktop toolbar. The SDK requires both `header` and `toolbar` on its mobile workbench before it displays the registered history actions. The preset integration test verifies these flags and the original desktop registration. Phone-sized and physical interaction for this correction remains to be qualified.
+
 The PDF editor uses the SDK’s own phone workbench. It opens an editable file in the page overview. Tapping a page opens continuous editing; the preview button returns to the thumbnails. A reader opens the SDK’s read-only viewer. The zoom menu offers printing when the file permits it. The [reference guide](references.md) explains why the SDK provides the visual reference for PDF.
 
 The other editors keep one row above the SDK's mobile interface, and the shell's version history button is not drawn there. A spreadsheet opens its edit history from the SDK's own mobile controls; Docs, Slides, Smart tables and Whiteboards have no mobile part for it in Univer 1.6.0 and offer none on a phone ([design/clients.md](../design/clients.md#1-form-factors-in-the-page)). Not measured: the SDK's mobile history panel was not captured at 390×844 for this step.

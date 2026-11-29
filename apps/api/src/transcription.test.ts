@@ -23,7 +23,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   await configureSpeech((id, input) => app.capability(id, input, ada), stub);
   const response = { task: "transcribe", text: "A short meeting. Agreed.", language: "en", duration: 0.12,
     segments: [[0.01, 0.08, "A short meeting."], [0.05, 0.11, "Agreed."]].map(([start, end, text], id) =>
-      ({ id, seek: 0, start, end, text, tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 })) };
+      ({ type: "transcript.text.segment", id: String(id), start, end, text, speaker: id === 0 ? "ada" : "another-provider-label" })) };
   assert.ok((await fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "whisper-1", responses: [{ transcript: response }] }) })).ok);
   assert.notEqual((await create(visitor)).status, 200);
@@ -38,8 +38,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
     await delay(50);
   }
   assert.equal(answer?.body.state, "ready", JSON.stringify(answer?.body) + " / " + JSON.stringify((await app.database.work.tasks.get(transcript))?.error));
-  const overlapping = { segmentId: "mic-1:1", sourceTrack: "mic-1", speaker: { endpointId: "room-mic" }, startMs: 1050, endMs: 1110, text: "Agreed.", language: "en" };
-  assert.deepEqual(answer?.body.segments, [{ segmentId: "mic-1:0", sourceTrack: "mic-1", speaker: { endpointId: "room-mic" }, startMs: 1010,
+  const overlapping = { segmentId: "mic-1:1", sourceTrack: "mic-1", speaker: { endpointId: "room-mic", label: "2" }, startMs: 1050, endMs: 1110, text: "Agreed.", language: "en" };
+  assert.deepEqual(answer?.body.segments, [{ segmentId: "mic-1:0", sourceTrack: "mic-1", speaker: { endpointId: "room-mic", label: "1" }, startMs: 1010,
     endMs: 1080, text: "A short meeting.", language: "en" }, overlapping]);
   assert.equal(answer?.body.sourceRevision, 3);
   assert.deepEqual(answer.body.you, { export: true, edit: true });
@@ -74,7 +74,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   assert.deepEqual(written.map(result => result.status).sort(), [200, 409], JSON.stringify(written));
   const winner = ["A short greeting.", "A short briefing."][written.findIndex(result => result.status === 200)];
   const first = (await app.capability("transcription.transcript.get", { transcript }, ada)).body;
-  assert.deepEqual(first.segments, [{ ...originalSegment, text: winner, speaker: { endpointId: "room-mic", confirmedUserId: "visitor" } }, overlapping]);
+  assert.deepEqual(first.segments, [{ ...originalSegment, text: winner, speaker: { ...originalSegment.speaker, confirmedUserId: "visitor" } }, overlapping]);
   assert.deepEqual([first.originalRevision, first.revision, first.edited.by], [expectedRevision, expectedRevision + 1, "ada"]);
   const writer = await app.app("Transcript editor", ada, "read write");
   const editMcp = await app.mcp("tools/call", { name: toolName("transcription.transcript.edit"), arguments: { ...base, expectedRevision: first.revision, confirmedUserId: null } }, writer.headers);

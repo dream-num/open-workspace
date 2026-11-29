@@ -56,7 +56,7 @@ async function pageTime(page: Page, address: string) {
   await shown.dispose();
   return page.evaluate(() => new Promise<number>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
     const selected = performance.getEntriesByName("select-mailbox").at(-1)?.startTime ?? 0;
-    resolve(Math.round(performance.now() - selected));
+    resolve(performance.now() - selected);
   }))));
 }
 

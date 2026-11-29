@@ -16,7 +16,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 - The flow definition and its schema; flows as a resource type
 - The engine: starters, steps, conditions, AI steps, runs and their history
-- A Chat message starter can choose a conversation, sender, text and app mention. Both the source and the message are read again as the flow’s account before an event can start a run. For a linked Slack, Feishu, Lark or Discord app conversation, people can choose their own verified mentions and an optional phrase. The run receives a receipt reference; Identity reads the signed text only to check the filter.
+- A Chat message starter can choose a conversation, sender, text and app mention. Both the source and the message are read again as the flow’s account before an event can start a run. In a space with a paired private Slack channel, **Sent by** also offers the approved channel. Only its original signed posts can start that selection. For a linked Slack, Feishu, Lark or Discord app conversation, people can choose their own verified mentions and an optional phrase. The run receives a receipt reference; Identity reads the signed text only to check the filter.
 - Workspace Script and its isolated runtime, when that exists
 - The flows that watch a table, and what each has seen of it ([DESIGN.md](DESIGN.md#tables))
 - Which flows are offered to other agents, and the step that sends a message to an outside agent ([DESIGN.md](DESIGN.md#agents-over-a2a))

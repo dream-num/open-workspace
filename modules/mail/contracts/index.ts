@@ -128,7 +128,15 @@ export type MailFolder = (typeof mailFolders)[number];
  * which on Stalwart is a group that cannot sign in, through the mailbox of the member who asks (`via`), in which the
  * provider shows it as a shared account. Whether the person may use it is the module's to check before it asks.
  */
+export interface RetainedMailAccess {
+  /** The selected deployment and the two existing JMAP accounts. An address can be assigned again. */
+  server: string;
+  account: string;
+  readerAccount: string;
+}
+
 export interface MailboxAccess {
+  retained?: RetainedMailAccess;
   address: string;
   via?: string;
   /**
@@ -610,7 +618,7 @@ export interface MailOverview extends MailStatus {
   /** The command that sets up the local test on the machine the workspace runs on. */
   testCommand: string;
   /** Who has which mailbox on the instance, as administrators bound them (E2). */
-  bindings?: { user: string; name: string; address: string }[];
+  bindings?: { user: string; name: string; address: string; retained?: true }[];
   /**
    * The mailboxes people connect themselves (E3): the address the organization's applications at Google and Microsoft
    * send people back to, whether each application is set, the IMAP servers allowed, and how many are connected.
@@ -686,6 +694,13 @@ export const mailEvents: EventDefinition[] = [{
       bound: { type: "boolean", description: "True when the person has it now, false when it was taken away." },
     },
   },
+}, {
+  type: "mail.mailbox.retained", version: 1, resource: "mail.mailbox",
+  description: "An administrator gave a successor read-only access to the leaver's original Stalwart account after checking its mail folders.",
+  data: { type: "object", required: ["former", "successor", "address", "via", "account", "readOnly", "sessionDrain"], properties: {
+    former: string("The former member."), successor: string("The successor."), address: string("The retained address."), via: string("The successor's own mailbox."),
+    account: string("The original server account id."), readOnly: { type: "boolean" }, sessionDrain: { type: "string", enum: ["operator"] },
+  } },
 }, {
   type: "mail.shared.created", version: 1, resource: "mail.mailbox",
   description: "An administrator made a shared mailbox, such as support@, which members open with their own accounts.",

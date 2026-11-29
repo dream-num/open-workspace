@@ -75,6 +75,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   useEffect(() => { if (kind === "call") void enter(); }, [kind, enter]);
 
   const call = joined?.call.id;
+  const [notesRequested, setNotesRequested] = useState<string>();
   // Whether the call is recorded, for everyone in it, where the recording module is installed (R5; RTC-037).
   const recording = useCallRecording(joined?.admission.outcome === "admit" ? call : undefined);
   const refresh = useCallback(async () => {
@@ -250,7 +251,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {panel === "chat" && <Chat call={snapshot.call.id}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
       {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting}/>}
-      {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh}/>}
+      {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
       <button type="button" onClick={() => setPanel("people")}>{t("meet.call.view")}</button></div>}

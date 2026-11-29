@@ -251,7 +251,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     const ws = await accountsServer(t, {
       WORKSPACE_URL: "https://workspace.test", WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "off",
-      WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,slack,chatwebhooks,privatechannelfixture",
+      WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,automation,slack,chatwebhooks,privatechannelfixture",
       WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
       ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
     }, [...installed, observer], { outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -282,7 +282,30 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.capability("chat.forwardrule.create", { ...pair, recipient: { kind: "target", id: same.id } }, owner)).status, 403);
     const rule = await call("chat.forwardrule.create", pair);
     assert.equal(rule.receivePrivateText, true);
-    await call("chat.message.send", { conversation: room.id, thread: earlierNative.id, text: "An unrelated old thread" }, reader);
+    const selectedRule = { conversation: room.id, rule: rule.rule.id, incomingOnly: true };
+    assert.deepEqual((await mcp("chat.forwardrule.list", selectedRule)).rules.map((item: RuleReceipt) => item.rule.id), [rule.rule.id]);
+    assert.equal((await ws.capability("chat.forwardrule.list", selectedRule, other)).status, 404);
+    const inbox = await call("chat.conversation.self", {}, reader);
+    assert.deepEqual((await mcp("chat.forwardrule.list", { ...selectedRule, conversation: inbox.id })).rules, []);
+    const flowDefinition = {
+      document: { dsl: "1.0.0", namespace: "default", name: "paired-channel", version: "1.0.0", metadata: { chatMessage: { contains: "Ask" } } },
+      schedule: { on: { one: { with: { type: "chat.message.created", data: { conversation: room.id, sender: "rule:" + rule.rule.id } } } } },
+      do: [{ notify: { call: "chat.message.send:2@default", with: { conversation: inbox.id, text: "A board request arrived." } } }],
+    };
+    const invalid = await call("automation.flow.create", { definition: { ...flowDefinition, document: { ...flowDefinition.document,
+      metadata: { chatMessage: { contains: "Ask", mention: "native-review-app" } } } } }, reader);
+    const invalidRevision = { id: invalid.id, revision: invalid.draftRevision };
+    const findings = (await mcp("automation.flow.verify", invalidRevision)).findings;
+    assert.ok(findings.some((item: { severity: string; code: string; pointer: string }) => item.severity === "error" &&
+      item.code === "chat_pair_mention" && item.pointer === "/document/metadata/chatMessage/mention"));
+    assert.notEqual((await ws.capability("automation.flow.turnon", invalidRevision, reader)).status, 200);
+    const flow = await call("automation.flow.update", { id: invalid.id, expectedRevision: invalid.draftRevision, definition: flowDefinition }, reader);
+    const flowRevision = { id: flow.id, revision: flow.draftRevision };
+    await call("automation.flow.turnon", flowRevision, reader);
+    const notices = async () => (await mcp("chat.message.list", { conversation: inbox.id })).messages
+      .filter((msg: { text: string }) => msg.text === "A board request arrived.");
+
+    await call("chat.message.send", { conversation: room.id, thread: earlierNative.id, text: "Ask about an unrelated native thread" }, reader);
     await flush();
     assert.equal(stand.slackPosts.length, 0, "a reply to an unpaired historical root stays inside the workspace");
     const rawWords = "Ask <@U0ADA> and <@U0ADA|Spoofed>. Copy <@UNSEEN> and <@UWRONGTEAM>.";
@@ -316,6 +339,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(!stand.profileReads.includes("UNSEEN"), "a nonmember is never looked up in the outside directory");
     assert.deepEqual(original.sender, { id: "rule:" + rule.rule.id, kind: "app", name: "Ada Chen (Slack)", platform: "slack" });
     assert.equal((await ws.capability("chat.message.get", { conversation: room.id, message: original.id }, other)).status, 404);
+    assert.equal((await notices()).length, 1, "only one matching original message starts the selected channel flow");
+    assert.equal((await mcp("automation.run.list", { format: "document", flow: flow.id })).length, 1);
     assert.equal(stand.slackTexts.length, 0, "the incoming message looped back to its source");
     const target = (kind: string, id: string) => ({ recipient: { kind, id } });
     const input = { conversation: room.id, message: original.id };
@@ -466,8 +491,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(auditEntry?.operation?.onBehalfOf, "space-manager");
     assert.equal(stand.revisions.filter(entry => entry.method === "chat.delete" && entry.ts === replyOutside).length, 1);
     assert.equal(stand.slackPosts.length, 3, "updates and removal always address an earlier post");
+    const holding = await call("automation.flow.create", { definition: {
+      document: { dsl: "1.0.0", namespace: "default", name: "held-board", version: "1.0.0", metadata: { chatMessage: { contains: "Pending approval" } } },
+      schedule: { on: { one: { with: { type: "chat.message.created", data: { conversation: room.id, sender: "rule:" + rule.rule.id } } } } },
+      do: [{ reply: { listen: { to: { one: { with: { type: "chat.message.created", data: { conversation: inbox.id } } } } } } },
+        { notify: { call: "chat.message.send:2@default", with: { conversation: inbox.id, text: "Old pairing delivered" } } }],
+    } }, reader);
+    await call("automation.flow.turnon", { id: holding.id, revision: holding.draftRevision }, reader);
+    await incoming("before-rule-reactivates", stamp(), "Pending approval");
+    await flush();
+    const heldRuns = () => mcp("automation.run.list", { format: "document", flow: holding.id });
+    assert.deepEqual((await heldRuns()).map((run: { state: string }) => run.state), ["waiting"]);
     const pause = await call("chat.forwardrule.pause", { rule: rule.rule.id, expectedVersion: rule.version });
-    await incoming("during-pause", stamp(), "Private reply during pause", testSecret, pastRoot);
+    assert.deepEqual((await mcp("chat.forwardrule.list", selectedRule)).rules, []);
+    assert.ok((await mcp("automation.flow.verify", flowRevision)).findings.some((finding: { code: string }) => finding.code === "chat_pair"));
+    await incoming("during-pause", stamp(), "Ask during pause", testSecret, pastRoot);
     await flush();
     const beforePause = stand.revisions.length;
     await call("chat.message.edit", { conversation: room.id, message: nativeRoot.id, text: "Do not release while paused" }, reader);
@@ -475,6 +513,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(stand.revisions.length, beforePause);
     const resumed = await call("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: pause.version });
     assert.equal(resumed.rule.state, "active");
+    await call("chat.message.send", { conversation: inbox.id, text: "Release waiting steps" }, reader);
+    await flush();
+    assert.deepEqual((await heldRuns()).map((run: { state: string }) => run.state), ["failed"]);
+    assert.ok(!(await mcp("chat.message.list", { conversation: inbox.id })).messages.some((entry: { text: string }) => entry.text === "Old pairing delivered"));
+    assert.equal((await notices()).length, 1);
     stand.limitNextPost();
     for (const word of ["First after resume", "Second after resume"])
       await call("chat.message.send", { conversation: room.id, thread: root.id, text: word }, reader);
@@ -484,16 +527,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     while (stand.slackPosts.length < 5 && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 100)); await flush(); }
     assert.deepEqual(stand.slackPosts.slice(3).map(item => [item.thread_ts, item.text.split("\n").at(-1)]),
       [[pastRoot, "First after resume"], [pastRoot, "Second after resume"]]);
-    assert.ok(!(await replies(root.id)).some(item => item.text === "Private reply during pause"));
+    assert.ok(!(await replies(root.id)).some(item => item.text === "Ask during pause"));
     assert.equal(await incoming("shared-before-release", stamp(), "Private after rescope"), 200);
     stand.setSharedRoster(true);
     await flush();
     assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Private after rescope"));
     stand.setSharedRoster(false);
+    await incoming("before-install-reactivates", stamp(), "Pending approval from the old installation consent");
+    await flush();
+    assert.deepEqual((await heldRuns()).map((run: { state: string }) => run.state).sort(), ["failed", "waiting"]);
     const earlier = stamp();
     assert.equal(await incoming("profile-withdrawn", earlier, "Withdrawn"), 200);
     await call(installations.update.id, { id, privateChannelMessages: false });
+    assert.deepEqual((await mcp("chat.forwardrule.list", selectedRule)).rules, []);
     await call(installations.update.id, { id, privateChannelMessages: true });
+    await call("chat.message.send", { conversation: inbox.id, text: "Release after installation reactivation" }, reader);
+    await flush();
+    assert.deepEqual((await heldRuns()).map((run: { state: string }) => run.state), ["failed", "failed"]);
+    assert.ok(!(await mcp("chat.message.list", { conversation: inbox.id })).messages.some((entry: { text: string }) => entry.text === "Old pairing delivered"));
     const since = (await ws.database.chatPlatforms.installation("default", id))?.privateChannelSince;
     assert.ok(since, "the installation recorded the new consent time");
     assert.equal(await incoming("install-consent-boundary", (since / 1000).toFixed(6), "Ambiguous profile consent"), 200);

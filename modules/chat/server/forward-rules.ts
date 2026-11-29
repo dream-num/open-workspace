@@ -27,7 +27,8 @@ export const forwardStopReasons: Record<RuleStopReason, string> = {
   connectionOff: "The destination connection is turned off.", other: "The destination did not confirm delivery. Review it before resuming this rule.",
 };
 export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForwarding>, events?: Pick<Events, "publish">, now = Date.now,
-  handover?: { flows(): ForwardRuleFlows | undefined; member(workspace: string, user: string): Promise<boolean> }) {
+  handover?: { flows(): ForwardRuleFlows | undefined; member(workspace: string, user: string): Promise<boolean> },
+  consentSince?: (row: StoredForwardRule) => Promise<number | undefined>) {
   const repo = chat.repository;
   async function manager(store: ChatRepository, context: ExecutionContext, conversation: string) {
     const entry = await store.conversationMembership(context.workspace, conversation, context.actor.id);
@@ -48,11 +49,25 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     await events?.publish(context, forwardRuleChanged, { conversation: row.rule.source.conversation, rule: row.rule.id, version: publicView(row).version,
       state: row.removed ? "removed" : row.rule.state }, { id: `chat-forwardrule:${row.rule.id}:${publicView(row).version}`, subject: row.rule.source.conversation });
   }
-  async function list(context: ExecutionContext, source?: string, after = "", limit = 50) {
+  async function list(context: ExecutionContext, source?: string, after = "", limit = 50, rule?: string, incomingOnly = false) {
     if (source) await chat.within(context, source);
     else if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only an organization administrator may supervise forwarding rules.");
-    const rows = await repo.forwardingRules(context.workspace, source, after, limit + 1);
+    let rows: StoredForwardRule[];
+    if (rule) {
+      const found = await repo.forwardingRule(context.workspace, rule);
+      rows = found && !found.removed && found.rule.source.conversation === source && found.rule.id > after ? [found] : [];
+    } else {
+      rows = await repo.forwardingRules(context.workspace, source, after, limit + 1);
+    }
     const shown = rows.slice(0, limit);
+    const next = rows.length > limit ? shown.at(-1)!.rule.id : undefined;
+    if (incomingOnly) {
+      const eligible = await Promise.all(shown.filter(row => row.incoming && row.rule.state === "active").map(async row => {
+        const incomingSince = await consentSince?.(row);
+        return incomingSince === undefined ? [] : [{ ...publicView(row), incomingSince }];
+      }));
+      return { rules: eligible.flat(), ...(next && { next }) };
+    }
     const rules = await Promise.all(shown.map(async row => {
       const view = publicView(row);
       if (!source) return view;
@@ -65,7 +80,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       }));
       return { ...view, destinations };
     }));
-    return { rules, ...(rows.length > limit && { next: shown.at(-1)!.rule.id }) };
+    return { rules, ...(next && { next }) };
   }
   async function preview(context: ExecutionContext, conversation: string, recipient: RuleRecipient, example: string, message?: string): Promise<ForwardPreview> {
     const room = await manager(repo, context, conversation);

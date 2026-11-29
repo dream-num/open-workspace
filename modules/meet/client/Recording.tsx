@@ -3,7 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { errorText } from "@open-workspace/client-core/shell";
-import type { CallRecordingStatus, RecordingView } from "@open-workspace/core/call-artifacts";
+import { recordingNotesCommand, type CallRecordingStatus, type RecordingView } from "@open-workspace/core/call-artifacts";
 
 /*
  * Recording in a call, as Google Meet shows it (docs/ui/meet.md, "Recording"; R5; RTC-037, RTC-041): a pill at the
@@ -42,11 +42,15 @@ export function RecordingPill({ status }: { status?: CallRecordingStatus }) {
   return <div className="mr-pill" role="status" aria-live="polite"><span className="mr-dot" aria-hidden="true"/>{t("meet.recording.pill")}</div>;
 }
 
-export function RecordingPanel({ status, refresh }: { status: CallRecordingStatus; refresh(): Promise<void> }) {
+export function RecordingPanel({ status, refresh, organizer, requested, onRequest }: {
+  status: CallRecordingStatus; refresh(): Promise<void>; organizer: boolean; requested?: string; onRequest(recording: string): void;
+}) {
   const t = useT();
   // With Drive, a recording is saved in the organizer's Drive as Google Meet saves one (R5); without it, it stays its starter's.
-  const [drive, setDrive] = useState(false);
-  useEffect(() => { void serverStatus().then((server) => setDrive(!!server?.modules && "files" in server.modules)); }, []);
+  const [modules, setModules] = useState<Record<string, unknown>>();
+  useEffect(() => { void serverStatus().then(server => setModules(server?.modules)); }, []);
+  const drive = modules && "files" in modules;
+  const minutes = modules && "minutes" in modules;
   const [asking, setAsking] = useState<"start" | "stop">();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -55,6 +59,16 @@ export function RecordingPanel({ status, refresh }: { status: CallRecordingStatu
     setBusy(true); setProblem(undefined);
     try { await callCapability(`recording.recording.${what}`, { call: status.call }); setAsking(undefined); await refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
   };
+  const requestNotes = async (recording: string) => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      await callCapability(recordingNotesCommand.id, { call: status.call, recording });
+      onRequest(recording);
+    } catch (error) { setProblem(errorText(error)); }
+    finally { setBusy(false); }
+  };
+  const running = status.recording?.state === "recording" ? status.recording.id : undefined;
   return <div className="mrec">
     <h3 className="mr-title">{t("meet.recording.title")}</h3>
     <p>{t("meet.recording.tracks")}</p>
@@ -64,6 +78,9 @@ export function RecordingPanel({ status, refresh }: { status: CallRecordingStatu
     {problem && <p role="alert" className="mr-problem">{problem}</p>}
     {on ? <button type="button" className="mr-action" disabled={!status.stop.allowed || busy} title={status.stop.reason} onClick={() => setAsking("stop")}>{t("meet.recording.stop")}</button>
       : <button type="button" className="mr-action" disabled={!status.start.allowed || busy} title={status.start.reason} onClick={() => setAsking("start")}>{t("meet.recording.start")}</button>}
+    {organizer && minutes && running && (requested === running
+      ? <p role="status">{t("meet.recording.notesRequested")}</p>
+      : <><p>{t("meet.recording.notesScope")}</p><button type="button" className="mr-action" disabled={busy} onClick={() => void requestNotes(running)}>{t("meet.recording.requestNotes")}</button></>)}
     {!on && !status.start.allowed && status.start.reason && <p className="mr-note">{status.start.reason}</p>}
     {asking && <div className="mr-dialog" role="dialog" aria-modal="true" aria-label={t(asking === "start" ? "meet.recording.confirmTitle" : "meet.recording.stopTitle")}>
       <h2>{t(asking === "start" ? "meet.recording.confirmTitle" : "meet.recording.stopTitle")}</h2>

@@ -249,10 +249,19 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
    * the group as an account shared with them. The account is found by the group's address, or by its local part
    * where the session names it so (modules/mail/DESIGN.md, "Open").
    */
-  async function reach(access: MailboxAccess) {
+  async function reach(access: MailboxAccess, existing?: Session) {
     const address = access.address.trim().toLowerCase();
     const login = (access.via ?? access.address).trim().toLowerCase();
-    const current = await session(login);
+    if (access.retained && access.retained.server !== base) throw new WorkspaceError("forbidden", "This retained mailbox belongs to another mail server.");
+    const current = existing ?? await session(login);
+    if (access.retained) {
+      const kept = access.retained;
+      const account = current.accounts[kept.account];
+      if (current.accountId !== kept.readerAccount || !account || account.isPersonal !== false || account.name.toLowerCase() !== address) {
+        throw new WorkspaceError("forbidden", "The successor no longer has the original mailbox on this mail server.");
+      }
+      return { login, session: current, accountId: kept.account, own: current.accountId };
+    }
     if (!access.via || login === address) return { login, session: current, accountId: current.accountId, own: current.accountId };
     const local = address.slice(0, address.lastIndexOf("@"));
     const found = Object.entries(current.accounts).find(([, account]) => !account.isPersonal && [address, local].includes(account.name.trim().toLowerCase()));
@@ -416,6 +425,29 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   const groupIds = (value: Record<string, boolean> | string[] | undefined) => Array.isArray(value) ? value : Object.keys(value ?? {}).filter((key) => (value as Record<string, boolean>)[key]);
 
   return {
+    /** Inspect the existing user and the successor's actual rights. No sign-in as the leaver or access to message contents. */
+    async retainedAccess(address: string, via: string) {
+      const rows = result(await admin([["x:Account/get", { ids: null, properties: ["@type", "emailAddress", "permissions"] }, "a"]]), "a").list as
+        { id: string; "@type": string; emailAddress?: string; permissions?: { "@type": string; disabledPermissions?: Record<string, boolean> } }[];
+      const source = rows.find(row => row["@type"] === "User" && row.emailAddress?.toLowerCase() === address);
+      const denied = source?.permissions?.disabledPermissions;
+      if (!source || source.permissions?.["@type"] !== "Merge" || !denied?.authenticate || !denied.emailSend) {
+        throw new WorkspaceError("precondition_failed", "In Stalwart, explicitly deny Authenticate and Email Send on the original user before retaining its mailbox.");
+      }
+      const reader = await session(via);
+      const retained = { server: base, account: source.id, readerAccount: reader.accountId };
+      const where = await reach({ address, via, retained }, reader);
+      const get = (properties: string[]): Invocation[] => [["Mailbox/get", { accountId: source.id, ids: null, properties }, "folders"]];
+      const all = result(await call(connection.user, "/jmap/", [MAIL], get(["id"])), "folders").list as { id: string }[];
+      const visible = result(await jmap(where, get(["id", "role", "myRights"])), "folders").list as
+        { id: string; role?: string; myRights?: Record<string, boolean> }[];
+      const readable = new Set(visible.filter(folder => folder.myRights?.mayReadItems &&
+        Object.entries(folder.myRights).every(([right, allowed]) => right === "mayReadItems" || allowed === false)).map(folder => folder.id));
+      if (!visible.some(folder => folder.role === "inbox") || !all.length || all.length !== readable.size || !all.every(folder => readable.has(folder.id))) {
+        throw new WorkspaceError("precondition_failed", "In Stalwart, give the successor only Read Items on every original mailbox folder, including the Inbox.");
+      }
+      return retained;
+    },
     /** For the deployment's trusted import worker only. Resolve the primary JMAP account under the selected mailbox login. */
     async importTarget(address: string) {
       const current = await session(address);

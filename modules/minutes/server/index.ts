@@ -1,10 +1,12 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef } from "@open-workspace/core/files";
 import { callerOf, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
-import { minutesDocumentCommand, summarySchema } from "@open-workspace/core/call-artifacts";
-import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TRANSCRIPT_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { minutesDocumentCommand, recordingNotesCommand, summarySchema, type RecordingNotesRequest } from "@open-workspace/core/call-artifacts";
+import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { CALLS } from "@open-workspace/server-core/calls";
+import { recordingNotes } from "./recording-notes.ts";
 import { automaticMinutes, requestKind } from "./automatic.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
@@ -22,19 +24,32 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS], provides: [MEETING_MINUTES_SOURCE],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS], provides: [MEETING_MINUTES_SOURCE],
     configuration: [{ key: "minutes.automatic", type: "boolean", version: 1, effect: "live", scopes: ["organization"], default: false,
       label: "Automatically take meeting notes", description: "When an organizer's automatic meeting transcript finishes, generate cited minutes and save them as a private Smart Doc when Office is installed. Requires automatic transcription and a configured minutes model." }],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
     aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes on request or when the organization enables notes for a meeting organizer’s automatic transcript.", uses: [use], runs: "itself" }],
-    events: ["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
-      resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) })) },
+    events: [{ type: "minutes.recording.requested", version: 1, resource: "recording.recording", description: "The organizer requested private notes for one active recording.", data: object({ recording: id, call: id, task: id }) }, ...["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
+      resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) }))] },
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
     const reader = services.get(MEETING_TRANSCRIPT_SOURCE);
     const eligible = automaticMinutes(reader, services.get(CONFIGURATION), tasks, services.get(EVENTS), registry);
+    const liveNotes = recordingNotes(registry, tasks, services.get(EVENTS), services.find(CALLS), services.find(RECORDING_SPEECH_SOURCE));
+    const requestNotes: Capability<Pick<RecordingNotesRequest, "call" | "recording">> = {
+      definition: { ...common, ...recordingNotesCommand, requires: { scopes: ["write"] }, kind: "command", effect: "write", openWorld: true,
+        acts: [{ act: "create", resource: "recording.recording", target: "recording", reaches: ["outside"] }],
+        description: "Request private cited notes for this meeting organizer from an existing, active recording. The organization's speech and text models process the saved recording after capture finishes. The request also creates a private Smart Doc where Office is installed. Repeating it keeps the same task." },
+      retainResult: false,
+      async availability(ctx) {
+        if (!services.find(RECORDING_SPEECH_SOURCE)?.duringCapture) return { state: "not_configured", reason: "The recording service cannot accept live notes requests." };
+        const speech = await models.available("transcription.speech", ctx, "durable-task");
+        return speech.state === "ready" ? models.available(use, ctx, "durable-task") : speech;
+      },
+      check: async (input, ctx) => { await liveNotes.active(ctx, input); return []; }, run: (input, ctx) => liveNotes.request(ctx, input),
+    };
     const service = meetingMinutes(services.get(MEETING_SUMMARIES), reader, permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS));
     services.provide(MEETING_MINUTES_SOURCE, { async read(context, { summary, expectedRevision }, automatic) {
       if (automatic) {
@@ -138,6 +153,6 @@ export const minutes: ServerModule = {
         return { canGenerate: !allowed.refusal };
       },
     };
-    return { capabilities: [generate, get, find, edit, exportText, notify], status: () => ({ citations: true }) };
+    return { capabilities: [requestNotes, generate, get, find, edit, exportText, notify], status: () => ({ citations: true }) };
   },
 };

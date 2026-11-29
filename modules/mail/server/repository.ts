@@ -1,5 +1,5 @@
 import type { ImportSourceServer, MailImportView } from "@open-workspace/core/mail-import";
-import type { DeliveryStatus, MailProviderKind, MailServerAddress, SendOutcome } from "@open-workspace/mail-contracts";
+import type { DeliveryStatus, MailProviderKind, MailServerAddress, RetainedMailAccess, SendOutcome } from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -27,6 +27,8 @@ export interface MailBindingRecord {
   secret?: string;
   kind?: "personal" | "shared" | "delegated";
   via?: string;
+  /** The leaver and immutable JMAP account identities for a retained, read-only Stalwart binding. */
+  retained?: RetainedMailAccess & { former: string };
   name?: string;
   /** `auth` is `oauth` for servers signed in to with a token (E3's second part); a password for applications otherwise. */
   server?: { imap: MailServerAddress; smtp: MailServerAddress; user: string; auth?: "password" | "oauth"; features?: ImapFeatures };

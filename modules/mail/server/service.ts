@@ -78,6 +78,10 @@ export interface DraftInput {
 export interface ForwardInput extends SendInput { message: string }
 
 const normalized = (list: string[] | undefined) => [...new Set((list ?? []).map((entry) => entry.trim().toLowerCase()).filter(Boolean))];
+function replyRecipients(message: MailMessage, mailbox: string): string[] {
+  if (message.from === mailbox) return normalized(message.to);
+  return normalized(message.replyTo.length ? message.replyTo : [message.from]).filter(address => address !== mailbox);
+}
 const prefixed = (prefix: string, subject: string) => new RegExp(`^${prefix}:`, "i").test(subject.trim()) ? subject.trim() : `${prefix}: ${subject.trim()}`;
 const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`).join("\n");
 const DAY = 24 * 60 * 60 * 1000;
@@ -459,8 +463,7 @@ export function createMail(deps: {
     const message = await original(context, target.mailbox, reading, input.message);
     const self = target.mailbox.address;
     const mine = message.from === self;
-    const back = mine ? message.to : message.replyTo.length ? message.replyTo : [message.from];
-    const to = input.to ? addresses(input.to, "to") : normalized(back).filter((entry) => entry !== self || mine);
+    const to = input.to ? addresses(input.to, "to") : replyRecipients(message, self);
     const cc = input.cc ? addresses(input.cc, "cc") : input.all ? normalized([...(mine ? [] : message.to), ...message.cc]).filter((entry) => entry !== self && !to.includes(entry)) : [];
     const written = input.text ?? "";
     return {
@@ -945,17 +948,21 @@ export function createMail(deps: {
       const { mailbox, access } = await use(context, input.mailbox, "sendAs");
       const save = able(mailbox, "drafts", "saveDraft");
       const before = input.draft ? await draftOf(context, mailbox, access, input.draft) : undefined;
+      let to = valid(input.to);
+      let subject = input.subject?.trim() ?? "";
       let inReplyTo = before?.inReplyTo;
       let references = before?.references;
       if (!before && input.reply) {
         const answered = await original(context, mailbox, mailbox.rights.read ? access : (await use(context, input.mailbox, "read")).access, input.reply);
+        if (input.to === undefined) to = valid(replyRecipients(answered, mailbox.address));
+        if (input.subject === undefined) subject = prefixed("Re", answered.subject);
         if (answered.messageId) { inReplyTo = answered.messageId; references = [...answered.references, answered.messageId]; }
       }
       const kept = (before?.attachments ?? []).filter((file) => !input.keep || input.keep.includes(file.blobId));
       const added = files(input.attachments);
       checkSize([...kept, ...added]);
       const from = mailbox.address;
-      const fields = { from, to: valid(input.to), cc: valid(input.cc), bcc: valid(input.bcc), subject: input.subject?.trim() ?? "", text: input.text ?? "" };
+      const fields = { from, to, cc: valid(input.cc), bcc: valid(input.bcc), subject, text: input.text ?? "" };
       const messageId = `${randomUUID()}@${domainOf(from)}`;
       const saved = await save(context.workspace, access, { ...fields, messageId, ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), attachments: [...kept, ...added] }, before?.id);
       await deps.events?.publish(context, "mail.draft.changed", { mailbox: from, draft: saved.id, state: "saved", ...(before ? { replaces: before.id } : {}) }, { subject: from });

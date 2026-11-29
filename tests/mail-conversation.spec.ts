@@ -125,16 +125,17 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     expect(JSON.stringify(turns[2].messages.filter(message => message.role === "tool"))).toContain(body);
     expect(JSON.stringify(turns)).not.toContain(other);
     const answer = "I received orchard-7241 and will complete the handoff.";
-    await script([{ toolCalls: [{ name: "mail_draft_save", arguments: { mailbox: alice, reply: opened.id, subject: "Unverified guess", to: [bob], text: "Not from the conversation." } }] }, { toolCalls: [{ name: "mail_draft_save", arguments: { mailbox: alice, reply: opened.id, subject: "Re: Project handoff", to: [bob], text: answer } }] }, { text: "Your reply is ready in Drafts." }]);
+    await script([{ toolCalls: [{ name: "mail_draft_save", arguments: { mailbox: alice, reply: opened.id, subject: "Unverified guess", to: [bob], text: "Not from the conversation." } }] }, { text: "Your reply was saved without a write." }, { text: JSON.stringify({ text: answer }) }]);
     await side.getByRole("button", { name: "New conversation" }).click();
     await side.getByText("Prepare a reply in Drafts for me to review", { exact: true }).click();
     await allow("mail.thread.get");
     await allow("mail.draft.save");
-    await expect(side.locator(".cp-text").last()).toHaveText("Your reply is ready in Drafts.");
+    await expect(side.locator(".cp-text").last()).toHaveText(answer);
     const drafting = (await requests()).slice(turns.length);
     expect(drafting).toHaveLength(3);
     expect(drafting[0].tools).toEqual(["mail_thread_get"]);
     expect(drafting[1].tools.sort()).toEqual(["mail_draft_save", "mail_thread_get"]);
+    expect(drafting[2].tools).toEqual([]);
     expect(JSON.stringify(drafting[0].messages)).not.toContain(body);
     expect(JSON.stringify(drafting[1].messages.filter(message => message.role === "tool"))).toContain(body);
     expect((await search("sent")).map(row => row.id)).toEqual(sentBefore);
@@ -152,6 +153,31 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     await page.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: /Drafts/ }).click();
     await page.getByRole("list", { name: "Messages" }).getByText("Re: Project handoff", { exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Re: Project handoff" }).getByRole("textbox", { name: "Message", exact: true })).toHaveValue(answer);
+    await page.goto("about:blank");
+    await page.goto(server.origin + "/#/mail/" + encodeURIComponent(alice) + "/inbox/" + encodeURIComponent(opened.id));
+    await expect(page.getByRole("heading", { name: "Project handoff" })).toBeVisible();
+    if (!await side.isVisible()) await page.getByRole("button", { name: "Ask Copilot" }).click();
+    await side.getByRole("button", { name: "New conversation" }).click();
+    const autonomy = (await call("copilot.policy.get")).find((rule: { key: string }) => rule.key === "copilot.agentAutonomy");
+    await call("copilot.policy.update", { key: autonomy.key, value: "suggest", expectedVersion: autonomy.version });
+    const declined = "Private proposed reply that never enters Drafts.";
+    await script([read, { toolCalls: [{ name: "mail_draft_save", arguments: { mailbox: alice, reply: opened.id, text: declined } }] }]);
+    await side.getByText("Prepare a reply in Drafts for me to review", { exact: true }).click();
+    await expect.poll(async () => {
+      if (!await confirm.isVisible()) return "";
+      const question = await confirm.innerText();
+      if (question.includes("mail.thread.get")) await confirm.getByRole("button", { name: "Allow", exact: true }).click();
+      return question;
+    }).toContain("mail.draft.save");
+    await confirm.getByRole("button", { name: "Don't allow", exact: true }).click();
+    const declinedTurn = side.locator(".cp-turn").last();
+    await expect(declinedTurn).toHaveAttribute("data-state", "failed");
+    const replay = await call("copilot.run.read", { id: await declinedTurn.getAttribute("data-run"), after: 0 });
+    expect(replay.run.answer).toBe("");
+    expect(JSON.stringify(replay.events)).not.toContain(declined);
+    expect((await search("drafts")).map(row => row.id)).toEqual(drafts.map(row => row.id));
+    const beforeRevocation = await requests();
+    expect(beforeRevocation).toHaveLength(turns.length + drafting.length + 2);
     // A viewer gets the read action alone. A cached reference ceases to work as soon as membership is withdrawn.
     const shared = "support@openworkspace.test";
     await call("mail.shared.create", { address: shared, name: "Support" });
@@ -192,7 +218,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     });
     expect(refusedRun.isError).toBe(true);
     expect(refusedRun.content[0].text).toContain("Open a readable mail conversation");
-    expect(await requests()).toHaveLength(turns.length + drafting.length);
+    expect(await requests()).toEqual(beforeRevocation);
   } finally {
     try { await server.stop(); } finally {
       try { await mail?.stop(); } finally { await model?.close(); }

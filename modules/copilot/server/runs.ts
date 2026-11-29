@@ -594,7 +594,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const requests = options.requests;
     if (!requests || live.stopping || signal?.aborted) return Promise.resolve(undefined);
     const question: RunAsk = {
-      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(tool.shown === undefined ? {} : { input: tool.shown }),
+      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(tool.shown === undefined || (live.bounded && tool.capability === "mail.draft.save") ? {} : { input: tool.shown }),
       question: tool.question ?? `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
@@ -793,7 +793,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             target: namesTarget(live.record.target, event.input), outcome: "running", at: now(),
           };
           live.record.steps.push(step);
-          emit(live, { type: "tool.started", call: event.call, capability: step.capability, title: step.title, effect: step.effect, input: event.input, target: step.target });
+          // The approval request keeps the proposed draft. The event log only shows a body after Mail accepts it.
+          const input = live.bounded && step.capability === "mail.draft.save" ? {} : event.input;
+          emit(live, { type: "tool.started", call: event.call, capability: step.capability, title: step.title, effect: step.effect, input, target: step.target });
           void save(live);
         } else {
           if (event.isError) forgetTaskReads(live.record);
@@ -1032,8 +1034,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const selectedTool = selectionRead && tools.find(tool => tool.capability === selectionRead.capability);
         if (selectionRead && !selectedTool) throw new WorkspaceError("forbidden", "The selected content is unavailable to the assistant.");
         const selectedInput = bounded && selectionRead && bounded.check(selectionRead.capability, selectionRead.input);
+        const draft = input.mailAction === "draftReply" && tools.find(tool => tool.capability === "mail.draft.save");
+        if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
+          ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),
           async authorize(readCalls: readonly string[]) {
             const refusal = await checkAction(live, selectedTool, selectedInput);
             if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);

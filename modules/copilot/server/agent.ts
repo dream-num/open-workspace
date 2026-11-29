@@ -58,7 +58,13 @@ export interface AgentTask {
   /** The use of a model the run asks for. */
   use: string;
   /** An explicit app shortcut needs this authorized read before publishing an answer. */
-  sourceRead?: { name: string; input: Record<string, unknown>; authorize(readCalls: readonly string[]): Promise<void> };
+  sourceRead?: {
+    name: string;
+    input: Record<string, unknown>;
+    authorize(readCalls: readonly string[]): Promise<void>;
+    /** A Mail reply has one destination chosen by the app. Only its body comes from the model. */
+    replyDraft?: { name: string; input: Record<string, unknown> };
+  };
   /** How many model calls the run may make. */
   maxTurns: number;
   /** Whose run it is, for the model calls. */

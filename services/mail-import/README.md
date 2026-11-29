@@ -47,6 +47,17 @@ To repeat this case, provision four empty, disposable Dovecot accounts named `{e
 
 For MAIL-095, also set `WORKSPACE_TEST_MAIL_IMPORT_RATE=1`. Seed time is excluded. The timer begins at the administrator’s MCP command and ends when HTTP reports completion of 256 new messages. A second 256-message burst is stopped through HTTP only after the target begins receiving it. Resumption checks the hashes, folders, flags and dates of all 514 messages, including the two earlier deliveries. On the separate Debian 12 Dovecot ARM64 source and local macOS ARM64 Stalwart target, SQLite copied 82.4 messages/s and stopped in 816 ms. PostgreSQL copied 137.4 messages/s and stopped in 1,088 ms. Those measurements use the small multipart fixture messages above.
 
+### Search after importing into a large mailbox
+
+Set `WORKSPACE_TEST_MAIL_SEARCH_SCALE=1` with the native archives and the test PostgreSQL URL to run MAIL-096. The qualifier creates 100,000 distinct messages through Stalwart JMAP in a private folder in the recipient's mailbox. It waits for all 100,000 bodies to appear in the upstream full-text index, then copies additional dated messages through the ordinary workspace import. The recipient searches across their whole mailbox by sender, date range and attachment over HTTP and MCP. A separate body search returns the first result and the exact total of 100,000. The shared mailbox holds a similar message and its access is revoked later in the same case.
+
+Native Stalwart 1.2.0 on macOS ARM64 produced these end-to-end times on a running, indexed mailbox. Time to find the imported message starts at the public copy request.
+
+| Workspace database | Filtered HTTP search | Filtered MCP search | HTTP body search, first page and total | Imported message found |
+| --- | ---: | ---: | ---: | ---: |
+| SQLite | 6 ms | 7 ms | 5 ms | 1,090 ms |
+| PostgreSQL | 6 ms | 8 ms | 5 ms | 1,113 ms |
+
 ## Remaining acceptance
 
 Administrators can use an existing personal connection or an import-only sign-in. With personal imports enabled, members can enter their own source in Web Mail settings. The [cutover guide](../../docs/guides/mail-cutover.md) and Admin’s “Switch incoming mail to this server” steps describe a public MX change. Independent inbound and outbound delivery require a deployment-owned domain and internet mail service under E5.

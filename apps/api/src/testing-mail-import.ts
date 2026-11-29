@@ -28,7 +28,7 @@ interface TeamMailbox {
 export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
-  search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>;
+  search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>; measureSearch?: boolean;
     browser?(options: { origin: string; cookie: string; revoke(): Promise<void> }): Promise<void> };
   teamProvider: "Dovecot" | "Stalwart"; teamMailboxes(): Promise<TeamMailbox[]>;
   personalBrowser?(options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }): Promise<void>;
@@ -123,6 +123,7 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.deepEqual(await ok("mail.import.list", {}, other), []);
   assert.equal((await capability("mail.import.get", { id }, other)).status, 404);
   await options.beforeCopy();
+  const copyStartedAt = performance.now();
   const launched = await tool("mail_import_run", { id, revision: created.revision });
   assert.ok(!launched.isError, launched.content[0]?.text);
   const queued: MailImportView = JSON.parse(launched.content[0].text);
@@ -155,16 +156,40 @@ export async function qualifyMigration(t: TestContext, options: {
     async function indexed(mailbox: string, wanted: string) {
       const deadline = Date.now() + 20_000;
       for (;;) {
+        const start = performance.now();
         const answer = await ok<Page>("mail.message.search", { mailbox, ...query }, recipient);
+        const elapsed = performance.now() - start;
+        if (options.search.measureSearch && mailbox === target) assert.ok(elapsed < 2000, "MAIL-096 requires a search in under two seconds");
         if (answer.messages.length) {
           assert.deepEqual(answer.messages.map(row => [row.subject, row.from, row.receivedAt, row.hasAttachment]), [[wanted, sender, at, true]]);
-          break;
+          return elapsed;
         }
         assert.ok(Date.now() < deadline, "Stalwart did not index " + wanted);
         await wait(100);
       }
     }
-    await indexed(target, privateSubject);
+    const byHttp = await indexed(target, privateSubject);
+    if (options.search.measureSearch) {
+      const findable = performance.now() - copyStartedAt;
+      assert.ok(findable < 10 * 60_000, "The imported email must be searchable within ten minutes of the copy.");
+      const allStarted = performance.now();
+      const all = await ok<Page & { total: number }>("mail.message.search", {
+        mailbox: target, folder: "all", body: "searchhistory", limit: 1,
+      }, recipient);
+      const allElapsed = performance.now() - allStarted;
+      assert.equal(all.total, 100_000, "All historical messages must be visible in the recipient's full-text search");
+      assert.equal(all.messages.length, 1);
+      assert.match(all.messages[0].subject, /^Project \d+ update \d+$/);
+      assert.ok(allElapsed < 2_000, "The broad full-text query must also answer within two seconds");
+      const start = performance.now();
+      const found = await tool("mail_message_search", { mailbox: target, ...query }, recipient);
+      const byMcp = performance.now() - start;
+      assert.ok(!found.isError, found.content[0]?.text);
+      assert.ok(byMcp < 2_000, "MAIL-096 requires an MCP search in under two seconds");
+      assert.deepEqual((JSON.parse(found.content[0].text) as Page).messages.map(row => row.subject), [privateSubject]);
+      t.diagnostic(engine + ": search in the populated native mailbox took " + Math.round(byHttp) + " ms over HTTP and " +
+        Math.round(byMcp) + " ms over MCP; 100,000 full-text matches in " + Math.round(allElapsed) + " ms; imported mail found " + Math.round(findable) + " ms after the copy request");
+    }
     await indexed(shared, sharedSubject);
     for (const condition of [{ from: "missing@example.test" }, { after: at + 30_000 }, { before: at - 30_000 }, { hasAttachment: false }]) {
       assert.deepEqual((await ok<Page>("mail.message.search", { mailbox: target, ...query, ...condition }, recipient)).messages, []);

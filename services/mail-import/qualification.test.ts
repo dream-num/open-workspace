@@ -16,12 +16,14 @@ import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } fro
 import { qualifyMigration } from "../../apps/api/src/testing-mail-import.ts";
 import { createImportWorker } from "./server.ts";
 import { copyMailbox } from "./copy.ts";
+import { populateSearchHistory } from "./testing-search-history.ts";
 
 const execute = promisify(execFile);
 const archivePath = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
 const vandelayPath = process.env.WORKSPACE_TEST_VANDELAY_ARCHIVE;
 const dovecotFile = process.env.WORKSPACE_TEST_DOVECOT_FIXTURE;
 const measureRate = process.env.WORKSPACE_TEST_MAIL_IMPORT_RATE === "1";
+const measureSearch = process.env.WORKSPACE_TEST_MAIL_SEARCH_SCALE === "1";
 const domain = "openworkspace.test";
 const alice = `alice@${domain}`, bob = `bob@${domain}`;
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -49,11 +51,12 @@ function message(id: string, sender = alice, recipient = `Bob <${bob}>`, body = 
 }
 
 test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
-  skip: !dovecotFile && !measureRate && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false, timeout: 120_000,
+  skip: !dovecotFile && !measureRate && !measureSearch && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false,
+  timeout: measureSearch ? 30 * 60_000 : 120_000,
 }, async (t) => {
   if (measureRate) assert.ok(dovecotFile, "MAIL-095 requires the separate Dovecot fixture.");
-  if (dovecotFile) assert.ok(archivePath && vandelayPath && process.env.WORKSPACE_TEST_DATABASE_URL,
-    "Independent IMAP qualification requires both native archives and the test PostgreSQL URL.");
+  if (dovecotFile || measureSearch) assert.ok(archivePath && vandelayPath && process.env.WORKSPACE_TEST_DATABASE_URL,
+    "Native migration qualification requires both archives and the test PostgreSQL URL.");
   const dovecot: { port: number; passwords: Record<string, string> } | undefined =
     dovecotFile ? JSON.parse(await readFile(dovecotFile, "utf8")) : undefined;
   const platform = `${process.platform}-${process.arch}`;
@@ -439,6 +442,17 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         assert.ok((await snapshot(bob, targetId)).some(row => row.hash === hash(message("oauth-batch"))));
       } finally { await new Promise<void>(resolve => bridge.close(() => resolve())); }
     });
+    if (measureSearch) {
+      const upload = await fetch(target.uploadUrl.replace("{accountId}", targetId), { method: "POST",
+        headers: { ...headers(bob), "content-type": "application/octet-stream" }, body: Buffer.from("synthetic attachment") });
+      assert.ok(upload.ok);
+      const { blobId } = await upload.json();
+      await populateSearchHistory({
+        accountId: targetId, address: bob, domain, directory, blobId, arrival,
+        maxObjectsInSet: target.capabilities["urn:ietf:params:jmap:core"].maxObjectsInSet,
+        call: async (method, args) => (await jmap(bob, [[method, args, "answer"]])).answer,
+      });
+    }
     for (const engine of ["sqlite", "postgres"] as const) {
       await t.test(engine + ": the public HTTP and MCP task copies into real Stalwart and erases only its private archive", {
         skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL,
@@ -463,7 +477,7 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
             browser: async (options: { origin: string; cookie: string }) => (await import("../../tests/support/mail-import-browser.ts")).migrationPage({
               ...options, source: alice, target: bob, engine, imapPort: port, privatePassword: connection.passwords.alice, screenshots: process.env.WORKSPACE_TEST_MAIL_IMPORT_SCREENSHOTS,
             }) }),
-          search: { sender, shared, privateSubject: "Migration " + marker, sharedSubject: "Migration " + sharedMarker, arrival,
+          search: { sender, shared, privateSubject: "Migration " + marker, sharedSubject: "Migration " + sharedMarker, arrival, measureSearch,
             ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && {
               browser: async (options: { origin: string; cookie: string; revoke(): Promise<void> }) =>
                 (await import("../../tests/support/imported-mail-search.ts")).importedMailSearch({ ...options, mailbox: bob, shared, sender,

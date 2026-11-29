@@ -128,7 +128,15 @@ export type MailFolder = (typeof mailFolders)[number];
  * which on Stalwart is a group that cannot sign in, through the mailbox of the member who asks (`via`), in which the
  * provider shows it as a shared account. Whether the person may use it is the module's to check before it asks.
  */
+export interface RetainedMailAccess {
+  /** The selected deployment and the two existing JMAP accounts. An address can be assigned again. */
+  server: string;
+  account: string;
+  readerAccount: string;
+}
+
 export interface MailboxAccess {
+  retained?: RetainedMailAccess;
   address: string;
   via?: string;
   /**

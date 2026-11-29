@@ -19,7 +19,7 @@ import { installed } from "./modules.ts";
 import { createLogger } from "./logs.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
-interface RuleReceipt { rule: { id: string; paused?: { by: string } } }
+interface RuleReceipt { rule: { id: string; paused?: { by: string }; stopped?: { why: string } } }
 interface ForwardPreview { preview: string; destinations: { refusal?: string; text: string; files: { id: string; name: string; url?: string; mode: string; allCanOpen: boolean }[] }[] }
 interface ForwardReceipt { deliveries: { state: string; task?: string; message?: string }[] }
 
@@ -140,7 +140,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       };
       const ws = await accountsServer(t, {
         WORKSPACE_URL: "https://workspace.example.test",
-        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
+        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,notifications,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
         // Queued sends run when the test says, so that what changes between queueing and running is seen.
         WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
         WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
@@ -326,8 +326,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await postForRule("BAT-05 while paused");
       await performRuleWork();
       assert.equal(rulePosts().length, 2);
-      await ok("chat.forwardrule.remove", { rule: createdRule.rule.id, expectedVersion: 2 });
+      await ok("chat.forwardrule.resume", { rule: createdRule.rule.id, expectedVersion: 2 }, bob);
       await ok(ops.remove.id, { id: ruleTarget.id });
+      await postForRule("BAT-05 after destination removal");
+      await performRuleWork();
+      const stopped = await ok<{ rules: RuleReceipt[] }>("chat.forwardrule.list", { conversation: ruleSource.id }, bob);
+      assert.equal(stopped.rules[0].rule.stopped?.why, "targetRemoved");
+      const notices = async (as: Headers) => (await ok<{ notifications: { category: string; title: string; body?: string; link?: string }[] }>(
+        "notifications.notification.list", {}, as)).notifications.filter(notice => notice.category === "forwarding");
+      const managerNotices = await notices(bob);
+      assert.equal(managerNotices.length, 1);
+      assert.equal(managerNotices[0].title, "Chat forwarding stopped");
+      assert.equal(managerNotices[0].body, "The destination is no longer available.");
+      assert.equal(managerNotices[0].link, `/#/chat/c/${ruleSource.id}`);
+      assert.deepEqual(await notices(grace), []);
+      assert.equal(rulePosts().length, 2);
+      await ok("chat.forwardrule.remove", { rule: createdRule.rule.id, expectedVersion: 4 });
       // Sending checks the chosen targets again: those the caller may not use are left out.
       const context = (actor: string, role: "member" | "guest") => ({ workspace: "default", role, actor: { id: actor, name: actor, kind: "person" as const }, scopes: ["read" as const], channel: "http" as const, requestId: "check" });
       const checked = await port()!.get(context("bob", "member"), [made.slack.id, made.feishu.id, rules.id, "unknown"], { purpose: "forward" });

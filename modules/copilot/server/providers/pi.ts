@@ -54,6 +54,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  */
 export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead">): StreamFn {
   let requestedSource = false;
+  const usedToolCallIds = new Set<string>();
   return (model, transcript, options) => {
     const stream = createAssistantMessageEventStream();
     const partial: AssistantMessage = { role: "assistant", content: [], api: model.api, provider: model.provider, model: task.use, usage: zero(), stopReason: "stop", timestamp: Date.now() };
@@ -91,6 +92,12 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           // The user explicitly requested this selection. Run its checked capability through the ordinary tool gates.
           requestedSource = true;
           calls = [{ id: randomUUID(), name: source.name, input: source.input }];
+        }
+        if (source) {
+          for (const call of calls) {
+            if (typeof call.id !== "string" || !call.id.trim() || usedToolCallIds.has(call.id)) throw new Error("The model returned an invalid or repeated tool call ID.");
+            usedToolCallIds.add(call.id);
+          }
         }
         const written = text as TextContent | undefined;
         if (written) stream.push({ type: "text_end", contentIndex: partial.content.indexOf(written), content: written.text, partial });

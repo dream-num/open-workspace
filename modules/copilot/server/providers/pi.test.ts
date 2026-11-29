@@ -68,6 +68,20 @@ test("a selected-source shortcut withholds guesses, runs the authorized read and
   }
 });
 
+test("two pages with the same model call ID cannot share the first page's authorization", async () => {
+  const called: string[] = [];
+  const page = { ...sheetRead, async execute(_call: string, input: Record<string, unknown>) {
+    called.push(String(input.id)); return { text: "A page.", isError: false };
+  } };
+  const replies = ["first", "second"].map(id => ({ toolCalls: [{ id: "repeated", name: page.name, input: { id } }] }));
+  const { models, asked } = scriptedModels(replies);
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat",
+    sourceRead: { name: page.name, input: { id: "first" }, authorize: async () => {} }, maxTurns: 4, context }, [page], recorder().hooks);
+  assert.equal((await run.done).state, "failed");
+  assert.deepEqual(called, ["first"]);
+  assert.equal(asked.length, 2);
+});
+
 test("a model cannot save an unread conversation draft even when it returns the unoffered tool", async () => {
   const draft = { ...sheetRead, name: "mail_draft_save", capability: "mail.draft.save", effect: "write" as const,
     execute: async () => assert.fail("a draft was saved before the thread could be read") };

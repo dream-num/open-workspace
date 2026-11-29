@@ -158,17 +158,17 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
     execute: async () => ({ text: "Read the selected mail conversation.", isError: false }) };
   const read = { id: "selected", name: thread.name, input: {} };
   const part = (text: string) => JSON.stringify({ subject: "Pickup", messages: [{ from: "Ada", text }] });
-  for (const mode of ["complete", "revoked", "too few turns", "partial result", "invented excerpt", "invalid final index"]) {
+  for (const mode of ["complete", "revoked", "too few turns", "partial result", "invented excerpt", "unverified final quote"]) {
     const { models, asked } = scriptedModels([{ toolCalls: [read] }, { output: { context: "Origin on Monday.", latest: "Origin on Monday." } },
       { output: { context: "Moved to Friday.", latest: mode === "invented excerpt" ? "Unsaid." : "Moved to Friday." }, ...(mode === "partial result" && { finish: "length" }) },
-      { output: { context: 0, latest: mode === "invalid final index" ? 9 : 0 } }]);
+      { output: { context: "Origin on Monday.", latest: mode === "unverified final quote" ? "Missing." : "Moved to Friday." } }]);
     const { hooks, events } = recorder();
     const supplied: string[] = [];
     let transfers = 0;
     const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context,
       maxTurns: mode === "too few turns" ? 3 : 4, sourceRead: { name: thread.name, input: {}, summarizeConversation(available) {
         if (available < 2) throw Error("The conversation exceeds the allowed calls.");
-        return { parts: [part("Original purchase evidence. Origin on Monday."), part("Late schedule evidence. Moved to Friday.")], limit: 16_000 };
+        return { parts: [part("The topic is a purchase. Original purchase evidence. Origin on Monday."), part("A schedule changed. Late schedule evidence. Moved to Friday.")], limit: 16_000 };
       }, async authorize(reads) {
         if (reads.length) {
           if (++transfers === 2 && mode === "revoked") throw Error("The shared mailbox was withdrawn.");
@@ -178,8 +178,8 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
     }, [thread], hooks);
     const result = await run.done;
     assert.equal(result.state, mode === "complete" ? "done" : "failed");
-    assert.equal(result.answer, mode === "complete" ? "Origin on Monday. Moved to Friday." : "");
-    assert.equal(asked.length, mode === "complete" || mode === "invalid final index" ? 4 : mode === "partial result" || mode === "invented excerpt" ? 3 : mode === "revoked" ? 2 : 1);
+    assert.equal(result.answer, mode === "complete" ? "The topic is a purchase. Origin on Monday. A schedule changed. Moved to Friday." : "");
+    assert.equal(asked.length, mode === "complete" || mode === "unverified final quote" ? 4 : mode === "partial result" || mode === "invented excerpt" ? 3 : mode === "revoked" ? 2 : 1);
     assert.doesNotMatch(JSON.stringify(events), /purchase evidence|schedule evidence|Unsaid/);
     if (mode !== "complete") assert.ok(!events.some(event => event.type === "text.delta"));
     if (mode === "complete") {
@@ -200,19 +200,53 @@ test("a substantive revision remains selectable when the final mail part only ac
     { context: "Acknowledged.", latest: "Acknowledged." }];
   const read = { id: "read", name: sheetRead.name, input: { id: "thread" } };
   const { models, asked } = scriptedModels([{ toolCalls: [read] },
-    ...excerpts.map(output => ({ output })), { output: { context: 0, latest: 1 } }]);
-  const parts = excerpts.map(note => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader", text: note.context + " " + note.latest }] }));
+    ...excerpts.map(output => ({ output })), { output: { context: "Cargo is blankets.", latest: "Pickup moved to Thursday." } }]);
+  const padding = "Repeated archive note.".repeat(2) + "\n";
+  const parts = excerpts.map((note, index) => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader",
+    text: note.context + "\n" + (index === 0 ? padding.repeat(100) : "") + note.latest }] }));
   const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 5,
     sourceRead: { name: sheetRead.name, input: read.input, authorize: async () => {},
       summarizeConversation: () => ({ parts, limit: 16_000 }) },
   }, [sheetRead], recorder().hooks);
-  assert.equal((await run.done).answer, "Cargo is blankets. Pickup moved to Thursday.");
+  assert.equal((await run.done).answer, "Cargo is blankets. Pickup was Tuesday. The warehouse checked. Pickup moved to Thursday. Acknowledged.");
   assert.equal(asked.length, 5);
+  const first = JSON.parse(String(asked[1].messages.at(-1)!.content).split("\n").at(-1)!).messages[0];
+  assert.deepEqual(first.lines.map((row: { copies: number }) => row.copies), [1, 100, 1]);
+  const restored = first.lines.flatMap((row: { line: string; copies: number }) => Array(row.copies).fill(row.line)).join("\n");
+  assert.equal(restored, JSON.parse(parts[0]).messages[0].text);
   const reduction = asked.at(-1)!.messages.at(-1)!.content;
   assert.equal(typeof reduction, "string");
   const data = JSON.parse((reduction as string).split("\n").at(-1)!);
   assert.deepEqual(data.context.map((row: { text: string }) => row.text), excerpts.map(note => note.context));
   assert.deepEqual(data.latest.map((row: { text: string }) => row.text), [...excerpts].reverse().map(note => note.latest));
+});
+
+test("weak model choices cannot displace source boundaries or exceed the digest budget", async () => {
+  const common = "Routine.";
+  const first = "Opening subject. " + common + " Closing this part.";
+  const long = "a".repeat(255) + "\u{1f680}" + "b".repeat(400) + "\u{1f680}" + "z".repeat(255);
+  const strings = [first, long, "Last message. " + common + " Updated location."];
+  const parts = strings.map(text => JSON.stringify({ subject: "Trip", messages: [{ from: "Ada", text }] }));
+  const read = { id: "read", name: sheetRead.name, input: { id: "thread" } };
+  for (const limit of [5000, 100]) {
+    const { models, asked } = scriptedModels([{ toolCalls: [read] },
+      ...[common, "bbb", common].map(text => ({ output: { context: text, latest: text } })),
+      { output: { context: common, latest: common } }]);
+    const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 5,
+      sourceRead: { name: sheetRead.name, input: read.input, authorize: async () => {}, summarizeConversation: () => ({ parts, limit }) },
+    }, [sheetRead], recorder().hooks);
+    const result = await run.done;
+    if (limit === 100) {
+      assert.deepEqual([result.state, result.answer, asked.length], ["failed", "", 1]);
+      continue;
+    }
+    assert.equal(result.state, "done");
+    assert.match(result.answer, /^Opening subject\./);
+    assert.match(result.answer, /Closing this part\..*Last message\./);
+    assert.match(result.answer, /Updated location\.$/);
+    assert.ok(result.answer.includes("a".repeat(255) + "…") && result.answer.includes("…" + "z".repeat(255)));
+    assert.doesNotMatch(result.answer, /b{20}|\ufffd/);
+  }
 });
 
 test("a personal Chat draft with empty, incomplete or tool output has nothing to insert", async () => {

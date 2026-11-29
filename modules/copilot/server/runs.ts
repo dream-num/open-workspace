@@ -1047,6 +1047,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
           ...(bounded.summary && { summarizeConversation: bounded.summary.parts }),
+          ...(input.chatAction === "summarizeChat" && { quoteChatMessages: true }),
           ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
           ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),

@@ -134,7 +134,7 @@ async function joinWith(input: JoinInput, exchange: (request: JoinRequest) => Pr
   return { node: body.node, cluster: body.cluster, given };
 }
 
-const localRoles = ["recorder", "media", "speech"] as const;
+const localRoles = ["recorder", "media", "speech", "llm"] as const;
 type LocalRole = typeof localRoles[number] | "chat";
 
 function localInstance(data: string, role: LocalRole, organization?: string) {

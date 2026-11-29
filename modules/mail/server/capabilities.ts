@@ -602,7 +602,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
     {
       definition: {
-        ...base, kind: "query", effect: "none", idempotent: false, openWorld: true, requires: { scopes: ["write"] }, id: "mail.draft.suggest",
+        ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.draft.suggest",
         acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox" }, { act: "spend", resource: "models.use", reaches: ["outside"] }],
         description: "Proposes plain-text email wording from the writer's instructions alone for a mailbox they may send as. It does not read messages, change a draft or send mail. Review the answer before applying it.",
         input: { type: "object", required: ["mailbox", "prompt"], additionalProperties: false, properties: {

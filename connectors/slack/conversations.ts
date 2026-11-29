@@ -56,6 +56,18 @@ function conversationOf(value: unknown): (PlatformConversation & { shared: boole
 export const slackConversations: ChatConversations = {
   name: "Slack",
   files: slackFiles,
+  members: {
+    list: (conversation, cursor) => get("conversations.members", { channel: conversation, limit: "200", ...(cursor && { cursor }) }),
+    read(response) {
+      const result = responseData(response);
+      if ("failed" in result) return result;
+      const { members, response_metadata: meta } = result.data as { members?: unknown; response_metadata?: { next_cursor?: unknown } };
+      if (!Array.isArray(members) || !members.every(id => typeof id === "string" && /^[UW][A-Z0-9]+$/.test(id))) return { failed: "unknown" };
+      if (meta?.next_cursor !== undefined && typeof meta.next_cursor !== "string") return { failed: "unknown" };
+      // The channel grants return user IDs. Profile names would require a separate people-directory permission.
+      return { members, ...(meta?.next_cursor && { next: meta.next_cursor }) };
+    },
+  },
   fits: text => slackTextLength(text) <= slackTextLimit,
   // What the connector builds and was verified against Slack's stand-in: posts, thread replies, edits and mentions.
   can: { post: true, threadReply: slackSupport.threads, edit: slackSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: slackSupport.directMessages, files: true },

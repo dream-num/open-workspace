@@ -25,3 +25,21 @@ test("Feishu's groups are read and listed on the service's own host", () => {
     { conversations: [{ id: "oc_0001", name: "Sales" }], next: "p2" });
   assert.equal(feishuConversations("feishu").name, "Feishu");
 });
+
+for (const platform of ["feishu", "lark"] as const) {
+  test(platform + " reads the current group's display names and app-scoped IDs without contact permissions", () => {
+    const roster = feishuConversations(platform).members!;
+    const req = roster.list("oc_a123", "page+2");
+    assert.ok(req.kind === "request");
+    const url = new URL(req.url);
+    assert.equal(url.pathname, "/open-apis/im/v1/chats/oc_a123/members");
+    assert.equal(url.searchParams.get("member_id_type"), "open_id");
+    assert.equal(url.searchParams.get("page_token"), "page+2");
+    const read = (data: object) => roster.read({ status: 200, body: JSON.stringify({ code: 0, data }) });
+    assert.deepEqual(read({ items: [{ member_id_type: "open_id", member_id: "ou_02", name: "Grace" }], has_more: true, page_token: "second" }),
+      { members: ["Grace (ou_02)"], next: "second" });
+    assert.deepEqual(read({ items: [{ member_id_type: "open_id", member_id: "ou_03" }], has_more: false }), { members: ["ou_03"] });
+    assert.deepEqual(read({ items: [], has_more: true }), { failed: "unknown" });
+    assert.deepEqual(read({ items: [{ member_id_type: "user_id", member_id: "private" }], has_more: false }), { failed: "unknown" });
+  });
+}

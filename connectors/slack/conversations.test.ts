@@ -39,3 +39,18 @@ test("Slack's channels are read and listed by the app, without credentials in th
   assert.equal(slackConversations.can.post, true);
   assert.equal(slackConversations.can.directMessages, false);
 });
+
+test("a channel roster returns only Slack IDs with the existing channel scope", () => {
+  const roster = slackConversations.members!;
+  const req = roster.list("C0SALES", "page+2");
+  assert.ok(req.kind === "request");
+  const url = new URL(req.url);
+  assert.equal(url.origin + url.pathname, "https://slack.com/api/conversations.members");
+  assert.equal(url.searchParams.get("channel"), "C0SALES");
+  assert.equal(url.searchParams.get("cursor"), "page+2");
+  const read = (value: object) => roster.read({ status: 200, body: JSON.stringify(value) });
+  assert.deepEqual(read({ ok: true, members: ["U0ADA", "W0GRACE"], response_metadata: { next_cursor: "second" } }), { members: ["U0ADA", "W0GRACE"], next: "second" });
+  assert.deepEqual(read({ ok: true, members: [] }), { members: [] });
+  assert.deepEqual(read({ ok: false, error: "missing_scope" }), { failed: "missing_permission" });
+  assert.deepEqual(read({ ok: true, members: [{ token: "fixture" }] }), { failed: "unknown" });
+});

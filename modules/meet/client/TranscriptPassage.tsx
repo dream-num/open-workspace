@@ -12,11 +12,12 @@ export function TranscriptPassage({ transcript, revision, segment, writable, ref
   const t = useT(), [editing, edit] = useState(false);
   const [text, setText] = useState(segment.text), [speaker, setSpeaker] = useState(segment.speaker.confirmedUserId);
   const [pending, setPending] = useState(false), [error, setError] = useState<string>();
+  const wordsChanged = text.trim() !== segment.text.trim(), speakerChanged = speaker !== segment.speaker.confirmedUserId;
   async function save() {
     setPending(true); setError(undefined);
     try {
       await callCapability("transcription.transcript.edit", { transcript, expectedRevision: revision, segmentId: segment.segmentId,
-        text, ...(speaker !== segment.speaker.confirmedUserId && { confirmedUserId: speaker ?? null }) });
+        ...(wordsChanged && { text }), ...(speakerChanged && { confirmedUserId: speaker ?? null }) });
       edit(false); refresh();
     } catch (failure) { setError(errorText(failure)); }
     finally { setPending(false); }
@@ -26,11 +27,19 @@ export function TranscriptPassage({ transcript, revision, segment, writable, ref
     <PeoplePicker kinds={["person"]} label={t("meet.transcript.chooseSpeaker")} disabled={pending} onPick={person => setSpeaker(person.id)}/>
     {speaker && <><PersonName id={speaker}/> <button type="button" disabled={pending} onClick={() => setSpeaker(undefined)}>{t("meet.transcript.clearSpeaker")}</button></>}
     {error && <p role="alert">{error}</p>}
-    <button type="button" disabled={pending || !text.trim() || (text.trim() === segment.text && speaker === segment.speaker.confirmedUserId)} onClick={() => void save()}>{t("meet.minutes.save")}</button>
+    <button type="button" disabled={pending || (wordsChanged ? !text.trim() : !speakerChanged)} onClick={() => void save()}>{t("meet.minutes.save")}</button>
     <button type="button" disabled={pending} onClick={() => edit(false)}>{t("meet.minutes.cancel")}</button>
   </div>;
   return <>
-    <p lang={segment.language}>{segment.text}</p>
+    {segment.text && <p lang={segment.language}>{segment.text}</p>}
+    {segment.evidence && <div>
+      {segment.evidence.marks?.map(mark => <p key={mark}>{t(`meet.transcript.mark.${mark}`)}</p>)}
+      {segment.evidence.whisper ? <details>
+        <summary>{t("meet.transcript.recognitionSource", { model: segment.evidence.model })}</summary>
+        {segment.evidence.whisper?.avg_logprob !== undefined && <p>{t("meet.transcript.avgLogprob", { value: String(segment.evidence.whisper.avg_logprob) })}</p>}
+        {segment.evidence.whisper?.no_speech_prob !== undefined && <p>{t("meet.transcript.noSpeechProb", { value: String(segment.evidence.whisper.no_speech_prob) })}</p>}
+      </details> : <p>{t("meet.transcript.recognitionSource", { model: segment.evidence.model })}</p>}
+    </div>}
     {segment.speaker.label && <p>{t("meet.transcript.estimatedVoice", { voice: segment.speaker.label })}</p>}
     {segment.speaker.confirmedUserId && <p>{t("meet.transcript.confirmedSpeaker")} <PersonName id={segment.speaker.confirmedUserId}/></p>}
     {writable && <button type="button" onClick={() => { setText(segment.text); setSpeaker(segment.speaker.confirmedUserId); setError(undefined); edit(true); }}>{t("meet.transcript.correct")}</button>}

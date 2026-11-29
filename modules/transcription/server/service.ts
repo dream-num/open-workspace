@@ -21,7 +21,7 @@ const changed = () => new WorkspaceError("conflict", "The recording or its trans
 
 export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResult): TranscriptSegment[] {
   const language = result.language?.trim() || "und";
-  const segments = (result.segments ?? []).filter(segment => segment.text.trim());
+  const segments = (result.segments ?? []).filter(segment => segment.text.trim() || segment.evidence?.marks?.includes("inaudible"));
   if (!segments.length && result.text.trim()) throw new WorkspaceError("unsupported", "The speech model returned text without recording timestamps.");
   return segments.map((segment, index) => {
     if (!Number.isFinite(segment.start) || !Number.isFinite(segment.end) || segment.start < 0 || segment.end <= segment.start ||
@@ -33,7 +33,8 @@ export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResu
     // A recognizer's anonymous speaker numbers belong to the submitted object.
     const label = segment.speaker === undefined ? undefined : part === undefined ? String(segment.speaker) : `${part + 1}.${segment.speaker}`;
     return { segmentId, sourceTrack: track.track, ...(part !== undefined && { sourceSegment: part }), speaker: { endpointId: track.endpoint, ...(label && { label }) },
-      startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language: segment.language ?? language };
+      startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language: segment.language ?? language,
+      ...(segment.evidence && { evidence: segment.evidence }) };
   });
 }
 

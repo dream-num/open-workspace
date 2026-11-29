@@ -28,7 +28,8 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     };
     await configureSpeech(capability, stub);
     const response = { text: "A short meeting.", language: "en", duration: 0.12,
-      segments: [{ type: "transcript.text.segment", id: "0", start: 0.01, end: 0.08, text: "A short meeting.", speaker: "private-provider-label" }] };
+      segments: [{ id: 0, seek: 0, start: 0.01, end: 0.08, text: "A short meeting.", speaker: "private-provider-label", marks: ["overlap", "uncertainSpeaker"],
+        tokens: [17], temperature: 0, avg_logprob: 0, compression_ratio: 1, no_speech_prob: 0 }] };
     expect((await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "whisper-1", responses: [{ transcript: response }] } })).ok()).toBe(true);
     // The fixture persisted the finished recorder output while setup was open. A fresh document reads the Drive catalog.
     await page.goto("about:blank");
@@ -45,6 +46,16 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect(panel.getByText("Estimated voice 1")).toBeVisible();
     await expect(panel.getByText("private-provider-label")).toHaveCount(0);
     await expect(panel.getByText("A short meeting.")).toHaveAttribute("lang", "en");
+    await expect(panel.getByText("Overlapping speech", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Uncertain speaker attribution")).toBeVisible();
+    await expect(panel.getByText("Inaudible passage")).toHaveCount(0);
+    const source = panel.getByText("Original recognition from whisper-1");
+    await source.click();
+    await expect(panel.getByText("Whisper average token log probability (avg_logprob) 0")).toBeVisible();
+    await expect(panel.getByText("Whisper probability of no speech (no_speech_prob) 0")).toBeVisible();
+    const evidenceImage = test.info().outputPath("original-speech-evidence.png");
+    await panel.screenshot({ path: evidenceImage });
+    await test.info().attach("original-speech-evidence", { path: evidenceImage, contentType: "image/png" });
     const downloaded = page.waitForEvent("download");
     await panel.getByRole("button", { name: "Download subtitles" }).click();
     const file = await downloaded;
@@ -141,6 +152,20 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.009);
     expect(await player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeLessThan(0.2);
     await test.info().attach("late-recording-segment", { body: await panel.screenshot(), contentType: "image/png" });
+
+    const marked = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    const silentCue = { text: "", language: "en", duration: 0.12, segments: [
+      { type: "transcript.text.segment", id: "0", start: 0.02, end: 0.09, text: "", speaker: "unknown", marks: ["inaudible"] },
+    ] };
+    expect((await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "whisper-1", responses: [{ transcript: silentCue }] } })).ok()).toBe(true);
+    await page.goto("about:blank");
+    await page.goto(server.origin + "/#/file/" + marked.id);
+    await panel.getByRole("button", { name: "Generate transcript" }).click();
+    await expect(panel.getByText("Inaudible passage", { exact: true })).toBeVisible();
+    await expect(panel.getByText("No speech was recognized.")).toHaveCount(0);
+    await expect(panel.getByText(/Estimated voice|Uncertain speaker attribution|Whisper probability/)).toHaveCount(0);
+    await panel.getByRole("button", { name: "0:01", exact: true }).click();
+    await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.019);
   } finally { await db.close(); await stub.close(); await server.stop(); }
 });
 

@@ -73,5 +73,6 @@ export const appointmentSchemas = {
   book: object({ requestId: appointmentIdSchema, expectedVersion: whole(1), start: instantSchema, name: text(200), email: guestAddress }),
   receipt: object({ ...interval, title: settings.title, timeZone: timeZoneSchema }),
   manage: object({ token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" } }),
+  reference: object({ booking: appointmentIdSchema }),
   managed: object({ ...interval, title: settings.title, timeZone: timeZoneSchema, cancelled: { type: "boolean" } }),
 };

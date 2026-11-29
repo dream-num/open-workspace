@@ -39,8 +39,10 @@ export function answerThroughRuns(runs: () => AgentRuns | undefined, tasks: Task
  */
 export async function wakeReleased(tasks: Tasks, id: string) {
   for (let tries = 0; tries < 100; tries++) {
+    const state = (await tasks.get(id))?.state;
+    if (state !== "running" && state !== "waiting") return;
+    // The worker can park between this read and the conditional wake.
     if (await tasks.wake(id)) return;
-    if ((await tasks.get(id))?.state !== "running") return;
     await wait(50);
   }
 }

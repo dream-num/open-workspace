@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "通知",
       "description": "用每个人的语言和时区告知与其相关的事项：页面中带铃铛的列表、推送到手机以及邮件；发送工作区自己的邮件和管理员公告。"
+    },
+    "zh-TW": {
+      "name": "通知",
+      "description": "依每個人的語言與時區，透過頁面的鈴鐺、手機推播及電子郵件傳送通知，也可傳送工作區郵件和管理員公告。"
+    },
+    "ja-JP": {
+      "name": "通知",
+      "description": "各利用者の言語とタイムゾーンに合わせてベルの一覧、携帯端末へのプッシュ通知、メールで知らせます。ワークスペースのメールや管理者のお知らせも送信します。"
+    },
+    "ko-KR": {
+      "name": "알림",
+      "description": "각 사용자의 언어와 시간대에 맞춰 종 모양의 알림 목록, 휴대전화 푸시, 이메일로 소식을 전합니다. 워크스페이스 메일과 관리자 공지도 보냅니다."
+    },
+    "de-DE": {
+      "name": "Benachrichtigungen",
+      "description": "Persönliche Hinweise in der jeweiligen Sprache und Zeitzone über die Glocke, per Push aufs Handy und per E-Mail zustellen. Auch Arbeitsbereichs-E-Mails und Verwaltungsmitteilungen versenden."
+    },
+    "fr-FR": {
+      "name": "Notifications",
+      "description": "Chaque personne reçoit les avis qui la concernent dans sa langue et son fuseau horaire, via la cloche, les notifications mobiles et les e-mails. Le service envoie aussi les e-mails de l’espace et les annonces de l’administration."
+    },
+    "es-ES": {
+      "name": "Notificaciones",
+      "description": "Cada persona recibe avisos en su idioma y zona horaria mediante la campana, notificaciones móviles y correo. También se envían correos del espacio de trabajo y anuncios de la administración."
+    },
+    "pt-BR": {
+      "name": "Notificações",
+      "description": "Cada pessoa recebe avisos em seu idioma e fuso horário pelo sino, por notificações no celular e por e-mail. O serviço também envia e-mails do espaço de trabalho e comunicados da administração."
+    },
+    "ar-SA": {
+      "name": "الإشعارات",
+      "description": "يتلقى كل شخص ما يهمه بلغته وحسب منطقته الزمنية عبر جرس الإشعارات وتنبيهات الهاتف والبريد الإلكتروني. ترسل الخدمة أيضًا بريد مساحة العمل وإعلانات المشرفين."
     }
   }
 }

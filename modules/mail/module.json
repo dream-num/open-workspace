@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "邮件",
       "description": "面向组织的电子邮件：会话、标签与搜索。"
+    },
+    "zh-TW": {
+      "name": "郵件",
+      "description": "收發機構郵件，以會話串、標籤和搜尋整理信件。"
+    },
+    "ja-JP": {
+      "name": "メール",
+      "description": "組織のメールをスレッドやラベルで整理し、検索できます。"
+    },
+    "ko-KR": {
+      "name": "메일",
+      "description": "조직의 이메일을 대화목록과 라벨로 정리하고 검색합니다."
+    },
+    "de-DE": {
+      "name": "E-Mail",
+      "description": "E-Mails der Organisation in Unterhaltungen und mit Labels ordnen und durchsuchen."
+    },
+    "fr-FR": {
+      "name": "Messagerie",
+      "description": "Organisez les e-mails de l’organisation par conversation et par libellé, et recherchez des messages."
+    },
+    "es-ES": {
+      "name": "Correo",
+      "description": "Organiza el correo de la organización por conversaciones y etiquetas, y busca mensajes."
+    },
+    "pt-BR": {
+      "name": "E-mail",
+      "description": "Organize os e-mails da organização em conversas, use marcadores e pesquise mensagens."
+    },
+    "ar-SA": {
+      "name": "البريد الإلكتروني",
+      "description": "نظّم بريد المؤسسة في محادثات وأضف التصنيفات وابحث في الرسائل."
     }
   }
 }

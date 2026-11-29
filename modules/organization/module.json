@@ -10,6 +10,30 @@
     "zh-CN": {
       "name": "组织",
       "description": "工作区及其成员：成员、群组、邀请和访客。"
+    },
+    "zh-TW": {
+      "name": "機構"
+    },
+    "ja-JP": {
+      "name": "組織"
+    },
+    "ko-KR": {
+      "name": "조직"
+    },
+    "de-DE": {
+      "name": "Organisationen"
+    },
+    "fr-FR": {
+      "name": "Organisations"
+    },
+    "es-ES": {
+      "name": "Organizaciones"
+    },
+    "pt-BR": {
+      "name": "Organizações"
+    },
+    "ar-SA": {
+      "name": "المؤسسات"
     }
   }
 }

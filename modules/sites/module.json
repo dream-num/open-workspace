@@ -9,6 +9,38 @@
     "zh-CN": {
       "name": "协作平台",
       "description": "无需编写代码，即可为团队和项目搭建网站。"
+    },
+    "zh-TW": {
+      "name": "網站",
+      "description": "無須撰寫程式碼，即可為團隊和專案建立網站。"
+    },
+    "ja-JP": {
+      "name": "サイト",
+      "description": "コードを書かずにチームやプロジェクトのウェブサイトを作成します。"
+    },
+    "ko-KR": {
+      "name": "사이트",
+      "description": "코드를 작성하지 않고 팀과 프로젝트를 위한 웹사이트를 만듭니다."
+    },
+    "de-DE": {
+      "name": "Websites",
+      "description": "Websites für Teams und Projekte ohne Programmierung erstellen."
+    },
+    "fr-FR": {
+      "name": "Sites",
+      "description": "Créez des sites web pour vos équipes et vos projets sans écrire de code."
+    },
+    "es-ES": {
+      "name": "Sitios",
+      "description": "Crea sitios web para equipos y proyectos sin programar."
+    },
+    "pt-BR": {
+      "name": "Sites",
+      "description": "Crie sites para equipes e projetos sem programar."
+    },
+    "ar-SA": {
+      "name": "المواقع",
+      "description": "أنشئ مواقع للفرق والمشاريع من دون برمجة."
     }
   }
 }

@@ -10,6 +10,30 @@
     "zh-CN": {
       "name": "权限",
       "description": "谁能对哪个文件或记录做什么，适用于所有模块。"
+    },
+    "zh-TW": {
+      "name": "權限"
+    },
+    "ja-JP": {
+      "name": "権限"
+    },
+    "ko-KR": {
+      "name": "권한"
+    },
+    "de-DE": {
+      "name": "Berechtigungen"
+    },
+    "fr-FR": {
+      "name": "Autorisations"
+    },
+    "es-ES": {
+      "name": "Permisos"
+    },
+    "pt-BR": {
+      "name": "Permissões"
+    },
+    "ar-SA": {
+      "name": "الأذونات"
     }
   }
 }

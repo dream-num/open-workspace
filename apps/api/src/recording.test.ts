@@ -309,6 +309,39 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
   assert.equal(ended.find((event) => (event.data as { state: string }).state === "ready")?.data && (ended.find((event) => (event.data as { state: string }).state === "ready")!.data as { transcription: string }).transcription, "not_configured");
 });
 
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": signed speech windows cannot bridge a muted microphone or an earlier media placement (RTC-045)", async t => {
+  const { app, media, recorder, who, start, enter, eventually, capability, reaches, repository } = await recording(t, engine);
+  const call = await start(["ada", "bob"]);
+  const ada = await enter(who.ada, call.id), bob = await enter(who.bob, call.id);
+  const microphone = await ada.publish("microphone"), other = await bob.publish("microphone");
+  await recorder.fault("retained-windows");
+  const id = (await capability("recording.recording.start", { call: call.id }, who.ada)).body.recording.id;
+  await eventually(() => media.objects(call.id, "exit"), rows => rows.filter(row => !row.paused).length === 2, "both original microphones are recording");
+  await ada.client.ok("producer.pause", { producer: microphone });
+  await eventually(() => repository.get("default", id), row => !!row?.marks.some(mark => mark.kind === "muted" && mark.track === microphone), "capture records the actual mute");
+  await ada.client.ok("producer.resume", { producer: microphone });
+  await eventually(() => repository.get("default", id), row => !!row?.marks.some(mark => mark.kind === "unmuted" && mark.track === microphone), "capture records the resume");
+  media.lose(call.id);
+  await ada.client.change("media.epoch");
+  ada.client.at.mediaEpoch = 2;
+  await ada.client.ok("session.sync", {});
+  const placement = await ada.client.transports(device(opus, vp8));
+  const fresh = (await ada.client.ok("producer.create", { transport: placement.send, source: "microphone", rtpParameters: track(opus) })).producer;
+  await eventually(() => repository.get("default", id), row => !!row?.tracks.some(entry => entry.sourceTrack === fresh && entry.state === "receiving"), "the new microphone placement is live");
+  await capability("recording.recording.stop", { call: call.id }, who.ada);
+  await reaches(id, who.ada, ["ready", "partial"]);
+  const stored = await app.database.recordings.get("default", id);
+  assert.ok(stored);
+  assert.ok(stored.marks.some(mark => mark.kind === "epoch" && mark.epoch === 2));
+  for (const source of [microphone, other]) {
+    const capture = stored.tracks.find(entry => entry.sourceTrack === source)!;
+    assert.ok(capture.object, "the original microphone remains available");
+    assert.equal(stored.objects.filter(object => object.track === capture.id && object.speech).length, 0);
+  }
+  assert.ok(stored.objects.some(object => object.speech && object.track === stored.tracks.find(entry => entry.sourceTrack === fresh)?.id),
+    "the reset does not invalidate a subsequent independent uninterrupted source");
+});
+
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an opted-in recording starts one private transcript for the person who recorded it (RTC-048)", async t => {
   const { app, who, start, enter, capability, eventually, reaches, repository, events } = await recording(t, engine, {
     WORKSPACE_RECORDING_TRANSCRIPTION: "ready", WORKSPACE_MODULES: "organization,authorization,admin,rtc,recording,recfixture,models,transcription",

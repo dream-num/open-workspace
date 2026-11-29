@@ -3,7 +3,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ArtifactPermissions, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
-import type { RecordingRecord, RecordingRepository, StoredObject, TrackRecord } from "./repository.ts";
+import type { RecordingRecord, RecordingRepository, StoredObject } from "./repository.ts";
+import { interrupted } from "./continuity.ts";
 
 const missing = () => new WorkspaceError("not_found", "This recording is not available.");
 // The whole-file transcription endpoint accepts at most 25 MB. Larger inputs require chunking before admission.
@@ -11,15 +12,6 @@ const FILE_LIMIT = 25_000_000;
 
 // The optional installed speech service bounds a decoded request to thirty minutes.
 const JOIN_LIMIT_MS = 30 * 60_000;
-
-function interrupted(record: RecordingRecord, track: TrackRecord, start: number, end: number) {
-  const intersects = (gap: { startMs: number; endMs: number }) => gap.startMs < end && gap.endMs > start;
-  if (track.gaps.some(intersects) || record.gaps.some(intersects) || track.paused) return true;
-  const relevant = record.marks.filter(mark => !mark.track || mark.track === track.id);
-  const initialMute = relevant.filter(mark => mark.atMs <= start && (mark.kind === "muted" || mark.kind === "unmuted")).at(-1);
-  return initialMute?.kind === "muted" || relevant.some(mark => mark.atMs > start && mark.atMs < end &&
-    ["muted", "unmuted", "interrupted", "epoch", "left", "joined"].includes(mark.kind));
-}
 
 function verifiedWindows(objects: StoredObject[], original: StoredObject, track: string, endpoint: string, offset: number, span: number) {
   const candidates = objects.filter(object => object.track === original.track && object.speech?.original === original.sha256)

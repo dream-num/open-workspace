@@ -1,3 +1,4 @@
+import { interrupted } from "./continuity.ts";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { setImmediate as yieldToMedia } from "node:timers/promises";
 import { atLeast, type Role } from "@open-workspace/core/access";
@@ -464,7 +465,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     if (refused) return conclude(recording, undefined, [], `Your organization's residency policy no longer allows keeping it here: ${refused.message}`);
     const kept: StoredObject[] = [];
     for (const track of final.manifest.tracks) {
-      const microphone = recording.tracks.some(source => source.id === track.trackId && source.source === "microphone" && source.kind === "audio");
+      const microphone = recording.tracks.find(source => source.id === track.trackId && source.source === "microphone" && source.kind === "audio");
       const objects = track.output ? [track.output] : [];
       // One joined file plays the whole capture. Segmented microphones also need the actual independently timed originals.
       if (!track.output || (microphone && track.segments.length > 1)) {
@@ -473,7 +474,11 @@ export function createRecordings(options: RecordingServiceOptions) {
         }
       }
       const originals = new Set(objects.map(object => object.name));
-      const windows = microphone && track.output ? (track.speechWindows?.entries ?? []).filter(window =>
+      const first = track.segments[0], last = track.segments.at(-1);
+      const continuous = first && last && microphone && !interrupted(recording, microphone, first.startMs, last.endMs) &&
+        track.segments.every((part, index) => part.state === "valid" && (index === 0 ||
+          (part.startMs === track.segments[index - 1].endMs && part.index === track.segments[index - 1].index + 1)));
+      const windows = continuous && track.output ? (track.speechWindows?.entries ?? []).filter(window =>
         !originals.has(window.object.name) && window.object.mediaType === "audio/flac" && window.object.playable &&
         window.object.size > 0 && window.object.size <= 25_000_000) : [];
       const prepared = new Map(windows.map((window, index) => [window.object.name, { ...window, index }]));

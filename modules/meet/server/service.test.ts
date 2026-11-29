@@ -159,14 +159,14 @@ test("a meeting's schedule for its recording: the host organizes it, co-hosts an
   const start = Date.parse("2026-12-07T09:00:00Z"), end = Date.parse("2026-12-07T10:00:00Z");
   const once = await service.create(as("ada"), { title: "Review", start, end, invitees: ["grace", "ada"], cohosts: ["hedy"] });
   assert.deepEqual(await service.schedule("default", once.id, start + 60_000),
-    { organizer: "ada", invitees: ["hedy", "grace"], scheduled: { start, end, timeZone: "UTC" } });
+    { organizer: "ada", timeZone: "UTC", invitees: ["hedy", "grace"], scheduled: { start, end, timeZone: "UTC" } });
   const weekly = await service.create(as("ada"), { title: "Weekly", start, end, recurrence: "FREQ=WEEKLY;BYDAY=MO" });
   const week = 7 * 86_400_000;
   assert.deepEqual((await service.schedule("default", weekly.id, start + 2 * week + 30 * 60_000))?.scheduled, { start: start + 2 * week, end: end + 2 * week, timeZone: "UTC" });
   // Between two occurrences, the one named does not hold the time: a recording made then starts outside it.
   const between = end + 60_000, near = (await service.schedule("default", weekly.id, between))?.scheduled;
   assert.ok(near && !(near.start <= between && between < near.end), JSON.stringify(near));
-  const instant = await service.create(as("ada"), { title: "Now" });
-  assert.deepEqual(await service.schedule("default", instant.id, Date.now()), { organizer: "ada", invitees: [] });
+  const instant = await service.create(inZone("ada", "Pacific/Auckland"), { title: "Now" });
+  assert.deepEqual(await service.schedule("default", instant.id, Date.now()), { organizer: "ada", timeZone: "Pacific/Auckland", invitees: [] });
   assert.equal(await service.schedule("default", "gone", Date.now()), undefined);
 });

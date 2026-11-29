@@ -21,6 +21,8 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const putModel = sql(`INSERT INTO models_models (connection_id, model, name, capabilities, corrected, context_length, price, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (connection_id, model) DO UPDATE SET name = excluded.name, capabilities = excluded.capabilities, corrected = excluded.corrected,
       context_length = excluded.context_length, price = excluded.price, enabled = excluded.enabled`);
+  const rest = sql("UPDATE models_models SET retry_at = MAX(COALESCE(retry_at, 0), ?) WHERE connection_id = ? AND model = ?");
+  const resting = sql("SELECT retry_at FROM models_models WHERE connection_id = ? AND model = ?");
   const removeModel = sql("DELETE FROM models_models WHERE connection_id = ? AND model = ?");
   const defaults = sql("SELECT * FROM models_defaults ORDER BY kind");
   const putDefault = sql(`INSERT INTO models_defaults (kind, connection_id, model, changed_at, changed_by) VALUES (?, ?, ?, ?, ?)
@@ -55,6 +57,8 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     putConnection: (entry) => void putConnection.run(...connectionValues(entry)),
     removeConnection: (id) => void removeConnection.run(id),
     models: (connectionId) => ((connectionId ? modelsOf.all(connectionId) : allModels.all()) as ModelRow[]).map(modelRow),
+    rest: (ref, until) => void rest.run(until, ref.connection, ref.model),
+    resting: ref => (resting.get(ref.connection, ref.model) as { retry_at: number | null } | undefined)?.retry_at ?? undefined,
     putModel: (entry) => void putModel.run(...modelValues(entry)),
     removeModel: (connectionId, model) => void removeModel.run(connectionId, model),
     defaults: () => (defaults.all() as DefaultRow[]).map(defaultRow),

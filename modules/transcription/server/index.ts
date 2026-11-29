@@ -40,7 +40,7 @@ export const transcription: ServerModule = {
     services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.read });
     tasks.defineQueue({ name: "transcription", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1,
       breaker: { failures: 5, cooldownMs: 60_000 } });
-    tasks.define({ kind: processKind, queue: "transcription", description: "Transcribe the authorized recording one microphone at a time.",
+    tasks.define({ kind: processKind, queue: "transcription", waitForService: true, description: "Transcribe the authorized recording one microphone at a time.",
       run: ({ transcript }: { transcript: string }, run) => service.process(transcript, run) });
     const create: Capability<{ recording: string }> = {
       definition: { module: "transcription", version: 1, channels, id: "transcription.transcript.create", kind: "command", effect: "write", execution: "inline", openWorld: true, idempotent: true,

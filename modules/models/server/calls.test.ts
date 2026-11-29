@@ -121,7 +121,7 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   // It rate-limits for two minutes, past what the use waits: the fallback answers at once, and the model is left alone.
   await control("script", { model: "gpt-4.1", responses: [{ status: 429, retryAfter: 120 }] });
   assert.equal((await generate("long-limit")).text, "Answer from gpt-4.1-mini: What did we decide?");
-  assert.ok(calls.resting("c1", "gpt-4.1")! > Date.now() + 100_000);
+  assert.ok(calls.resting((await repository.models("c1")).find(entry => entry.model === "gpt-4.1")!)! > Date.now() + 100_000);
   const before = (await asked("gpt-4.1")).length;
   // This last request skips the resting primary and starts its fallback in the same millisecond.
   frozenAt = Date.now();

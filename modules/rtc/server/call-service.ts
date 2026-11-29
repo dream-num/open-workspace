@@ -3,7 +3,7 @@ import {
   CALL_DEFAULTS, actionsOf, callAllows, callOver, defaultCallPolicy, hosts,
   type CallPolicy, type CallSnapshot, type CallView, type EndpointView, type InvitationView, type JoinAnswer, type ParticipantRole, type ParticipantView,
 } from "@open-workspace/core/call";
-import type { JoinCall } from "@open-workspace/core/call-invitations";
+import type { JoinCall, RaisedHand } from "@open-workspace/core/call-invitations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CallAuthority } from "@open-workspace/server-core/call-permissions";
@@ -33,7 +33,7 @@ function invitationView(i: InvitationRecord): InvitationView {
 }
 function participantView(p: ParticipantRecord, endpoints: EndpointRecord[]): ParticipantView {
   return { id: p.id, user: { id: p.user, name: p.name }, role: p.role, admission: p.admission, stopped: p.stopped,
-    ...(p.joinedAt !== undefined && { joinedAt: p.joinedAt }), ...(p.hand !== undefined && { hand: p.hand }),
+    ...(p.joinedAt !== undefined && { joinedAt: p.joinedAt }), ...(p.hand !== undefined && { hand: p.hand, handRevision: p.revision }),
     endpoints: endpoints.filter(e => e.participant === p.id && live(e)).map(({ id, clientKind, mode, state }): EndpointView => ({ id, clientKind, mode, state })) };
 }
 
@@ -44,6 +44,7 @@ export interface RtcCallService extends Calls {
   leave(ctx: ExecutionContext, id: string, endpoint?: string): Promise<CallView>;
   end(ctx: ExecutionContext, id: string): Promise<CallView>;
   hand(ctx: ExecutionContext, id: string, raised: boolean): Promise<ParticipantView>;
+  lowerHands(ctx: ExecutionContext, id: string, hands: RaisedHand[]): Promise<{ lowered: number }>;
   admit(ctx: ExecutionContext, id: string, participant: string, admit: boolean): Promise<ParticipantView>;
   remove(ctx: ExecutionContext, id: string, participant: string): Promise<ParticipantView>;
   restrict(ctx: ExecutionContext, id: string, participant: string, stop: ("audio" | "video" | "screen")[]): Promise<ParticipantView>;
@@ -244,6 +245,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     const at = now(), admission = waiting ? "waiting" : "admitted";
     const p: ParticipantRecord = { id: old?.id ?? randomUUID(), workspace: c.workspace, call: c.id, user: ctx.actor.id, name: ctx.actor.name,
       role, admission, source: decision.source, reason: decision.reason, stopped: old?.stopped ?? stopped(), revision: (old?.revision ?? 0) + 1,
+      ...(old?.admission === "admitted" && !waiting && old.hand !== undefined && { hand: old.hand }),
       ...(!waiting && { joinedAt: old?.joinedAt ?? at }) };
     await store.putParticipant(p);
     const endpoint = waiting ? undefined : await takeSeat(store, ctx, c, p, options);
@@ -391,6 +393,26 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         await emit(ctx, "rtc.participant.hand", id, { participant: p.id, raised });
       }
       return participantView(p, await store.endpoints(ctx.workspace, id));
+    }),
+    lowerHands: (ctx, id, hands) => repository.atomically(ctx.workspace, async store => {
+      await host(store, ctx, id);
+      const participants = new Map((await store.participants(ctx.workspace, id)).map(p => [p.user, p]));
+      const selected = new Set<string>();
+      const raised: ParticipantRecord[] = [];
+      for (const hand of hands) {
+        if (selected.has(hand.user)) throw new WorkspaceError("invalid_input", "List each participant once.");
+        selected.add(hand.user);
+        const p = participants.get(hand.user);
+        if (!p) throw hidden();
+        if (p.admission !== "admitted" || p.hand === undefined) continue;
+        if (p.revision !== hand.revision) throw conflict("A raised hand changed. Refresh the roster before lowering it.");
+        raised.push(p);
+      }
+      for (const p of raised) {
+        await store.putParticipant({ ...p, hand: undefined, revision: p.revision + 1 });
+        await emit(ctx, "rtc.participant.hand", id, { participant: p.id, raised: false });
+      }
+      return { lowered: raised.length };
     }),
     end: (ctx, id) => repository.atomically(ctx.workspace, async store => {
       const { c, p } = await current(store, ctx, id);

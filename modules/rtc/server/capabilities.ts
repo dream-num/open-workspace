@@ -1,5 +1,5 @@
 import { callViewSchema, invitationViewSchema, participantViewSchema } from "@open-workspace/core/call";
-import { callInvitationCapabilities as contracts, type JoinCall } from "@open-workspace/core/call-invitations";
+import { callInvitationCapabilities as contracts, lowerHandsCapability, type JoinCall, type RaisedHand } from "@open-workspace/core/call-invitations";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { RtcCallService } from "./call-service.ts";
 
@@ -90,6 +90,9 @@ export function rtcCapabilities(service: RtcCallService): Capability[] {
     },
     run: async ({ call, raised }, context) => ({ participant: await service.hand(context, call, raised) }),
   };
+  const lowerHands: Capability<{ call: string; hands: RaisedHand[] }> = {
+    definition: lowerHandsCapability, run: ({ call, hands }, ctx) => service.lowerHands(ctx, call, hands),
+  };
   const admit: Capability<{ call: string; participant: string; admit: boolean }> = {
     definition: {
       ...all, ...command, id: "rtc.participant.admit", version: 1, module: "rtc", effect: "write", idempotent: false,
@@ -123,5 +126,5 @@ export function rtcCapabilities(service: RtcCallService): Capability[] {
     },
     run: async ({ call, participant, stop }, context) => ({ participant: await service.restrict(context, call, participant, stop) }),
   };
-  return [get, list, ringing, join, answer, leave, end, update, hand, admit, remove, restrict];
+  return [get, list, ringing, join, answer, leave, end, update, hand, lowerHands, admit, remove, restrict];
 }

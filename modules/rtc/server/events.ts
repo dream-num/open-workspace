@@ -32,7 +32,7 @@ export const rtcEvents: EventDefinition[] = [
   event("rtc.participant.admitted", "Someone was let into a call, by its rules or by a host.", { participant, user, role: { type: "string" } }),
   event("rtc.participant.denied", "A host did not let someone into a call.", { participant, user }),
   event("rtc.participant.removed", "A host removed someone from a call.", { participant, user }),
-  event("rtc.participant.hand", "An admitted participant raised or lowered their hand.", { participant, raised: { type: "boolean" } }),
+  event("rtc.participant.hand", "An admitted participant raised or lowered their hand, or a host lowered it.", { participant, raised: { type: "boolean" } }),
   event("rtc.participant.left", "Someone left a call on their last device.", { participant, user }),
   event("rtc.endpoint.changed", "One of a participant's devices lost its connection to the call and is reconnecting, came back, or stayed away past the grace period and left.", {
     participant, endpoint: { type: "string", description: "The device's endpoint in the call." },

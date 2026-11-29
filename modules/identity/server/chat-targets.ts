@@ -7,7 +7,7 @@ import {
   type AdministeredTarget, type ChatWebhook, type PlatformConversation, type TargetAudience, type TargetFailure, type TargetSent,
 } from "@open-workspace/core/chat-platform-targets";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -18,7 +18,7 @@ import type { GuardedOutsideTransport } from "@open-workspace/server-core/outsid
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
-import { knownInstallation, type StoredInstallation } from "./chat-platform-repository.ts";
+import { knownInstallation, inAppWorkspace, type StoredInstallation } from "./chat-platform-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
 import english from "./messages.ts";
@@ -201,6 +201,7 @@ export function chatTargets(chat: ChatTargetServices) {
 
   /** Sends a text to a target, as its connection allows, and says why it was not sent (BRG-004). */
   async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>): Promise<TargetSent & { retryAfterMs?: number }> {
+    if (row.connection === "app" && platforms.get(row.platform)?.conversations?.can.post === false) return failure("not_allowed");
     if (row.connection === "webhook") {
       const webhook = platforms.webhook(row.platform);
       const kept = row.secrets[WEBHOOK_ADDRESS];
@@ -222,6 +223,7 @@ export function chatTargets(chat: ChatTargetServices) {
         response = await transport({ method: "POST", url: post.url, headers: post.headers, body: post.body, timeoutMs: ATTEMPT_TIMEOUT });
       } catch (error) {
         if (error instanceof WorkspaceError && error.code === "forbidden") return failure("not_allowed");
+        if (error instanceof RetryLater) return { ...failure("rate_limited"), retryAfterMs: error.afterMs };
         // The transport's words may repeat the address, which is a secret.
         return failure("unreachable");
       }
@@ -340,8 +342,18 @@ export function chatTargets(chat: ChatTargetServices) {
         const allowed = await chat.forward?.()?.resolve(caller, id, review);
         if (!allowed || allowed.text !== text) throw new WorkspaceError("forbidden", "The source no longer permits this delivery.");
       } : undefined;
-      const result: TargetSent & { retryAfterMs?: number } = files?.length && authorize
-        ? await sendFiles(context, row, text, files, authorize) : await send(context, row, text, authorize);
+      // This known pre-send failure may retry like a rate limit. A lost post must remain ambiguous.
+      const confirm = use.flow?.mention && authorize ? async () => {
+        try { await authorize(); }
+        catch (error) {
+          if (isWorkspaceError(error) && ["unavailable", "rate_limited"].includes(error.code)) {
+            throw new RetryLater("The source channel could not confirm access.", (error.toBody().retryAfter ?? 1) * 1000);
+          }
+          throw error;
+        }
+      } : authorize;
+      const result: TargetSent & { retryAfterMs?: number } = files?.length && confirm
+        ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, confirm);
       if (!result.sent && result.why === "rate_limited") {
         if (delivery) await saveCheckpoint({});
         throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
@@ -393,19 +405,20 @@ export function chatTargets(chat: ChatTargetServices) {
         const { row: installation, conversations } = await installationOf(as, input.installation);
         if (installation.platform !== input.platform) throw new WorkspaceError("invalid_input", "The installation is of another platform.");
         if ((input.link === undefined) === (input.conversationId === undefined)) throw new WorkspaceError("invalid_input", "Paste a link to the conversation, or choose it by name.");
-        const known = knownInstallation(installation);
+        let linkedWorkspace: string | undefined;
         const elsewhere = () => new WorkspaceError("invalid_input", `This conversation is in another ${conversations.name} workspace than the app's installation.`);
         let conversation = input.conversationId;
         if (input.link !== undefined) {
           const link = conversations.link(input.link);
           if (!link) throw new WorkspaceError("invalid_input", `This is not a link to a ${conversations.name} conversation the app can reach. Copy the conversation's link on ${conversations.name}, or find it by name.`);
-          if (link.workspace !== undefined && known !== undefined && link.workspace !== known) throw elsewhere();
+          if (!inAppWorkspace(conversations, installation, link.workspace)) throw elsewhere();
+          linkedWorkspace = link.workspace;
           conversation = link.conversation;
         }
         if (!conversation || !conversations.accepts(conversation)) throw new WorkspaceError("invalid_input", `This is not a ${conversations.name} conversation a target can be: choose a channel or a group.`);
         // Nothing the link or the caller says is believed: the app reads the conversation, and the platform says where it is.
-        const described = await ask(installation, conversations.describe(conversation), conversations.described);
-        if (described.workspace !== undefined && known !== undefined && described.workspace !== known) throw elsewhere();
+        const described = await ask(installation, conversations.describe(conversation), response => conversations.described(response, conversation));
+        if (!inAppWorkspace(conversations, installation, described.workspace) || (linkedWorkspace && described.workspace && linkedWorkspace !== described.workspace)) throw elsewhere();
         if (described.sharedOutside) throw new WorkspaceError("invalid_input", `This conversation is shared with another company (${conversations.name === "Slack" ? "Slack Connect" : "an outside organization"}), which is never a target. Choose one of your own workspace.`);
         row.installation = installation.id;
         row.conversation = conversation;
@@ -467,7 +480,8 @@ export function chatTargets(chat: ChatTargetServices) {
   ];
 
   /** Whether a target may be offered now: its connection is registered and on, and a webhook not found removed at its last test. */
-  async function usable(row: StoredTarget) {
+  async function usable(row: StoredTarget, source = false) {
+    if (!(source ? abilities(row).mentions : abilities(row).post)) return false;
     if (row.connection === "webhook") {
       return Boolean(platforms.webhook(row.platform) && row.secrets[WEBHOOK_ADDRESS]) && !(row.tested && !row.tested.sent && row.tested.why === "removed");
     }
@@ -581,13 +595,13 @@ export function chatTargets(chat: ChatTargetServices) {
       return queued;
     },
   };
-  async function allowed(context: ExecutionContext, ids: string[], use: ChatTargetUse) {
+  async function allowed(context: ExecutionContext, ids: string[], use: ChatTargetUse, source = false) {
     if (context.role === "guest") return [];
     const groups = groupsOf(context);
     const found: (ChatTarget & { routingVersion: string })[] = [];
     for (const id of new Set(ids)) {
       const row = await targets.get(context.workspace, id);
-      if (row && await mayUse(context, row, use, groups) && await usable(row)) {
+      if (row && await mayUse(context, row, use, groups) && await usable(row, source)) {
         // Administrators may replace a webhook under the same public name and target id. Bind a preview to its actual route.
         const routingVersion = routeOf(row);
         found.push({ ...target(row), routingVersion });
@@ -596,7 +610,7 @@ export function chatTargets(chat: ChatTargetServices) {
     return found;
   }
 
-  capabilities.push(...mentionSourceCapabilities(chat, port));
+  capabilities.push(...mentionSourceCapabilities(chat, (as, ids) => allowed(as, ids, { purpose: "flow" }, true)));
   return { capabilities, port, send };
 }
 

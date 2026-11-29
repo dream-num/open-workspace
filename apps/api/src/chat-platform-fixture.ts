@@ -1,4 +1,5 @@
 import type { PlatformRequest } from "@open-workspace/core/chat-platform";
+import { botToken, botUserId, channelId, guildId, speakerId } from "@open-workspace/connector-discord/testing";
 import { slackConnector, slackSupport } from "@open-workspace/connector-slack";
 import type { ChatPlatform } from "@open-workspace/server-core/chat-platforms";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
@@ -52,6 +53,17 @@ export const fixtureWebhooks = {
 
 export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedOutsideTransport {
   return incoming => {
+    // Only the synthetic Discord installation can reach these read-only fixture endpoints.
+    if (incoming.headers.authorization === "Bot " + botToken && incoming.url.startsWith("https://discord.com/api/v10/")) {
+      const path = new URL(incoming.url).pathname.slice("/api/v10".length);
+      const bodies: Record<string, object> = {
+        "/users/@me": { id: botUserId, bot: true },
+        ["/channels/" + channelId]: { id: channelId, guild_id: guildId, type: 0, name: "sales" },
+        [`/channels/${channelId}/permissions/member/${speakerId}`]: { permissions: "1024" },
+      };
+      const body = incoming.method === "GET" && bodies[path];
+      return Promise.resolve(body ? { status: 200, body: JSON.stringify(body) } : { status: 404, body: "{}" });
+    }
     const webhook = incoming.url.split("?")[0];
     if (webhook === fixtureWebhooks.accepting) return Promise.resolve({ status: 200, body: JSON.stringify({ id: "1" }) });
     if (webhook === fixtureWebhooks.removed) return Promise.resolve({ status: 404, body: JSON.stringify({ message: "Unknown Webhook", code: 10015 }) });

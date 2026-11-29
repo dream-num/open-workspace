@@ -43,6 +43,7 @@ AP6 lets a connector exchange a one-use mention reference for its author's task 
 - The events `identity.agent.paused`, `identity.agent.resumed` and `identity.activity.undone`
 - `CHAT_TARGETS` (`platform/server-core/src/chat-targets.ts`): the outside conversations a person may send to, for a purpose, by name, and checked again by id
 - `identity.platform.target.webhook.list`, `.conversation.search`, `.list`, `.get`, `.create`, `.update`, `.remove` and `.test` to an organization's administrators, with the event `identity.platform.target.changed`
+- Named Discord mention sources in configured company servers. Discovery and delivery recheck the linked speaker’s effective channel permission with the installed bot.
 - The queued send `identity.platform.target.send` (`queueTargetSend`), for Forward (BR3), within each platform's rate
 - `INSIDE_AGENT_FEED` is not offered but asked for (`platform/server-core/src/agent-feed.ts`): the module that runs people's Workspace Agents provides it, and My agents works without it
 

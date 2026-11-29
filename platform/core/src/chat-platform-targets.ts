@@ -149,11 +149,18 @@ export interface ChatConversations {
   readonly can: Readonly<TargetAbilities>;
   /** The conversation a pasted link names, or nothing when it is not one of this platform's conversation links. */
   link(url: string): ConversationLink | undefined;
-  /** Whether an id is one of a conversation the app may post to as a target, such as a Slack channel's (not a person's). */
+  /** Whether the id can identify one of this app's named conversations. */
   accepts(conversation: string): boolean;
   /** The request to read a conversation, which every app target is read with before it is added. */
   describe(conversation: string): PlatformRequest;
-  described(response: PlatformResponse): DescribedConversation | PlatformFailure;
+  described(response: PlatformResponse, requested?: string): DescribedConversation | PlatformFailure;
+  /** A source governed by several explicitly configured company workspaces and the linked speaker's channel permission. */
+  mentionAccess?: {
+    workspaceSetting: string;
+    includes(setting: string, workspace: string): boolean;
+    member(conversation: string, speaker: string): PlatformRequest;
+    checked(response: PlatformResponse): { visible: boolean } | PlatformFailure;
+  };
   /** Where the app may list conversations: the request for one page of them. */
   list?(cursor?: string): PlatformRequest;
   listed?(response: PlatformResponse): PlatformConversations | PlatformFailure;

@@ -453,7 +453,8 @@ test("a recording job sends its Opus file to the selected speech queue and retai
   await assert.rejects(revoked, /Recording access was removed/);
   assert.deepEqual(await asked(model), []);
   const answer = await service.transcribe({ use, audio }, job);
-  assert.deepEqual(answer, { text: "A short meeting.", language: "en", seconds: 0.12, segments: [{ start: 0.01, end: 0.08, text: "A short meeting." }] });
+  assert.deepEqual(answer, { text: "A short meeting.", language: "en", seconds: 0.12, segments: [{ start: 0.01, end: 0.08, text: "A short meeting.",
+    evidence: { model: "whisper-1", whisper: { avg_logprob: -0.3, no_speech_prob: 0 } } }] });
   const requests = await control("requests") as { model: string; file: string; digest: string; granularity: string[] }[];
   assert.equal(requests.length, 1);
   const [usage] = await repository.usage("default", { limit: 1 });

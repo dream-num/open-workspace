@@ -111,6 +111,14 @@ export const minutesDocumentCommand = {
 } as const;
 export type MinutesDocumentRequest = { summary: string; expectedRevision: number };
 
+/** A one-time request for the organizer's notes from an existing, announced recording. */
+export const recordingNotesCommand = {
+  id: "minutes.recording.request",
+  input: { type: "object", properties: { call: { ...id, maxLength: 256 }, recording: { ...id, maxLength: 256 } }, required: ["call", "recording"], additionalProperties: false },
+  output: object({ task: id }),
+} as const;
+export interface RecordingNotesRequest { call: string; recording: string }
+
 const array = (items: JsonSchema) => ({ type: "array", items });
 const resource = object({ workspace: id, type: id, id, source: object({ connection: id, id }) }, ["workspace", "type", "id"]);
 const span = { startMs: number, endMs: number };

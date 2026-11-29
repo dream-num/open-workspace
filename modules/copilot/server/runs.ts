@@ -1032,8 +1032,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const selectedTool = selectionRead && tools.find(tool => tool.capability === selectionRead.capability);
         if (selectionRead && !selectedTool) throw new WorkspaceError("forbidden", "The selected content is unavailable to the assistant.");
         const selectedInput = bounded && selectionRead && bounded.check(selectionRead.capability, selectionRead.input);
+        const draft = input.mailAction === "draftReply" && tools.find(tool => tool.capability === "mail.draft.save");
+        if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
+          ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),
           async authorize(readCalls: readonly string[]) {
             const refusal = await checkAction(live, selectedTool, selectedInput);
             if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);

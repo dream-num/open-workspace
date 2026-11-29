@@ -52,9 +52,8 @@ export function serveSpeech(key: string, recognize: Recognize, installedModel = 
       if (!(file instanceof File) || !file.size) return error(400, "Include a nonempty recording.");
       if (file.size > fileLimit) return error(413, "The recording exceeds the upload limit.");
       const result = await recognize(file, abort.signal, language || undefined);
-      // This model timestamps speech without identifying a speaker. Meet supplies the recorded microphone's owner.
       const segments = result.segments.map((segment, index) => ({
-        ...segment, type: "transcript.text.segment", id: String(index), speaker: "unknown",
+        ...segment, type: "transcript.text.segment", id: String(index), speaker: segment.speaker ?? "unknown",
       }));
       reply(response, 200, { ...result, segments });
     } catch {

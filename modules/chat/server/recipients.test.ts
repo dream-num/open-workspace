@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
+import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
 import { chatForwarding } from "./forward.ts";
 import { forwardDestinationKey, forwardPolicySettings, type ForwardRuleView, type ChatMessage, type ConversationView, type ForwardPreview } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -412,4 +413,27 @@ test("BAT-05: one outside delivery at a time, with revocation through pending di
   const stopped = of("chat.forwardrule.changed").filter(row => (row.data as { state: string }).state === "stopped");
   assert.equal(stopped.length, 1);
   assert.deepEqual(ruleNotices.map(notice => [notice.recipients, notice.body?.id, notice.link]), [[["ada"], "chat.ruleStopped.encrypted", `/#/chat/c/${room.id}`]]);
+});
+
+test("BAT-05: a space paused while Matrix prepares its request receives no native copy", async () => {
+  const { chat, provider, call, settings, registry } = withDirectory();
+  const makeSpace = (name: string) => call<ConversationView>("chat.conversation.create", { kind: "space", name, people: ["grace"] }, as("ada"));
+  const source = await makeSpace("Native source"), destination = await makeSpace("Native destination");
+  const made = await call<ForwardRuleView>("chat.forwardrule.create", { conversation: source.id, operation: "held-native-rule", recipient: { kind: "conversation", id: destination.id } }, as("ada"));
+  const forward = chatForwarding({ chat, settings, registry, targets: () => undefined });
+  let entered!: () => void, release!: () => void;
+  const preparing = new Promise<void>(resolve => { entered = resolve; });
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  const deliveries = forwardRuleDeliveries(chat, forward, {
+    ...provider,
+    async send(...args) { entered(); await paused; return provider.send(...args); },
+  }, () => undefined);
+  await call("chat.message.send", { conversation: source.id, text: "Native proposal under a revoked rule" }, as("grace"));
+  const work = deliveries.changed("acme", source.id, made.rule.id);
+  try {
+    await preparing;
+    await call("chat.forwardrule.pause", { rule: made.rule.id, expectedVersion: 1 }, as("ada"));
+  } finally { release(); await work; }
+  const messages = await call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: destination.id }, as("grace"));
+  assert.equal(messages.messages.filter(post => post.text === "Native proposal under a revoked rule").length, 0);
 });

@@ -147,14 +147,19 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
     else { await stop(row, "targetRemoved"); return; }
     const room = (await chat.within(actor, roomId)).conversation;
     if (!room.room) throw new WorkspaceError("unavailable", "The destination room is not ready.");
-    const allowed = await admission(row);
-    if (!allowed.actor) { await stop(row, allowed.why); return; }
-    if ((await plan(row, allowed.actor, message.id)).preview !== checked.preview) { await stop(row, "policy"); return; }
-    const live = await repo.forwardingRule(row.workspace, row.rule.id);
-    if (!live || live.version !== row.version || live.pending?.position !== message.position || live.removed) return;
+    const authorize = async () => {
+      const allowed = await admission(row);
+      if (!allowed.actor) { await stop(row, allowed.why); throw new WorkspaceError("forbidden", "The forwarding rule no longer permits delivery."); }
+      const current = await plan(row, allowed.actor, message.id);
+      if (current.preview !== checked.preview) throw new WorkspaceError("forbidden", "The approved message or audience changed.");
+      const live = await repo.forwardingRule(row.workspace, row.rule.id);
+      if (!live || live.version !== row.version || live.pending?.position !== message.position || live.removed) {
+        throw new WorkspaceError("forbidden", "The forwarding rule is no longer active for this message.");
+      }
+    };
     const sender = system(row);
     const delivered = await provider.send(row.workspace, room.room, sender.actor.id, { id: `rule-${marker}`, text: entry.shown.text, mentions: [], everyone: false, files: [],
-      app: { connector: sender.actor.id, name: sender.actor.name, requester: row.rule.createdBy } }, `rule-${marker}`);
+      app: { connector: sender.actor.id, name: sender.actor.name, requester: row.rule.createdBy } }, `rule-${marker}`, authorize);
     await chat.projectSent(sender, room, delivered);
     await progress(row, message.position);
   }

@@ -73,7 +73,7 @@ export interface ChatProvider {
   setMembers(workspace: string, room: string, members: ProviderMember[]): Promise<void>;
   setRoom(workspace: string, room: string, details: { name?: string; description?: string }): Promise<void>;
   /** Sends a message as its sender. The same `transaction` sends it once, however often it is asked. */
-  send(workspace: string, room: string, sender: string, message: ProviderMessage, transaction: string): Promise<Extract<ProviderEvent, { type: "message" }>>;
+  send(workspace: string, room: string, sender: string, message: ProviderMessage, transaction: string, authorize?: () => Promise<void>): Promise<Extract<ProviderEvent, { type: "message" }>>;
   edit(workspace: string, room: string, sender: string, target: string, message: ProviderMessage, transaction: string): Promise<{ eventId: string; at: number }>;
   react(workspace: string, room: string, user: string, target: string, emoji: string, transaction: string): Promise<{ eventId: string; at: number }>;
   /** Finish a pending edit transaction during retention: an existing edit wins, otherwise an empty replacement does. */

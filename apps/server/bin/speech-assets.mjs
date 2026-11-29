@@ -6,8 +6,10 @@ import { join, relative } from "node:path";
 import { promisify } from "node:util";
 
 const execute = promisify(execFile);
-const model = "sherpa-onnx-whisper-tiny.en";
-const modelDigest = "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd";
+const models = {
+  "tiny.en": "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd",
+  tiny: "c46116994e539aa165266d96b325252728429c12535eb9d8b6a2b10f129e66b1",
+};
 
 /** Copy and authenticate each upstream archive before extracting it, so the installation also works offline. */
 export async function installSpeechAssets(stage, assets, manifest) {
@@ -28,11 +30,15 @@ export async function installSpeechAssets(stage, assets, manifest) {
     await mkdir(destination, { recursive: true, mode: 0o700 });
     await execute("tar", ["-xzf", archive, "-C", destination, "--strip-components", "1", "package"]);
   }
-  await check(model + ".tar.bz2", "sha256", "hex", modelDigest);
+  const entries = await readdir(assets);
+  const variant = Object.keys(models).find(name => entries.includes("sherpa-onnx-whisper-" + name + ".tar.bz2"));
+  if (!variant) throw new Error("The speech assets directory needs a supported Whisper model archive.");
+  const model = "sherpa-onnx-whisper-" + variant;
+  await check(model + ".tar.bz2", "sha256", "hex", models[variant]);
   const directory = join(stage, "model");
   await mkdir(directory, { mode: 0o700 });
   await execute("tar", ["-xjf", archive, "-C", directory, "--strip-components", "1",
-    ...["tiny.en-encoder.int8.onnx", "tiny.en-decoder.int8.onnx", "tiny.en-tokens.txt"].map(name => model + "/" + name)]);
+    ...["-encoder.int8.onnx", "-decoder.int8.onnx", "-tokens.txt"].map(suffix => model + "/" + variant + suffix)]);
   await rm(archive);
   const files = [];
   for (const dir of ["node_modules", "model"]) {

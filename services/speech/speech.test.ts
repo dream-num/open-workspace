@@ -10,9 +10,9 @@ import test, { type TestContext } from "node:test";
 import { model, whisper, type Recognize } from "./recognizer.ts";
 import { serveSpeech } from "./server.ts";
 
-async function setup(t: TestContext, recognize: Recognize) {
+async function setup(t: TestContext, recognize: Recognize, installedModel = model) {
   const key = randomBytes(32).toString("hex");
-  const server = serveSpeech(key, recognize);
+  const server = serveSpeech(key, recognize, installedModel);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const bound = server.address();
@@ -22,7 +22,7 @@ async function setup(t: TestContext, recognize: Recognize) {
   const headers = { Authorization: "Bearer " + key };
   const transcribe = (file: Blob, language = "en") => {
     const form = new FormData();
-    form.set("model", model); form.set("language", language); form.set("file", file, "recording");
+    form.set("model", installedModel); form.set("language", language); form.set("file", file, "recording");
     return fetch(url + "/audio/transcriptions", { method: "POST", headers, body: form });
   };
   return { headers, url, transcribe };
@@ -51,6 +51,21 @@ test("only the authorized client can list models and occupy the speech slot", as
 });
 
 const directory = process.env.WORKSPACE_SPEECH_MODEL_DIRECTORY;
+const chinese = process.env.WORKSPACE_SPEECH_CHINESE_SAMPLE;
+const multilingual = process.env.WORKSPACE_SPEECH_MULTILINGUAL_DIRECTORY;
+test("the multilingual model honors an explicit Mandarin hint and refuses unknown codes", { skip: !multilingual || !chinese }, async t => {
+  const recognize = await whisper(multilingual!, process.env.WORKSPACE_FFMPEG || "ffmpeg", "tiny");
+  const service = await setup(t, recognize, "sherpa-whisper-tiny");
+  const file = new Blob([await readFile(chinese!)], { type: "audio/wav" });
+  assert.equal((await service.transcribe(file, "zz")).status, 400);
+  const response = await service.transcribe(file, "zh");
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.language, "zh");
+  assert.match(result.text, /\u65e9\u4e0a/u);
+  assert.ok(result.segments.length && result.segments.every((part: { language: string }) => part.language === "zh"));
+});
+
 test("the installed English model recognizes the upstream recording and supplies its measured speech times", { skip: !directory }, async t => {
   const recognize = await whisper(directory!, process.env.WORKSPACE_FFMPEG || "ffmpeg");
   const service = await setup(t, recognize);

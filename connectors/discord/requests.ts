@@ -6,6 +6,7 @@ type Request = Extract<PlatformRequest, { kind: "request" }>;
 const headers = { "content-type": "application/json", "user-agent": userAgent };
 const request = (method: string, path: string, body?: object, pending?: string): Request =>
   ({ kind: "request", method, url: discordApi + path, authorization: "bearer", headers: { ...headers }, body: body ? JSON.stringify(body) : "", ...(pending === undefined ? {} : { pending }) });
+export const get = (path: string) => request("GET", path);
 const segment = (value: string) => encodeURIComponent(value);
 // Nobody is notified by what the bot writes: no user, role or everyone is pinged, the person replied to neither.
 const quiet = { parse: [] as string[], replied_user: false };
@@ -77,7 +78,7 @@ export function membership(response: PlatformResponse): boolean | undefined {
   return undefined;
 }
 
-function json(response: PlatformResponse): Record<string, unknown> | undefined {
+export function json(response: PlatformResponse): Record<string, unknown> | undefined {
   try {
     const parsed = JSON.parse(response.body) as unknown;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;

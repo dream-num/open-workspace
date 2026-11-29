@@ -30,10 +30,9 @@ export const minutes: ServerModule = {
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     const service = meetingMinutes(services.get(MEETING_SUMMARIES), services.get(MEETING_TRANSCRIPT_SOURCE), permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS));
     services.provide(MEETING_MINUTES_SOURCE, { async read(context, { summary, expectedRevision }) {
-      await permissions.artifact(context, { workspace: context.workspace, type: "minutes.summary", id: summary }, "minutes.export");
-      const draft = await service.get(context, summary);
-      if (draft.state !== "ready" || draft.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before creating a document.");
-      return draft;
+      const draft = await service.exportText(context, summary);
+      if (draft.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before creating a document.");
+      return draft.markdown;
     } });
     const native = services.find(MINUTES_DOCUMENTS);
     const notifications = services.find(NOTIFICATIONS);

@@ -70,6 +70,7 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     expect(path).toBeTruthy();
     const markdown = await readFile(path!, "utf8");
     expect(markdown).toContain("Reviewed at the meeting");
+    expect(markdown).toContain("## Next steps");
     expect(markdown).toContain("Confirmed owner:");
     expect(markdown).toContain("Confirmed due date:");
     expect(markdown).not.toContain("[link](https:");
@@ -86,9 +87,17 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     const openDoc = panel.getByRole("link", { name: "Open minutes document" });
     const link = await openDoc.getAttribute("href", { timeout: 30_000 });
     expect(link).toMatch(/^#\/file\/[a-f0-9-]+$/);
+    const file = link!.split("/").at(-1)!;
+    expect((await db.files.catalog(principal.workspace.id, [file])).find(entry => entry.id === file)?.kind).toBe("smartdoc");
+    const opened = await page.request.post(server.origin + "/workspace-api/capabilities/office.doc.read", { data: { id: file }, headers: { origin: server.origin } });
+    expect(opened.ok()).toBeTruthy();
+    const text = await opened.json();
+    expect(text).toContain("## Next steps");
+    expect(text).toContain(revision);
     await openDoc.click();
     await expect(page).toHaveTitle(/Meeting minutes/);
     await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+    await test.info().attach("private-minutes-smart-doc", { body: await page.screenshot(), contentType: "image/png" });
     await page.goBack();
     await expect(openDoc).toHaveAttribute("href", link!);
     expect(await generations()).toBe(1);

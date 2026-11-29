@@ -199,7 +199,7 @@ export interface TranscriptResult {
   text: string;
   language?: string;
   /** Provider anchors in seconds relative to the start of this audio object. */
-  segments?: { start: number; end: number; text: string }[];
+  segments?: { start: number; end: number; text: string; language?: string }[];
   /** The seconds of audio heard, which is how speech is counted as usage. */
   seconds?: number;
 }

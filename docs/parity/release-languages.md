@@ -57,6 +57,10 @@ When the same tab reconnected, it requested the manifest a second time and loade
 
 The nineteen-language inventory at `38109b9e` counts 5,286 registered application messages after the Office Help additions. English and Simplified Chinese cover all 5,286. Each of the other seventeen has 5,286 English fallbacks. Native editor coverage and the earlier 5,274-message baseline are recorded above.
 
+## Missing translated assets
+
+GAT-32 also exercises one unavailable Simplified Chinese module catalog on a production desktop. Before the fix, a single HTTP 503 left the embedded page with an empty root although the English source was present. With the fix, opening the editor directly still displayed its host requirement in English. Diagnostics listed the missing workspace text; the Chinese Drive catalog remained available. A signed-in administrator then issued a read-only picker grant to a portal for one file. In the affected browser the portal could select that file and could not see a second file outside the grant. After the deployment served the asset again, the next direct editor visit displayed its Chinese host requirement in the same browser. The [embed test](../../tests/embed.spec.ts) passed in Chrome 158 on SQLite (19.3 seconds) and PostgreSQL (19.8 seconds), at 1440 × 900 with no retries. This covers an unavailable optional translation when its source is available.
+
 ## Reproduce the inventory
 
 Run `pnpm exec playwright test tests/release-languages.spec.ts` in the checked-out release. The test attaches a JSON breakdown by language and module, including ICU argument errors, direction, and missing upstream SDK exports. It compares the application's own language declaration with the exact local catalogs, the pinned package exports, and Office's normal choice of locale. It runs without a signed-in account, organization overrides, or external service credentials.

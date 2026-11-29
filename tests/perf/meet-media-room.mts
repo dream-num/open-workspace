@@ -128,7 +128,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     await page.goto("http://127.0.0.1/fixture");
     await page.addScriptTag({ content: script });
   }
-  const ports = new Set(), starting = performance.now();
+  const receiverPorts = new Map(), starting = performance.now();
   progress.phase = "joining";
   let callId, epoch, producer;
   async function join(person) {
@@ -144,7 +144,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     const { routerRtpCapabilities } = await channel.request("session.open", { grant: join.grant });
     const page = pages[groupOf(person)];
     if (person === 0) producer = await page.evaluate(caps => meetingFixture.publish(caps), routerRtpCapabilities);
-    else ports.add(await page.evaluate(([id, caps, track]) => meetingFixture.listen(id, caps, track), [person, routerRtpCapabilities, producer]));
+    else receiverPorts.set(person, await page.evaluate(([id, caps, track]) => meetingFixture.listen(id, caps, track), [person, routerRtpCapabilities, producer]));
     entered.push(Math.round(performance.now() - begin));
     progress.join++;
   }
@@ -160,7 +160,8 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       progress.checkpoints.push({ joined: endpoints.size, ms: Math.round(performance.now() - starting), publisher, firstListener, host });
     }
   }
-  assert.equal(ports.size, 2, "real ICE candidates came from both native workers");
+  const ports = [...new Set(receiverPorts.values())].sort((a, b) => a - b);
+  assert.equal(ports.length, 2, "real ICE candidates came from both native workers");
   const joinMs = Math.round(performance.now() - starting), describe = await media.handle("node.describe", {});
   assert.equal(describe.rooms, 1); assert.equal(describe.consumers, people, "one consumer per listener and one sender-side pipe");
   const full = await request(people, "meet.session.join", { code: meeting.code });
@@ -175,14 +176,17 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   await pause(5000);
   const after = await sample(), elapsed = performance.now() - measured, endWorkers = workers();
   const sourceAfter = await pages[0].evaluate(() => meetingFixture.publisherSample());
-  const receipts = after.map(row => ({ person: row.person, packets: row.packets - before.get(row.person).packets, bytes: row.bytes - before.get(row.person).bytes, twoTones: row.twoTones }));
-  if (controls.length) {
-    const paths = (await Promise.all(pages.slice(1).map(page => page.evaluate(() => meetingFixture.mediaPaths())))).flat();
-    assert.equal(new Set(paths.map(path => path.person)).size, people - 1);
-    assert.ok(paths.every(path => path.connected && path.protocol === "udp" && path.address === listenIp),
-      "Every receiver must use the private media interface over a connected UDP candidate pair");
-  }
-  assert.equal(progress.closedBeforeMeasure, 0, "every admitted person stays connected throughout the sample");
+  // Read ICE after the measured window. A failed receiver must still produce evidence and leave the room.
+  const paths = (await Promise.all(pages.slice(1).map(page => page.evaluate(ip => meetingFixture.mediaPaths(ip), listenIp)))).flat();
+  const pathByPerson = new Map(paths.map(path => [path.person, path]));
+  const receipts = after.map(row => {
+    const initial = before.get(row.person), path = pathByPerson.get(row.person);
+    return { person: row.person, browser: hostOf(row.person), page: groupOf(row.person),
+      offeredPortIndex: ports.indexOf(receiverPorts.get(row.person)), selectedPortIndex: ports.indexOf(path?.port),
+      connectionBefore: initial.connection, connectionAfter: row.connection, pairState: path?.pairState ?? "unavailable",
+      protocol: path?.protocol ?? "unavailable", matchesMediaAddress: path?.matchesAddress ?? false,
+      packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones };
+  });
   progress.phase = "leaving";
   const stopped = performance.now();
   for (let person = people - 1; person >= 0; person--) {
@@ -196,13 +200,19 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     profile: "One two-tone Opus publisher, one selected audio track per receiver, " + (controls.length ? "private LAN" : "loopback") + " UDP",
     node: process.version, browser: sourceBrowser.version(),
     receiverBrowsers: receiverBrowsers.map((browser, index) => ({ version: browser.version(), receivers: receipts.filter(r => hostOf(r.person) === index).length })),
-    hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.size,
+    hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.length,
     sampleMs: Math.round(elapsed), rtpBitsPerSecond: Math.round(receipts.reduce((sum, r) => sum + r.bytes, 0) * 8000 / elapsed),
     workerCpuPercent: endWorkers.map(w => Math.round(100_000 * (w.seconds - firstWorkers.find(p => p.pid === w.pid).seconds) / elapsed)), workerRssKiB: endWorkers.map(w => w.rssKiB),
     joined: entered.length, maxJoinMs: Math.max(...entered), receiversWithTones: receipts.filter(r => r.twoTones).length, receipts };
   if (process.env.MEET_REPORT) await writeFile(process.env.MEET_REPORT, JSON.stringify(report, null, 2) + "\n");
   const { receipts: _, ...summary } = report;
   t.diagnostic(JSON.stringify(summary));
+  assert.equal(progress.closedBeforeMeasure, 0, "every admitted person stays connected throughout the sample");
+  if (controls.length) {
+    assert.equal(pathByPerson.size, people - 1);
+    assert.ok(receipts.every(row => row.pairState === "succeeded" && row.protocol === "udp" && row.matchesMediaAddress && row.selectedPortIndex === row.offeredPortIndex),
+      "Every receiver must use its assigned native worker on the private media interface over a connected UDP candidate pair");
+  }
   assert.ok(sourceAfter.bytes > sourceBefore.bytes && sourceAfter.packets > sourceBefore.packets, "the publishing browser sent new RTP during the final window");
   assert.equal(receipts.length, people - 1);
   assert.ok(receipts.every(row => row.packets > 0 && row.bytes > 0 && row.twoTones), "each person decoded both source frequencies and received fresh RTP during the same final window");

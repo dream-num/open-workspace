@@ -292,3 +292,7 @@ When an administrator hands everything a leaving member owns to a successor (`dr
 - WA4: a window is hours after the change the agent looked at, or a time; a window of working days, or one the agent reads from a calendar, is not offered. The burst that makes one question of several events is five seconds, a constant: no product publishes one, and it only joins what one edit sends
 - WA4: a time the agent chose is kept only for a run it starts itself; a run its person accepts starts at the acceptance. A run started on a judgment does not name the agent in the run's view; its judgment names the run
 - WA4: the events of Copilot and the judgments themselves cannot be watched, so that an agent does not wake on its own work
+
+## Personal event starters
+
+An event plan can set `onlyRunnerEvents`. The active flow stores its real enabling event's outbox position, alongside its runner. An event can start the flow only if it belongs to that person and was published after that position. Equal wall-clock times and delivery delays cannot reverse the comparison. The durable run remembers its activation. Each pending step checks that activation again, including when a person resumes a failed delivery. Turning the flow off and on starts a new interval of consent. Ordinary event starters keep their existing behavior.

@@ -76,6 +76,8 @@ export interface DocumentFlow {
    * account an administrator chose (F3), marked by `kind`.
    */
   enabledBy?: RunActor;
+  /** The enabling event’s private outbox sequence. Only later committed events qualify. */
+  personalActivation?: string;
   /** An organization's flow: the administrator who had it run as a service account, and when (F3). */
   service?: { by: { id: string; name: string }; at: number };
   /** The event type the active revision starts on, so that an event finds its flows at once. */
@@ -112,6 +114,8 @@ export interface RunActor { id: string; name: string; kind?: "person" | "agent" 
 
 /** One run of a flow kept as a file. Its state is its own: a run waits, fails and is resumed apart from its tasks. */
 export interface DocumentRun {
+  /** Personal opt-in under which this occurrence was admitted. */
+  personalActivation?: string;
   id: string;
   flow: string;
   workspace: string;
@@ -437,6 +441,8 @@ export type StoredMentionTask = MentionTask & {
 };
 
 export interface AutomationRepository {
+  /** Only the selected flow revision can participate in the originating rule's commit. */
+  withTransactionReads?<T>(read: () => Promise<T>): Promise<T>;
   /** At most one task per source message and connector in an organization, including concurrent deliveries. */
   addMentionTask(task: StoredMentionTask): Promise<boolean>;
   mentionTask(workspace: string, id: string): Promise<StoredMentionTask | undefined>;
@@ -446,7 +452,8 @@ export interface AutomationRepository {
   /** Move from the expected sequence to the next. A stale worker cannot overwrite a newer state. */
   updateMentionTask(task: StoredMentionTask, expectedSequence: number): Promise<boolean>;
   documentFlows(workspace: string): Promise<DocumentFlow[]>;
-  documentFlow(workspace: string, id: string): Promise<DocumentFlow | undefined>;
+  /** Hold the current enabled revision through the transaction that admits its event. */
+  documentFlow(workspace: string, id: string, lock?: "share"): Promise<DocumentFlow | undefined>;
   /** The enabled flows kept as files that an event of this type starts. */
   startingDocuments(workspace: string, event: string): Promise<DocumentFlow[]>;
   /** The enabled flows on a schedule, of every organization: what the server looks over when it starts. */

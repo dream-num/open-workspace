@@ -1,3 +1,5 @@
+import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
@@ -60,6 +62,7 @@ export interface DocumentOptions {
   serviceAccounts?: ServiceAccounts;
   /** The longest a run waits at one step, in days (F3). */
   waitDays?(workspace: string): Promise<number>;
+  chatStarter?: NonNullable<VerifyOptions["starter"]>;
   /** Flows that start on a table (F4): their checks, and what the table holds when one is turned on. */
   tables?: Pick<Tables, "verify" | "baseline">;
   /** Flows that start on their owner's agent's judgment (WA4): their checks, and their watch armed and disarmed. */
@@ -156,13 +159,12 @@ export function documentCapabilities(options: DocumentOptions) {
   async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
     const waitDays = await options.waitDays?.(context.workspace);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), ...(options.tables || options.judgments ? { starter: async (asking: ExecutionContext, checked: FlowDocument) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? []] } : {}) });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? []] });
   }
 
-  async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
+  async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext, id: string = randomUUID()): Promise<FlowView> {
     const title = (name ?? definition.document?.title ?? "").trim() || "Untitled flow";
     const document = normalized(definition, context.workspace, title);
-    const id = randomUUID();
     const file = await documents().create(callerOf(context), { id, kind: FLOW_KIND, name: title, parentId: null }, { snapshot: document, preview: summaryOf(document) });
     const revision = contentRevision(file);
     const flow: DocumentFlow = { id, workspace: context.workspace, name: title, owner: { id: context.actor.id, name: context.actor.name }, createdAt: file.createdAt, enabled: false };
@@ -207,6 +209,8 @@ export function documentCapabilities(options: DocumentOptions) {
     if (context.channel === "mcp" || context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
+    const personal = needsPersonalActivation(definition);
+    if (personal && serviceAccount) throw new WorkspaceError("invalid_input", "A personal event flow must run as the person turning it on.");
     const runAs = await principal(context, serviceAccount);
     const { findings } = await verify(runAs.asked, definition, id);
     const errors = findings.filter((finding) => finding.severity === "error");
@@ -224,12 +228,23 @@ export function documentCapabilities(options: DocumentOptions) {
       enabledBy: runAs.actor, ...(runAs.service ? { service: runAs.service } : {}), ...(starterEvent ? { starterEvent } : {}), ...(schedule ? { schedule } : {}),
     };
     await repository.atomically(async (store) => {
+      if (personal) {
+        const active = await store.documentFlow(flow.workspace, id);
+        if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {
+          on = active;
+          return;
+        }
+      }
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
+      const enabled = await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
+      if (personal) {
+        on.personalActivation = await events.position(context.workspace, enabled.id);
+        if (!on.personalActivation) throw new WorkspaceError("unavailable", "The personal activation was not recorded.");
+      }
       if (schedule && options.schedules) on = await options.schedules.wait(store, on); else await store.putDocumentFlow(on);
       if (watch) await store.putTableWatch(watch); else await store.removeTableWatch(context.workspace, id);
       await options.judgments?.arm(store, definition, context.workspace, id, revision);
-      await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
     });
     // What the revision before waited for is let go: its occurrence belongs to a rule that is no longer on.
     await options.schedules?.release(flow);
@@ -491,7 +506,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }, async (_input, context) => {
       const blocked = new Set(await options.settings.blocked(context.workspace));
       // Automation's own events are of flows, not starters, apart from a record added to a table (F4).
-      return options.events.definitions().filter((event) => !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
+      return options.events.definitions().filter((event) => event.type !== chatPlatformEvents.mention.type && !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
         .map((event) => ({ type: event.type, module: event.type.split(".")[0], description: event.description, ...(event.resource ? { resource: event.resource } : {}), data: event.data }));
     }),
     capability<Record<string, never>>({

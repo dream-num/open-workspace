@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
 import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarget, type TargetSent } from "@open-workspace/core/chat-platform-targets";
-import { chatPlatformCapabilities as installations } from "@open-workspace/core/chat-platform-installations";
+import { mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
+import { authorizationDetailType } from "@open-workspace/core/grant";
+import { routes } from "@open-workspace/core/api";
+import { chatPlatformCapabilities as installations, chatPlatformEvents, ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
 import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testing";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CHAT_PLATFORMS, type ChatPlatform } from "@open-workspace/server-core/chat-platforms";
 import { CHAT_TARGETS, ruleActor, type ChatTargets } from "@open-workspace/server-core/chat-targets";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -122,7 +126,141 @@ function platforms() {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: BAT-01, BAT-02, BAT-04, BAT-05 and BAT-08: native and outside forwarding, permitted file copies and private target administration over HTTP and MCP`,
+  test(`${engine}: BRG-040 personal Slack mentions start the selected Flow once and lose authority on unlink`,
+    { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const stand = platforms();
+    let events!: Events, tasks!: Tasks, secrets!: SecretStore, platformRegistry!: { get(id: string): ChatPlatform | undefined };
+    const observer: ServerModule = {
+      manifest: { id: "mentionsourcefixture", platform: 1, version: "1.0.0", testing: true, requires: [EVENTS, TASKS, SECRETS, CHAT_PLATFORMS] },
+      start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); secrets = services.get(SECRETS); platformRegistry = services.get(CHAT_PLATFORMS); return {}; },
+    };
+    const ws = await accountsServer(t, {
+      WORKSPACE_URL: "https://workspace.test", WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "off",
+      WORKSPACE_MODULES: "organization,authorization,files,drive,automation,chat,slack,chatwebhooks,mentionsourcefixture",
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
+    }, [...installed, observer], { outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    const ada = await ws.person("ada", "owner"), bob = await ws.person("bob", "member");
+    const call = async (id: string, input: object, who: Headers = ada) => {
+      const result = await ws.capability(id, input, who);
+      assert.equal(result.status, 200, id + " " + JSON.stringify(result.body));
+      return result.body;
+    };
+    const mcp = async (id: string, input: object, who: Headers = ada) => {
+      const result = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, who);
+      assert.ok(!result.body.result.isError, JSON.stringify(result.body));
+      return JSON.parse(result.body.result.content[0].text);
+    };
+    const made = await call(installations.create.id, { platform: "slack", installation: "T0UNIVER" });
+    const local = made.installation.id;
+    await call(installations.update.id, { id: local, credentials: { botToken: BOT_TOKEN, signingSecret: testSecret } });
+    const source = await call(ops.create.id, { platform: "slack", connection: "app", installation: local, conversationId: "C0SALES01" });
+    const other = await call(ops.create.id, { platform: "slack", connection: "app", installation: local, conversationId: "C0SUPPORT" });
+    const dest = await call(ops.create.id, { platform: "teams", connection: "webhook", address: webhookAddresses.teams, conversation: "Dispatch" });
+    const list = ownMentionCapabilities.list.id, match = ownMentionCapabilities.match.id;
+    assert.deepEqual(await call(list, {}), []);
+    const speaker = { platform: "slack", workspace: "T0UNIVER", user: "U0ADA" };
+    const token = randomBytes(32).toString("base64url"), hash = createHash("sha256").update(token).digest("hex");
+    await ws.database.chatPlatforms.issueLinkAddress(hash, { organization: "default", speaker, expiresAt: Date.now() + 60_000 });
+    await ws.database.platformGrants.bindAddress(hash, local);
+    const offered = await ws.call("POST", routes.platformLinkRequest, { token }, ada);
+    assert.equal(offered.status, 200);
+    const grant = await ws.call("POST", routes.platformLinkConfirm, { token, selected: [{ index: 0, duration: "P1D" }] }, { ...ada, "if-match": String(offered.headers.etag) });
+    assert.equal(grant.status, 204);
+    assert.deepEqual((await mcp(list, {})).map((s: { id: string }) => s.id).sort(), [source.id, other.id].sort());
+    assert.deepEqual(await call(list, {}, bob), []);
+    const program = await ws.app("Read one linked conversation", ada, { scope: "read", items: [
+      { type: authorizationDetailType, actions: ["read"], resource: { kind: "identity.account" } },
+      { type: authorizationDetailType, actions: ["read"], resource: { kind: "chat.target", id: source.id } },
+    ] });
+    assert.deepEqual((await mcp(list, {}, program.headers)).map((entry: { id: string }) => entry.id), [source.id]);
+    assert.equal((await call(ownMentionCapabilities.get.id, { target: source.id }, program.headers)).id, source.id);
+    assert.notEqual((await ws.capability(ownMentionCapabilities.get.id, { target: other.id }, program.headers)).status, 200);
+    const definition = { document: { dsl: "1.0.0", namespace: "default", name: "my-mentions", version: "1.0.0", metadata: { ownMention: { target: source.id, contains: "quote" } } },
+      schedule: { on: { one: { with: { type: ownMentionReceived } } } },
+      do: [{ notify: { call: "chat.flowmessage.send:1@default", with: { text: "Quote arrived", recipients: [{ kind: "target", id: dest.id }] } } }] };
+    const flow = await call("automation.flow.create", { definition });
+    const post = async (eventId: string, words: string, channel = "C0SALES01", type = "app_mention") => {
+      const body = JSON.stringify({ ...mention, team_id: speaker.workspace, event_id: eventId,
+        event: { ...mention.event, type, user_team: speaker.workspace, user: speaker.user, text: "<@U0BOT> " + words, channel } });
+      const signedMessage = signed(body, String(Math.floor(Date.now() / 1000)));
+      const answer = await ws.call("POST", new URL(made.requestUrl).pathname, body, { "content-type": "application/json", ...signedMessage.headers as Headers });
+      assert.equal(answer.status, 200);
+    };
+    // The worker has not seen this committed occurrence when the person enables the Flow.
+    await post("before-opt-in", "quote before activation");
+    const [before] = await events.list({ workspace: "default", type: ownMentionReceived, limit: 1 });
+    await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+    await post("outside-filter", "unrelated");
+    await post("outside-room", "QUOTE hidden", "C0SUPPORT");
+    await post("outside-ordinary", "QUOTE ordinary", "C0SALES01", "message");
+    await post("outside-match", "QUOTE private amount 4830");
+    await post("outside-match", "QUOTE private amount 4830");
+    const entries = await events.list({ workspace: "default", type: ownMentionReceived, limit: 10 });
+    assert.equal(entries.length, 4);
+    const hits = [];
+    for (const event of entries) {
+      assert.deepEqual(Object.keys(event.data as object), ["receipt"]);
+      const input = { target: source.id, event: event.id, contains: "quote" };
+      if (event.id !== before.id && (await mcp(match, input)).matched) hits.push(input);
+      assert.deepEqual(await call(match, input, bob), { matched: false });
+    }
+    assert.equal(hits.length, 1);
+    const posts = () => stand.posts.filter(post => JSON.stringify(post.body).includes("Quote arrived"));
+    // A signed mention also starts the personal agent. Keep pumping the queue until this independent Flow reaches its target.
+    await t.waitFor(async () => { await events.dispatch(); await tasks.tick(); assert.equal(posts().length, 1); }, { interval: 15, timeout: 10_000 });
+    assert.ok(!JSON.stringify(posts()).includes("4830"));
+    const runs = await call("automation.run.list", { format: "document", flow: flow.id });
+    assert.equal(runs.length, 1);
+    const run = await call("automation.run.get", { id: runs[0].id });
+    assert.ok(!/4830|U0ADA|delegation/.test(JSON.stringify(run)));
+    assert.equal(run.event, hits[0].event);
+    const platform = platformRegistry.get("slack")!;
+    const connect = platform.connect.bind(platform);
+    const membershipOnly = t.mock.method(platform, "connect", (bot?: string) => {
+      const connector = connect(bot);
+      return { ...connector, speakerSigned: false, membership: () => connector.identify(), member: () => true };
+    });
+    try {
+      // The membership check succeeds, but the connector does not vouch for who wrote this message.
+      await post("membership-only", "quote outside the personal grant");
+      const raw = await events.list({ workspace: "default", type: chatPlatformEvents.mention.type, limit: 20 });
+      assert.ok(raw.some(entry => (entry.data as { deliveryId: string }).deliveryId === "membership-only"));
+      assert.equal((await events.list({ workspace: "default", type: ownMentionReceived, limit: 10 })).length, entries.length);
+      assert.deepEqual(await mcp(list, {}), []);
+      assert.deepEqual(await mcp(match, hits[0]), { matched: false });
+    } finally { membershipOnly.mock.restore(); }
+    async function interceptDelivery(id: string, change: () => Promise<void>) {
+      const denied = async () => (await tasks.list({ workspace: "default", limit: 200 }))
+        .filter(task => task.kind === "identity.platform.target.send" && (task.output as { why?: string } | undefined)?.why === "not_allowed").length;
+      const prior = await denied();
+      let waiting = false, resume!: () => void;
+      const gate = new Promise<void>(resolve => { resume = resolve; });
+      const read = secrets.read.bind(secrets);
+      const held = t.mock.method(secrets, "read", async (id: string) => {
+        const value = await read(id);
+        if (value === webhookAddresses.teams) { waiting = true; await gate; }
+        return value;
+      });
+      try {
+        await post(id, "quote withdrawn");
+        await t.waitFor(async () => { await events.dispatch(); await tasks.tick(); assert.ok(waiting); }, { interval: 15, timeout: 10_000 });
+        await change();
+      } finally { resume(); held.mock.restore(); }
+      await t.waitFor(async () => { await tasks.tick(); assert.equal(await denied(), prior + 1); }, { interval: 15, timeout: 10_000 });
+      assert.equal(posts().length, 1);
+    }
+    await interceptDelivery("queued-before-reactivation", async () => {
+      await call("automation.flow.turnoff", { id: flow.id });
+      await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+    });
+    await interceptDelivery("queued-before-unlink", async () => { await call("identity.platform.link.remove", { speaker }); });
+    assert.deepEqual(await mcp(list, {}), []);
+    assert.deepEqual(await mcp(match, hits[0]), { matched: false });
+    assert.equal(posts().length, 1);
+  });
+
+  test(`${engine}: BAT-01, BAT-02 and BAT-04 to BAT-08: native forwarding, private flow fields, previews, outside delivery and target administration over HTTP and MCP`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;
       const matrix = await homeserver(t);
@@ -140,7 +278,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       };
       const ws = await accountsServer(t, {
         WORKSPACE_URL: "https://workspace.example.test",
-        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,notifications,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
+        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,automation,chat,notifications,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
         // Queued sends run when the test says, so that what changes between queueing and running is seen.
         WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
         WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
@@ -288,6 +426,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const ruleAddress = webhookAddresses.teams + "-standing-rule";
       const ruleTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: ruleAddress, conversation: "Standing sales" });
       const operation = { conversation: ruleSource.id, recipient: { kind: "target", id: ruleTarget.id }, operation: "sales-standing-target" };
+      const existingPosts = stand.posts.length;
+      const realExample = (await ok<{ messages: { id: string; text: string }[] }>("chat.message.list", { conversation: ruleSource.id }, bob)).messages.find(entry => entry.text === "BAT-05 old private message")!;
+      const proposed = { conversation: ruleSource.id, recipient: operation.recipient, example: "Placeholder text", message: realExample.id };
+      const rulePreview = await mcp("tools/call", { name: "chat_forwardrule_preview", arguments: proposed }, bob);
+      assert.deepEqual(JSON.parse(rulePreview.body.result.content[0].text).destinations.map((dest: { text: string }) => dest.text), ["BAT-05 old private message"]);
+      assert.equal((await call("chat.forwardrule.preview", proposed, grace)).status, 403);
+      assert.equal(stand.posts.length, existingPosts, "a manager's example sends nothing");
       const createdRule = await ok<RuleReceipt>("chat.forwardrule.create", operation, bob);
       const readRules = await mcp("tools/call", { name: "chat_forwardrule_list", arguments: { conversation: ruleSource.id } }, grace);
       assert.equal(JSON.parse(readRules.body.result.content[0].text).rules[0].rule.id, createdRule.rule.id);
@@ -342,6 +487,76 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(await notices(grace), []);
       assert.equal(rulePosts().length, 2);
       await ok("chat.forwardrule.remove", { rule: createdRule.rule.id, expectedVersion: 4 });
+      // A saved rule-only target stays rule-only when its source cursor hands over to an editable Flow.
+      const convertedSource = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Quote approvals", people: ["grace"] }, bob);
+      const convertedAddress = webhookAddresses.teams + "-bat-six";
+      const convertedTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: convertedAddress,
+        conversation: "Published quotes", audience: { who: "rules" } });
+      const converted = await ok<RuleReceipt>("chat.forwardrule.create", { conversation: convertedSource.id, recipient: { kind: "target", id: convertedTarget.id }, operation: "original-quote-rule" }, bob);
+      const convert = { rule: converted.rule.id, expectedVersion: 1 };
+      const sendQuote = (text: string) => ok<{ id: string }>("chat.message.send", { conversation: convertedSource.id, text }, grace);
+      const quotes = () => stand.posts.filter(post => JSON.stringify(post.body).includes("handover-quote")).map(post => JSON.stringify(post.body));
+      async function whileReleasing(change: () => Promise<void>) {
+        let entered!: () => void, release!: () => void;
+        const holding = new Promise<void>(resolve => { entered = resolve; });
+        const released = new Promise<void>(resolve => { release = resolve; });
+        const original = secrets.read.bind(secrets);
+        const hold = t.mock.method(secrets, "read", async (ref: string) => {
+          const value = await original(ref);
+          if (value === convertedAddress) { entered(); await released; }
+          return value;
+        });
+        const work = performRuleWork();
+        try {
+          await Promise.race([holding, work.then(() => { throw new Error("The outgoing job did not reach its credential."); })]);
+          await change();
+        } finally { release(); hold.mock.restore(); await work; }
+      }
+      await sendQuote("handover-quote accepted before transfer");
+      let flow = "";
+      await whileReleasing(async () => {
+        flow = (await ok<{ flow: string }>("chat.forwardrule.customize", convert, bob)).flow;
+        await sendQuote("handover-quote waiting behind the native transport");
+        assert.equal(quotes().length, 0);
+      });
+      await performRuleWork();
+      assert.equal(quotes().length, 2);
+      assert.match(quotes()[0], /accepted before transfer/);
+      assert.match(quotes()[1], /waiting behind the native transport/);
+      const draft = await ok<{ definition: { do: object[] }; draftRevision: number }>("automation.flow.get", { id: flow }, bob);
+      const shaped = { ...draft.definition, do: [draft.definition.do[0], { send: { call: "chat.flowmessage.send:1@default", with: {
+        recipients: [{ kind: "target", id: convertedTarget.id }], text: '${ $context.forward.destinations[0].text | split("|") | .[0] + " / " + .[1] }' } } }] };
+      const saved = await ok<{ draftRevision: number }>("automation.flow.update", { id: flow, expectedRevision: draft.draftRevision, definition: shaped }, bob);
+      await ok("automation.flow.turnon", { id: flow, revision: saved.draftRevision }, bob);
+      await sendQuote("handover-quote Grace|Q-481|private 6800");
+      await performRuleWork();
+      assert.equal(quotes().length, 3);
+      assert.match(quotes()[2], /Grace \/ Q-481/);
+      assert.doesNotMatch(quotes()[2], /private|6800/);
+      await sendQuote("handover-quote refused|Q-482|private 8600");
+      await whileReleasing(async () => {
+        await ok("chat.forwardrule.pause", { rule: converted.rule.id, expectedVersion: 2 });
+        await sendQuote("handover-quote never released|Q-483|private 300");
+      });
+      await performRuleWork();
+      assert.equal(quotes().length, 3, "no bytes leave after an administrator pauses the converted rule during the final credential read");
+      await ok("chat.forwardrule.resume", { rule: converted.rule.id, expectedVersion: 3 }, bob);
+      const withdrawn = await sendQuote("handover-quote withdrawn|Q-483|private 9200");
+      await whileReleasing(async () => {
+        await ok("chat.message.remove", { conversation: convertedSource.id, message: withdrawn.id }, grace);
+      });
+      await performRuleWork();
+      const blocked = (await ok<{ rules: { version: number; rule: { state: string } }[] }>("chat.forwardrule.list", { conversation: convertedSource.id }, bob)).rules[0];
+      assert.equal(blocked.rule.state, "stopped", "the independently failed transport receipt stops this rule");
+      assert.equal(quotes().length, 3, "removing the source while an accepted Flow prepares its credential prevents disclosure");
+      await ok("chat.forwardrule.resume", { rule: converted.rule.id, expectedVersion: blocked.version }, bob);
+      await sendQuote("handover-quote renewed|Q-484|private 6800");
+      await performRuleWork();
+      assert.equal(quotes().length, 4);
+      assert.match(quotes()[3], /renewed \/ Q-484/);
+      assert.doesNotMatch(quotes()[3], /6800|private/);
+      await ok("chat.forwardrule.remove", { rule: converted.rule.id, expectedVersion: blocked.version + 1 });
+      await ok(ops.remove.id, { id: convertedTarget.id });
       // Sending checks the chosen targets again: those the caller may not use are left out.
       const context = (actor: string, role: "member" | "guest") => ({ workspace: "default", role, actor: { id: actor, name: actor, kind: "person" as const }, scopes: ["read" as const], channel: "http" as const, requestId: "check" });
       const checked = await port()!.get(context("bob", "member"), [made.slack.id, made.feishu.id, rules.id, "unknown"], { purpose: "forward" });
@@ -565,6 +780,105 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(await tool(ops.remove.id, { id: overMcp.id }), { removed: true });
       assert.deepEqual(await ok(ops.remove.id, { id: rules.id }), { removed: true });
       assert.equal((await call(ops.get.id, { id: rules.id })).status, 404);
+
+      // BAT-06 and BAT-07. The real flow expands only its selected fields. A preview, including a test run,
+      // creates no message or outside task. Sharing the actual file invalidates its existing Me selection.
+      async function checkFlowMessage() {
+        const quote = { customer: "BR8 Example", number: "Q-43", amount: "secret-amount-320", owner: "bob" };
+        const selected = '${ $workflow.input.customer + " " + $workflow.input.number }';
+        const recipients = [{ kind: "target", id: made.teams.id }, { kind: "me" }, { kind: "member", id: "${ $workflow.input.owner }" }];
+        const definition = {
+          document: { dsl: "1.0.0", namespace: "default", name: "quote", version: "1.0.0" },
+          input: { schema: { format: "json", document: { type: "object", properties: Object.fromEntries(Object.keys(quote).map(key => [key, { type: "string" }])) } } },
+          do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: selected, recipients } } }],
+        };
+        const flow = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition });
+        const resolved = [recipients[0], recipients[1], { kind: "member", id: "bob" }];
+        const example = { flow: flow.id, recipients: resolved, text: "BR8 Example Q-43" };
+        type Shown = { personal: boolean; destinations: { state: string; reason?: string; text: string; task?: string; message?: string }[] };
+        const before = () => stand.posts.filter(post => JSON.stringify(post.body).includes(quote.customer));
+        const preview = await tool<Shown>("chat.flowmessage.preview", example);
+        assert.equal(preview.personal, true);
+        assert.deepEqual(preview.destinations.map(entry => entry.text), [example.text, example.text, example.text]);
+        assert.equal((await call("chat.flowmessage.preview", example, bob)).status, 404);
+        assert.equal(before().length, 0);
+        await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+        async function runQuote(mode: "live" | "test") {
+          const started = await ok<{ run: string }>("automation.flow.run", { id: flow.id, ...(mode === "test" && { revision: flow.draftRevision }), mode, input: quote });
+          await drive();
+          return ok<{ state: string; error?: object; steps: { outputValue: Shown }[] }>("automation.run.get", { id: started.run });
+        }
+        const simulated = await runQuote("test");
+        assert.equal(simulated.state, "done", JSON.stringify(simulated));
+        assert.deepEqual(simulated.steps[0].outputValue.destinations.map(entry => entry.state), ["preview", "preview", "preview"]);
+        assert.equal(before().length, 0);
+        const written = await runQuote("live");
+        assert.equal(written.state, "done", JSON.stringify(written));
+        assert.deepEqual(written.steps[0].outputValue.destinations.map(entry => entry.state), ["queued", "sent", "sent"]);
+        await drive();
+        assert.equal((await outcome(written.steps[0].outputValue.destinations[0].task!))?.sent, true);
+        assert.equal(before().length, 1);
+        assert.ok(!JSON.stringify(before()).includes(quote.amount));
+        const selfRoom = await ok<{ id: string }>("chat.conversation.self", {});
+        const selfMessage = await ok<{ text: string }>("chat.message.get", { conversation: selfRoom.id, message: written.steps[0].outputValue.destinations[1].message });
+        assert.equal(selfMessage.text, example.text);
+        // Change standing policy while the worker is obtaining its final destination credential.
+        for (const change of ["destination", "chat", "automation"]) {
+          const heldAddress = webhookAddresses.teams + "-held-flow-" + change;
+          const heldTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: heldAddress, conversation: "Held flow " + change });
+          const heldText = "A queued quote with a changed " + change;
+          const onlyOutside = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition: {
+            ...definition, do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: heldText, recipients: [{ kind: "target", id: heldTarget.id }] } } }],
+          } });
+          await ok("automation.flow.turnon", { id: onlyOutside.id, revision: onlyOutside.draftRevision });
+          const queued = await ok<{ run: string }>("automation.flow.run", { id: onlyOutside.id, mode: "live", input: quote });
+          await drive();
+          const receipt = await ok<{ steps: { outputValue: Shown }[] }>("automation.run.get", { id: queued.run });
+          const task = receipt.steps[0].outputValue.destinations[0].task!;
+          let preparing!: () => void, resume!: () => void;
+          const entered = new Promise<void>(resolve => { preparing = resolve; });
+          const released = new Promise<void>(resolve => { resume = resolve; });
+          const reader = secrets.read.bind(secrets);
+          const held = t.mock.method(secrets, "read", async (ref: string) => {
+            const value = await reader(ref);
+            if (value === heldAddress) { preparing(); await released; }
+            return value;
+          });
+          const dispatch = drive();
+          try {
+            await entered;
+            if (change === "destination") await ok(ops.update.id, { id: heldTarget.id, address: heldAddress + "-replaced" });
+            else await ok("workspace.module.turn", { module: change, on: false });
+          } finally {
+            resume();
+            held.mock.restore();
+            await dispatch;
+          }
+          if (change !== "destination") await ok("workspace.module.turn", { module: change, on: true });
+          assert.equal((await outcome(task))?.sent, false, change);
+          assert.ok(!stand.posts.some(post => JSON.stringify(post.body).includes(heldText)), "the old and new receivers read zero bytes");
+        }
+        await ok("drive.access.grant", { id: flow.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
+        const shared = await tool<Shown>("chat.flowmessage.preview", example);
+        assert.equal(shared.personal, false);
+        assert.equal(shared.destinations[1].reason, "sharedFlow");
+        const blocked = await runQuote("live");
+        assert.equal(blocked.state, "failed", JSON.stringify(blocked));
+        await drive();
+        assert.equal(before().length, 1, "a shared Me anywhere in the selection refuses every recipient");
+        const fixed = [recipients[0], recipients[2]];
+        const revised = await ok<{ draftRevision: number }>("automation.flow.update", { id: flow.id, expectedRevision: flow.draftRevision,
+          definition: { ...definition, do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: selected, recipients: fixed } } }] } });
+        await ok("automation.flow.turnon", { id: flow.id, revision: revised.draftRevision });
+        const sharedRun = await runQuote("live");
+        assert.equal(sharedRun.state, "done", JSON.stringify(sharedRun));
+        assert.equal(sharedRun.steps[0].outputValue.personal, false);
+        assert.deepEqual(sharedRun.steps[0].outputValue.destinations.map(entry => entry.state), ["queued", "sent"]);
+        await drive();
+        assert.equal(before().length, 2, "the shared flow may still send to a fixed target and a member id from its data");
+        assert.ok(!JSON.stringify(before()).includes(quote.amount));
+      }
+      await checkFlowMessage();
 
       // Every change is an event, and nothing anywhere holds an address or a secret (BAT-04).
       const events = await database.work.outbox.list({ workspace: "default", type: chatTargetEvents.changed.type, limit: 200 });

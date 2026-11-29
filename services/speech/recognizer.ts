@@ -1,14 +1,21 @@
 import { execFile } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import sherpa from "sherpa-onnx-node";
+import { labelPassages, speakerChanges, speakerTurns } from "./diarization.ts";
 
 const rate = 16_000;
 export const model = "sherpa-whisper-tiny.en";
+export type WhisperVariant = "tiny" | "tiny.en";
 
-export interface SpeechSegment { start: number; end: number; text: string }
+export async function installedWhisper(directory: string): Promise<WhisperVariant> {
+  const files = await readdir(directory);
+  return files.includes("tiny.en-encoder.int8.onnx") ? "tiny.en" : "tiny";
+}
+
+export interface SpeechSegment { start: number; end: number; text: string; language?: string; speaker?: string }
 export interface Recognition { text: string; language: string; duration: number; segments: SpeechSegment[] }
-export type Recognize = (file: File, signal: AbortSignal) => Promise<Recognition>;
+export type Recognize = (file: File, signal: AbortSignal, language?: string) => Promise<Recognition>;
 
 /** A fixed input demuxer and pipe-only source keep uploaded recordings self-contained. */
 async function samplesOf(file: File, ffmpeg: string, signal: AbortSignal) {
@@ -36,19 +43,23 @@ async function samplesOf(file: File, ffmpeg: string, signal: AbortSignal) {
   return Float32Array.from({ length: pcm.length / 2 }, (_, i) => pcm.readInt16LE(i * 2) / 32768);
 }
 
-export async function whisper(directory: string, ffmpeg: string): Promise<Recognize> {
-  const encoder = join(directory, "tiny.en-encoder.int8.onnx");
-  const decoder = join(directory, "tiny.en-decoder.int8.onnx");
-  const tokens = join(directory, "tiny.en-tokens.txt");
+export async function whisper(directory: string, ffmpeg: string, variant: WhisperVariant = "tiny.en", speakerEntry?: URL): Promise<Recognize> {
+  const encoder = join(directory, variant + "-encoder.int8.onnx");
+  const decoder = join(directory, variant + "-decoder.int8.onnx");
+  const tokens = join(directory, variant + "-tokens.txt");
   await Promise.all([encoder, decoder, tokens].map(file => access(file)));
   const engine = await sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: rate, featureDim: 80 },
-    modelConfig: { whisper: { encoder, decoder, enableSegmentTimestamps: 1 }, tokens, numThreads: 2, provider: "cpu" },
+    modelConfig: { whisper: { encoder, decoder, task: "transcribe", enableSegmentTimestamps: 1 }, tokens, numThreads: 2, provider: "cpu" },
   });
-  return async (file, signal) => {
+  return async (file, signal, hint) => {
     const samples = await samplesOf(file, ffmpeg, signal);
+    const turns = speakerEntry ? await speakerTurns(speakerEntry, directory, samples, signal) : [];
+    const changes = speakerChanges(turns).map(seconds => Math.round(seconds * rate));
+    let nextChange = 0;
     const segments: SpeechSegment[] = [];
     const texts: string[] = [];
+    const languages = new Set<string>();
     // Upstream Whisper discards audio after 29.5 seconds per decode. Prefer a quiet gap in the last four seconds.
     for (let at = 0; at < samples.length;) {
       signal.throwIfAborted();
@@ -61,26 +72,39 @@ export async function whisper(directory: string, ffmpeg: string): Promise<Recogn
           if (energy < quietest) { quietest = energy; end = i + 160; }
         }
       }
+      while (nextChange < changes.length && changes[nextChange] <= at) nextChange++;
+      if (nextChange < changes.length) end = Math.min(end, changes[nextChange]);
       // The model may anchor its first word at the beginning of a digitally silent lead-in.
       let begin = at, last = end;
       while (begin < last && Math.abs(samples[begin]) <= 1 / 32768) begin++;
       while (last > begin && Math.abs(samples[last - 1]) <= 1 / 32768) last--;
+      if (variant === "tiny" && !hint) {
+        // Whisper detects one language per decode. At a sustained pause, detect the next turn independently.
+        let quiet = 0;
+        for (let i = begin; i < last; i++) {
+          quiet = Math.abs(samples[i]) < 0.001 ? quiet + 1 : 0;
+          if (quiet === 2 * rate) { end = i + 1; last = end - quiet; break; }
+        }
+      }
       at = end;
-      if (begin === last) continue;
+      if (begin >= last) continue;
       const stream = engine.createStream();
+      if (hint && variant === "tiny") stream.setOption("language", hint);
       stream.acceptWaveform({ sampleRate: rate, samples: samples.subarray(begin, last) });
       const result = await engine.decodeAsync(stream);
       const text = result.text.trim();
-      if (text) texts.push(text);
+      const language = variant === "tiny.en" ? "en" : result.lang || "und";
+      if (text) { texts.push(text); languages.add(language); }
       const labels: string[] = result.segment_texts ?? [];
       for (const [i, label] of labels.entries()) {
         const start = result.segment_timestamps[i];
         const stop = Math.min((last - begin) / rate, start + result.segment_durations[i]);
         if (label.trim() && Number.isFinite(start) && Number.isFinite(stop) && start >= 0 && stop > start) {
-          segments.push({ start: begin / rate + start, end: begin / rate + stop, text: label.trim() });
+          segments.push({ start: begin / rate + start, end: begin / rate + stop, text: label.trim(), ...(variant === "tiny" && { language }) });
         }
       }
     }
-    return { text: texts.join(" "), language: "en", duration: samples.length / rate, segments };
+    if (turns.length) labelPassages(segments, turns);
+    return { text: texts.join(" "), language: languages.size > 1 ? "mul" : [...languages][0] ?? "und", duration: samples.length / rate, segments };
   };
 }

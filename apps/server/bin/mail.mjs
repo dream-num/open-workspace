@@ -108,11 +108,18 @@ function admin(connection, fetcher) {
       method: "POST", signal, headers: { authorization, "content-type": "application/json" },
       body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], methodCalls }),
     });
-    if (!response.ok) throw new Error(`Stalwart answered ${response.status}.`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Stalwart answered ${response.status}.`);
+    }
     const { methodResponses } = await response.json();
     const failed = methodResponses.find(([name]) => name === "error");
     if (failed) throw new Error(`Stalwart refused ${failed[2]}: ${failed[1].type}${failed[1].description ? ` (${failed[1].description})` : ""}`);
-    return Object.fromEntries(methodResponses.map(([, value, id]) => [id, value]));
+    return Object.fromEntries(methodCalls.map(([method, , id]) => {
+      const matches = methodResponses.filter(([, , tag]) => tag === id);
+      if (matches.length !== 1 || matches[0][0] !== method) throw new Error("Stalwart did not return the requested JMAP result.");
+      return [id, matches[0][1]];
+    }));
   };
 }
 
@@ -125,20 +132,30 @@ export async function waitForMailTest(child, connection, fetcher = globalThis.fe
   child.once("error", onStop);
   child.stderr?.resume();
   const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(30_000)]);
+  let probes = 0;
+  let last = "no matching domain list";
   try {
     while (!signal.aborted && child.exitCode === null && child.signalCode === null) {
+      // A warming listener can accept a socket without answering it. Leave time for a fresh authenticated request.
+      const attempt = AbortSignal.timeout(5_000);
+      const probe = AbortSignal.any([signal, attempt]);
+      probes++;
       try {
-        const { ready } = await request([["x:Domain/get", { ids: null, properties: ["name"] }, "ready"]], signal);
-        if (!signal.aborted && Array.isArray(ready?.list)) return;
-      } catch {
-        // A restarting listener can refuse connections before it serves authenticated requests.
+        const { ready } = await request([["x:Domain/get", { ids: null, properties: ["name"] }, "ready"]], probe);
+        if (!probe.aborted && Array.isArray(ready?.list)) return;
+        last = "no matching domain list";
+      } catch (error) {
+        if (signal.aborted) break;
+        if (attempt.aborted) last = "probe timed out";
+        else if (error?.cause?.code === "ECONNREFUSED") last = "connection refused";
+        else last = "request failed";
       }
       await delay(250, undefined, { signal }).catch(() => {});
     }
     if (stopped.signal.aborted || child.exitCode !== null || child.signalCode !== null) {
       throw new Error(`Stalwart stopped before JMAP was ready (${child.signalCode ?? child.exitCode ?? "spawn failed"}).`);
     }
-    throw new Error("Stalwart did not answer the authenticated JMAP readiness check within 30 seconds.");
+    throw new Error(`Stalwart did not answer the authenticated JMAP readiness check within 30 seconds (${probes} probes, ${last}).`);
   } finally {
     child.removeListener("exit", onStop);
     child.removeListener("error", onStop);

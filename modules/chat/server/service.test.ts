@@ -69,6 +69,57 @@ test("thread placement follows the root's conversation, membership and visible h
   assert.equal((await resolve("ada")).size, 0);
 });
 
+for (const change of ["left the room", "left the organization", "became a guest", "encrypted", "removed", "edited"] as const) {
+  test(`a Flow reading a Chat message rechecks its source after Matrix returns: ${change}`, async (t) => {
+    const setup = chatFor(homeserver.url);
+    const room = await space(setup, ["grace"]);
+    const message = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "Initial quote" }, as("ada"));
+    const input = { conversation: room.id, message: message.id };
+    const flow = { ...as("grace"), channel: "automation" as const };
+    const read = setup.provider.read.bind(setup.provider);
+    let captured!: () => void, release!: () => void;
+    const atProvider = new Promise<void>(resolve => { captured = resolve; });
+    const released = new Promise<void>(resolve => { release = resolve; });
+    let gating = true;
+    let reads = 0;
+    t.mock.method(setup.provider, "read", async (...args: Parameters<typeof read>) => {
+      const content = await read(...args);
+      if (gating) {
+        reads++;
+        captured();
+        await released;
+      }
+      return content;
+    });
+    const reading = setup.call<ChatMessage>("chat.message.get", input, flow);
+    await atProvider;
+    try {
+      // Allow the concurrent writer's ordinary reads to complete on the same homeserver.
+      gating = false;
+      if (change === "left the room") await setup.call("chat.member.remove", { conversation: room.id, user: "grace" }, as("ada"));
+      if (change === "left the organization") setup.roles.delete("grace");
+      if (change === "became a guest") setup.roles.set("grace", "guest");
+      if (change === "encrypted") {
+        const current = await setup.repository.conversation("acme", room.id);
+        assert.ok(current);
+        await setup.repository.atomically("acme", store => store.putConversation({ ...current, encrypted: true }));
+      }
+      if (change === "removed") await setup.call("chat.message.remove", input, as("ada"));
+      if (change === "edited") await setup.call("chat.message.edit", { ...input, text: "Updated terms" }, as("ada"));
+    } finally {
+      gating = true;
+      release();
+    }
+    const code = await refusal(reading);
+    if (change === "edited") assert.equal(code, "unavailable");
+    else assert.ok(code === "not_found" || code === "forbidden", code);
+    assert.equal(reads, 1);
+    if (change === "edited") {
+      assert.equal((await setup.call<ChatMessage>("chat.message.get", input, flow)).text, "Updated terms");
+    }
+  });
+}
+
 test("conversation previews fetch the first 50 profiles and the active last sender while checking every role", async () => {
   const setup = chatFor(homeserver.url);
   const room = await space(setup, ["grace"]);

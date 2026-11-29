@@ -304,3 +304,39 @@ test("the checks before turning on take waits, listens and failure paths, and sa
   assert.deepEqual(await check([{ first: note("a") }], { every: "PT30S" }), ["schedule_duration /schedule/every"]);
   assert.deepEqual(await check([{ first: note("a") }], { after: "P1D" }), []);
 });
+
+test("a future event target is checked at runtime while a missing literal or a denied operation still fails preflight", async () => {
+  const registry = createRegistry();
+  const target = { type: "string" };
+  let denied = false;
+  let fields: string[] | undefined;
+  registry.register([{ definition: { id: "notes.note.edit", version: 1, module: "notes", kind: "command", description: "Correct one note.",
+    input: { type: "object", properties: { id: target }, required: ["id"] }, output: { type: "object" },
+    acts: [{ act: "edit", resource: "test.fixture", target: "id" }], channels: ["http", "automation"], requires: { scopes: ["write"] },
+    effect: "write", execution: "inline", idempotent: true, openWorld: false },
+    check: async input => {
+      if (denied) throw new WorkspaceError("forbidden", "Editing notes is disabled.");
+      if ((input as { id: string }).id !== "mine") throw new WorkspaceError("not_found", "The note is unavailable.", { detail: fields && { fields } });
+      return [];
+    }, run: async () => ({}) }]);
+  const check = async (id: string) => (await verifyFlow({
+    document: { dsl: flowDslVersion, namespace: "default", name: "event-note", version: "1.0.0" },
+    schedule: { on: { one: { with: { type: "notes.note.created" } } } }, do: [{ correct: { call: "notes.note.edit:1@default", with: { id } } }],
+  }, person(ada), { registry, events: () => [{ type: "notes.note.created", version: 1, description: "A note exists.",
+    data: { type: "object", properties: { id: target } } }], limits: { steps: 5, loop: 5, aiSteps: 0 }, waitDays: 1 })).findings;
+  const future = await check("${ $workflow.input[0].data.id }");
+  assert.deepEqual(future.filter(finding => finding.severity === "error"), []);
+  assert.ok(future.some(finding => finding.code === "runtime_target" && finding.severity === "warning"));
+  for (const literal of ["missing", '${ "missing" }']) {
+    assert.ok((await check(literal)).some(finding => finding.code === "step_not_found" && finding.severity === "error"));
+  }
+  assert.deepEqual((await check("mine")).filter(finding => finding.severity === "error"), []);
+  fields = ["id"];
+  assert.ok((await check("${ $workflow.input[0].data.id }")).some(finding => finding.code === "runtime_target"));
+  for (const ambiguous of [[], ["aDifferentField"], ["id", "aDifferentField"]]) {
+    fields = ambiguous;
+    assert.ok((await check("${ $workflow.input[0].data.id }")).some(finding => finding.code === "step_not_found"));
+  }
+  denied = true;
+  assert.ok((await check("${ $workflow.input[0].data.id }")).some(finding => finding.code === "step_forbidden" && finding.severity === "error"));
+});

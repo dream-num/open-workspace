@@ -189,6 +189,7 @@ async function seeded() {
     limits: { concurrency: 2, timeoutMs: 60_000 }, enabled: true, version: 1, createdAt: now, changedAt: now, changedBy: "u-ada",
   });
   await models.putModel({ connection: "c1", model: "small", name: "Small", capabilities: ["chat"], corrected: false, enabled: true });
+  await models.rest({ connection: "c1", model: "small" }, now + 60_000);
   await models.putDefault({ kind: "chat", model: { connection: "c1", model: "small" }, changedAt: now, changedBy: "u-ada" });
   await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
   await models.putFeature({ workspace: "default", feature: "minutes.notes", enabled: true, noticed: true, version: 1, changedAt: now, changedBy: "u-ada" });

@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -106,10 +107,16 @@ test("mail readiness requires a domain list and detects a process exit during a 
     assert.equal(new Headers(init.headers).get("authorization"), "Basic " + Buffer.from("test:fixture").toString("base64"));
     assert.equal(JSON.parse(String(init.body)).methodCalls[0][0], "x:Domain/get");
     probes++;
-    return Response.json({ methodResponses: [["x:Domain/get", probes === 1 ? {} : { list: [] }, "ready"]] });
+    const result = ["x:Domain/get", { list: [] }, "ready"];
+    if (probes === 1) return Response.json({ methodResponses: [result] }, { status: 401 });
+    if (probes === 2) return Response.json({ methodResponses: [["Email/get", { list: [] }, "ready"]] });
+    if (probes === 3) return Response.json({ methodResponses: [["x:Domain/get", { list: [] }, "other"]] });
+    if (probes === 4) return Response.json({ methodResponses: [result, result] });
+    if (probes === 5) return Response.json({ methodResponses: [["x:Domain/get", {}, "ready"]] });
+    return Response.json({ methodResponses: [result] });
   };
   await waitForMailTest(child, connection, warmup);
-  assert.equal(probes, 2);
+  assert.equal(probes, 6);
   const started = Promise.withResolvers<void>();
   const fetcher = (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     assert.ok(init?.signal);
@@ -121,6 +128,51 @@ test("mail readiness requires a domain list and detects a process exit during a 
   await started.promise;
   child.stdin.end();
   await assert.rejects(waiting, /Stalwart stopped before JMAP was ready \(0\)/);
+});
+
+test("mail readiness closes a stalled response, retries, and aborts a pending body on child exit", { timeout: 12_000 }, async (t) => {
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
+  t.after(() => { child.kill(); });
+  const firstClosed = Promise.withResolvers<void>(), thirdStarted = Promise.withResolvers<void>(), thirdClosed = Promise.withResolvers<void>();
+  let probes = 0;
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const { methodCalls } = JSON.parse(Buffer.concat(chunks).toString());
+    if (request.headers.authorization !== "Basic " + Buffer.from("operator:fixture").toString("base64") || methodCalls[0][0] !== "x:Domain/get") {
+      response.writeHead(403).end();
+      return;
+    }
+    probes++;
+    response.writeHead(200, { "content-type": "application/json" });
+    if (probes === 2) {
+      response.end(JSON.stringify({ methodResponses: [["x:Domain/get", { list: [] }, "ready"]] }));
+      return;
+    }
+    response.once("close", probes === 1 ? firstClosed.resolve : thirdClosed.resolve);
+    response.write('{"methodResponses":');
+    if (probes === 3) thirdStarted.resolve();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    const closed = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const connection = { port: address.port, user: "operator", secret: "fixture" };
+  await waitForMailTest(child, connection);
+  await firstClosed.promise;
+  assert.equal(probes, 2);
+  const waiting = waitForMailTest(child, connection);
+  await thirdStarted.promise;
+  child.stdin.end();
+  await assert.rejects(waiting, /Stalwart stopped before JMAP was ready/);
+  await thirdClosed.promise;
+  assert.equal(probes, 3);
 });
 
 test("add mail --test runs nothing whose checksum differs, and says which platforms it supports", async (t) => {

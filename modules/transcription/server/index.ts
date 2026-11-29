@@ -13,7 +13,7 @@ import { matchingPassages } from "./passage-search.ts";
 import { editPassage } from "./revisions.ts";
 import { subtitles } from "./subtitles.ts";
 import { TRANSCRIPTS } from "./repository.ts";
-import { meetingTranscripts, processKind, speechUse } from "./service.ts";
+import { followId, followKind, meetingTranscripts, processKind, speechUse } from "./service.ts";
 
 const id = { type: "string", minLength: 1, maxLength: 256 } as const;
 const revision = { type: "integer", minimum: 1 } as const;
@@ -26,8 +26,8 @@ export const transcription: ServerModule = {
     requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [REGION_POLICY, MEMBERSHIPS], provides: [MEETING_TRANSCRIPT_SOURCE],
     models: [{ id: speechUse, kind: "transcription", label: "Meeting transcription", description: "Recognize speech on recorded microphones and return its timestamps.",
       priority: "batch", sends: ["recordings"] }],
-    aiFeatures: [{ id: "transcription.meetings", name: "Transcribe meeting recordings", description: "Sends recorded microphone audio to the organization's chosen speech model when someone requests a transcript.",
-      uses: [speechUse], runs: "asked" }],
+    aiFeatures: [{ id: "transcription.meetings", name: "Transcribe meeting recordings", description: "Sends recorded microphone audio to the chosen speech model on request or automatically when the organization enables transcription after recording.",
+      uses: [speechUse], runs: "itself" }],
     events: [...["changed", "ready"].map(state => ({
       type: "transcription.transcript." + state, version: 1, resource: "transcription.transcript",
       description: state === "ready" ? "All microphone tracks have been processed. Read the transcript with current permission." : "A private recording transcript was queued or a microphone track was checkpointed.",
@@ -36,19 +36,37 @@ export const transcription: ServerModule = {
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
-    const service = meetingTranscripts(services.get(TRANSCRIPTS), services.get(RECORDING_SPEECH_SOURCE), permissions, models, tasks, services.get(EVENTS), services.find(REGION_POLICY));
+    const source = services.get(RECORDING_SPEECH_SOURCE), events = services.get(EVENTS);
+    const service = meetingTranscripts(services.get(TRANSCRIPTS), source, permissions, models, tasks, events, services.find(REGION_POLICY));
     services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.read });
     tasks.defineQueue({ name: "transcription", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1,
       breaker: { failures: 5, cooldownMs: 60_000 } });
-    tasks.define({ kind: processKind, queue: "transcription", description: "Transcribe the authorized recording one microphone at a time.",
-      run: ({ transcript }: { transcript: string }, run) => service.process(transcript, run) });
+    tasks.define({ kind: processKind, queue: "transcription", waitForService: true, description: "Transcribe the authorized recording one microphone at a time.",
+      run: ({ transcript, automatic }: { transcript: string; automatic?: boolean }, run) => service.process(transcript, run, automatic) });
+    const automatic = source.automatic;
+    if (automatic) {
+      const waiting = "The recording to finish.";
+      tasks.define({ kind: followKind, queue: "transcription", description: "Request the finished recording transcript as its original organizer.",
+        async run({ recording }: { recording: string }, { context, signal }) {
+          if (await automatic.revision(context, recording) !== undefined) return registry.execute("transcription.transcript.create", { recording }, context, signal);
+        } });
+      automatic.onStart(async (context, recording) => {
+        await tasks.enqueue(followKind, { recording }, context, { id: followId(context.workspace, recording), waitingFor: waiting });
+      });
+      const complete = automatic.waitsForFiling ? ["filed"] : ["ready", "partial"];
+      events.subscribe({ name: "transcription.finishedRecording", types: [...complete, "failed", "deleted"].map(state => "recording.recording." + state),
+        wants: async event => !!event.subject && !!await tasks.get(followId(event.workspace, event.subject)),
+        async handle(event) {
+          if (event.subject) await tasks.wake(followId(event.workspace, event.subject), waiting);
+        } });
+    }
     const create: Capability<{ recording: string }> = {
       definition: { module: "transcription", version: 1, channels, id: "transcription.transcript.create", kind: "command", effect: "write", execution: "inline", openWorld: true, idempotent: true,
         requires: { scopes: ["write"] }, acts: [{ act: "transcribe", resource: "recording.recording", target: "recording", reaches: ["outside"] }],
         description: "Request a private timestamped transcript of a finished recording you can derive from. Its verified microphone tracks go to the organization's configured speech model. Repeating a request for the same recording revision returns the existing transcript.",
         input: object({ recording: id }), output: object({ transcript: id }) },
       retainResult: false,
-      availability: context => models.available(speechUse, context),
+      availability: context => models.available(speechUse, context, "durable-task"),
       run: ({ recording }, context) => service.create(context, recording),
     };
     const get: Capability<{ transcript: string; revision?: number }> = {

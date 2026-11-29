@@ -1,64 +1,89 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
+name: Warm a private physical receiver with the verified browser image
 on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+  push:
+    branches: [wp/private-meet-receiver-image-cache-6fd99aa6]
+permissions:
+  actions: read
+  contents: read
 jobs:
-  e2e:
-    name: On-demand Mac browser tests
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
+  inventory:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2]
+    runs-on: [self-hosted, Linux, X64, ow-linux]
+    timeout-minutes: 25
     env:
-      CI: "1"
+      BROWSER_DIGEST: mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+      BROWSER_ID: sha256:35524db2ea7f14c0c4a6a5639fb8b6996144e873b1b9ac0ccbba3577c382a40d
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - name: Check the dedicated Docker host and its available space
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
+          set -euo pipefail
+          [[ "$RUNNER_NAME" = win1 || "$RUNNER_NAME" = win-univer ]]
+          dir=$(mktemp -d "$RUNNER_TEMP/meet-browser-warm.XXXXXX")
+          echo "WARM_DIRECTORY=$dir" >> "$GITHUB_ENV"
+          timeout 30 docker info --format 'Docker {{.ServerVersion}}, {{.NCPU}} logical processors, {{.MemTotal}} memory bytes'
+          df -h "$dir"
+          test "$(df -Pk "$dir" | awk 'NR==2{print $4}')" -gt 5000000
+      - name: Export the already verified Linux browser image
+        if: runner.name == 'win-univer'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(timeout 30 docker image inspect --format '{{.Id}}' "$BROWSER_DIGEST")" = "$BROWSER_ID"
+          cd "$WARM_DIRECTORY"
+          timeout 300 docker image save "$BROWSER_DIGEST" | gzip -1 > browser.tar.gz
+          sha256sum browser.tar.gz > archive.sha256
+          ls -lh browser.tar.gz
+      - name: Keep the public browser temporarily in the private repository
+        if: runner.name == 'win-univer'
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mac
+          name: pinned-browser
           path: |
-            playwright-report
-            test-results
-          retention-days: 7
+            ${{ env.WARM_DIRECTORY }}/browser.tar.gz
+            ${{ env.WARM_DIRECTORY }}/archive.sha256
+          retention-days: 1
+          compression-level: 0
+      - name: Wait for the donor's private browser archive
+        if: runner.name == 'win1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if timeout 30 docker image inspect "$BROWSER_ID" >/dev/null 2>&1; then
+            echo 'WARM_LOCAL=true' >> "$GITHUB_ENV"
+            exit 0
+          fi
+          for attempt in $(seq 1 120); do
+            if curl --silent --fail --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" | python3 -c 'import json,sys; sys.exit(not any(x["name"]=="pinned-browser" and not x["expired"] for x in json.load(sys.stdin)["artifacts"]))'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Download the approved archive
+        if: runner.name == 'win1' && env.WARM_LOCAL != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: pinned-browser
+          path: ${{ env.WARM_DIRECTORY }}
+      - name: Warm only the content-addressed public browser
+        if: runner.name == 'win1' && env.WARM_LOCAL != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$WARM_DIRECTORY"
+          [[ "$(wc -l < archive.sha256)" = 1 ]]
+          [[ "$(awk '{print $2}' archive.sha256)" = browser.tar.gz ]]
+          sha256sum -c archive.sha256
+          timeout 360 docker image load -i browser.tar.gz
+          test "$(timeout 30 docker image inspect --format '{{.Id}}' "$BROWSER_ID")" = "$BROWSER_ID"
+      - name: Release temporary archive space
+        if: always() && env.WARM_DIRECTORY != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$WARM_DIRECTORY" in "$RUNNER_TEMP"/meet-browser-warm.*) rm -f "$WARM_DIRECTORY/browser.tar.gz" "$WARM_DIRECTORY/archive.sha256"; rmdir "$WARM_DIRECTORY" || true;; *) exit 1;; esac

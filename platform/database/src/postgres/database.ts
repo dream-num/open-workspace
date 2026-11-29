@@ -361,6 +361,46 @@ export async function withTransactionReads<T>(database: PostgresDatabase, work: 
   }
 }
 
+/** Give the native editor its application's pool, routing only a guarded final statement to the existing Drive transaction. */
+export function checklistPool(database: PostgresDatabase) {
+  const bound = new AsyncLocalStorage<{ active: boolean; transaction: Transaction }>();
+  const pool = new Proxy(database.pool, {
+    get(target, key) {
+      const scope = bound.getStore();
+      if (!scope) {
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+      // The released adapters take an application-owned Pool. Their final CAS needs only query, never another connection.
+      if (key !== "query") throw new Error("A checklist statement must use its authorizing transaction.");
+      return (query: pg.QueryConfig) => {
+        if (!scope.active || !scope.transaction.open || scope.transaction !== transacting.getStore()) throw ended();
+        // Bound parameters use the extended protocol, which permits one statement. A future adapter cannot independently
+        // begin or commit a transaction while Drive holds these locks. No vendor table or prepared statement name is used.
+        if (!query || typeof query.text !== "string" || !/^\s*(?:WITH|SELECT)\b/i.test(query.text) || !query.values?.length) {
+          throw new Error("The checklist adapter must issue a single parameterized compare-and-swap or read.");
+        }
+        return scope.transaction.client.query(query);
+      };
+    },
+  });
+  async function inside<T>(work: () => Promise<T>): Promise<T> {
+    const transaction = transacting.getStore();
+    const reads = reading.getStore();
+    if (!transaction?.open || transaction.database !== database || transaction.store !== "drive" || reads?.transaction !== transaction || !reads.open ||
+        !["access", "organization", "identity", "models", "setup", "config"].every(name => transaction.held.has(name))) {
+      throw new Error("The checklist commit requires the active private Drive and setup transaction.");
+    }
+    const scope = { transaction, active: true };
+    try {
+      return await bound.run(scope, work);
+    } finally {
+      scope.active = false;
+    }
+  }
+  return { pool, inside };
+}
+
 /** What a transaction locks when it begins (decision 0068). */
 interface Plan {
   store: string;
@@ -413,13 +453,19 @@ function plan({ store, reads, parted, parts, readParts }: Plan) {
  * else: waits through a failover for a primary that may write, since nothing has been done yet. The lock statement
  * may wait, so the reads after it see what the transaction before committed.
  */
-async function begin(database: PostgresDatabase, locks: { text: string; values: unknown[] }): Promise<pg.PoolClient> {
+async function begin(database: PostgresDatabase, locks: { text: string; values: unknown[] }, bounded = false): Promise<pg.PoolClient> {
   const deadline = Date.now() + database.failoverWait;
   for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
     const client = await connectBy(database.pool, deadline);
     try {
       const [, check] = await client.query("BEGIN ISOLATION LEVEL READ COMMITTED; SELECT current_setting('transaction_read_only') AS ro") as unknown as pg.QueryResult<{ ro: string }>[];
       if (check.rows[0].ro === "on") throw Object.assign(new Error("A standby answered: the primary is failing over."), { code: "25006" });
+      if (bounded) {
+        // Bound the lock wait and stalled clients before taking the first lock. Preserve any shorter deployment timeout.
+        // transaction_timeout is also available from PostgreSQL 17; older releases bound each statement and idle gap.
+        await client.query(`SELECT set_config(name, LEAST(COALESCE(NULLIF(setting::integer, 0), $1), $1)::text, true)
+          FROM pg_settings WHERE name IN ('transaction_timeout', 'statement_timeout', 'idle_in_transaction_session_timeout')`, [database.pool.options.connectionTimeoutMillis]);
+      }
       // A target list is evaluated in its order: the locks are taken one after the other, as listed.
       await client.query(locks.text, locks.values);
       return client;
@@ -487,6 +533,8 @@ interface Atomic { atomically(...input: never[]): Promise<unknown> }
 export function repositoryOf<R extends Atomic>(database: PostgresDatabase, statements: Statements<R>, options: {
   /** The store this repository's transactions lock: one name per module's data. Without it, the one shared by all. */
   lock?: string;
+  /** Limit lock waits, statement time and idle gaps to the pool deadline for short conditional writes. */
+  bounded?: boolean;
   joins?: boolean;
   /** Whether this store's statements inside another store's transaction take its lock shared (the default) or none. */
   joined?: "shared" | "none";
@@ -546,7 +594,7 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
 
   async function runTransaction<T>(parts: readonly string[], change: (store: R) => Promise<T>): Promise<T> {
     const locks = plan({ store, reads: options.reads ?? [], parted: Boolean(partOf), parts, readParts: options.readParts ?? [] });
-    const client = await begin(database, locks);
+    const client = await begin(database, locks, options.bounded);
     const state: Transaction = { database, store, open: true, client, held: locks.held, naming: locks.naming };
     const during = () => { if (!state.open) throw ended(); };
     const inside: R = {

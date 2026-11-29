@@ -560,7 +560,8 @@ function run(name, args, who, responses, created) {
         const deliveryStatus = deliver(account, email, recipients);
         const accepted = Object.values(deliveryStatus).some((status) => status.smtpReply.startsWith("2"));
         const submission = id("s");
-        out.created[key] = { id: submission, undoStatus: accepted ? "pending" : "final", deliveryStatus, sendAt: new Date().toISOString() };
+        created[`#${key}`] = submission;
+        out.created[key] = { id: submission, undoStatus: accepted ? "pending" : "final", sendAt: new Date().toISOString() };
         const envelope = { mailFrom: { email: identity.email, parameters: mailFrom?.parameters ?? null }, rcptTo: recipients.map((rcpt) => ({ email: rcpt, parameters: null })) };
         state.submissions.push({ id: submission, accountId: account.id, emailId: email.id, identityId: value.identityId, envelope, deliveryStatus, sendAt: out.created[key].sendAt, undoStatus: "final" });
         queue(identity.email, deliveryStatus, out.created[key].sendAt, mailFrom?.parameters?.ENVID ?? null);
@@ -584,7 +585,8 @@ function run(name, args, who, responses, created) {
     }
     case "EmailSubmission/get": {
       const mine = state.submissions.filter((entry) => entry.accountId === account.id);
-      const ids = args["#ids"] ? resolveReference(args["#ids"], responses) : args.ids ?? mine.map((entry) => entry.id);
+      const ids = args["#ids"] ? resolveReference(args["#ids"], responses) : (args.ids ?? mine.map((entry) => entry.id)).map((value) => created[value] ?? value);
+      if (ids.some((id) => id.startsWith("#"))) return ["error", { type: "invalidResultReference" }];
       const list = ids.map((wanted) => mine.find((entry) => entry.id === wanted)).filter(Boolean).map(({ accountId: _accountId, ...entry }) => entry);
       return { accountId: account.id, list, notFound: ids.filter((wanted) => !mine.some((entry) => entry.id === wanted)), state: "1" };
     }

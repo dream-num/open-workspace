@@ -1,11 +1,11 @@
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { fileRef, isTrashed } from "@open-workspace/core/files";
+import { fileRef } from "@open-workspace/core/files";
 import { firstDaySampleCapabilities, type FirstDaySamples } from "@open-workspace/core/setup";
 import { callOf, type Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller, type Documents, type FirstDayFiles } from "@open-workspace/server-core/documents";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import { driveIdOf, placementsOf, type FilesAccess } from "./access.ts";
+import { firstDayOriginals, placementsOf, type FilesAccess } from "./access.ts";
 import { DEFAULT_PAGE_SIZE } from "./search.ts";
 import type { FilesRepository } from "./repository.ts";
 
@@ -16,10 +16,11 @@ export function firstDayFiles(repository: FilesRepository, documentsOf: (store: 
     const pair = await repository.firstDayPair(caller.workspace, caller.user);
     if (!pair) return { state: "new" };
     const files = await repository.catalog(caller.workspace, [pair.guide, pair.checklist]);
+    const originals = firstDayOriginals(files, caller.user, pair);
     const view: FirstDaySamples = { state: "active" };
     for (const purpose of ["guide", "checklist"] as const) {
-      const file = files.find(entry => entry.id === pair[purpose]);
-      if (file?.owner === caller.user && !isTrashed(files, file) && !driveIdOf(files, file.id) && await documents.allowed(caller, file.id, "read")) view[purpose] = file.id;
+      const file = originals.find(entry => entry.id === pair[purpose]);
+      if (file && await documents.allowed(caller, file.id, "read")) view[purpose] = file.id;
     }
     return view;
   }
@@ -79,8 +80,7 @@ export function withdrawSamples(repository: FilesRepository, access: FilesAccess
     const pair = await store.firstDayPair(caller.workspace, caller.user);
     if (!pair) return [];
     const catalog = await store.catalog(caller.workspace, [pair.guide, pair.checklist]);
-    return catalog.filter(file => (file.id === pair.guide && file.kind === "doc" || file.id === pair.checklist && file.kind === "sheet")
-      && file.owner === caller.user && !isTrashed(catalog, file) && !driveIdOf(catalog, file.id)).sort((a, b) => a.id.localeCompare(b.id));
+    return firstDayOriginals(catalog, caller.user, pair).sort((a, b) => a.id.localeCompare(b.id));
   }
 
   async function select(caller: Caller) {

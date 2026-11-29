@@ -63,6 +63,8 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - A menu entry is Available, Disabled with the reason, or Absent, by `docs/ui/README.md`
 - The server runs no code a client sends
 
+In a live native editor the header identifies the other people currently connected to this file. One person in several tabs appears once. Closing the last connection removes that person. The list comes from the SDK room and clears offline.
+
 ## Native editor language packs
 
 The per-editor and collaboration loaders use the installed en-US, zh-CN, zh-TW, ja-JP, ko-KR, fr-FR, es-ES, de-DE, pt-BR and ar-SA SDK exports when a client requests one of these languages. In German, Brazilian Portuguese and Arabic, Docs loads the English structured-field controls alongside its native language packs. Other native editor language requests fall back to en-US. The workspace’s language catalog and picker are qualified separately. [Measured Sheets downloads](../../docs/ui/editor.md#native-editor-language-downloads) and the [release inventory](../../docs/parity/release-languages.md) give the exact scope.

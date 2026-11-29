@@ -6,7 +6,7 @@ import { PostgresHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-hist
 import { PostgresWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-postgres";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import { univerFileBlobs, univerPrefix, type CollaborationObjects } from "../objects.ts";
-import type { PostgresDatabase } from "./database.ts";
+import { checklistPool, type PostgresDatabase } from "./database.ts";
 
 /**
  * The Univer Server SDK's storage in the workspace's PostgreSQL: the SDK's adapters on the same pool, with their
@@ -28,9 +28,10 @@ export async function postgresCollaboration(database: PostgresDatabase, objects?
     throw new Error("The Univer Server SDK keeps the blocks of sheets in an object store in this database: set WORKSPACE_STORAGE=s3 and that store's settings.");
   }
   if (coreInPostgres) await migratePostgresCore({ pool });
+  const checklist = checklistPool(database);
   const documents = objects && !coreInPostgres
-    ? await PostgresS3DatabaseAdapter.create({ pool, s3: { client: objects.client, bucket: objects.bucket, prefix: univerPrefix(objects, "blocks") } })
-    : await PostgresDatabaseAdapter.create({ pool });
+    ? await PostgresS3DatabaseAdapter.create({ pool: checklist.pool, s3: { client: objects.client, bucket: objects.bucket, prefix: univerPrefix(objects, "blocks") } })
+    : await PostgresDatabaseAdapter.create({ pool: checklist.pool });
   const files = await PostgresFileDatabaseAdapter.create({ pool });
   const history = await PostgresHistoryDatabaseAdapter.create({ pool });
   const comments = await PostgresCommentDatabaseAdapter.create({ pool });
@@ -41,5 +42,5 @@ export async function postgresCollaboration(database: PostgresDatabase, objects?
     : [];
   // The adapters hold nothing of their own: the pool is the workspace's, and ends with it; the object store's client
   // is the workspace's too.
-  return { database: documents, files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}), notes, close: async () => {} };
+  return { database: documents, commitChecklist: (context, input) => checklist.inside(() => documents.commitChangeset(context, input)), files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}), notes, close: async () => {} };
 }

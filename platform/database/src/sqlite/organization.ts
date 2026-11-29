@@ -1,4 +1,5 @@
 import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
+import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
   administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
@@ -35,6 +36,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
   `);
   const arrival = sql("SELECT invitation_destination FROM memberships WHERE workspace_id = ? AND user_id = ? AND state = 'active'");
+  const acceptedDestination = (workspace: string, userId: string) => destinationOf((arrival.get(workspace, userId) as { invitation_destination: string | null } | undefined)?.invitation_destination ?? null);
   const removeMember = sql("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?");
   const setReading = sql("UPDATE memberships SET reading = ? WHERE workspace_id = ? AND user_id = ?");
   const owners = sql("SELECT COUNT(*) AS owners FROM memberships WHERE workspace_id = ? AND role = 'owner' AND state = 'active'");
@@ -135,7 +137,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     },
     activeRoles: (workspace, userIds) => activeRoles.all(workspace, JSON.stringify(userIds)) as ActiveMemberRole[],
     putMember: (workspace, userId, role: WorkspaceRole, state, source, now, destination) => void putMember.run(workspace, userId, role, state, source, now, destination ? JSON.stringify(destination) : null),
-    arrival: (workspace, userId) => destinationOf((arrival.get(workspace, userId) as { invitation_destination: string | null } | undefined)?.invitation_destination ?? null),
+    acceptedDestination,
+    arrival: (workspace, userId) => publicDestination(acceptedDestination(workspace, userId)),
     removeMember: (workspace, userId) => void removeMember.run(workspace, userId),
     setReading: (workspace, userId, reading) => setReading.run(reading ?? null, workspace, userId).changes > 0,
     owners: (workspace) => (owners.get(workspace) as { owners: number }).owners,

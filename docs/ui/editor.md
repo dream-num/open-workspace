@@ -218,6 +218,10 @@ EN1 (ENT-001, ENT-002). When a save is refused because the file moved on, keeps 
 
 The dialog uses the shell's own dialog, buttons and table styles (`platform/client-core/src/ui/ui.css`, `.draft-*` and `.editor-draft`). It was not compared with a Google screen: Google Docs and Sheets show no such dialog for a conflict, since their own collaboration never refuses an edit, and no capture was made in the batch that built it.
 
+### Other people in the open file
+
+The native collaboration client supplies the authorized room’s connected members. Beside the editor actions the first other person’s 32 px portrait opens the list of names with 24 px portraits. This control is absent in a file opened alone. Browser acceptance for SUT-08 uses two independent sessions and records the open list on the inviter’s screen.
+
 ## Native editor language downloads
 
 At 1440 × 900, a fresh installed Chrome context opened each row through the production Sheets mount. The private build includes Sheets and Docs. The table counts dedicated locale entry files identified in that build’s Vite manifest and their HTTP response body sizes before and after browser decompression. Shared JavaScript chunks and other assets are outside these figures. Each sheet opened its cell menu and displayed its native Copy command.

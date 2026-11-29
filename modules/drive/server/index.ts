@@ -732,14 +732,14 @@ export const files: ServerModule = {
             type: "object", required: ["id", "name", "kind", "parentId", "modifiedAt", "mine", "role"],
             properties: {
               id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, driveId: { type: "string" }, modifiedAt: { type: "number" }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] },
-              source: fileEntrySchema.properties.source,
+              source: fileEntrySchema.properties.source, firstDaySample: fileEntrySchema.properties.firstDaySample,
             },
           },
         },
       }, async (_input, context) => {
         const { views } = await access.visible(callerOf(context));
         return views.filter((file) => !isTrashed(views, file))
-          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source }) => ({ id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role, ...(source ? { source } : {}) }));
+          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source, firstDaySample }) => ({ id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role, ...(source ? { source } : {}), ...(firstDaySample && { firstDaySample }) }));
       }),
       capability<FileSearchInput>({ ...query, ...fileSearchDefinition }, async (input, context) => {
         // What is searched, ordered and paged is the caller's own view of the catalog, never the catalog (GLB-048).

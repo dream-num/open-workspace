@@ -363,6 +363,8 @@ export default {
   "copilot.adminSkills.lead": "你的组织为所有人发布的技能。每位成员都会获得这些技能，默认开启，直到其本人关闭。在智能助手的“技能”中打开某个技能的页面即可发布。",
   "copilot.adminSkills.switch": "成员能否使用自己的技能：智能助手的设置",
   "copilot.adminSkills.empty": "你的组织尚未发布任何技能。",
+  "copilot.adminSkills.welcome": "新成员欢迎页",
+  "copilot.adminSkills.welcomeNamed": "向新成员介绍{name}",
   "copilot.adminSkills.by": "发布者",
   "copilot.adminSkills.unpublish": "取消发布",
   "copilot.adminSkills.unpublishNamed": "取消发布 {name}",

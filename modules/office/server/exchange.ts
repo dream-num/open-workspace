@@ -108,7 +108,7 @@ export const exchange: ServerModule = {
     // The development license is refused only when its files are damaged. A copy of the repository still
     // starts then: files are edited and kept as before, and exports run on the free tier.
     if (refused) await configureExchange({});
-    const service = new UniverCollabService({ dbAdapter: checklistCommitDatabase(storage.database), runtime, ...(refused ? {} : { license, licenseKey }) });
+    const service = new UniverCollabService({ dbAdapter: checklistCommitDatabase(storage.database, storage.commitChecklist), runtime, ...(refused ? {} : { license, licenseKey }) });
     const fileDirectory = resolve(config.data, "files");
     const fileService = new UniverFileService({
       database: storage.files,
@@ -189,7 +189,7 @@ export const exchange: ServerModule = {
       reviewHolds: reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration)), ...(pipeline ? { pipeline } : {}),
     });
     services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide"], officePassages);
-    if (storage.localChecklistCommit) collaborating.collaboration.submitChecklist = checklistSubmission(collaborating.collaboration);
+    if (storage.commitChecklist) collaborating.collaboration.submitChecklist = checklistSubmission(collaborating.collaboration);
     services.provide(COLLABORATION, collaborating.collaboration);
     // Worktrees (AP5): the SDK's Worktree service on the main one, its drafts in the same database, asked the
     // workspace's rules on every way in (review/sdk.ts). The document tools reach it as WORKTREE_ENGINE.

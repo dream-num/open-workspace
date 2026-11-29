@@ -182,3 +182,9 @@ Desktop Chrome qualification used the production build at 1440 × 900 CSS pixels
 In the open conversation or thread, **Summarize with attached Docs** appears among the existing Chat suggestions. At a 1440 × 900 px viewport the desktop panel measured 360 × 900 px and the suggestion measured 234.5 × 38 px. The desktop test captures the suggestion and its answer. [Desktop Chat scenario](../../tests/chat-assistant.spec.ts)
 
 Google Chat documents a conversation summary and a separate summary action under eligible shared files. Workspace offers a combined summary for native Docs and Smart Docs. Other attachment formats remain open in the Business Plus matrix. [Google Chat Help](https://support.google.com/chat/answer/15345722)
+
+## Accepting a document summary
+
+Google Docs lets a writer preview, accept, discard and refresh a summary block. Workspace offers these actions from the existing editor side panel and inserts the accepted paragraph into the native main body at the selected paragraph. A refreshed proposal leaves the accepted wording intact until the author accepts it. If an editor edits, removes or merges the accepted paragraph, refresh stops. [Google Docs desktop workflow](https://support.google.com/docs/answer/15628121)
+
+At 1440 × 900 CSS pixels, the Docs panel measured 412 × 840 px and **Accept summary** measured 378 × 40 px. The Smart Docs panel measured 360 × 900 px and its button measured 327 × 38 px. The browser scenario captures the proposal and accepted body for both formats. [Desktop summary scenario](../../tests/doc-inline-summary.spec.ts)

@@ -14,6 +14,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 A saved native slide text box can be read and replaced by its slide and element IDs at one revision. The Office tools retain its text styles, paragraph lists and slide geometry when applying reviewed wording.
 
+An inline summary is an ordinary editable paragraph in either document format. Native custom document properties retain its paragraph ID and a fingerprint of the accepted wording and styling. Office checks the saved revision and current edit access before saving the paragraph and properties together.
+
 ## Office storage
 
 With shared storage configured, the SDK writes uploaded files and conversion results below `univer/files/` in the deployment's S3 prefix. The SDK verifies the user's access before downloads and streams the bytes through its file endpoint. A local file record still contains its original bare file ID. Shared storage checks for the migrated object first and can read the original `<data>/files/<fileID>` on its original machine until copied. Keep the same bucket and prefix across restarts and finish copying the earlier files before retiring the original data directory.

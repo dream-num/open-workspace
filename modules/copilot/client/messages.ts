@@ -1,6 +1,13 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
   "copilot.suggest.summarizeChatWithDocuments": "Summarize with attached Docs",
+  "copilot.suggest.inlineDocumentSummary": "Insert or refresh a document summary",
+  "copilot.doc.refreshSummary": "Refresh document summary",
+  "copilot.doc.acceptSummary": "Accept summary",
+  "copilot.doc.discardSummary": "Discard summary",
+  "copilot.doc.summarySaved": "Summary saved in the document.",
+  "copilot.doc.summaryChanged": "The document changed. Request a new summary.",
+  "copilot.doc.summaryFailed": "The summary could not be saved.",
   "copilot.suggest.summarizeUnreadChat": "Summarize unread messages",
   "copilot.sight.unreadChat": "Can read unread messages in the selected Chat conversation when you ask",
   "copilot.admin.copilot.setup.name": "Setup help",

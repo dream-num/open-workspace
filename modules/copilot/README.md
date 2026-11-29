@@ -17,6 +17,8 @@ In Chat, the selected conversation or thread and its attached Docs and Smart Doc
 
 In the Slides editor, `reviseSlideText` reads the selected saved text box, including a styled title, through the Office capability. The model proposes text for the existing paragraphs and style spans. The writer chooses whether to apply it.
 
+In a saved Doc or Smart Doc the author can review a whole-body summary and accept or discard it. Refresh reads the current main body and excludes the last accepted summary. The assistant receives the checked source from Office and cannot write during generation.
+
 ## Owns
 
 - `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`

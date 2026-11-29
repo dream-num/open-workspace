@@ -1,6 +1,13 @@
 // Copilot's messages in Simplified Chinese.
 export default {
   "copilot.suggest.summarizeChatWithDocuments": "连同附加文档一起总结",
+  "copilot.suggest.inlineDocumentSummary": "插入或刷新文档摘要",
+  "copilot.doc.refreshSummary": "刷新文档摘要",
+  "copilot.doc.acceptSummary": "接受摘要",
+  "copilot.doc.discardSummary": "放弃摘要",
+  "copilot.doc.summarySaved": "摘要已保存到正文。",
+  "copilot.doc.summaryChanged": "文档已更改，请重新生成摘要。",
+  "copilot.doc.summaryFailed": "无法保存摘要。",
   "copilot.suggest.summarizeUnreadChat": "总结未读消息",
   "copilot.sight.unreadChat": "可按你的要求读取所选聊天中的未读消息",
   "copilot.admin.copilot.setup.name": "设置助手",

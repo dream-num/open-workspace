@@ -514,3 +514,58 @@ scenario("an export needs the right to take a copy out, which a document's setti
   assert.deepEqual(await names(), before);
   assert.equal((await exportAs({ id: book.id }, ada)).state, "done");
 });
+
+scenario("one native revision persists inline summary text and its anchor after reopening both document formats", async (context, vars) => {
+  const { call, http, mcp } = await workspace(context, vars);
+  for (const kind of ["doc", "smartdoc"]) {
+    const { id } = await http("office.document.create", { kind, name: "Dispatch", text: "Source A\nSource B" });
+    const revision = async () => (await call("POST", "/workspace-api/files/" + id + "/unit", {})).body.revision as number;
+    const initial = await revision();
+    const original = await http("office.doc.read", { id, summaryRevision: initial });
+    const text = "Accepted paragraph 701.";
+    assert.deepEqual(await mcp("office.doc.write", { id, mode: "summary", summaryRevision: initial, text }), { refused: false, output: text });
+    const applied = await revision();
+    assert.equal(applied, initial + 1, "body and metadata must be accepted in a single collaboration revision");
+    assert.equal(await http("office.doc.read", { id }), text + "\n" + original);
+    assert.equal(await http("office.doc.read", { id, summaryRevision: applied }), original);
+    async function reopened(expected: string) {
+      for (let i = 0; i < 100; i++) {
+        const reply = await call("GET", "/workspace-api/files/" + id + "/content");
+        const snapshot = reply.body;
+        if (snapshot?.body?.dataStream.startsWith(expected + "\r") && snapshot.customProperties?.OpenWorkspaceSummaryFingerprint) return snapshot;
+        await wait(50);
+      }
+      assert.fail("Drive did not receive the accepted native paragraph and its document properties");
+    }
+    const saved = await reopened(text);
+    const anchor = saved.customProperties.OpenWorkspaceSummaryParagraph.value;
+    assert.equal(saved.body.paragraphs[0].paragraphId, anchor);
+    const refreshed = "New wording 904.";
+    const attempts = await Promise.all([refreshed, "Second writer"].map(text => call("POST", "/workspace-api/capabilities/office.doc.write", { id, mode: "summary", summaryRevision: applied, text })));
+    assert.equal(attempts.filter(reply => reply.status === 200).length, 1);
+    assert.ok(attempts.some(reply => reply.status === 409 || reply.status === 412), JSON.stringify(attempts));
+    const winner = attempts.find(reply => reply.status === 200)!.body;
+    const changed = await reopened(winner);
+    assert.equal(changed.body.paragraphs[0].paragraphId, anchor);
+    assert.deepEqual(changed.customProperties.OpenWorkspaceSummaryParagraph, saved.customProperties.OpenWorkspaceSummaryParagraph);
+    const next = await revision();
+    assert.equal(await http("office.doc.read", { id, summaryRevision: next }), original);
+    await http("office.doc.write", { id, mode: "selection", range: { start: 0, end: winner.length, revision: next }, text: "My revised opening" });
+    assert.equal((await mcp("office.doc.write", { id, mode: "summary", text: refreshed, summaryRevision: await revision() })).refused, true);
+    assert.equal(await http("office.doc.read", { id }), "My revised opening\n" + original);
+    const beforeRemoval = await revision();
+    await http("office.doc.write", { id, mode: "selection", range: { start: 0, end: "My revised opening\n".length, revision: beforeRemoval }, text: "Author-owned " });
+    assert.equal((await mcp("office.doc.write", { id, mode: "summary", text: refreshed, summaryRevision: beforeRemoval })).refused, true);
+    assert.equal((await mcp("office.doc.read", { id, summaryRevision: await revision() })).refused, true);
+    assert.equal(await http("office.doc.read", { id }), "Author-owned " + original);
+
+    const another = await http("office.document.create", { kind, name: "Insertion point", text: "Before this summary\n\nAfter this summary" });
+    const originalFile = await call("GET", "/workspace-api/files/" + another.id + "/content");
+    const beforeParagraph = originalFile.body.body.paragraphs.at(-1).paragraphId;
+    const unit = await call("POST", "/workspace-api/files/" + another.id + "/unit", {});
+    const insert = { id: another.id, mode: "summary", summaryRevision: unit.body.revision, text: "In the middle" };
+    assert.equal((await mcp("office.doc.write", { ...insert, beforeParagraph: "missing" })).refused, true);
+    await http("office.doc.write", { ...insert, beforeParagraph });
+    assert.equal(await http("office.doc.read", { id: another.id }), "Before this summary\nIn the middle\nAfter this summary");
+  }
+});

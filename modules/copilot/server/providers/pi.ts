@@ -223,7 +223,7 @@ function piTool(tool: AgentTool): PiTool<object> {
     name: tool.name, label: tool.capability, description: tool.description, parameters: tool.input, executionMode: "sequential",
     async execute(call, params, signal) {
       const result = await tool.execute(call, params, signal ?? new AbortController().signal);
-      return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability }, isError: result.isError };
+      return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability }, isError: result.isError, terminate: result.incompleteSource };
     },
   };
 }
@@ -243,6 +243,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       ]);
       const texts: string[] = [];
       let savedReply: string | undefined;
+      let incompleteSource: string | undefined;
       let turns = 0;
       let limited = false;
       let aborted = false;
@@ -261,10 +262,12 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         async afterToolCall({ toolCall, args, result, isError }) {
           const tool = byName.get(toolCall.name);
           if (tool) await hooks.after({ id: toolCall.id, tool, input: args }, { text: textOf(result.content), isError });
+          if (isError && result.terminate && toolCall.name === task.sourceRead?.name) incompleteSource = textOf(result.content);
           if (!isError && task.sourceRead?.replyDraft?.name === toolCall.name && args && typeof args === "object" && "text" in args && typeof args.text === "string") savedReply = args.text;
           return undefined;
         },
         async finishTurn({ message }) {
+          if (incompleteSource) return { action: "end" };
           if (savedReply !== undefined) {
             texts.push(savedReply);
             hooks.event({ type: "text.done", message: randomUUID(), text: savedReply });
@@ -297,6 +300,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       const done: AgentRun["done"] = agent.prompt(task.prompt).then(() => {
         const last = [...agent.state.messages].reverse().find((entry) => entry.role === "assistant") as AssistantMessage | undefined;
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
+        if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };
         if (last?.stopReason === "error") return { answer: answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
         if (task.sourceRead && limited && !texts.length) return { answer: "", state: "failed" as const, error: "The assistant could not finish using the selected content." };
         return { answer: answer(), state: "done" as const, ...(limited ? { error: `It stopped after ${task.maxTurns} model calls. Ask it to go on.` } : {}) };

@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
 import type { BlobStorage, PendingBlob } from "@open-workspace/server-core/storage";
 import type { Caller } from "@open-workspace/server-core/documents";
+import { fileWriter } from "./projects.ts";
 import { filesAccess } from "./access.ts";
 import { releasing, sweepBlobs, SWEEP_GRACE, UPLOAD_LIFETIME } from "./blobs.ts";
 import { memoryFiles } from "./memory.ts";
@@ -72,7 +73,7 @@ function setup(granularity = 1, limit = 64 * 1024 * 1024) {
   const events: { type: string; data: Record<string, unknown> }[] = [];
   const settings = { limit };
   const access = filesAccess(repository, undefined);
-  const uploads = uploadsOf({ repository, access, blobs, release, largest: async () => settings.limit, announce: async (_caller, type, data) => { events.push({ type, data }); } });
+  const uploads = uploadsOf({ putNewFile: fileWriter(async () => true), repository, access, blobs, release, largest: async () => settings.limit, announce: async (_caller, type, data) => { events.push({ type, data }); } });
   const keys = async () => { const found: string[] = []; for await (const object of memory.list()) found.push(object.key); return found; };
   const bytesOf = async (id: string) => {
     const stored = await base.content("default", id);

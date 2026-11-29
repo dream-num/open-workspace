@@ -8,7 +8,7 @@ import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { newBlobKey } from "./blobs.ts";
 import { driveIdOf, type FilesAccess } from "./access.ts";
 import { blobOf } from "./blobs.ts";
-import { putNewFile } from "./projects.ts";
+import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
 
 /** Publishes what a change did, in its transaction (index.ts). */
@@ -27,7 +27,7 @@ export interface UploadBytes {
  * The files as other modules work on them: the same repository, the same rules, the same events and the same
  * access as the module's routes. A tool that works on a document for someone may do what they may do there.
  */
-export function documentsOf(repository: FilesRepository, announce: Announce, access: FilesAccess, uploads: UploadBytes): Documents {
+export function documentsOf(repository: FilesRepository, announce: Announce, access: FilesAccess, putNewFile: PutNewFile, uploads: UploadBytes): Documents {
   async function find(caller: Caller, id: string) {
     if (!await access.may(caller, id, "read")) return undefined;
     const all = await repository.catalog(caller.workspace);

@@ -1,3 +1,4 @@
+import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
 import { useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
@@ -27,7 +28,7 @@ export function DocumentSources({ current, selected, onChange }: { current: stri
       {error ? <p role="alert">{t("copilot.sources.error")}</p> : !shown ? <p role="status">{t("copilot.loading")}</p>
         : !shown.length && <p role="status">{t("copilot.sources.empty")}</p>}
       {shown?.map(file => <label key={file.id}><input type="checkbox" checked={selected.includes(file.id)}
-        disabled={!selected.includes(file.id) && selected.length >= 19}
+        disabled={!selected.includes(file.id) && selected.length + 1 >= CONTEXT_MAX_RESOURCES}
         onChange={event => onChange(event.target.checked ? [...selected, file.id] : selected.filter(id => id !== file.id))}/>{file.name}</label>)}
     </div>}
   </details>;

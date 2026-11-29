@@ -1,4 +1,6 @@
-# Selected Mail conversation with a private model
+# Private desktop Mail verification
+
+## Selected conversation with a private model
 
 The desktop test opens a real Stalwart shared mailbox with read-only membership. A signed-in recipient approves the selected conversation read. Private Qwen must include the original cargo and the rescheduled pickup, while a separate email stays outside every model request. It also sends a warehouse manifest too long for one input. The long case requires the rendered answer to identify the cargo from the first message and the new pickup day and location from the second. The observer checks both source passes and the final reduction. The long answer presents chronological excerpts, including the opening and closing passage of every part. Each ends at a complete grapheme when the 256-unit excerpt limit applies. Lowering the organization’s turn limit must refuse the whole request before either part is disclosed. Withdrawing membership during the first pass must suppress the second pass and the answer. The fixture checks that the original and shared mailboxes have no additional sends or drafts.
 
@@ -12,3 +14,21 @@ WORKSPACE_DATABASE=postgres pnpm exec playwright test --config=tests/verificatio
 ```
 
 Each run saves the rendered panel and the two synthetic summary receipts in the chosen output directory. The observer checks known fixture phrases, completion status and token counts. It does not record source messages or model requests.
+
+## Large inbox timing
+
+[MAIL-090](../../../docs/requirements-mail.md) gives opening an inbox and switching to another inbox one second each. The [desktop test](large-inbox.pw.ts) fills two disposable Stalwart inboxes through JMAP, verifies that each holds 10,000 messages, and opens the production Mail app in a signed-in desktop Chrome session. Each new browser context opens the first inbox, chooses the second in the mailbox menu and returns to the first. The timer starts at navigation or at the actual selection click. It ends after all 50 first-page rows show the selected mailbox's synthetic subjects, the first row is in view and two animation frames have elapsed.
+
+Run from the repository root after `pnpm build`. Set `WORKSPACE_TEST_STALWART=1` and point `WORKSPACE_TEST_STALWART_ARCHIVE` at the supported native release. The PostgreSQL run uses `WORKSPACE_TEST_DATABASE_URL` for a local service that can create a disposable database. Each run uses a single browser worker, prints its three samples, and attaches the timings as JSON. This configuration is separate from routine CI.
+
+```sh
+WORKSPACE_DATABASE=sqlite pnpm exec playwright test --config=tests/verification/mail/large-inbox.config.ts
+WORKSPACE_DATABASE=postgres pnpm exec playwright test --config=tests/verification/mail/large-inbox.config.ts
+```
+
+Measured on November 30, 2026, on an Apple M3 Pro with 36 GB of memory running macOS 26.5.1, Chrome 158.0.8127.89 and native Stalwart 1.2.0 on loopback. The workspace used SQLite or PostgreSQL 16.13. Each row shows the three independent samples in milliseconds, rounded to one decimal for display. The test applies its threshold to the full browser measurement. Mailboxes contained synthetic plain-text messages.
+
+| Workspace database | Fresh navigation | Switch to Bob | Switch back to Alice |
+| --- | --- | --- | --- |
+| SQLite | 594.5, 455.7, 428.6 | 94.7, 65.9, 66.6 | 82.0, 73.5, 81.0 |
+| PostgreSQL | 468.7, 354.2, 480.2 | 80.9, 99.3, 78.9 | 78.8, 78.9, 82.9 |

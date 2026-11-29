@@ -20,7 +20,7 @@ export async function nativeCommand(path, args, { input, timeout = 5000 } = {}) 
     const answer = await request;
     return { status: 0, stdout: answer.stdout.trim(), stderr: answer.stderr.trim() };
   } catch (error) {
-    return { status: error.code, stdout: error.stdout?.trim() ?? "", stderr: error.stderr?.trim() ?? "" };
+    return { status: error.code ?? error.signal ?? "unknown", timedOut: error.killed === true, stdout: error.stdout?.trim() ?? "", stderr: error.stderr?.trim() ?? "" };
   }
 }
 

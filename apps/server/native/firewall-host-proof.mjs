@@ -93,8 +93,21 @@ try {
   const selected = await show();
   assert.deepEqual(selected, [{ ...lan, protocol: "tcp", ports: tcp }, { ...lan, protocol: "udp", ports: "24018-24020" }]);
   // Each adapter runs inside the installed monitor. A separate process exits abruptly for the final OS expiry check.
+  let proveConcurrentWithdrawal = false;
   leases = await selectFirewall(probe.backend, { pfHook: probe.hook, async run(cmd, args, options) {
-    const result = await nativeCommand(cmd, args, options);
+    let result;
+    if (proveConcurrentWithdrawal && process.platform === "win32") {
+      proveConcurrentWithdrawal = false;
+      const verifier = fileURLToPath(new URL("./windows/verify-firewall-withdrawal.ps1", import.meta.url));
+      const proof = spawn(cmd, [...args.slice(0, -1), verifier, args.at(-1)], { stdio: ["pipe", "inherit", "inherit"] });
+      const exit = once(proof, "close");
+      const timer = setTimeout(() => proof.kill("SIGKILL"), 100_000);
+      try {
+        proof.stdin.end(options.input);
+        const [status] = await exit;
+        result = { status, stderr: "", stdout: "" };
+      } finally { clearTimeout(timer); }
+    } else result = await nativeCommand(cmd, args, options);
     // Native tools may decline membership queries normally. Record their diagnostic on this disposable host.
     if (result.status !== 0 && result.stderr) console.error(result.stderr.slice(0, 1600));
     return result;
@@ -106,6 +119,7 @@ try {
   assert.deepEqual(remaining, [selected[0]]);
   await leases.sync(remaining);
   assert.deepEqual(await probe.ports(tcp), ["tcp"]);
+  proveConcurrentWithdrawal = true;
   await leases.clear();
   assert.deepEqual(await probe.ports(tcp), []);
   if (process.platform === "win32") {

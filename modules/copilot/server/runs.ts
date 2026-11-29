@@ -26,7 +26,7 @@ import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from 
 import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
-import { selectedSheet } from "./sheet-selection.ts";
+import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
 import { selectedDocument, selectedDriveDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
@@ -451,6 +451,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.bounded?.summary && (entry.id === "mail.thread.get" || entry.id === "chat.message.list")) {
             return live.bounded.summary.capture(output, TOOL_TEXT);
           }
+          if (live.bounded && entry.id === "office.sheet.read") return selectedSheetResult(output, TOOL_TEXT);
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
           forgetTaskReads(live.record);

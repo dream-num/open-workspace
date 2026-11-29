@@ -29,7 +29,7 @@ export interface AgentTool {
   /** How a proposal or a question names the call, where the capability's own description would not say which. */
   title?: string;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
-  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean }>;
+  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; incompleteSource?: true }>;
 }
 
 export type GateAnswer = { allow: true } | { allow: false; outcome: Exclude<StepOutcome, "running" | "waiting" | "done" | "failed">; reason: string };

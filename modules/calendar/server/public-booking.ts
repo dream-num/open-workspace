@@ -11,7 +11,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { FastifyReply } from "fastify";
 import type { BusySource } from "@open-workspace/server-core/busy";
-import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { AccountAddresses, Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { primaryOwner } from "./access.ts";
 import { appointmentSlots, type BusyAppointment } from "./booking-slots.ts";
@@ -25,6 +25,7 @@ interface PublicBookingOptions {
   repository: CalendarRepository;
   time: ITimeService;
   memberships?: Memberships;
+  addresses(): AccountAddresses | undefined;
   busySources: readonly BusySource[];
   isOn: ServerContext["isOn"];
   origin?: string;
@@ -33,7 +34,7 @@ interface PublicBookingOptions {
   events: Events;
 }
 
-export function publicBookings({ repository, time, memberships, busySources, isOn, origin, meetings, mail, events }: PublicBookingOptions) {
+export function publicBookings({ repository, time, memberships, addresses, busySources, isOn, origin, meetings, mail, events }: PublicBookingOptions) {
   async function active(store: CalendarRepository, publicId: string, workspace?: string) {
     const schedule = await store.publishedSchedule(publicId);
     if (!schedule || workspace !== undefined && schedule.workspace !== workspace) throw missing();
@@ -126,11 +127,46 @@ export function publicBookings({ repository, time, memberships, busySources, isO
         await store.putBooking(booking);
         await events.publish(context, "calendar.event.created", { calendar: schedule.calendar, event, version: 1 }, { subject: schedule.calendar });
         const manage = new URL(`/#/bookings/manage/${secret}`, origin).href;
+        const signedIn = new URL(`/#/calendar/booking/${booking.id}`, origin).href;
         await send({ to: input.email, subject: `${schedule.title} — booking confirmation`,
-          text: [schedule.title, `${time.toLocal(slot.start, schedule.timeZone)} – ${time.toLocal(slot.end, schedule.timeZone)} (${schedule.timeZone})`, join, manage].join("\n") });
+          text: [schedule.title, `${time.toLocal(slot.start, schedule.timeZone)} – ${time.toLocal(slot.end, schedule.timeZone)} (${schedule.timeZone})`, join,
+            "Manage with your private guest link:", manage, "Manage with your verified workspace account:", signedIn].join("\n") });
         return receipt(booking);
       };
       return memberships?.withTransactionReads ? memberships.withTransactionReads(commit) : commit();
+    });
+  }
+
+  async function cancelIn(store: CalendarRepository, current: GuestAppointmentRecord, context: ExecutionContext): Promise<ManagedBooking> {
+    if (!current.cancelled) {
+      const event = await store.event(current.workspace, current.event);
+      if (event?.calendar === current.calendar) {
+        await store.removeEvent(current.workspace, current.event);
+        await events.publish(context, "calendar.event.deleted", { calendar: current.calendar, event: current.event, scope: "all" }, { subject: current.calendar });
+      }
+      await store.putBooking({ ...current, cancelled: true });
+    }
+    return { ...receipt(current), cancelled: true };
+  }
+
+  async function recipient(booking: string, cancel: boolean, context: ExecutionContext): Promise<ManagedBooking> {
+    if (context.actor.kind !== "person" || context.setup || !memberships || !addresses()) throw missing();
+    const authorized = async (store: CalendarRepository, fresh: boolean) => {
+      const current = await store.booking(context.workspace, booking);
+      if (!current || !await isOn(context.workspace, fresh ? { fresh: true } : undefined)) throw missing();
+      const member = (await memberships.of(context.actor.id)).some(entry => entry.id === context.workspace);
+      const address = current.email.trim().toLowerCase();
+      const verified = member && (await addresses()?.accountsOf([address]))?.get(address)?.includes(context.actor.id);
+      if (!verified) throw missing();
+      return current;
+    };
+    if (!cancel) {
+      const current = await authorized(repository, false);
+      return { ...receipt(current), cancelled: current.cancelled };
+    }
+    return repository.atomically(store => {
+      const apply = async () => cancelIn(store, await authorized(store, true), context);
+      return memberships.withTransactionReads ? memberships.withTransactionReads(apply) : apply();
     });
   }
 
@@ -142,21 +178,12 @@ export function publicBookings({ repository, time, memberships, busySources, isO
     return repository.atomically(async store => {
       const current = await store.managedBooking(hash);
       if (!current || !await isOn(current.workspace, { fresh: true })) throw missing();
-      if (!current.cancelled) {
-        const event = await store.event(current.workspace, current.event);
-        if (event?.calendar === current.calendar) {
-          await store.removeEvent(current.workspace, current.event);
-          const context: ExecutionContext = { workspace: current.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId };
-          await events.publish(context, "calendar.event.deleted", { calendar: current.calendar, event: current.event, scope: "all" }, { subject: current.calendar });
-        }
-        await store.putBooking({ ...current, cancelled: true });
-      }
-      return { ...receipt(current), cancelled: true };
+      return cancelIn(store, current, { workspace: current.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
     });
   }
 
   return {
-    book, manage,
+    book, manage, recipient,
     async page(publicId: string, date: PlainDate, viewerZone: TimeZoneId, requestId: string, workspace?: string): Promise<PublicAppointmentPage> {
       const { schedule } = await active(repository, publicId, workspace);
       if (!await isOn(schedule.workspace)) throw missing();

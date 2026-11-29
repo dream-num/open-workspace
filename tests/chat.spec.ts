@@ -60,7 +60,7 @@ test("GAT-24: confirming an input-method candidate keeps the Chat draft until th
   const input = await ada.context().newCDPSession(ada);
   try {
     const recipientMessages = async () => (await call<{ messages: Message[] }>(grace, "chat.message.list", { conversation: room.id })).messages.map(m => m.text);
-    const delivered: string[] = [];
+    const delivered = await recipientMessages();
     for (const [candidate, committed] of [["にほん", "日本"], ["zhongwen", "中文"], ["한", "한국어"]]) {
       await input.send("Input.imeSetComposition", { text: candidate, selectionStart: candidate.length, selectionEnd: candidate.length });
       await expect(box).toHaveValue(candidate);

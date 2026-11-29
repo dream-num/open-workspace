@@ -346,7 +346,7 @@ First extension points: navigation, file menu, resource type, opener, business c
 | `AgentProvider` | Runs an agent and says what it supports: streaming, tool calls, state, cancelling, resuming (COP-08) | A model, or permission to use a tool |
 | `BindingProvider` | Connects elements of a page to data in a document, Univer's sheets first (SITE-04) | A way to read as the page's author |
 | `RtcProvider` | Rooms and media for calls, mediasoup first (RTC-005) | Deciding who may join or publish |
-| `TranscriptionProvider` | Timed segments from authorized audio, through an OpenAI-compatible speech service, outside first (RTC-043) | Knowing who a speaker is |
+| `TranscriptionProvider` | Timed segments from authorized audio through an OpenAI-compatible speech service, outside first, including reported passage marks and provider-native scores (RTC-043, RTC-044) | Knowing who a speaker is |
 | `SummaryProvider` | Structured minutes with evidence, through the `ModelService` (RTC-046) | Confirming owners, dates or decisions |
 
 A connector states what it supports: reading, writing back, conditional write, locks, versions, share management, event subscription, atomic move. What it lacks is switched off or offered plainly as copy or import. A service account that can read a share does not mean every user can (NAS-03). A module's contract and a provider's actual abilities are versioned separately, and replacing a provider runs the contract tests (COM-08).

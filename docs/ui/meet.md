@@ -127,6 +127,8 @@ The desktop reader lets an editor choose **Correct passage**, change the literal
 
 The transcript shows **Estimated voice** with a microphone-local number when a speech provider distinguishes voices. **Confirmed speaker** names a member only after an editor chooses one. The existing desktop transcript scenario covers this distinction on both databases; its attachment records the reader at 1440 × 900. An authenticated Google comparison of estimated voices on one shared microphone is still outstanding.
 
+In the 960 px transcript column, a passage can show the speech service’s overlap, inaudible or uncertain-speaker marks. Opening **Original recognition from** shows the Whisper fields with their original units. Desktop Chrome at 1440 × 900 on SQLite and PostgreSQL showed both reported zero values. A separate provider response contained a timed inaudible interval without words. Selecting its time played the original microphone from 0.020 seconds. The [reader test](../../tests/meeting-transcript.spec.ts) retains a capture of the expanded scores. The observed Google reference did not expose comparable model diagnostics.
+
 ### Cited meeting minutes
 
 A signed-in person opens a recording, generates its transcript and then chooses **Generate meeting minutes**. At 1440 × 900, production Chrome measured the minutes region at 960 px on SQLite and PostgreSQL. Its topic, decision, disagreement and proposed-action entries include time buttons. Choosing a time plays the cited microphone track at the original passage. The browser scenario reopens the draft and checks that generating it made one text model call. Its desktop capture is attached by [the browser test](../../tests/meeting-minutes.spec.ts).

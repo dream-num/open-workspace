@@ -7,6 +7,20 @@ import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresMail(database: PostgresDatabase): MailRepository {
   return repositoryOf<MailRepository>(database, {
+    async importRecord(on, workspace, id) {
+      const { rows } = await on.query<{ record: string }>("SELECT record FROM mail_imports WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+      return rows[0] && JSON.parse(rows[0].record);
+    },
+    async imports(on, workspace) {
+      const { rows } = await on.query<{ record: string }>("SELECT record FROM mail_imports WHERE workspace_id = $1 ORDER BY id", [workspace]);
+      return rows.map((row) => JSON.parse(row.record));
+    },
+    async putImport(on, record, expected) {
+      const result = expected === null
+        ? await on.query("INSERT INTO mail_imports(workspace_id, id, revision, record) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [record.workspace, record.id, record.revision, JSON.stringify(record)])
+        : await on.query("UPDATE mail_imports SET revision = $1, record = $2 WHERE workspace_id = $3 AND id = $4 AND revision = $5", [record.revision, JSON.stringify(record), record.workspace, record.id, expected]);
+      return result.rowCount === 1;
+    },
     bindings: async (on, workspace, user) => (user === undefined
       ? await on.query<MailBindingRow>("SELECT * FROM mail_bindings WHERE workspace_id = $1 ORDER BY created_at, address", [workspace])
       : await on.query<MailBindingRow>("SELECT * FROM mail_bindings WHERE workspace_id = $1 AND user_id = $2 ORDER BY created_at, address", [workspace, user])).rows.map(bindingRow),

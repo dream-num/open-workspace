@@ -335,7 +335,7 @@ function expectedTables() {
     { table: "todo_lists", rows: 0 }, { table: "todos", rows: 0 }, { table: "todo_people", rows: 0 },
     { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
-    { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
+    { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },

@@ -1253,6 +1253,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/mail-contracts':
         specifier: workspace:*
         version: link:../contracts

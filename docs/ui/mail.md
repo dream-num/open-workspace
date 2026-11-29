@@ -38,6 +38,8 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 | Fields | To: a row with the recipients field (14px/20px), Cc and Bcc at its right. Subject: 14px/20px. Body: from +16, 568px wide |
 | Bottom bar | Send 72×36 on `#0b57d0`, white 14px/500, radius 18px 0 0 18px, joined to a 33px arrow for send options. Then 20px icons 32px apart: formatting, Help me write, attach, link, emoji, Drive, photo, confidential mode, signature, more. Discard at the right |
 
+At 1440×900 in desktop Chrome, Open Workspace places Help me write between Send and Attach. The 20px symbol sits in the same 40×40px button as Attach. The review panel measured 568px wide inside the 600px composer. Its height follows the proposed text. Gmail’s toolbar measurements above and its [documented draft and insert interaction](https://support.google.com/mail/answer/13955415) are the comparison.
+
 ## Measured on 2026-11-23
 
 Read in the owner's Business Plus test organization ([references.md](references.md), rule 7) at 1868×1041 CSS pixels, light theme. The reading pane was turned on to measure it and turned off again; Google's own welcome messages were opened. None of the account's content is recorded.

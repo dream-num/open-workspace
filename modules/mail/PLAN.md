@@ -40,6 +40,8 @@ Then, what the first part left: drafts kept in the provider's Drafts (`mail.draf
 
 **COP-03, COP-04, MAIL-023.** An open conversation contributes its mailbox and selected message to the assistant. The [browser case](../../tests/mail-conversation.spec.ts) reads the thread on request, reopens an unsent reply in the provider’s Drafts, and checks withdrawal of shared mailbox access.
 
+**Writing a new message.** The [desktop composer scenario](../../tests/mail-writing.spec.ts) covers disabled writing, the program entry point, the exact prompt sent to the model, editing during review, and saving the reviewed draft without sending. The [shared-mailbox test](../../apps/api/src/testing-mail-writing.ts) withdraws sending and delegated model permissions while a request is running or waiting.
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.

@@ -48,6 +48,8 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - Credentials are sealed on the server and never reach the browser or a log
 - Mail keeps its own meaning of access, checked on the server for each call
 
+In Web Mail, **Help me write** proposes plain text for the current composer. An administrator enables the Mail writing feature in Admin › Apps › AI models. Only the writer’s instructions go to the selected model. The writer reviews the result and can insert it above the existing message. Programs can request the same proposal with `mail.draft.suggest`.
+
 The first-day welcome (FR3, SET-021) goes to an active member’s personal Stalwart Inbox. A local-only installation can deliver it without a relay. The [acceptance](../../apps/api/src/workspace-mail-stalwart.test.ts) reads it in the member’s language and checks its workspace links and retry behavior.
 
 For a mailbox without an existing binding, an administrator can reserve the source and destination and enter an import-only sign-in directly. The private worker seals it independently of workspace data. Read [the worker instructions](../../services/mail-import/README.md#import-only-credentials) for the two authentication choices, access checks and erasure.

@@ -8,7 +8,7 @@ import { freshServer, makeAdministrator, WITH_AI } from "../../support/first-run
 import { turnOnWithDefaults } from "../../support/features.ts";
 
 test("a read-only recipient explicitly summarizes the two current messages with private Qwen and Stalwart", async ({ page }, info) => {
-  test.setTimeout(120_000);
+  test.setTimeout(200_000);
   expect(process.env.WORKSPACE_TEST_STALWART).toBe("1");
   expect(process.env.WORKSPACE_LLM_DIRECTORY).toBeTruthy();
   const secret = randomBytes(32).toString("base64url");
@@ -17,8 +17,14 @@ test("a read-only recipient explicitly summarizes the two current messages with 
   const child = fork(new URL("./observed-model.mts", import.meta.url), [], { execArgv: ["--disable-warning=ExperimentalWarning"],
     stdio: ["ignore", "ignore", "inherit", "ipc"], env: { ...process.env, WORKSPACE_LLM_SECRET: secret } });
   const stopped = once(child, "exit");
-  const trace: { cargo: boolean; update: boolean; unrelated: boolean; oversized: boolean }[] = [];
+  const trace: { part: boolean; reduction: boolean; initial: boolean; late: boolean; archive: boolean; cargo: boolean; update: boolean; unrelated: boolean; oversized: boolean }[] = [];
   child.on("message", message => { if (message && typeof message === "object" && "type" in message && message.type === "request") trace.push(message as unknown as typeof trace[number]); });
+  const diagnostics: unknown[] = [];
+  child.on("message", message => { if (message && typeof message === "object" && "type" in message && message.type === "part-diagnostic") diagnostics.push(message); });
+  const signal = (value: string) => new Promise<void>(resolve => {
+    const listen = (message: unknown) => { if (message === value) { child.off("message", listen); resolve(); } };
+    child.on("message", listen);
+  });
   try {
     const [ready] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(30_000) }), stopped.then(() => { throw new Error("The private model stopped during startup."); })]);
     expect(ready.type).toBe("ready");
@@ -101,28 +107,78 @@ test("a read-only recipient explicitly summarizes the two current messages with 
     await panel.screenshot({ path: capture });
     await info.attach("private-mail-thread-result", { path: receipt, contentType: "application/json" });
     await info.attach("private-mail-thread-summary", { path: capture, contentType: "image/png" });
-    const largeSubject = "Archived manifest";
+    const largeSubject = "Warehouse manifest";
+    const padding = "The archive preserves the original packing record.\n".repeat(170);
     await call("mail.message.send", { mailbox: bob, to: [shared], subject: largeSubject,
-      text: "amber-6842 " + "archived entry ".repeat(1200) + "Final update: amber-6842." });
-    let largeId: string | undefined;
-    await expect.poll(async () => {
-      largeId = (await search(shared, "inbox")).find(row => row.subject === largeSubject)?.id;
-      return Boolean(largeId);
-    }).toBe(true);
-    await page.goto("about:blank");
-    await page.goto(site.origin + "/#/mail/" + encodeURIComponent(shared) + "/inbox/" + encodeURIComponent(largeId!));
-    await expect(page.getByRole("heading", { name: largeSubject })).toBeVisible();
-    if (!await panel.isVisible()) await page.getByRole("button", { name: "Ask Copilot" }).click();
-    await action.click();
-    await expect(consent).toContainText("mail.thread.get", { timeout: 30_000 });
+      text: "Cargo: cobalt blankets. Initial pickup is on Tuesday.\n" + padding + "The listed cargo is cobalt blankets." });
+    const sentManifest = (await search(bob, "sent")).find(row => row.subject === largeSubject)!;
+    await call("mail.message.reply", { mailbox: bob, message: sentManifest.id, to: [shared],
+      text: padding + "Final decision: the pickup has moved to Thursday at Juniper Wharf." });
+    await expect.poll(async () => (await search(shared, "inbox")).length).toBe(5);
+    const large = (await search(shared, "inbox")).find(row => row.subject === largeSubject)!;
+    const largeArgs = { mailbox: shared, message: large.id };
+    const largeThread = await call("mail.thread.get", largeArgs);
+    expect(largeThread.messages).toHaveLength(2);
+    expect(largeThread.messages[1].text).toContain("Juniper Wharf");
+    const existingSent = await search(bob, "sent");
+    const openLarge = async () => {
+      await page.goto("about:blank");
+      await page.goto(site.origin + "/#/mail/" + encodeURIComponent(shared) + "/inbox/" + encodeURIComponent(large.id));
+      await expect(page.getByRole("heading", { name: largeSubject })).toBeVisible();
+      if (!await panel.isVisible()) await page.getByRole("button", { name: "Ask Copilot" }).click();
+      const started = page.waitForResponse(response => response.url().endsWith("/copilot.run.start") && response.request().method() === "POST");
+      await action.click();
+      const run = await (await started).json();
+      await expect(consent).toContainText("mail.thread.get", { timeout: 30_000 });
+      return run.id as string;
+    };
+    await call("admin.setting.change", { key: "copilot.maxTurns", value: 2, expectedVersion: 0 });
+    await openLarge();
     const beforeLargeRead = trace.length;
     await consent.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(panel.getByText(/This conversation is too long to summarize in full/).first()).toBeVisible();
     expect(trace).toHaveLength(beforeLargeRead);
-    expect(trace.every(turn => !turn.oversized && !turn.unrelated)).toBe(true);
-    await expect(panel.locator(".cp-text").filter({ hasText: "amber-6842" })).toHaveCount(0);
+    expect(trace.every(turn => !turn.archive && !turn.initial && !turn.late)).toBe(true);
 
+    await call("admin.setting.change", { key: "copilot.maxTurns", value: 10, expectedVersion: 1 });
+    const longRun = await openLarge();
+    const beforeParts = trace.length;
+    await consent.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect.poll(async () => (await call("copilot.run.read", { id: longRun })).run.state, { timeout: 75_000 }).toMatch(/done|failed/);
+    const completed = (await call("copilot.run.read", { id: longRun })).run;
+    expect(completed.state, JSON.stringify({ error: completed.error, diagnostics, stages: trace.slice(beforeParts) })).toBe("done");
+    await expect(answer).toContainText(/Juniper Wharf/i);
+    await expect(answer).toContainText(/Thursday/i);
+    await expect(answer).toContainText(/cobalt blankets/i);
+    const stages = trace.slice(beforeParts);
+    expect(stages.filter(turn => turn.part)).toHaveLength(2);
+    expect(stages[0]).toMatchObject({ initial: true, late: false });
+    expect(stages[1]).toMatchObject({ late: true });
+    expect(stages.at(-1)).toMatchObject({ reduction: true, initial: true, late: true });
+    const longReceipt = info.outputPath("long-summary.json");
+    await writeFile(longReceipt, JSON.stringify({ stages: stages.length, answer: await answer.innerText() }), { mode: 0o600 });
+    await info.attach("complete-long-summary", { path: longReceipt, contentType: "application/json" });
+    const complete = await call("copilot.run.read", { id: longRun, after: 0 });
+    expect(JSON.stringify(complete.run.steps)).not.toContain("original packing record");
+    expect(JSON.stringify(complete.events.filter((entry: { type: string }) => entry.type === "tool.ended"))).not.toContain("original packing record");
+    expect(await search(shared, "drafts")).toEqual(drafts);
+    expect(await search(shared, "sent")).toEqual(sent);
+    expect(await search(bob, "sent")).toEqual(existingSent);
+
+    const armed = signal("armed");
+    child.send("hold-first-part");
+    await armed;
+    const held = signal("first-part-held"), interrupted = await openLarge(), beforeRevocation = trace.length;
+    await consent.getByRole("button", { name: "Allow", exact: true }).click();
+    await held;
     await call("mail.shared.member.set", { ...member, read: false });
+    child.send("release-first-part");
+    await expect.poll(async () => (await call("copilot.run.read", { id: interrupted, after: 0 })).run.state, { timeout: 45_000 }).toBe("failed");
+    const refused = await call("copilot.run.read", { id: interrupted, after: 0 });
+    expect(refused.run.answer).toBe("");
+    expect(trace.slice(beforeRevocation)).toHaveLength(1);
+    expect(trace.slice(beforeRevocation)[0]).toMatchObject({ initial: true, late: false });
+    expect(trace.every(turn => !turn.unrelated)).toBe(true);
     expect([403, 404]).toContain((await invoke("mail.thread.get", args)).status());
     const turns = trace.length;
     const denied = await call("copilot.context.resolve", { context: envelope });
@@ -135,6 +191,7 @@ test("a read-only recipient explicitly summarizes the two current messages with 
     expect((await blocked.json()).result.isError).toBe(true);
     expect(trace).toHaveLength(turns);
   } finally {
+    if (child.connected) child.send("release-first-part");
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
     try { await stopped; } finally { try { await site.stop(); } finally { await mail?.stop(); } }
   }

@@ -627,6 +627,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       definition: {
         ...writingQuery, id: "mail.draft.proofread",
         description: "Suggests corrections to the complete plain-text body supplied by its writer for a mailbox they may send as. Review the result before editing the draft. No message is fetched, saved or sent.",
+        output: { ...writingQuery.output, required: [...writingQuery.output.required, "changes"], properties: { ...writingQuery.output.properties,
+          changes: { type: "array", description: "Non-overlapping word edits in the original body, ordered by their half-open UTF-16 offsets.", items: {
+            type: "object", required: ["start", "end", "replacement"], properties: { start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 0 }, replacement: { type: "string" } },
+          } },
+        } },
         input: { type: "object", required: ["mailbox", "body"], additionalProperties: false, properties: {
           mailbox: mailboxField, body: { type: "string", minLength: 1, maxLength: MAIL_PROOFREAD_BODY_LIMIT, description: "The complete current body to proofread, without separate headers or attachments." },
         } },

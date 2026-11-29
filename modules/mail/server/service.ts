@@ -1,3 +1,4 @@
+import { proofreadingChanges } from "./proofreading.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -738,7 +739,7 @@ export function createMail(deps: {
       const result = answer.output;
       const text = proofread ? (result && typeof result === "object" && "text" in result ? result.text : undefined) : answer.text.trim();
       if (typeof text !== "string" || !text.trim() || answer.finish !== "stop" || answer.toolCalls.length) throw new WorkspaceError("unavailable", "The model did not return a complete email. Try again.");
-      return { text, notices: answer.notices ?? [] };
+      return { text, notices: answer.notices ?? [], ...(proofread && { changes: proofreadingChanges(content, text, context.localization?.uiLocale) }) };
     },
 
     async overview(context: ExecutionContext): Promise<MailOverview> {

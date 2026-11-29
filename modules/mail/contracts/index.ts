@@ -16,6 +16,8 @@ export const MAIL_WRITING_USE = "mail.compose";
 export const MAIL_WRITING_PROMPT_LIMIT = 4000;
 /** Proofread the complete supplied body within the same input budget as the writing prompt. */
 export const MAIL_PROOFREAD_BODY_LIMIT = MAIL_WRITING_PROMPT_LIMIT;
+/** A correction to the supplied draft, with half-open UTF-16 offsets for plain-text editing. */
+export interface MailCorrection { start: number; end: number; replacement: string }
 export type MailWritingInput = { mailbox: string; prompt: string } | { mailbox: string; body: string };
 
 /** The demonstration domain of the local test (MAIL-011). `.test` is reserved and never reaches the internet (RFC 2606). */

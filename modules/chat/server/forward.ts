@@ -223,6 +223,15 @@ export function chatForwarding(deps: ForwardDeps) {
       const [receipt] = await chat.repository.forwardOrigins(workspace, [source.id]);
       if (!receipt) throw new WorkspaceError("conflict", "The original forward is no longer available.");
       origin = receipt.origin;
+      // Older receipts can point to another system-generated copy instead of its original message.
+      const visited = new Set([source.id]);
+      for (;;) {
+        if (visited.has(origin.message)) throw new WorkspaceError("conflict", "The original forward could not be determined.");
+        visited.add(origin.message);
+        const [earlier] = await chat.repository.forwardOrigins(workspace, [origin.message]);
+        if (!earlier) break;
+        origin = earlier.origin;
+      }
     } else {
       const room = await chat.conversation(context, conversation.id);
       const platform = source.sender.kind === "app" && source.sender.platform;

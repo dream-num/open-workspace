@@ -274,6 +274,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const recorded = audit.find(row => row.operationId === "second-native-forward" && row.operation?.ending === "sent");
     assert.equal(recorded?.operation?.parent?.id, internal.id);
     assert.equal(recorded?.operation?.resource?.id, copied.id);
+    // Earlier sends recorded the selected copy as their origin. Exercise the stored shape through a real third send.
+    const older = await call("chat.message.send", { conversation: internal.id, text: words }, other);
+    await ws.database.chat.bindForward("default", "other-member", "older-copy", "previous-preview");
+    await ws.database.chat.recordForward("default", "other-member", "older-copy", { address: "room:" + internal.id, message: older.id,
+      origin: { platform: "slack", conversation: internal.id, message: copied.id, conversationName: internal.name,
+        authorName: copied.forwarded.authorName, sentAt: copied.sentAt } });
+    const olderInput = { ...second, message: older.id };
+    const olderPreview = await call("chat.forward.preview", olderInput, other);
+    const resent = await mcp("chat.message.forward", { ...olderInput, preview: olderPreview.preview, operation: "forward-older-copy" }, other);
+    const recovered = await call("chat.message.get", { conversation: next.id, message: resent.deliveries[0].message });
+    assert.deepEqual(recovered.forwarded, copied.forwarded);
     assert.equal(await incoming("shared-before-release", stamp(), "Private after rescope"), 200);
     stand.setSharedRoster(true);
     await flush();

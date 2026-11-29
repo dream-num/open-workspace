@@ -176,6 +176,8 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     expect(replay.run.answer).toBe("");
     expect(JSON.stringify(replay.events)).not.toContain(declined);
     expect((await search("drafts")).map(row => row.id)).toEqual(drafts.map(row => row.id));
+    const beforeRevocation = await requests();
+    expect(beforeRevocation).toHaveLength(turns.length + drafting.length + 2);
     // A viewer gets the read action alone. A cached reference ceases to work as soon as membership is withdrawn.
     const shared = "support@openworkspace.test";
     await call("mail.shared.create", { address: shared, name: "Support" });
@@ -216,7 +218,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     });
     expect(refusedRun.isError).toBe(true);
     expect(refusedRun.content[0].text).toContain("Open a readable mail conversation");
-    expect(await requests()).toHaveLength(turns.length + drafting.length);
+    expect(await requests()).toEqual(beforeRevocation);
   } finally {
     try { await server.stop(); } finally {
       try { await mail?.stop(); } finally { await model?.close(); }

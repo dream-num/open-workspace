@@ -16,8 +16,9 @@ export function subtitles(segments: TranscriptSegment[]): string {
     const microphone = literal(segment.speaker.endpointId ?? segment.sourceTrack);
     // JSON preserves even isolated UTF-16 units before URI encoding the cue identifier.
     const id = encodeURIComponent(JSON.stringify(segment.segmentId).slice(1, -1));
+    const words = !segment.text.trim() && segment.evidence?.marks?.includes("inaudible") ? "[inaudible]" : segment.text;
     return [id, `${timestamp(segment.startMs)} --> ${timestamp(segment.endMs)}`,
-      `<v Microphone ${microphone}>${literal(segment.text)}</v>`].join("\n");
+      `<v Microphone ${microphone}>${literal(words)}</v>`].join("\n");
   });
   return ["WEBVTT", ...cues, ""].join("\n\n");
 }

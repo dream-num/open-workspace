@@ -9,13 +9,18 @@ on:
         type: choice
         options: [smoke, reference]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
     paths:
       - scripts/knowledge-reference.mjs
       - .github/workflows/knowledge-reference.yml
+concurrency:
+  group: knowledge-reference-${{ github.event_name == 'pull_request' && !(github.event.action == 'edited' && !github.event.changes.base) && github.event.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
   search:
+    if: github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     services:

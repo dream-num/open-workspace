@@ -7,6 +7,30 @@
     "zh-CN": {
       "name": "语言和地区",
       "description": "每个人和组织的界面语言、格式区域和时区。"
+    },
+    "zh-TW": {
+      "name": "語言與地區"
+    },
+    "ja-JP": {
+      "name": "言語と地域"
+    },
+    "ko-KR": {
+      "name": "언어 및 지역"
+    },
+    "de-DE": {
+      "name": "Sprache und Region"
+    },
+    "fr-FR": {
+      "name": "Langue et région"
+    },
+    "es-ES": {
+      "name": "Idioma y región"
+    },
+    "pt-BR": {
+      "name": "Idioma e região"
+    },
+    "ar-SA": {
+      "name": "اللغة والمنطقة"
     }
   }
 }

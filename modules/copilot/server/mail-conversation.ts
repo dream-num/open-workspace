@@ -1,9 +1,10 @@
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { selectedConversationSummary } from "./conversation-summary.ts";
 import type { MailAction, ResolvedContext } from "@open-workspace/copilot-contracts";
 
 /** Keep only the selected thread's oldest-first message bodies and authors for its summary. */
-export function summarySource(result: unknown, limit: number) {
+export function threadSource(result: unknown) {
   if (!result || typeof result !== "object" || !("subject" in result) || typeof result.subject !== "string" ||
       !("messages" in result) || !Array.isArray(result.messages) || !result.messages.length) {
     throw new WorkspaceError("invalid_input", "The selected conversation has no readable messages.");
@@ -27,11 +28,7 @@ export function summarySource(result: unknown, limit: number) {
     earlier.add(full);
     return { from: message.from, text };
   });
-  const text = JSON.stringify({ subject: result.subject, messages });
-  if (text.length > limit) {
-    return { isError: true, terminal: true, text: "This conversation is too long to summarize in full. Open a shorter conversation to use this action." };
-  }
-  return { text, isError: false };
+  return { subject: result.subject, messages };
 }
 
 /** The two shortcuts act only on the open thread. Each tool still runs as the caller through ordinary Mail authorization. */
@@ -45,7 +42,7 @@ export function mailConversation(action: MailAction, context?: ResolvedContext) 
   }
   const draft = action === "draftReply";
   return {
-    ...(!draft && { summarySource }),
+    ...(!draft && { summary: selectedConversationSummary(threadSource) }),
     allows(entry: CatalogEntry) { return entry.id === "mail.thread.get" || draft && entry.id === "mail.draft.save"; },
     check(id: string, input: Record<string, unknown>) {
       const sameThread = id === "mail.thread.get" ? input.message === message

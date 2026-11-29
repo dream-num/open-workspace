@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { slackConversations, slackLink } from "./conversations.ts";
 
+test("private text identifies literal Slack person references outside code and escaped text", () => {
+  const text = "`<@UCODE>` &lt;@UESCAPED&gt; <@WKNOWN|ignored>\n```\n<@UBLOCK>\n``` <@UEND>";
+  const refs = slackConversations.privateSpeaker!.personReferences!(text);
+  assert.deepEqual(refs.map(ref => [ref.user, text.slice(ref.start, ref.end)]), [["WKNOWN", "<@WKNOWN|ignored>"], ["UEND", "<@UEND>"]]);
+});
+
 test("a Slack channel's link names the channel and, from the browser's address, the team; never a name to show", () => {
   assert.deepEqual(slackLink("https://univer.slack.com/archives/C0123SALES"), { conversation: "C0123SALES" });
   assert.deepEqual(slackLink("https://univer.slack.com/archives/C0123SALES/p1700000000123456"), { conversation: "C0123SALES" });
@@ -53,4 +59,12 @@ test("a channel roster returns only Slack IDs with the existing channel scope", 
   assert.deepEqual(read({ ok: true, members: [] }), { members: [] });
   assert.deepEqual(read({ ok: false, error: "missing_scope" }), { failed: "missing_permission" });
   assert.deepEqual(read({ ok: true, members: [{ token: "fixture" }] }), { failed: "unknown" });
+});
+
+test("a temporary directory outage can retry without exposing Slack's response", () => {
+  const failure = { status: 503, body: '{"ok":true,"private":"detail"}' };
+  assert.deepEqual(slackConversations.described(failure), { failed: "unavailable" });
+  assert.deepEqual(slackConversations.listed!(failure), { failed: "unavailable" });
+  assert.deepEqual(slackConversations.members!.read(failure), { failed: "unavailable" });
+  assert.deepEqual(slackConversations.privateSpeaker!.read(failure, "U123", "T123"), { failed: "unavailable" });
 });

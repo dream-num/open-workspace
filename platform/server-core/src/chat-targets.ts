@@ -1,3 +1,4 @@
+import type { PlatformPrivateMessage } from "@open-workspace/core/chat-platform";
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
 import type { ChatTarget, RecipientPurpose, RecipientRef } from "@open-workspace/core/recipient";
 import { token } from "./module.ts";
@@ -61,7 +62,21 @@ export interface ChatTargetQuery extends ChatTargetUse {
   limit: number;
 }
 
+export interface PrivateChannelAddress { installation: string; conversation: string }
+export interface PrivateChannelRule { rule: string; version: number }
+export interface ChatPrivateInbox {
+  binding(workspace: string, address: PrivateChannelAddress, sentAt: number, textLength: number): Promise<PrivateChannelRule | undefined>;
+  receive(workspace: string, address: PrivateChannelAddress, binding: PrivateChannelRule & { installationRevision: number }, message: PlatformPrivateMessage, nativeRoot?: string): Promise<string | undefined>;
+}
+export const CHAT_PRIVATE_INBOX = token<ChatPrivateInbox>("chat.private-inbox", "opted-in inbound messages for named private channels", "on-use");
+
 export interface ChatTargets {
+  /** Exact previously accepted root, including a thread that continues after the same rule resumes. */
+  pairedParent?(workspace: string, address: PrivateChannelAddress, rule: string, native: string): Promise<string | undefined>;
+  /** Verify the exact installed private channel and, for a received post, its named speaker. */
+  privateChannel?(context: ExecutionContext, target: string, route: string, authorize: () => Promise<void>,
+    post?: { speaker: string; installationRevision: number; text: string; textLimit: number }):
+    Promise<(PrivateChannelAddress & { name?: string; text?: string }) | undefined>;
   /** A webhook can impose a smaller text or encoded byte limit than native Chat. */
   /** Read one page for a stored standing rule after the caller and its exact source are authorized. */
   ruleMembers?(context: ExecutionContext, target: string, routingVersion: string, cursor: string | undefined, authorizeSource: () => Promise<void>):
@@ -114,7 +129,7 @@ export interface ChatForwardFile {
 }
 export interface ChatForwardDispatch {
   /** Revalidates current membership, source, Drive links/copies, target audience and shown content. */
-  resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string; files?: ChatForwardFile[] } | undefined>;
+  resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string; files?: ChatForwardFile[]; pair?: PrivateChannelAddress & { root?: string } } | undefined>;
   /** Re-read the flow file, source Chat policy and target immediately before delivering the selected text. */
   allowFlow?(context: ExecutionContext, target: string, use: ChatTargetUse, text: string): Promise<boolean>;
   /** A durable terminal delivery lets an ordered rule advance. A lost answer stops the rule without posting twice. */

@@ -1,4 +1,9 @@
 name: Verify
+# Only this title is eligible as proof for an identical merge on main.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft &&
+      (github.event.action != 'edited' || github.event.changes.base) && format('Verify main PR #{0} on {1}', github.event.number, github.event.pull_request.base.sha) ||
+      format('Verify {0} {1}', github.event_name, github.ref_name) }}
 
 # Pull requests and the main line run what every change needs; the slower checks (the end-to-end suite on
 # PostgreSQL, the container image when nothing it is built from changed) run every night and by hand.
@@ -6,6 +11,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
   schedule:
     - cron: "17 18 * * *"
   workflow_dispatch:
@@ -21,8 +27,9 @@ on:
 
 # A newer push to the same pull request cancels the run it makes stale; the main line's runs all finish.
 concurrency:
-  group: verify-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Ready main edits wait for the current run. Draft and stacked metadata have no required checks.
+  group: verify-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && github.event.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
 
 permissions:
   contents: read
@@ -31,15 +38,22 @@ jobs:
   # What changed decides what runs: documents alone need only their links checked, and the image is built when
   # what it is built from changed.
   changes:
+    name: >-
+      ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft && 'changes' || 'additional changes' }}
+    if: github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
       pull-requests: read
     outputs:
+      # Only a ready main PR can publish the five branch-protection contexts.
+      required: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft }}
+      full: ${{ github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft) }}
       code: ${{ steps.decide.outputs.code }}
       image: ${{ steps.decide.outputs.image }}
       parity_only: ${{ steps.decide.outputs.parity_only }}
+      mail_selected: ${{ steps.decide.outputs.native_mail == 'true' || steps.decide.outputs.booking_mail == 'true' || steps.decide.outputs.mail_recovery == 'true' }}
       native_mail: ${{ steps.decide.outputs.native_mail }}
       booking_mail: ${{ steps.decide.outputs.booking_mail }}
       mail_recovery: ${{ steps.decide.outputs.mail_recovery }}
@@ -53,6 +67,9 @@ jobs:
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
+          METADATA: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PRIVATE_IMAGE: ${{ inputs.private_image && github.event.repository.private }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           REF: ${{ github.ref }}
@@ -64,35 +81,36 @@ jobs:
             echo "image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # A merge into the main line whose tree is the tree of the pull request's head, which passed, was tested
-          # already: the same files are not tested again. The night's run still tests everything.
+          # A PR's title/body can replace a pending synchronize. Without proof, select the normal work below.
+          number=; head=
+          if [ "$METADATA" = true ]; then number="$PR_NUMBER"; head="$PR_HEAD"; fi
           if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
-            head=$(gh api "repos/$REPO/commits/$GITHUB_SHA/pulls" --jq '.[0].head.sha // empty' 2>/dev/null || true)
-            if [ -n "$head" ] && git cat-file -e "$head^{commit}" 2>/dev/null && [ "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$head^{tree}")" ]; then
-              passed=$(gh api "repos/$REPO/actions/runs?head_sha=$head&event=pull_request&status=success" --jq '[.workflow_runs[] | select(.name == "Verify")] | length' 2>/dev/null || echo 0)
-              if [ "${passed:-0}" -gt 0 ]; then
-                echo "The pull request's head $head has this tree and passed: nothing to test again."
-                echo "code=false" >> "$GITHUB_OUTPUT"; echo "image=false" >> "$GITHUB_OUTPUT"; exit 0
-              fi
-            fi
+            merged=$(gh api "repos/$REPO/commits/$GITHUB_SHA/pulls" --jq ".[] | select(.base.ref == \"main\" and .merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\") | [.number, .head.sha] | @tsv" 2>/dev/null || true)
+            read -r number head <<< "$merged"
+          fi
+          if [ -n "$number" ] && bash .github/scripts/verified-pr-tree.sh "$number" "$head" "$BASE"; then
+            echo "All five checks passed on this pull request and tree."
+            printf 'code=false\nimage=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; echo "native_mail=true" >> "$GITHUB_OUTPUT"; echo "booking_mail=true" >> "$GITHUB_OUTPUT"; echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; echo "native_recording=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          changed=$(git diff --name-only "$BASE" "$GITHUB_SHA")
+          changed=$(git diff --no-renames --name-only "$BASE" "$GITHUB_SHA")
           code=false; image=false
-          echo "$changed" | grep -Ev '(\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/labels\.yml$)' | grep -q . && code=true
-          echo "$changed" | grep -Eq '^(compose(\.chat)?\.yaml|Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/)' && image=true
-          if [ "$code" = false ] && echo "$changed" | grep -Fxq docs/parity/business-plus.md; then echo "parity_only=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -Eq '^(services/mail-import/|modules/mail/|apps/server/(bin/mail\.mjs|mail\.test\.ts)$|apps/api/src/testing-mail-(import|inbox|shared|signature|vacation|writing)\.ts$|tests/support/(connected-imap-native|deferred-mail|mail-vacation-native)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_mail=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -Eq '^(modules/calendar/(contracts/booking|server/(index|booking-[^/]+|public-booking|visitor-booking|invitations|service))\.ts$|modules/meet/server/(index|service)\.ts$|modules/notifications/server/(outbound/|service\.ts$)|platform/intl/src/icalendar\.ts$|modules/mail/server/providers/stalwart\.ts$|apps/(api/src/(workspace-mail-stalwart\.test|testing-mail-inbox)\.ts|server/bin/mail\.mjs)$|platform/(server-core/src/outbound-mail|database/src/(sqlite|postgres|schema)/calendar)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "booking_mail=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -Eq '^(apps/server/bin/mail\.mjs|apps/cli/src/operations\.ts|platform/(server-core/src/operations/(backup|restore)|database/src/operations)\.ts|tests/support/(mail-recovery-native|postgres-mail-native)\.ts|\.github/(scripts/postgres-recovery-client\.sh|workflows/ci\.yml))$' <<< "$changed"; then echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; fi
+          grep -qEv '(^$|\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/labels\.yml$)' <<< "$changed" && code=true
+          grep -Eq '^((compose(\.chat)?\.yaml|Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$|\.github/workflows/)' <<< "$changed" && image=true
+          if [ "$code" = false ] && grep -Fxq docs/parity/business-plus.md <<< "$changed"; then echo "parity_only=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(apps/server/mail\.testing\.mjs$|services/mail-import/|modules/mail/|apps/server/(bin/mail\.mjs|mail\.test\.ts)$|apps/api/src/testing-mail-(import|inbox|shared|signature|vacation|writing)\.ts$|tests/support/(connected-imap-native|deferred-mail|mail-vacation-native)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_mail=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(apps/server/mail\.testing\.mjs$|modules/calendar/(contracts/booking|server/(index|booking-[^/]+|public-booking|visitor-booking|invitations|service))\.ts$|modules/meet/server/(index|service)\.ts$|modules/notifications/server/(outbound/|service\.ts$)|platform/intl/src/icalendar\.ts$|modules/mail/server/providers/stalwart\.ts$|apps/(api/src/(workspace-mail-stalwart\.test|testing-mail-inbox)\.ts|server/bin/mail\.mjs)$|platform/(server-core/src/outbound-mail|database/src/(sqlite|postgres|schema)/calendar)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "booking_mail=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(apps/server/mail\.testing\.mjs|apps/server/bin/mail\.mjs|apps/cli/src/operations\.ts|platform/(server-core/src/operations/(backup|restore)|database/src/operations)\.ts|tests/support/(mail-recovery-native|postgres-mail-native)\.ts|\.github/(scripts/postgres-recovery-client\.sh|workflows/ci\.yml))$' <<< "$changed"; then echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^(services/(media|recorder)/|modules/(meet|rtc|recording|transcription)/|platform/(core|server-core)/src/(call|record|transcrib|media-service)|apps/server/build-service\.mjs$|tests/meeting-organizer-transcript\.spec\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_recording=true" >> "$GITHUB_OUTPUT"; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
   # Relative links in every document resolve. Needs no installed packages, so it answers within a minute.
   docs:
+    name: ${{ needs.changes.outputs.required == 'true' && 'docs' || 'additional docs' }}
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -120,7 +138,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:15
+        image: ${{ needs.changes.outputs.full == 'true' && 'postgres:15' || '' }}
         env:
           POSTGRES_USER: workspace
           POSTGRES_PASSWORD: workspace
@@ -136,9 +154,12 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Verify the evidence required to reuse a tested pull request
+        run: node --test .github/scripts/verified-pr-tree.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - name: The optional media service runs on its own dependencies
+        if: needs.changes.outputs.full == 'true'
         run: |
           cd services/media
           pnpm install --ignore-workspace --frozen-lockfile
@@ -146,12 +167,16 @@ jobs:
           test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
           node --experimental-strip-types --no-warnings=ExperimentalWarning --test service.test.ts mediasoup.test.ts
           MEDIASOUP_WORKER_BIN="$PWD/node_modules/mediasoup/worker/out/Release/mediasoup-worker" node --test --test-name-pattern="installed media" ../../scripts/service-package.test.mjs
-      - run: pnpm build:client
-      - run: pnpm test:client
+      - if: needs.changes.outputs.full == 'true'
+        run: pnpm build:client
+      - if: needs.changes.outputs.full == 'true'
+        run: pnpm test:client
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
-      - run: pnpm --dir packages/client pack --pack-destination dist
-      - uses: actions/upload-artifact@v4
+      - if: needs.changes.outputs.full == 'true'
+        run: pnpm --dir packages/client pack --pack-destination dist
+      - if: needs.changes.outputs.full == 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: typescript-client
           path: |
@@ -166,7 +191,7 @@ jobs:
   # hand may ask for them too. Fork pull requests use GitHub's machines.
   unit:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.changes.outputs.local_unit == 'true' && fromJSON('["self-hosted", "ow-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
@@ -236,14 +261,45 @@ jobs:
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
           WORKSPACE_TEST_REDIS_URL: redis://127.0.0.1:6379
 
+  # A clean hosted machine runs the selected native protocols while the ordinary unit shards are running.
+  native-mail:
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.code == 'true' && needs.changes.outputs.mail_selected == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:15
+        command: postgres -c max_connections=1000 -c shared_buffers=512MB
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - run: node scripts/modules.mjs
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/open-workspace-mail-archives
+          key: native-mail-${{ runner.os }}-${{ runner.arch }}-stalwart-1.2.0-vandelay-1.0.8-${{ needs.changes.outputs.native_mail == 'true' && 'both' || 'stalwart' }}
+          restore-keys: native-mail-${{ runner.os }}-${{ runner.arch }}-stalwart-1.2.0-vandelay-1.0.8-
       - name: Prepare native mail archives
         id: mail_archives
-        if: ${{ !cancelled() && steps.machine.outcome == 'success' && matrix.shard == 1 && (needs.changes.outputs.native_mail == 'true' || needs.changes.outputs.booking_mail == 'true' || needs.changes.outputs.mail_recovery == 'true') }}
         env:
           NEED_VANDELAY: ${{ needs.changes.outputs.native_mail }}
         run: |
-          # A partial download cannot poison the persistent cache. Both fixtures check the same release before execution.
-          cache="$RUNNER_TOOL_CACHE/open-workspace-mail-archives"
+          # Verify cache hits and fresh downloads before passing an archive to any fixture.
+          cache="$RUNNER_TEMP/open-workspace-mail-archives"
           mkdir -p "$cache"
           fetch_release() {
             local repo="$1" tag="$2" file="$3" expected="$4"
@@ -253,17 +309,16 @@ jobs:
               echo "$expected  $RUNNER_TEMP/$file" | sha256sum --check --status || return 1
               mv "$RUNNER_TEMP/$file" "$cache/$file-$tag" || return 1
             fi
-            echo "$cache/$file-$tag"
+            printf '%s=%s\n' "$repo" "$cache/$file-$tag" >> "$GITHUB_OUTPUT"
           }
-          stalwart=$(fetch_release stalwart v1.2.0 stalwart-x86_64-unknown-linux-gnu.tar.gz ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8)
-          echo "stalwart=$stalwart" >> "$GITHUB_OUTPUT"
+          fetch_release stalwart v1.2.0 stalwart-x86_64-unknown-linux-gnu.tar.gz ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8
           if [ "$NEED_VANDELAY" = "true" ]; then
-            vandelay=$(fetch_release vandelay v1.0.8 vandelay-x86_64-unknown-linux-gnu.tar.gz adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0)
-            echo "vandelay=$vandelay" >> "$GITHUB_OUTPUT"
+            fetch_release vandelay v1.0.8 vandelay-x86_64-unknown-linux-gnu.tar.gz adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0
           fi
 
-      # Run independently after machine and archive preparation, even if an earlier test failed.
+      # Each selected drill still runs after archive preparation when a preceding drill fails.
       - name: Real Stalwart mail settings, delivery and Vandelay migration
+        shell: bash
         if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.native_mail == 'true' }}
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
@@ -272,7 +327,9 @@ jobs:
           WORKSPACE_TEST_VANDELAY_ARCHIVE: ${{ steps.mail_archives.outputs.vandelay }}
         run: |
           pnpm --dir services/mail-import install --ignore-workspace --frozen-lockfile --prefer-offline
-          node --test --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts tests/support/mail-vacation-native.ts
+          node --test --test-reporter=tap --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts tests/support/mail-vacation-native.ts | tee "$RUNNER_TEMP/native-mail.tap"
+          grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/native-mail.tap"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/native-mail.tap"
 
       - name: Restore encrypted managed Mail on SQLite and PostgreSQL
         if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.mail_recovery == 'true' }}
@@ -303,26 +360,37 @@ jobs:
           grep -Fx '# pass 4' "$RUNNER_TEMP/booking-mail.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/booking-mail.tap"
 
-  # Keep the required check's name stable and fail it if the static checks or any unit shard failed.
+  # The required check covers static, every unit shard and any native mail drill selected by the changed paths.
   check:
-    needs: [changes, static, unit]
-    if: always()
+    # A successful preview must never supply main's required check on the same commit.
+    name: ${{ needs.changes.outputs.required == 'true' && 'check' || 'additional check' }}
+    needs: [changes, static, unit, native-mail]
+    if: always() && needs.changes.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every part passed
         env:
+          CHANGES: ${{ needs.changes.result }}
+          FULL: ${{ needs.changes.outputs.full }}
           CODE: ${{ needs.changes.outputs.code }}
           STATIC: ${{ needs.static.result }}
           UNIT: ${{ needs.unit.result }}
+          MAIL_SELECTED: ${{ needs.changes.outputs.mail_selected }}
+          NATIVE_MAIL: ${{ needs.native-mail.result }}
         run: |
+          test "$CHANGES" = success
           if [ "$CODE" != "true" ]; then exit 0; fi
-          test "$STATIC" = success && test "$UNIT" = success
+          test "$STATIC" = success
+          if [ "$FULL" = true ]; then
+            test "$UNIT" = success
+            if [ "$MAIL_SELECTED" = true ]; then test "$NATIVE_MAIL" = success; fi
+          fi
 
   # Build the workspace and its cover render page in parallel. Each browser shard receives both outputs.
   e2e-build:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -486,22 +554,38 @@ jobs:
             test-results
           retention-days: 7
 
-  # Keep the required check's name stable and fail it if the build or any shard failed.
+  # GitHub can leave a skipped job's dynamic name unevaluated. Emit the required receipts even on docs-only PRs.
   e2e:
-    needs: [changes, e2e-shard]
-    if: always() && needs.changes.outputs.code == 'true'
+    name: ${{ needs.changes.outputs.required == 'true' && 'e2e' || 'additional e2e' }}
+    needs: [changes, e2e-build, e2e-shard]
+    if: always() && (needs.changes.outputs.required == 'true' || (needs.changes.outputs.full == 'true' && needs.changes.outputs.code == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$SHARDS" = success
+      - run: |
+          if [ "$CODE" = true ]; then test "$BUILD" = success && test "$SHARDS" = success; fi
         env:
+          CODE: ${{ needs.changes.outputs.code }}
+          BUILD: ${{ needs.e2e-build.result }}
           SHARDS: ${{ needs.e2e-shard.result }}
 
-  # The container image (Dockerfile): it builds from the repository as committed, starts, says it is ready, and
-  # hands out the page beside its API on one port. Its layers are cached between runs.
   image:
+    name: ${{ needs.changes.outputs.required == 'true' && 'image' || 'additional image' }}
+    needs: [changes, build-image]
+    if: always() && needs.changes.outputs.required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          if [ "$IMAGE" = true ]; then test "$BUILD" = success; fi
+        env:
+          IMAGE: ${{ needs.changes.outputs.image }}
+          BUILD: ${{ needs.build-image.result }}
+
+  # Build the container from the committed source and serve the page beside its API.
+  build-image:
     needs: changes
-    if: needs.changes.outputs.image == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -602,7 +686,7 @@ jobs:
 
   offline-image:
     if: github.event_name == 'workflow_dispatch' && inputs.private_image && github.event.repository.private
-    needs: image
+    needs: build-image
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

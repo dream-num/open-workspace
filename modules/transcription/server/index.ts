@@ -71,7 +71,7 @@ export const transcription: ServerModule = {
     };
     const get: Capability<{ transcript: string; revision?: number }> = {
       definition: { ...read, id: "transcription.transcript.get", acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
-        description: "Read a private transcript, its state, original timestamps, microphone endpoint and recognized language. Supply a completed revision to reopen the original or a correction. Access to both this transcript and the source recording is required.",
+        description: "Read a private transcript, its state, original timestamps, microphone endpoint, recognized language and any passage marks or scores reported by the speech model. Supply a completed revision to reopen the original or a correction. Access to both this transcript and the source recording is required.",
         input: object({ transcript: id, revision }, ["transcript"]), output: transcriptSchema },
       async run({ transcript, revision }, context) {
         const result = await service.get(context, transcript, revision);

@@ -44,14 +44,14 @@
 // renames and destroys, each with how many messages it holds and how many are unread.
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 
 const args = process.argv.slice(2);
 const configAt = args.indexOf("--config");
 const configPath = configAt >= 0 ? args[configAt + 1] : args.find((arg) => arg.startsWith("--config="))?.slice("--config=".length);
 const statePath = configPath ? `${JSON.parse(readFileSync(configPath, "utf8")).path}.stand-in.json` : undefined;
 const recovery = /^(1|true)$/i.test(process.env.STALWART_RECOVERY_MODE ?? "");
-const [adminUser, adminSecret] = (process.env.STALWART_RECOVERY_ADMIN ?? "admin:stand-in-secret").split(":");
+const [adminUser, adminVerifier] = (process.env.STALWART_RECOVERY_ADMIN ?? "admin:stand-in-secret").split(":");
 
 /** Everything the stand-in keeps: domains, accounts with their mail, listeners and the relaying rule. */
 let state = { next: 1, domains: [], accounts: [], listeners: [], relay: "!is_empty(authenticated_as)" };
@@ -91,6 +91,11 @@ if (process.env.JMAP_SEED === "1" && !state.domains.length) {
 
 const accountByAddress = (address) => state.accounts.find((entry) => entry.emailAddress === String(address).toLowerCase());
 
+function adminPasswordMatches(secret) {
+  if (adminVerifier.startsWith("{SHA256}")) return createHash("sha256").update(secret).digest("base64") === adminVerifier.slice(8);
+  return secret === adminVerifier;
+}
+
 /** Who is calling: the administrator, an account, or nobody. */
 function caller(request) {
   const header = request.headers.authorization ?? "";
@@ -101,12 +106,12 @@ function caller(request) {
   const secret = decoded.slice(colon + 1);
   const [as, master] = login.split("%");
   if (master !== undefined) {
-    if (master !== adminUser || secret !== adminSecret) return undefined;
+    if (master !== adminUser || !adminPasswordMatches(secret)) return undefined;
     const account = accountByAddress(as);
     // A group cannot sign in, not even through the master login: its members reach it from their own sessions.
     return account && typeOf(account) === "User" ? { account } : undefined;
   }
-  if (login === adminUser && secret === adminSecret) return { admin: true };
+  if (login === adminUser && adminPasswordMatches(secret)) return { admin: true };
   const account = accountByAddress(login);
   return account && typeOf(account) === "User" && account.secret === secret ? { account } : undefined;
 }

@@ -1,14 +1,20 @@
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import type { TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { planCreate } from "@open-workspace/core/files";
 import { localBlobStores } from "@open-workspace/connector-storage";
+import type { StoredObject } from "@open-workspace/recording-server/repository";
 import type { WorkspaceDatabase } from "@open-workspace/database/open";
-import { turnOnWithDefaults } from "./testing.ts";
+import { PAGE, turnOnWithDefaults } from "./testing.ts";
 
 // 120 ms of silence encoded with FFmpeg's Ogg/Opus muxer, the recorder's output format.
 const silence = readFileSync(new URL("../../../tests/support/silent-microphone.ogg", import.meta.url));
 export interface SpeechFixturePart { audio: Buffer; durationMs: number; startMs: number }
-export async function finishedRecording(db: WorkspaceDatabase, data: string, owner: string, workspace: string, microphone = { audio: silence, durationMs: 120 }, parts?: SpeechFixturePart[]) {
+export async function finishedRecording(db: WorkspaceDatabase, data: string, owner: string, workspace: string, microphone = { audio: silence, durationMs: 120 }, parts?: SpeechFixturePart[], windows?: SpeechFixturePart[]) {
   const { audio, durationMs } = microphone;
   const id = randomUUID(), now = Date.now();
   const store = localBlobStores(data).area("recording");
@@ -21,12 +27,17 @@ export async function finishedRecording(db: WorkspaceDatabase, data: string, own
     return { track: "mic-1", name, key, mediaType: "audio/ogg", size: bytes.length, durationMs, sha256 };
   }
   const output = await keep("microphone.ogg", audio, durationMs);
-  const objects = [output];
+  const objects: StoredObject[] = [output];
   const segments = [];
   for (const [index, part] of (parts ?? []).entries()) {
     const object = await keep("microphone." + index + ".ogg", part.audio, part.durationMs);
     objects.push(object);
     segments.push({ index, startMs: part.startMs, endMs: part.startMs + part.durationMs, state: "valid" as const, object: object.name });
+  }
+  for (const [index, part] of (windows ?? []).entries()) {
+    const stored = await keep("window." + index + ".flac", part.audio, part.durationMs);
+    const sourceDurationMs = windows!.at(-1)!.startMs + windows!.at(-1)!.durationMs;
+    objects.push({ ...stored, mediaType: "audio/flac", speech: { index, count: windows!.length, original: output.sha256, startMs: part.startMs, sourceDurationMs } });
   }
   const meetingDuration = segments.length ? segments.at(-1)!.endMs : 1000 + durationMs;
   const folder = randomUUID();
@@ -52,4 +63,22 @@ export async function configureSpeech(call: Parameters<typeof turnOnWithDefaults
   const enabled = await turnOnWithDefaults(call, ["transcription.meetings"]);
   if (!enabled.length) throw new Error("The administrator could not enable meeting transcription.");
   return made.body.id as string;
+}
+
+export async function transcriptionWorker(t: TestContext, data: string, settings: Record<string, string>) {
+  const child = fork(fileURLToPath(new URL("./main.ts", import.meta.url)), [], {
+    execArgv: ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"], stdio: ["ignore", "ignore", "inherit", "ipc"],
+    env: { ...process.env, ...settings, WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE,
+      WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_WORKER: "only" },
+  });
+  const exited = once(child, "exit");
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    const limit = setTimeout(() => child.kill("SIGKILL"), 10_000);
+    try { assert.deepEqual(await exited, [0, null]); } finally { clearTimeout(limit); }
+  };
+  t.after(stop);
+  const [status] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(20_000) }), exited]);
+  assert.equal(status, "ready");
+  return stop;
 }

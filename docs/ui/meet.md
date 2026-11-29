@@ -127,6 +127,8 @@ The desktop reader lets an editor choose **Correct passage**, change the literal
 
 The transcript shows **Estimated voice** with a microphone-local number when a speech provider distinguishes voices. **Confirmed speaker** names a member only after an editor chooses one. The existing desktop transcript scenario covers this distinction on both databases; its attachment records the reader at 1440 × 900. An authenticated Google comparison of estimated voices on one shared microphone is still outstanding.
 
+In the 960 px transcript column, a passage can show the speech service’s overlap, inaudible or uncertain-speaker marks. Opening **Original recognition from** shows the Whisper fields with their original units. Desktop Chrome at 1440 × 900 on SQLite and PostgreSQL showed both reported zero values. A separate provider response contained a timed inaudible interval without words. Selecting its time played the original microphone from 0.020 seconds. The [reader test](../../tests/meeting-transcript.spec.ts) retains a capture of the expanded scores. The observed Google reference did not expose comparable model diagnostics.
+
 ### Cited meeting minutes
 
 A signed-in person opens a recording, generates its transcript and then chooses **Generate meeting minutes**. At 1440 × 900, production Chrome measured the minutes region at 960 px on SQLite and PostgreSQL. Its topic, decision, disagreement and proposed-action entries include time buttons. Choosing a time plays the cited microphone track at the original passage. The browser scenario reopens the draft and checks that generating it made one text model call. Its desktop capture is attached by [the browser test](../../tests/meeting-minutes.spec.ts).
@@ -136,6 +138,8 @@ An editor can revise one point and download the current draft as Markdown. In pr
 ### Notes
 
 On November 29, 2026, desktop Chrome at 100% zoom displayed an organizer-provided Google Meet document with separate Notes and Transcript tabs. The Notes tab placed the date above the meeting title, followed by links to the meeting records and bold Summary and Details headings. The toolbar showed 12 pt for normal text. This example had too little supported speech for generated notes, so it supplied no next-steps layout to measure. [Google Meet's notes guide](https://support.google.com/meet/answer/14754931?hl=en)
+
+Google's published desktop example shows an action list after Details. It uses an empty checkbox on each row and compact chips for a known person or due date. Measured in the 1600 × 1075 source image, the three checkbox outlines span 17 image pixels horizontally and 17–18 vertically. Their top edges are 44 image pixels apart. These are raster measurements from the published example. The organizer's live document above supplied the toolbar and tab observations. [Google Workspace's illustrated notes example](https://workspaceupdates.googleblog.com/2025/02/google-meet-take-notes-for-me-next-steps.html?hl=en_CA)
 
 OWS opens an editable, pageless Univer Smart Doc from the private recording reader. Supported decisions and topics appear under Summary, proposed actions under Next steps, each with its transcript revision and original time range. The source recording and transcript remain in the permission-checked Meet reader. The desktop test uses a synthetic meeting for its Smart Doc capture.
 

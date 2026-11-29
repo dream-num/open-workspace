@@ -57,6 +57,7 @@ export function ForwardDialog({ message, onClose }: { message: ChatMessage; onCl
     {review ? review.shown.destinations.map((dest, index) => <section key={JSON.stringify(dest.recipient)} aria-label={dest.name}>
       <h3>{dest.name}</h3>
       {receipt ? <p role="status">{t(`chat.forward.${receipt.deliveries[index].state}`)}</p> : <>
+        {dest.originalAuthor && <p className="ch-forward-origin" dir="auto">{dest.originalAuthor}</p>}
         {dest.refusal ? <p role="alert">{t(`chat.forward.refusal.${dest.refusal}`)}</p> : <p className="ch-forward-text" dir="auto">{dest.text}</p>}
         {dest.files.map(file => file.mode === "copy" ? <p key={file.id}>{t("chat.forward.fileCopy", { file: file.name })}</p>
           : !file.allCanOpen && <p key={file.id}>{file.name} · {t("chat.forward.restricted")}</p>)}

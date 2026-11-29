@@ -57,12 +57,12 @@ const personProperties = {
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
 /** An app's sender id is its connector id. A person keeps their directory profile. */
-export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string };
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; platform?: "slack" };
 export const chatAuthorSchema: JsonSchema = {
   oneOf: [
     { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
     { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { const: "app" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+      properties: { kind: { const: "app" }, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
   ],
 };
 
@@ -204,7 +204,7 @@ export function callCardState(notice: CallNotice, reader: string): CallCardState
   return own ? "noAnswer" : "missed";
 }
 
-export interface ForwardedMessage { conversationName: string; authorName: string; sentAt: number; source?: ChatLink }
+export interface ForwardedMessage { platform?: "slack"; conversationName: string; authorName: string; sentAt: number; source?: ChatLink }
 export interface ChatMessage {
   /** The source link is returned only while this reader can still open the original message. */
   forwarded?: ForwardedMessage;

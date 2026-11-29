@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "日历",
       "description": "日历、活动、空闲时间与邀请。"
+    },
+    "zh-TW": {
+      "name": "日曆",
+      "description": "管理日曆、活動、空閒時段和邀請。"
+    },
+    "ja-JP": {
+      "name": "カレンダー",
+      "description": "カレンダー、予定、空き時間、招待を管理します。"
+    },
+    "ko-KR": {
+      "name": "캘린더",
+      "description": "캘린더, 일정, 가능한 시간, 초대를 관리합니다."
+    },
+    "de-DE": {
+      "name": "Kalender",
+      "description": "Kalender, Termine, freie Zeiten und Einladungen verwalten."
+    },
+    "fr-FR": {
+      "name": "Agenda",
+      "description": "Gérez les agendas, les événements, les disponibilités et les invitations."
+    },
+    "es-ES": {
+      "name": "Calendario",
+      "description": "Gestiona calendarios, eventos, disponibilidad e invitaciones."
+    },
+    "pt-BR": {
+      "name": "Agenda",
+      "description": "Gerencie agendas, eventos, disponibilidade e convites."
+    },
+    "ar-SA": {
+      "name": "التقويم",
+      "description": "أدِر التقاويم والمواعيد وأوقات التفرغ والدعوات."
     }
   }
 }

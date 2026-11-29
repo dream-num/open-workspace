@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
-import { once } from "node:events";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { toolName } from "@open-workspace/core/capability";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, PAGE, turnOnWithDefaults, type Headers } from "./testing.ts";
-import { configureSpeech, finishedRecording } from "./transcription.testing.ts";
+import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { configureSpeech, finishedRecording, transcriptionWorker } from "./transcription.testing.ts";
 
 const modules = "organization,authorization,admin,region,files,drive,rtc,recording,models,transcription";
 type Provider = { key: string; url: string; port: number; close(): Promise<void> };
@@ -52,23 +50,7 @@ async function workspace(t: TestContext, engine: Engine, endpoint: Provider, clo
   const submit = async () => queue((await finishedRecording(api.database, api.data, "ada", "default")).id);
   const task = (id: string, who?: Headers) => ok("workspace.task.get", { id }, who);
   const events = (org = "default") => api.database.work.outbox.list({ workspace: org, type: "transcription.transcript.ready", limit: 100 });
-  async function worker() {
-    const child = fork(fileURLToPath(new URL("./main.ts", import.meta.url)), [], {
-      execArgv: ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"], stdio: ["ignore", "ignore", "inherit", "ipc"],
-      env: { ...process.env, ...settings, WORKSPACE_DATA: api.data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE,
-        WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_WORKER: "only" },
-    });
-    const exited = once(child, "exit");
-    const stop = async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-      const limit = setTimeout(() => child.kill("SIGKILL"), 10_000);
-      try { assert.deepEqual(await exited, [0, null]); } finally { clearTimeout(limit); }
-    };
-    t.after(stop);
-    const [status] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(20_000) }), exited]);
-    assert.equal(status, "ready");
-    return stop;
-  }
+  const worker = () => transcriptionWorker(t, api.data, settings);
   return { api, ada, ok, external, queue, submit, task, events, worker };
 }
 
@@ -172,6 +154,70 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await events()).map(event => event.subject).reverse(), [current, one, two]);
     assert.equal(await queue(source.id), current, "the same recording revision always names the original artifact");
     assert.deepEqual((await calls(endpoint)).map(call => call.digest), [source.digest, shortDigest, shortDigest, shortDigest, shortDigest]);
+  });
+
+  test(`${engine}: an administrator retries only the ambiguous recording window under its original owner (RTC-045)`, async t => {
+    const endpoint = await provider(t);
+    const { api, ok, task, queue, events } = await workspace(t, engine, endpoint, Date.now);
+    const owner = await api.person("grace", "member");
+    const original = longRecording();
+    // This queue test needs only a STREAMINFO clock and distinct digests; the native recorder drill checks decoded samples.
+    function window(startMs: number, durationMs: number) {
+      const audio = Buffer.alloc(43);
+      audio.write("fLaC");
+      audio[4] = 0x80;
+      audio[7] = 34;
+      audio.writeBigUInt64BE((48_000n << 44n) | BigInt(durationMs * 48), 18);
+      return { audio, startMs, durationMs };
+    }
+    const first = window(0, original.durationMs), second = window(original.durationMs - 30_000, original.durationMs + 30_000);
+    const source = await finishedRecording(api.database, api.data, "grace", "default", {
+      audio: Buffer.concat([original.audio, original.audio]), durationMs: original.durationMs * 2,
+    }, undefined, [first, second]);
+    const cue = (start: number, end: number, text: string) => ({ type: "transcript.text.segment", id: String(start), speaker: "unknown", start, end, text });
+    const reply = (...segments: ReturnType<typeof cue>[]) => ({ transcript: { language: "en", text: segments.map(s => s.text).join(" "), segments } });
+    const start = second.startMs / 1000, end = first.durationMs / 1000;
+    await script(endpoint, [reply(cue(start, end, "Approved.")), reply(cue(0, 31, "Postponed."))]);
+    const id = await queue(source.id, owner);
+    const failed = async () => {
+      await t.waitFor(async () => assert.ok(["failed", "done", "cancelled"].includes((await task(id)).state)), timeout);
+      const result = await task(id);
+      assert.equal(result.state, "failed", JSON.stringify(result));
+    };
+    const retry = () => ok("admin.task.retry", { id });
+    const read = () => ok("transcription.transcript.get", { transcript: id }, owner);
+    const digests = () => calls(endpoint).then(rows => rows.map(row => row.digest));
+    const digest = (audio: Buffer) => createHash("sha256").update(audio).digest("hex");
+    const sent = [digest(first.audio), digest(second.audio)];
+    await failed();
+    assert.equal((await task(id)).error.code, "unsupported");
+    const partial = await read();
+    assert.equal(partial.state, "partial");
+    assert.deepEqual(partial.segments.map((s: { text: string }) => s.text), ["Approved."]);
+    assert.deepEqual(await digests(), sent);
+    assert.deepEqual(await events(), []);
+    assert.equal(await queue(source.id, owner), id);
+    assert.equal((await api.capability("admin.task.retry", { id }, owner)).status, 403);
+
+    await ok("organization.member.update", { userId: "grace", state: "suspended" });
+    assert.equal((await retry()).id, id);
+    await failed();
+    assert.equal((await task(id)).error.code, "forbidden");
+    assert.deepEqual(await digests(), sent, "the administrator's retry does not replace the original owner's authority");
+
+    await ok("organization.member.update", { userId: "grace", state: "active" });
+    await script(endpoint, [reply(cue(0, 30, "Approved."), cue(31, 32, "Proceed."))]);
+    const resumed = await retry();
+    assert.deepEqual([resumed.id, resumed.actor.id], [id, "grace"]);
+    await t.waitFor(async () => assert.equal((await task(id)).state, "done"), timeout);
+    const ready = await read();
+    assert.equal(ready.state, "ready");
+    assert.deepEqual(ready.segments, [partial.segments[0], {
+      segmentId: "mic-1:window:1:1", sourceTrack: "mic-1", speaker: { endpointId: "room-mic" },
+      startMs: 1000 + second.startMs + 31_000, endMs: 1000 + second.startMs + 32_000, text: "Proceed.", language: "en",
+    }]);
+    assert.deepEqual(await digests(), [...sent, sent[1]]);
+    assert.deepEqual((await events()).map(event => event.subject), [id]);
   });
 
   test(`${engine}: two organizations share the recording queue up to its pending limit (RAT-38)`, async t => {

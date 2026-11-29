@@ -94,7 +94,7 @@ test("a ready recording accounts for every microphone and interval before speech
   const f = await fixture(), base = f.record.objects[0];
   const first = { index: 0, startMs: 100, endMs: 1100, state: "valid" as const, object: "early.ogg" };
   const last = { index: 1, startMs: 1100, endMs: 2100, state: "valid" as const };
-  const track = { ...f.track, segments: [first, last] };
+  const track = { ...f.track, gaps: [], segments: [first, last] };
   const objects = [{ ...base, durationMs: 2000 }, { ...base, name: "early.ogg" }];
   const record = { ...f.record, tracks: [track], objects, revision: 6 };
   assert.ok(await f.repository.put(record, 5));
@@ -108,4 +108,110 @@ test("a ready recording accounts for every microphone and interval before speech
   assert.ok(await f.repository.put({ ...record, tracks: [{ ...track, endpoint: "" }, track], revision: 9 }, 8));
   await assert.rejects(f.source.describe(context, "rec"), { code: "unsupported" });
   assert.equal(f.opens(), 0);
+});
+
+test("a bounded joined microphone must account for every part without a discontinuity", async () => {
+  const f = await fixture();
+  const parts = [{ index: 0, startMs: 180, endMs: 680, state: "valid" as const, object: "first.ogg" },
+    { index: 1, startMs: 680, endMs: 1180, state: "valid" as const, object: "second.ogg" }];
+  const track = { ...f.track, segments: parts };
+  const joined = f.record.objects[0];
+  const objects = [joined, ...parts.map(p => ({ ...joined, name: p.object, key: p.object, durationMs: 500 }))];
+  let revision = 5;
+  const install = async (update: Partial<RecordingRecord> = {}) => {
+    assert.ok(await f.repository.put({ ...f.record, tracks: [track], objects, ...update, revision: revision + 1 }, revision));
+    revision++;
+    return f.source.describe(context, "rec");
+  };
+  const allowed = await install();
+  assert.deepEqual(allowed.joinedMicrophones, [{ track: "mic", endpoint: "endpoint1", object: "mic.ogg", offsetMs: 180, durationMs: 1000 }]);
+  assert.equal(allowed.microphones.length, 2);
+  assert.deepEqual(await f.source.read(context, "rec", revision, "mic", AbortSignal.timeout(1000)), f.stored);
+  for (const update of [
+    { marks: [{ atMs: 680, kind: "muted" as const, track: "mic" }] },
+    { marks: [{ atMs: 80, kind: "muted" as const, track: "mic" }] },
+    { marks: [{ atMs: 680, kind: "epoch" as const }] },
+    { tracks: [{ ...track, gaps: [{ startMs: 679, endMs: 681 }] }] },
+    { tracks: [{ ...track, segments: [parts[0], { ...parts[1], index: 2 }] }] },
+    { objects: [{ ...joined, durationMs: 999 }, ...objects.slice(1)] },
+    { objects: [{ ...joined, size: 25_000_001 }, ...objects.slice(1)] },
+  ]) {
+    assert.equal((await install(update)).joinedMicrophones, undefined);
+    await assert.rejects(f.source.read(context, "rec", revision, "mic", AbortSignal.timeout(1000)), { code: "not_found" });
+  }
+  assert.ok((await install({ marks: [{ atMs: 680, kind: "muted", track: "another-mic" }] })).joinedMicrophones);
+  f.deny();
+  await assert.rejects(f.source.read(context, "rec", revision, "mic", AbortSignal.timeout(1000)), { code: "forbidden" });
+  assert.equal(f.opens(), 1);
+});
+
+test("a missing independent binding never bypasses the joined microphone admission", async () => {
+  const f = await fixture(), base = f.record.objects[0];
+  const first = { index: 0, startMs: 180, endMs: 680, state: "valid" as const, object: "first.ogg" };
+  const missing = { index: 1, startMs: 680, endMs: 1180, state: "valid" as const };
+  const track = { ...f.track, segments: [first, missing] };
+  const original = { ...base, name: first.object, durationMs: 500 };
+  const record = { ...f.record, tracks: [track], objects: [base, original] };
+  let revision = record.revision;
+  const signal = AbortSignal.timeout(1000);
+  for (const change of [
+    { tracks: [{ ...track, gaps: [{ startMs: 670, endMs: 690 }] }] },
+    { gaps: [{ startMs: 670, endMs: 690 }] },
+    { marks: [{ kind: "muted" as const, atMs: 170, track: "mic" }] },
+    { marks: [{ kind: "epoch" as const, atMs: 680 }] },
+    { tracks: [{ ...track, segments: [first, { ...missing, index: 3 }] }] },
+    { tracks: [{ ...track, segments: [first, { ...missing, object: "lost.ogg" }] }] },
+    { objects: [{ ...base, size: 25_000_001 }, original] },
+    { tracks: [{ ...track, segments: [first, { ...missing, endMs: 1_800_181 }] }], objects: [{ ...base, durationMs: 1_800_001 }, original] },
+  ]) {
+    assert.ok(await f.repository.put({ ...record, ...change, revision: ++revision }, revision - 1));
+    await assert.rejects(f.source.describe(context, "rec"), { code: "unsupported" });
+    await assert.rejects(f.source.read(context, "rec", revision, "mic", signal), { code: "unsupported" });
+    assert.ok(await f.repository.put({ ...record, ...change, state: "partial", revision: ++revision }, revision - 1));
+    assert.deepEqual((await f.source.describe(context, "rec")).microphones.map(part => part.object), [first.object]);
+    await assert.rejects(f.source.read(context, "rec", revision, "mic", signal), { code: "not_found" });
+    assert.deepEqual(await f.source.read(context, "rec", revision, "mic", signal, 0), f.stored);
+  }
+  assert.equal(f.opens(), 8);
+  assert.ok(await f.repository.put({ ...f.record, objects: [{ ...base, durationMs: 1007 }], revision: ++revision }, revision - 1));
+  assert.equal((await f.source.describe(context, "rec")).microphones[0].durationMs, 1007);
+});
+
+test("only a complete overlap plan bound to the uninterrupted original microphone can disclose a window", async () => {
+  const f = await fixture(), original = { ...f.record.objects[0], durationMs: 1_805_000 };
+  const starts = [0, 600_000, 1_200_000, 1_800_000];
+  const parts = starts.map((at, index) => ({ index, startMs: 180 + at, endMs: 180 + (starts[index + 1] ?? original.durationMs), state: "valid" as const,
+    object: "piece" + index }));
+  const track = { ...f.track, segments: parts };
+  const entries = [0, 570_000, 1_140_000, 1_710_000].map((startMs, index) => ({ ...original, name: "window-" + index, mediaType: "audio/flac",
+    durationMs: Math.min(600_000, original.durationMs - startMs), speech: { index, count: 4, original: original.sha256, startMs, sourceDurationMs: original.durationMs } }));
+  const originals = [original, ...parts.map(p => ({ ...original, name: p.object, durationMs: p.endMs - p.startMs }))];
+  const record = { ...f.record, tracks: [track], objects: [...originals, ...entries] };
+  let revision = record.revision;
+  const install = async (change: Partial<RecordingRecord>) => {
+    revision++;
+    assert.ok(await f.repository.put({ ...record, ...change, revision }, revision - 1));
+    return f.source.describe(context, "rec");
+  };
+  const read = (window: number) => f.source.read(context, "rec", revision, "mic", AbortSignal.timeout(1000), { window });
+  assert.equal((await install({})).speechWindows?.length, 4);
+  assert.deepEqual(await read(2), f.stored);
+  for (const change of [
+    { marks: [{ kind: "muted" as const, track: "mic", atMs: 590_100 }] },
+    { marks: [{ kind: "epoch" as const, atMs: 590_100 }] },
+    { gaps: [{ startMs: 590_100, endMs: 590_110 }] },
+    { objects: [...originals, ...entries.slice(1)] },
+    { objects: [...originals, ...entries.slice(0, -1)] },
+    { objects: [...originals, ...entries.map((e, i) => i === 1 ? { ...e, speech: { ...e.speech, original: "foreign" } } : e)] },
+    { objects: [...originals, ...entries.map((e, i) => i === 1 ? { ...e, size: 25_000_001 } : e)] },
+  ]) {
+    assert.equal((await install(change)).speechWindows, undefined);
+    await assert.rejects(read(2), { code: "not_found" });
+  }
+  const single = await install({ tracks: [{ ...track, segments: [{ index: 0, state: "valid", startMs: 180, endMs: 180 + original.durationMs }] }] });
+  assert.deepEqual(single.microphones, single.speechWindows);
+  await assert.rejects(f.source.read(context, "rec", revision, "mic", AbortSignal.timeout(1000)), { code: "not_found" });
+  f.deny();
+  await assert.rejects(read(1), { code: "forbidden" });
+  assert.equal(f.opens(), 1);
 });

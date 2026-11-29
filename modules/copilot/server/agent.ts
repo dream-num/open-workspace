@@ -29,7 +29,7 @@ export interface AgentTool {
   /** How a proposal or a question names the call, where the capability's own description would not say which. */
   title?: string;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
-  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; terminal?: boolean }>;
+  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; incompleteSource?: true }>;
 }
 
 export type GateAnswer = { allow: true } | { allow: false; outcome: Exclude<StepOutcome, "running" | "waiting" | "done" | "failed">; reason: string };
@@ -66,8 +66,11 @@ export interface AgentTask {
     replyDraft?: { name: string; input: Record<string, unknown> };
     /** The selection produces a piece of text for the person to review before applying it. */
     proposal?: "chatReply" | "slideTitle";
-    /** Finish the approved Mail read with the conversation in chronological order. */
-    summarizeMail?: boolean;
+    /** Editorial guidance for the tool-free correction pass, separate from agent navigation and service metadata. */
+    proofreading?: { policy?: string; preferences?: string };
+    quoteChatMessages?: boolean;
+    /** Summarize the approved conversation in chronological order within the remaining model calls. */
+    summarizeConversation?(available: number): { parts: readonly string[]; limit: number };
   };
   /** How many model calls the run may make. */
   maxTurns: number;

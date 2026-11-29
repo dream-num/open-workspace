@@ -9,6 +9,38 @@
     "zh-CN": {
       "name": "会议",
       "description": "视频会议，支持共享屏幕、字幕和录制。"
+    },
+    "zh-TW": {
+      "name": "視訊會議",
+      "description": "舉行視訊會議，分享螢幕、顯示字幕及錄製會議。"
+    },
+    "ja-JP": {
+      "name": "ビデオ会議",
+      "description": "画面共有、字幕、録画に対応したビデオ会議を開けます。"
+    },
+    "ko-KR": {
+      "name": "화상 회의",
+      "description": "화면 공유, 자막, 녹화를 지원하는 화상 회의를 엽니다."
+    },
+    "de-DE": {
+      "name": "Videokonferenzen",
+      "description": "Videokonferenzen mit Bildschirmfreigabe, Untertiteln und Aufzeichnung abhalten."
+    },
+    "fr-FR": {
+      "name": "Visioconférences",
+      "description": "Organisez des réunions vidéo avec partage d’écran, sous-titres et enregistrement."
+    },
+    "es-ES": {
+      "name": "Videoconferencias",
+      "description": "Celebra reuniones por vídeo con pantalla compartida, subtítulos y grabaciones."
+    },
+    "pt-BR": {
+      "name": "Videoconferências",
+      "description": "Faça reuniões por vídeo com compartilhamento de tela, legendas e gravações."
+    },
+    "ar-SA": {
+      "name": "اجتماعات الفيديو",
+      "description": "اعقد اجتماعات فيديو مع مشاركة الشاشة والترجمة النصية المباشرة والتسجيل."
     }
   }
 }

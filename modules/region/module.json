@@ -10,6 +10,30 @@
     "zh-CN": {
       "name": "数据区域",
       "description": "组织的数据存放在哪里、可以去往哪里。"
+    },
+    "zh-TW": {
+      "name": "資料存放地區"
+    },
+    "ja-JP": {
+      "name": "データの保存地域"
+    },
+    "ko-KR": {
+      "name": "데이터 저장 지역"
+    },
+    "de-DE": {
+      "name": "Datenspeicherregionen"
+    },
+    "fr-FR": {
+      "name": "Régions de stockage des données"
+    },
+    "es-ES": {
+      "name": "Regiones de almacenamiento de datos"
+    },
+    "pt-BR": {
+      "name": "Regiões de armazenamento de dados"
+    },
+    "ar-SA": {
+      "name": "مناطق تخزين البيانات"
     }
   }
 }

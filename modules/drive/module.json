@@ -7,6 +7,30 @@
     "zh-CN": {
       "name": "云端硬盘",
       "description": "文件和文件夹：上传、整理、用编辑器打开、回收站。"
+    },
+    "zh-TW": {
+      "name": "雲端硬碟"
+    },
+    "ja-JP": {
+      "name": "ドライブ"
+    },
+    "ko-KR": {
+      "name": "드라이브"
+    },
+    "de-DE": {
+      "name": "Drive"
+    },
+    "fr-FR": {
+      "name": "Drive"
+    },
+    "es-ES": {
+      "name": "Drive"
+    },
+    "pt-BR": {
+      "name": "Drive"
+    },
+    "ar-SA": {
+      "name": "مساحة الملفات"
     }
   }
 }

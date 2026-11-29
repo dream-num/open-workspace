@@ -2,10 +2,21 @@ import type { CatalogEntry } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { documentPassage, driveDocument, matchesPassage, type ResolvedContext } from "@open-workspace/copilot-contracts";
 
-export function selectedDocument(context?: ResolvedContext) {
+export function selectedDocument(context?: ResolvedContext, proofreading = false) {
   const passage = documentPassage(context);
   if (!passage || context?.resources.length !== 1 || context.resources[0].ref.id !== passage.id || context.resources[0].ref.workspace !== passage.workspace) {
     throw new WorkspaceError("forbidden", "Select a saved passage before using this action.");
+  }
+  if (proofreading) {
+    const target = context.resources[0];
+    if (!target.may.edit || context.refused.length || (target.kind !== "doc" && target.kind !== "smartdoc") ||
+        context.providerId !== "office." + target.kind || context.surfaceId !== target.kind + ":" + passage.id) {
+      throw new WorkspaceError("forbidden", "Select an editable saved passage to proofread.");
+    }
+    const { start, end, segment } = passage.range;
+    context.selection = { start, end, ...(segment && { segment }) };
+    context.viewState = undefined;
+    context.contentRefs = [{ resource: target.ref, capability: "office.doc.read", input: { id: passage.id, range: passage.range }, description: "The selected saved passage" }];
   }
   return {
     allows(entry: CatalogEntry) { return entry.id === "office.doc.read"; },

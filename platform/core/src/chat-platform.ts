@@ -113,7 +113,20 @@ export interface PlatformCredentialRequest {
 /** The bearer for later requests and the seconds it stays valid, counted from the platform's answer. */
 export type PlatformBearer = { bearer: string; expiresIn: number } | PlatformFailure;
 
+export interface PlatformPrivateMessage {
+  /** The original provider message at the root of this reply. */
+  thread?: string;
+  installation: string;
+  conversation: string;
+  message: string;
+  speaker: PlatformSpeaker;
+  text: string;
+  sentAt: number;
+}
+
 export interface PlatformManifestOptions {
+  /** Explicit administrator consent for receiving private-channel posts in individually paired rooms. */
+  privateChannelMessages?: boolean;
   appName: string;
   /** The installation's id once it is known: a platform whose app configuration names the app's own id (Teams'
    * bot id) writes it from this. Absent where it is not known yet (`installationFrom`). */
@@ -203,6 +216,8 @@ export interface ChatPlatformConnector {
   deliveryId(delivery: PlatformDelivery): string | undefined;
   /** The caller must verify this delivery before interpreting it or answering its challenge. */
   read(delivery: PlatformDelivery): PlatformEvent;
+  /** Called only for a verified delivery to an installation with the optional private-channel profile. */
+  privateMessage?(delivery: PlatformDelivery): PlatformPrivateMessage | undefined;
   /** Present where no credential is itself the bearer: the request that exchanges those of `sendsWith` for one,
    * or a failure while one of them is missing. Without it the single credential of `sendsWith` is the bearer. */
   authorize?(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure;
@@ -289,7 +304,7 @@ export const platformBearerSchema: JsonSchema = {
   oneOf: [object({ bearer: id, expiresIn: { type: "integer", minimum: 1 } }), object({ failed: { enum: platformSendFailures } })],
 };
 export const platformSentSchema: JsonSchema = { oneOf: [object({ message: id }), object({ failed: { enum: platformSendFailures } })] };
-export const platformManifestOptionsSchema = object({ appName: id, installation: id, revision: { type: "integer" }, requestUrl: id }, ["appName"]);
+export const platformManifestOptionsSchema = object({ appName: id, installation: id, revision: { type: "integer" }, requestUrl: id, privateChannelMessages: flag }, ["appName"]);
 export const platformCredentialFieldSchema = object({ id, secret: flag });
 
 export const platformManifestSchema: JsonSchema = { type: "object" };

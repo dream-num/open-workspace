@@ -95,9 +95,9 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     const read = (id: string) => ({ toolCalls: [{ name: "chat_message_list", arguments: { conversation: id } }] });
     await page.request.post(control + "reset");
     const wrongThread = { toolCalls: [{ name: "chat_message_list", arguments: { conversation: room.id, thread: "unselected-thread" } }] };
-    await script([read(secret.id), wrongThread, read(room.id), { text: "Delivery is Thursday at 14:00." }]);
+    await script([read(secret.id), wrongThread, read(room.id), { text: JSON.stringify({ context: source, latest: source }) }]);
     await panel.getByText("Summarize this Chat conversation", { exact: true }).click();
-    await expect(panel.locator(".cp-text").last()).toHaveText("Delivery is Thursday at 14:00.");
+    await expect(panel.locator(".cp-text").last()).toHaveText(source);
     const turns = await requests();
     expect(turns).toHaveLength(4);
     expect(JSON.stringify(turns[2].messages)).toContain("Only the open Chat conversation or thread");

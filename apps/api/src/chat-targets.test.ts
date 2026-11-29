@@ -61,13 +61,19 @@ function platforms() {
   const removed = new Set<string>();
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   const slackTexts: string[] = [];
+  const slackPosts: { channel: string; thread_ts?: string; text: string; ts: string; blocks: object[]; parse: string; link_names: boolean }[] = [];
   const uploads: Buffer[] = [];
   const sharedFiles: { files: { id: string; title: string }[]; initial_comment: string }[] = [];
+  let slackLimit = false;
   let onSlot: (() => Promise<void>) | undefined;
   let onUpload: (() => Promise<void>) | undefined;
   let inChannel = true, scoped = true;
   let onRoster: (() => Promise<void>) | undefined;
-  let sharedRoster = false;
+  let sharedRoster = false, boardAuthor = true;
+  let onChannelInfo: (() => Promise<void>) | undefined;
+  let onAuthor: (() => void) | undefined;
+  let peerVisible = true, onPeer: (() => void) | undefined;
+  const profileReads: string[] = [];
   let externalGroup: boolean | undefined = false;
   const rosterQueries: string[] = [];
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
@@ -117,13 +123,29 @@ function platforms() {
         return answer(200, { ok: true, file_id: id, upload_url: `https://files.slack.com/upload/v1/${id}` });
       }
       if (method === "files.completeUploadExternal") { sharedFiles.push(JSON.parse(body)); return answer(200, { ok: true }); }
+      if (method === "users.info") {
+        const user = address.searchParams.get("user");
+        assert.ok(user);
+        profileReads.push(user);
+        if (user === "UOUTSIDE") onAuthor?.();
+        if (user === "U0ADA") onPeer?.();
+        return answer(200, { ok: true, user: { id: user, team_id: user === "UWRONGTEAM" ? "TOTHER" : "T0UNIVER", deleted: false, is_bot: false,
+          profile: { display_name: user === "U0ADA" ? "Robin Lane" : "Ada Chen" } } });
+      }
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
       if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
       if (method === "conversations.info") {
+        if (onChannelInfo && address.searchParams.get("channel") === "G0BOARD01") await onChannelInfo();
         const channel = channels.find(item => item.id === address.searchParams.get("channel"));
-        return answer(200, channel ? { ok: true, channel: { ...channel, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
+        return answer(200, channel ? { ok: true, channel: { ...channel, is_im: false, is_mpim: false, is_private: channel.id === "G0BOARD01",
+          is_archived: false, is_member: inChannel, is_shared: sharedRoster, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
       }
       if (method === "conversations.members") {
+        if (address.searchParams.get("channel") === "G0BOARD01") {
+          const next = address.searchParams.get("cursor") === "private-page-2";
+          return answer(200, { ok: true, members: next ? (boardAuthor ? ["UOUTSIDE"] : []) : (peerVisible ? ["U0ADA", "UWRONGTEAM"] : ["UWRONGTEAM"]),
+            response_metadata: { next_cursor: next ? "" : "private-page-2" } });
+        }
         assert.equal(address.searchParams.get("channel"), "C0SALES01");
         const cursor = address.searchParams.get("cursor") ?? "";
         rosterQueries.push(cursor);
@@ -132,8 +154,13 @@ function platforms() {
       }
       if (method === "conversations.list") return answer(200, { ok: true, channels });
       if (method === "chat.postMessage") {
-        if (inChannel) slackTexts.push(JSON.parse(body).text);
-        return answer(200, inChannel ? { ok: true, ts: "1800000000.000100" } : { ok: false, error: "not_in_channel" });
+        if (slackLimit) { slackLimit = false; return { status: 429, body: JSON.stringify({ ok: false, error: "ratelimited" }), retryAfterMs: 1000 }; }
+        if (!inChannel) return answer(200, { ok: false, error: "not_in_channel" });
+        const payload = JSON.parse(body);
+        const ts = Math.floor(Date.now() / 1000) + "." + String((Date.now() % 1000) * 1000 + slackPosts.length % 1000).padStart(6, "0");
+        slackTexts.push(payload.text);
+        slackPosts.push({ ...payload, ts });
+        return answer(200, { ok: true, ts });
       }
       return answer(404);
     }
@@ -152,12 +179,246 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, slackTexts, uploads, sharedFiles, rosterQueries,
+  return { transport, removed, posts, slackTexts, slackPosts, uploads, sharedFiles, rosterQueries,
+    duringSecondChannelRead(effect: () => Promise<void>) {
+      let count = 0;
+      onChannelInfo = async () => { if (++count === 2) { onChannelInfo = undefined; await effect(); } };
+      return () => count;
+    },
+    profileReads,
+    removePeerBeforeMatrixPost() {
+      let reads = 0;
+      onPeer = () => { if (++reads === 2) { peerVisible = false; onPeer = undefined; } };
+      return () => reads;
+    },
+    limitNextPost() { slackLimit = true; },
+    removeBoardAuthorBeforeMatrixPost() {
+      let reads = 0;
+      onAuthor = () => {
+        if (++reads === 2) { boardAuthor = false; onAuthor = undefined; }
+      };
+      return () => reads;
+    },
     setExternalGroup: (external: boolean | undefined) => { externalGroup = external; },
     whileReadingMembers: (work: () => Promise<void>) => { onRoster = work; }, setSharedRoster: (value: boolean) => { sharedRoster = value; }, afterSlot: (work: () => Promise<void>) => { onSlot = work; }, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: a signed ordinary Slack post enters its opted-in private space once and retains its original platform on forward (BRG-014, BRG-052)`,
+    { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const matrix = await homeserver(t), stand = platforms();
+    let events!: Events, tasks!: Tasks;
+    const observer: ServerModule = {
+      manifest: { id: "privatechannelfixture", testing: true, version: "1.0.0", platform: PLATFORM_API, requires: [EVENTS, TASKS] },
+      start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); return {}; },
+    };
+    const ws = await accountsServer(t, {
+      WORKSPACE_URL: "https://workspace.test", WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "off",
+      WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,slack,chatwebhooks,privatechannelfixture",
+      WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
+    }, [...installed, observer], { outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    const owner = await ws.person("space-manager", "owner"), reader = await ws.person("native-reader", "member");
+    const other = await ws.person("other-member", "member");
+    const call = async (id: string, input: object, actor = owner) => {
+      const answer = await ws.capability(id, input, actor);
+      assert.equal(answer.status, 200, id + " " + JSON.stringify(answer.body));
+      return answer.body;
+    };
+    const mcp = async (id: string, input: object, actor = reader) => {
+      const result = (await ws.mcp("tools/call", { name: toolName(id), arguments: input }, actor)).body.result;
+      assert.ok(!result.isError, JSON.stringify(result)); return JSON.parse(result.content[0].text);
+    };
+    const flush = async () => { for (let i = 0; i < 4; i++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); } };
+    const made = await call(installations.create.id, { platform: "slack", installation: "T0UNIVER" });
+    const id = made.installation.id;
+    await call(installations.update.id, { id, credentials: { botToken: BOT_TOKEN, signingSecret: testSecret } });
+    const source = await call(ops.create.id, { platform: "slack", connection: "app", installation: id, conversationId: "G0BOARD01" });
+    const same = await call(ops.create.id, { platform: "slack", connection: "app", installation: id, conversationId: "C0SUPPORT" });
+    const different = await call(ops.create.id, { platform: "teams", connection: "webhook", address: webhookAddresses.teams, conversation: "Blank" });
+    const room = await call("chat.conversation.create", { kind: "space", name: "Private board", people: ["native-reader"] });
+    const earlierNative = await call("chat.message.send", { conversation: room.id, text: "Native topic predating the pairing" }, reader);
+    const pair = { conversation: room.id, recipient: { kind: "target", id: source.id }, operation: "pair-the-board-channel", receivePrivateText: true };
+    assert.equal((await ws.capability("chat.forwardrule.create", pair, owner)).status, 403);
+    await call(installations.update.id, { id, privateChannelMessages: true });
+    assert.equal((await ws.capability("chat.forwardrule.create", pair, reader)).status, 403);
+    assert.equal((await ws.capability("chat.forwardrule.create", { ...pair, recipient: { kind: "target", id: same.id } }, owner)).status, 403);
+    const rule = await call("chat.forwardrule.create", pair);
+    assert.equal(rule.receivePrivateText, true);
+    await call("chat.message.send", { conversation: room.id, thread: earlierNative.id, text: "An unrelated old thread" }, reader);
+    await flush();
+    assert.equal(stand.slackPosts.length, 0, "a reply to an unpaired historical root stays inside the workspace");
+    const rawWords = "Ask <@U0ADA> and <@U0ADA|Spoofed>. Copy <@UNSEEN> and <@UWRONGTEAM>.";
+    const words = "Ask @Robin Lane and @Robin Lane. Copy @\u2026 and @\u2026.";
+    const incoming = async (delivery: string, ts: string, text = rawWords, secret = testSecret, thread?: string) => {
+      const body = JSON.stringify({ type: "event_callback", event_id: delivery, team_id: "T0UNIVER", is_ext_shared_channel: false,
+        event: { type: "message", channel_type: "group", channel: "G0BOARD01", user: "UOUTSIDE", ts, text, ...(thread && { thread_ts: thread }) } });
+      const sig = signed(body, String(Math.floor(Date.now() / 1000)), secret);
+      return (await ws.call("POST", new URL(made.requestUrl).pathname, body, { "content-type": "application/json", ...sig.headers as Headers })).status;
+    };
+    const stamp = () => (Date.now() / 1000).toFixed(6);
+    const ts = stamp();
+    assert.equal(await incoming("rule-consent-boundary", (rule.rule.createdAt / 1000).toFixed(6), "Ambiguous rule consent"), 200);
+    assert.equal(await incoming("unsigned", ts, words, "another-signing-secret"), 401);
+    assert.equal(await incoming("ordinary-01", ts), 200);
+    assert.equal(await incoming("ordinary-01", ts), 200);
+    assert.equal(await incoming("same-message-another-delivery", ts), 200);
+    await flush();
+    const history = () => mcp("chat.message.list", { conversation: room.id });
+    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Ambiguous rule consent"));
+    const received = (await history()).messages.filter((item: { text: string }) => item.text === words);
+    assert.equal(received.length, 1);
+    const original = received[0];
+    assert.deepEqual(original.mentions, []);
+    assert.equal(original.everyone, false);
+    assert.ok(!stand.profileReads.includes("UNSEEN"), "a nonmember is never looked up in the outside directory");
+    assert.deepEqual(original.sender, { id: "rule:" + rule.rule.id, kind: "app", name: "Ada Chen (Slack)", platform: "slack" });
+    assert.equal((await ws.capability("chat.message.get", { conversation: room.id, message: original.id }, other)).status, 404);
+    assert.equal(stand.slackTexts.length, 0, "the incoming message looped back to its source");
+    const target = (kind: string, id: string) => ({ recipient: { kind, id } });
+    const input = { conversation: room.id, message: original.id };
+    const blocked = await mcp("chat.forward.preview", { ...input, recipients: [target("target", different.id)] });
+    assert.equal(blocked.destinations[0].refusal, "platform");
+    const sameInput = { ...input, recipients: [target("target", same.id)] };
+    const preview = await mcp("chat.forward.preview", sameInput);
+    assert.equal(preview.destinations[0].text, "Ada Chen (Slack)\n" + words);
+    await call("chat.message.forward", { ...sameInput, preview: preview.preview, operation: "same-platform-forward" }, reader);
+    await flush();
+    assert.deepEqual(stand.slackTexts, ["Ada Chen (Slack)\n" + words]);
+    assert.equal(stand.slackPosts[0].parse, "none");
+    assert.equal(stand.slackPosts[0].link_names, false);
+    assert.deepEqual(stand.slackPosts[0].blocks, [{ type: "rich_text", elements: [{ type: "rich_text_section",
+      elements: [{ type: "text", text: "Ada Chen (Slack)\n" + words }] }] }]);
+    const internal = await call("chat.conversation.create", { kind: "space", name: "Internal handover", people: ["native-reader", "other-member"] });
+    const toNative = { ...input, recipients: [target("conversation", internal.id)] };
+    const approved = await call("chat.forward.preview", toNative, reader);
+    assert.equal(approved.destinations[0].originalAuthor, "Ada Chen (Slack)");
+    const native = await mcp("chat.message.forward", { ...toNative, operation: "within-the-workspace", preview: approved.preview });
+    const copied = await mcp("chat.message.get", { conversation: internal.id, message: native.deliveries[0].message });
+    assert.equal(copied.forwarded.authorName, "Ada Chen (Slack)");
+    assert.equal(copied.text, words);
+    assert.deepEqual(copied.mentions, []);
+    const bounced = await mcp("chat.forward.preview", { conversation: internal.id, message: copied.id, recipients: [target("target", different.id)] });
+    assert.equal(bounced.destinations[0].refusal, "platform");
+    const next = await call("chat.conversation.create", { kind: "space", name: "Second handover", people: ["other-member"] });
+    const second = { conversation: internal.id, message: copied.id, recipients: [target("conversation", next.id)] };
+    const again = await call("chat.forward.preview", second, other);
+    const sent = await mcp("chat.message.forward", { ...second, preview: again.preview, operation: "second-native-forward" }, other);
+    const address = { conversation: next.id, message: sent.deliveries[0].message };
+    const asOwner = await call("chat.message.get", address);
+    assert.deepEqual(asOwner.forwarded, copied.forwarded);
+    assert.deepEqual(asOwner.forwarded.source, { conversation: room.id, message: original.id });
+    const { source: _link, ...visible } = copied.forwarded;
+    assert.deepEqual((await mcp("chat.message.get", address, other)).forwarded, visible);
+    const audit = await ws.database.work.audit.list({ workspace: "default", capability: "chat.message.forward", limit: 20 });
+    const recorded = audit.find(row => row.operationId === "second-native-forward" && row.operation?.ending === "sent");
+    assert.equal(recorded?.operation?.parent?.id, internal.id);
+    assert.equal(recorded?.operation?.resource?.id, copied.id);
+    // Earlier sends recorded the selected copy as their origin. Exercise the stored shape through a real third send.
+    const older = await call("chat.message.send", { conversation: internal.id, text: words }, other);
+    await ws.database.chat.bindForward("default", "other-member", "older-copy", "previous-preview");
+    await ws.database.chat.recordForward("default", "other-member", "older-copy", { address: "room:" + internal.id, message: older.id,
+      origin: { platform: "slack", conversation: internal.id, message: copied.id, conversationName: internal.name,
+        authorName: copied.forwarded.authorName, sentAt: copied.sentAt } });
+    const olderAddress = { conversation: internal.id, message: older.id };
+    assert.deepEqual((await call("chat.message.get", olderAddress)).forwarded, copied.forwarded);
+    assert.deepEqual((await mcp("chat.message.get", olderAddress, other)).forwarded, visible);
+    const olderTimeline = await mcp("chat.message.list", { conversation: internal.id }, other);
+    assert.deepEqual(olderTimeline.messages.find((entry: { id: string }) => entry.id === older.id).forwarded, visible);
+    const olderInput = { ...second, message: older.id };
+    const olderPreview = await call("chat.forward.preview", olderInput, other);
+    const resent = await mcp("chat.message.forward", { ...olderInput, preview: olderPreview.preview, operation: "forward-older-copy" }, other);
+    const recovered = await call("chat.message.get", { conversation: next.id, message: resent.deliveries[0].message });
+    assert.deepEqual(recovered.forwarded, copied.forwarded);
+    // A signed reply may be delivered before its root. It never becomes a main-timeline post.
+    const pastRoot = stamp();
+    const childTs = Math.floor(Date.now() / 1000 + 1) + ".000010";
+    const child = () => incoming("early-child", childTs, "Early private reply", testSecret, pastRoot);
+    assert.equal(await child(), 200);
+    await flush();
+    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Early private reply"));
+    await incoming("later-root", pastRoot, "Parent for the early reply");
+    await flush();
+    const root = (await history()).messages.find((item: { text: string }) => item.text === "Parent for the early reply");
+    assert.ok(root);
+    const replies = async (parent: string) => (await mcp("chat.message.list", { conversation: room.id, thread: parent })).messages as { text: string; id: string }[];
+    assert.deepEqual((await replies(root.id)).map(item => item.text), ["Early private reply"]);
+    await child();
+    await incoming("early-redelivery", childTs, "Early private reply", testSecret, pastRoot);
+    await flush();
+    assert.equal((await replies(root.id)).length, 1);
+    assert.equal(stand.slackPosts.length, 1, "neither incoming post echoed to Slack");
+    await call("chat.message.send", { conversation: room.id, thread: root.id, text: "Native reply to Slack root" }, reader);
+    await flush();
+    assert.equal(stand.slackPosts.at(-1)?.channel, "G0BOARD01");
+    assert.equal(stand.slackPosts.at(-1)?.thread_ts, pastRoot);
+    const nativeRoot = await call("chat.message.send", { conversation: room.id, text: "Parent from native Chat" }, reader);
+    await flush();
+    const posted = stand.slackPosts.at(-1)!;
+    assert.ok(posted.text.includes("Parent from native Chat"));
+    assert.equal(posted.thread_ts, undefined);
+    const replyTs = Math.floor(Date.now() / 1000 + 1) + ".000020";
+    await incoming("reply-to-accepted-native-root", replyTs, "Slack reply to native root", testSecret, posted.ts);
+    await flush();
+    assert.deepEqual((await replies(nativeRoot.id)).map(item => item.text), ["Slack reply to native root"]);
+    assert.equal(stand.slackPosts.length, 3);
+    assert.ok(!(await history()).messages.some((item: { text: string }) => ["Early private reply", "Slack reply to native root"].includes(item.text)));
+    const pause = await call("chat.forwardrule.pause", { rule: rule.rule.id, expectedVersion: rule.version });
+    await incoming("during-pause", stamp(), "Private reply during pause", testSecret, pastRoot);
+    await flush();
+    const resumed = await call("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: pause.version });
+    assert.equal(resumed.rule.state, "active");
+    stand.limitNextPost();
+    for (const word of ["First after resume", "Second after resume"])
+      await call("chat.message.send", { conversation: room.id, thread: root.id, text: word }, reader);
+    await flush();
+    assert.equal(stand.slackPosts.length, 3, "the later reply cannot overtake the rate-limited one");
+    const deadline = Date.now() + 10_000;
+    while (stand.slackPosts.length < 5 && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 100)); await flush(); }
+    assert.deepEqual(stand.slackPosts.slice(3).map(item => [item.thread_ts, item.text.split("\n").at(-1)]),
+      [[pastRoot, "First after resume"], [pastRoot, "Second after resume"]]);
+    assert.ok(!(await replies(root.id)).some(item => item.text === "Private reply during pause"));
+    assert.equal(await incoming("shared-before-release", stamp(), "Private after rescope"), 200);
+    stand.setSharedRoster(true);
+    await flush();
+    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Private after rescope"));
+    stand.setSharedRoster(false);
+    const earlier = stamp();
+    assert.equal(await incoming("profile-withdrawn", earlier, "Withdrawn"), 200);
+    await call(installations.update.id, { id, privateChannelMessages: false });
+    await call(installations.update.id, { id, privateChannelMessages: true });
+    const since = (await ws.database.chatPlatforms.installation("default", id))?.privateChannelSince;
+    assert.ok(since, "the installation recorded the new consent time");
+    assert.equal(await incoming("install-consent-boundary", (since / 1000).toFixed(6), "Ambiguous profile consent"), 200);
+    assert.equal(await incoming("late-before-consent", earlier, "Authored under old consent"), 200);
+    await flush();
+    assert.ok(!(await history()).messages.some((item: { text: string }) => ["Withdrawn", "Authored under old consent", "Ambiguous profile consent"].includes(item.text)));
+    const full = "x".repeat(4096 - "<@U0ADA>".length);
+    assert.equal(await incoming("fits-before-name-expansion", stamp(), full + "<@U0ADA>", testSecret, pastRoot), 200);
+    await flush();
+    assert.ok((await replies(root.id)).some(item => item.text === full + "@\u2026"), "name expansion preserves all the original prose at the Chat size limit");
+    assert.equal(await incoming("peer-removed", stamp(), "Before final delivery <@U0ADA>.", testSecret, pastRoot), 200);
+    const peerReads = stand.removePeerBeforeMatrixPost();
+    await flush();
+    assert.equal(peerReads(), 2);
+    assert.ok(!(await replies(root.id)).some(item => item.text.includes("Before final delivery")), "a withdrawn member's display name is never released");
+    assert.equal(await incoming("member-removed", stamp(), "No longer in the private channel", testSecret, pastRoot), 200);
+    const authorReads = stand.removeBoardAuthorBeforeMatrixPost();
+    await flush();
+    assert.equal(authorReads(), 2, "withdraw during the final Matrix-facing authorization");
+    assert.ok(!(await replies(root.id)).some(item => item.text === "No longer in the private channel"));
+    const beforeRemoval = stand.slackPosts.length;
+    await call("chat.message.send", { conversation: room.id, thread: nativeRoot.id, text: "Blocked if the root disappears" }, reader);
+    const reads = stand.duringSecondChannelRead(async () => { await call("chat.message.remove", { conversation: room.id, message: nativeRoot.id }, reader); });
+    await flush();
+    assert.equal(reads(), 2, "remove the native root during Slack authorization immediately before the post");
+    assert.equal(stand.slackPosts.length, beforeRemoval, "no bytes leave for the removed native thread");
+    const logs = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.privateMessage.type, limit: 100 });
+    assert.ok(logs.length >= 2);
+    for (const logged of logs) assert.deepEqual(Object.keys(logged.data as object).sort(), ["delivery", "installation"]);
+  });
+
   test(`${engine}: BRG-040 personal Slack mentions start the selected Flow once and lose authority on unlink`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;

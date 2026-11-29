@@ -7,6 +7,30 @@
     "zh-CN": {
       "name": "管理控制台",
       "description": "工作区的设置与管理。"
+    },
+    "zh-TW": {
+      "name": "管理控制台"
+    },
+    "ja-JP": {
+      "name": "管理コンソール"
+    },
+    "ko-KR": {
+      "name": "관리 콘솔"
+    },
+    "de-DE": {
+      "name": "Verwaltungskonsole"
+    },
+    "fr-FR": {
+      "name": "Console d’administration"
+    },
+    "es-ES": {
+      "name": "Consola de administración"
+    },
+    "pt-BR": {
+      "name": "Console de administração"
+    },
+    "ar-SA": {
+      "name": "وحدة تحكم المشرف"
     }
   }
 }

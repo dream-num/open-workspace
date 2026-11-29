@@ -20,6 +20,7 @@ export async function publicLanEnrollment(data, ip, suffix) {
     bytes = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>PayloadType</key><string>Configuration</string>
+<key>PayloadScope</key><string>System</string>
 <key>PayloadVersion</key><integer>1</integer>
 <key>PayloadIdentifier</key><string>${id}</string>
 <key>PayloadUUID</key><string>${randomUUID()}</string>

@@ -135,7 +135,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
    * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
    * `input` only tells the conversation to show it as spoken.
    */
-  async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number) {
+  async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, sources?: string[]) {
     const text = prompt.trim();
     if (!text || (action && surfaceGeneration() !== checkedGeneration)) return;
     // A new prompt ends whatever answer is being read aloud, at once.
@@ -153,6 +153,14 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
       const draftTarget = action === "draftChatReply" ? surfaceDraftTarget() : undefined;
       const context = await captureContext(setup);
       if (action && surfaceGeneration() !== checkedGeneration) return;
+      if (action === "referenceDocuments" && sources) {
+        const [open] = context.resources;
+        if (!open) return;
+        context.resources = [open, ...sources.map(id => ({ ...open, id }))];
+        delete context.contentRefs;
+        delete context.selection;
+        delete context.viewState;
+      }
       const purpose = action && surfaceAction(action);
       const passage = action === "suggestRewrite" || action === "proofreadPassage" ? documentPassage(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;

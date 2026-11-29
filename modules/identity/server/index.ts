@@ -228,11 +228,13 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           const inbox = reach.inbox();
           if (!inbox) return;
           const { conversation, message: outside, thread } = post.message;
-          const root = thread ? await repository.pairByOutside(installation, conversation, post.rule, thread) : undefined;
+          const parent = post.message.change ? outside : thread;
+          const root = parent ? await repository.pairByOutside(installation, conversation, post.rule, parent) : undefined;
+          if (post.message.change && !root) return;
           const native = await inbox.receive(event.workspace, { installation, conversation }, post, post.message, root);
-          if (native) await recordPrivatePair(repository, events, { workspace: event.workspace, actor: SYSTEM_ACTOR, channel: "automation",
+          if (native && !post.message.change) await recordPrivatePair(repository, events, { workspace: event.workspace, actor: SYSTEM_ACTOR, channel: "automation",
             scopes: [], requestId: event.requestid, correlationId: event.correlationid, causationId: event.id },
-            { installation, conversation, rule: post.rule, outside, native }, !thread);
+            { installation, conversation, rule: post.rule, outside, native });
         } });
         serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION), reach);
         // Platforms that deliver over a connection the receiver opens are received by the workers (BRG-061).

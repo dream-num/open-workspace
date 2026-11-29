@@ -140,6 +140,15 @@ export interface ChatConversations {
   /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
   fits?(text: string): boolean;
   files?: ConversationFiles;
+  /** Read back an ambiguous paired post using a marker chosen before the single write. */
+  pairedText?: {
+    post(conversation: string, text: string, marker: string, thread?: string): PlatformRequest;
+    revise(conversation: string, message: string, text?: string): PlatformRequest;
+    /** An edit to an already removed copy is final and has no successful delivery receipt. */
+    revised(response: PlatformResponse, conversation: string, message: string, removed: boolean): { sent: boolean } | PlatformFailure;
+    history(conversation: string, thread?: string, cursor?: string): PlatformRequest;
+    receipt(response: PlatformResponse, bot: string, marker: string, thread?: string): { message?: string; next?: string } | PlatformFailure;
+  };
   /** Presentation of the speaker and literal person references from a private conversation. */
   privateSpeaker?: {
     personReferences?(text: string): { user: string; start: number; end: number }[];

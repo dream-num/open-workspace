@@ -10,6 +10,8 @@ export const transcriptionAfter = ["off", "ready", "ready-or-partial"] as const;
 export const recordingSettings: ServerConfigDefinition[] = [
   { key: "recording.allowed", version: 1, type: "boolean", default: false, effect: "live", scopes: ["organization"], narrows: true,
     label: "Allow recording", description: "Allow an authorized host to record. Organizations can turn recording off when the deployment allows it." },
+  { key: "recording.autoStart", version: 1, type: "boolean", default: false, effect: "live", scopes: ["organization"],
+    label: "Automatically record meetings", description: "Start recording microphones, cameras and screen shares when a host joins a Meet call with media. Recording must be allowed. Once stopped, it stays stopped until a host starts it again." },
   { key: "recording.retentionDays", version: 1, type: "integer", minimum: 1, effect: "live", scopes: ["organization"], narrows: true,
     label: "Recording retention", description: "Maximum days to keep a recording. An organization may shorten the deployment's limit. Unset, no time limit is specified here." },
   { ...deployment, key: "recording.recorderUrl", env: "WORKSPACE_RECORDING_URL", type: "url", label: "Recorder address",

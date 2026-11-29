@@ -46,6 +46,34 @@ test("assistant reads respect conversation membership, visible history and encry
   assert.ok((await setup.call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.length);
 });
 
+test("the unread Home source reads only the member's unread timeline and followed replies, without moving markers", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const post = (text: string, thread?: string) => setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text, thread }, as("ada"));
+  const ignored = await post("Unfollowed topic");
+  const followed = await post("Followed topic");
+  await setup.call("chat.thread.follow", { conversation: room.id, thread: followed.id, following: true }, as("grace"));
+  await setup.call("chat.read.mark", { conversation: room.id }, as("grace"));
+  await post("Read reply", followed.id);
+  await setup.call("chat.read.mark", { conversation: room.id, thread: followed.id }, as("grace"));
+  const unread = await post("New timeline text");
+  await post("Unfollowed reply", ignored.id);
+  const reply = await post("New followed reply", followed.id);
+  const removed = await post("Removed unread text");
+  await setup.call("chat.message.remove", { conversation: room.id, message: removed.id }, as("ada"));
+  const input = { conversation: room.id, unreadOnly: true, forAssistant: true };
+  const read = () => setup.call<Page>("chat.message.list", input, as("grace"));
+  const before = await setup.repository.reads("acme", "grace", room.id);
+  const page = await read();
+  assert.deepEqual(page.messages.map(message => message.id), [unread.id, reply.id]);
+  assert.deepEqual([page.older, page.newer, page.root], [false, false, undefined]);
+  assert.ok((await setup.call<Page>("chat.message.list", { ...input, limit: 1 }, as("grace"))).newer);
+  assert.deepEqual(await setup.repository.reads("acme", "grace", room.id), before);
+  assert.equal(await refusal(setup.call("chat.message.list", { ...input, thread: followed.id }, as("grace"))), "invalid_input");
+  await setup.call("chat.member.remove", { conversation: room.id, user: "grace" }, as("ada"));
+  assert.ok(["forbidden", "not_found"].includes(await refusal(read())));
+});
+
 test("thread placement follows the root's conversation, membership and visible history", async () => {
   const setup = chatFor(homeserver.url);
   let threads: ResourceResolver | undefined;

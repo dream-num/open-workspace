@@ -91,6 +91,25 @@ test("starting twice answers the recording in progress (RAT-19)", async () => {
   assert.equal((await repository.ofCalls("acme", ["c1"], 10)).length, 1);
 });
 
+test("automatic recording never restarts a stopped or deleted capture; a host can still record manually", async () => {
+  const { recordings, repository } = harness({});
+  const first = await recordings.start(ada, { call: "c1", oncePerCall: true });
+  const id = first.recording!.id;
+  await recordings.idle();
+  await recordings.stop(ada, "c1");
+  for (const deleted of [false, true]) {
+    if (deleted) {
+      const previous = (await repository.get(ada.workspace, id))!;
+      await repository.put({ ...previous, deletedAt: Date.now(), revision: previous.revision + 1 }, previous.revision);
+    }
+    await recordings.start(ada, { call: "c1", oncePerCall: true });
+    assert.equal(await repository.current(ada.workspace, "c1"), undefined);
+  }
+  const manual = await recordings.start(ada, { call: "c1" });
+  assert.notEqual(manual.recording?.id, id);
+  assert.ok(manual.recording?.id);
+});
+
 test("a stop that loses a revision leaves no finalization task for a worker to take (RTC-040, RTC-062)", async (t) => {
   const queue = memoryTasks();
   const tasks = createTasks({ repository: queue });

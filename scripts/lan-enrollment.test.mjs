@@ -18,6 +18,7 @@ test("NIT-02: device enrollment exports only the checked public root and preserv
     assert.equal(await exportLanRoot(data, ip, out), fingerprint);
     const actual = await readFile(out);
     if (suffix === "mobileconfig") {
+      assert.match(actual.toString(), /<key>PayloadScope<\/key><string>System<\/string>/);
       assert.equal(actual.toString().match(/<data>/g)?.length, 1);
       assert.deepEqual(Buffer.from(/<data>([^<]+)<\/data>/.exec(actual.toString())[1], "base64"), root.raw);
       assert.ok(actual.includes(Buffer.from(fingerprint)));

@@ -167,6 +167,12 @@ export function memoryChat(): ChatRepository {
           return { conversation: member.conversation, unread, mentions, threadUnread };
         }).sort((left, right) => left.conversation < right.conversation ? -1 : 1);
       },
+      async unreadMessages(workspace, user, conversation, from, limit) {
+        const followed = new Set((await repository.follows(workspace, user, conversation)).filter(entry => entry.following).map(entry => entry.thread));
+        const messages = messagesOf(workspace).filter(entry => entry.conversation === conversation && entry.position >= from &&
+          (!entry.thread || followed.has(entry.thread)) && unreadFor(entry, user, readOf(workspace, user, conversation, entry.thread)));
+        return copy(messages.sort((a, b) => a.position - b.position).slice(0, limit));
+      },
       async threadUnread(workspace, user, conversation, roots, from) {
         return roots.map((root) => {
           const read = readOf(workspace, user, conversation, root);

@@ -1,5 +1,7 @@
 // Copilot's messages in Simplified Chinese.
 export default {
+  "copilot.suggest.summarizeUnreadChat": "总结未读消息",
+  "copilot.sight.unreadChat": "可按你的要求读取所选聊天中的未读消息",
   "copilot.admin.copilot.setup.name": "设置助手",
   "copilot.setup.help.intro": "你想设置什么？每项更改都由你确认。",
   "copilot.setup.help.enableAbout": "使用 {model} 为此组织启用 Copilot。成员提问时，模型会收到问题和工具返回的工作区信息。设置助手还会分享可见的组织设置。",
@@ -24,6 +26,11 @@ export default {
   "copilot.setup.agent.keep": "保留此身份并继续",
   "copilot.app.copilot.name": "智能助手",
   "copilot.app.copilot.panel": "询问智能助手",
+  "copilot.sources": "来源",
+  "copilot.sources.count": "来源（{count}）",
+  "copilot.sources.find": "在云端硬盘中查找文档",
+  "copilot.sources.error": "无法从云端硬盘加载文档。",
+  "copilot.sources.empty": "没有匹配的文档。",
   "copilot.panelTitle": "智能助手",
   "copilot.pageTitle": "询问智能助手",
   "copilot.newConversation": "新对话",

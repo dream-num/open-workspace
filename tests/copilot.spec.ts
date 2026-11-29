@@ -298,6 +298,30 @@ for (const kind of ["doc", "smartdoc", "slide"] as const) {
   });
 }
 
+test("Docs answers from an additional Smart Docs source chosen in Drive (COP-03, COP-09)", async ({ page, request }) => {
+  const agenda = await tool(request, "office_document_create", { kind: "doc", name: "Workshop agenda", text: "Session time: 10 AM" });
+  await tool(request, "office_document_create", { kind: "smartdoc", name: "Warehouse note", text: "Dispatch code: 8619" });
+  await tool(request, "office_document_create", { kind: "doc", name: "Personal note", text: "Private code: 7052" });
+  await page.goto(`/#/file/${agenda.id}`);
+  const side = await openPanel(page);
+  await side.getByText("Sources", { exact: true }).click();
+  await side.getByRole("searchbox", { name: "Find documents in Drive" }).fill("Warehouse");
+  await side.getByRole("checkbox", { name: "Warehouse note" }).check();
+  await expect(side.getByText("Sources (1)", { exact: true })).toBeVisible();
+  const answer = "The 10 AM session uses dispatch code 8619.";
+  await script([{ text: answer }]);
+  await composer(page).fill("Which dispatch code goes with the workshop?");
+  await composer(page).press("Enter");
+  await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+  await expect(side.locator(".cp-text")).toHaveText(answer);
+  await expect(side.locator('.cp-step[data-capability="office.doc.read"]')).toHaveCount(2);
+  const exchanges = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
+  const messages = JSON.stringify(exchanges.filter((entry: { messages?: unknown[] }) => entry.messages));
+  expect(messages).toContain("Session time: 10 AM");
+  expect(messages).toContain("Dispatch code: 8619");
+  expect(messages).not.toContain("Private code: 7052");
+});
+
 async function selectOpeningPassage(page: Page, request: APIRequestContext, selected: string, privateLine: string) {
   const original = selected + "\n" + privateLine;
   const { id } = await tool(request, "office_document_create", { kind: "doc", name: "Pilot plan", text: original });

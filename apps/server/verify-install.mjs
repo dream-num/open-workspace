@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -135,6 +135,10 @@ async function prepareModels() {
   assert.deepEqual(await readdir(join(data, "services", "llm", "releases")), []);
   await assert.rejects(stat(join(data, "services", "llm", "cluster", "node.json")), { code: "ENOENT" });
   for (let attempt = 0; attempt < 2; attempt++) assert.match((await addModels(assets)).stdout, /installed and enrolled/);
+  const partial = await mkdtemp(join(data, "embedding-only-"));
+  const embedder = "nomic-embed-text-v1.5.Q4_K_M.gguf";
+  await copyFile(join(assets, embedder), join(partial, embedder));
+  await assert.rejects(addModels(partial), error => /installed llm for this version differs/.test(error.stderr));
 }
 
 let stop;

@@ -13,7 +13,8 @@ const source = readManifest(root, "apps/server");
 const output = join(here, "dist");
 const temp = await mkdtemp(join(here, ".pack-"));
 const internals = new Map();
-const dependencies = {};
+// The QR encoder is loaded only by the installed enrollment command, outside the compiled API graph.
+const dependencies = { uqr: main.dependencies.uqr };
 const versions = new Map(Object.entries(main.dependencies));
 const compiled = new Set();
 const builtins = new Set(builtinModules);

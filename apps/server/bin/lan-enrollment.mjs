@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 
 /** Export the installation's public anchor for review in the device's native enrollment UI. */
-export async function exportLanRoot(data, ip, out) {
+export async function publicLanEnrollment(data, ip, suffix) {
   const root = new X509Certificate(await readFile(join(data, "lan-https", "root.pem")));
   const issuer = new X509Certificate(await readFile(join(data, "lan-https", "issuer.pem")));
   if (!root.ca || root.subject !== "O=Open Workspace local HTTPS\nCN=OWS local HTTPS " + ip ||
@@ -11,7 +11,6 @@ export async function exportLanRoot(data, ip, out) {
     throw new Error("The public root and issuer do not match the enrolled LAN address.");
   }
   const fingerprint = root.fingerprint256;
-  const suffix = extname(out).toLowerCase();
   let bytes;
   if (suffix === ".cer") bytes = root.raw;
   else if (suffix === ".crt") bytes = root.toString();
@@ -36,6 +35,11 @@ export async function exportLanRoot(data, ip, out) {
 </dict></array></dict></plist>
 `;
   } else throw new Error("Choose a .cer, .crt or .mobileconfig enrollment file.");
+  return { fingerprint, bytes };
+}
+
+export async function exportLanRoot(data, ip, out) {
+  const { fingerprint, bytes } = await publicLanEnrollment(data, ip, extname(out).toLowerCase());
   // Exclusive creation also prevents an export from overwriting the installation's own files.
   await writeFile(out, bytes, { flag: "wx", mode: 0o644 });
   return fingerprint;

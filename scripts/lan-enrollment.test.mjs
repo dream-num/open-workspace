@@ -30,3 +30,34 @@ test("NIT-02: device enrollment exports only the checked public root and preserv
   await writeFile(join(directory, "root.pem"), await readFile(join(other.directory, "root.pem")));
   await assert.rejects(exportLanRoot(data, ip, join(data, "other.crt")), /do not match/);
 });
+
+test("NIT-02: QR enrollment serves one public file at the enrolled private address", async t => {
+  const { networkInterfaces } = await import("node:os");
+  const { once } = await import("node:events");
+  const { shareLanEnrollment } = await import("../apps/server/bin/lan-code.mjs");
+  const ip = Object.values(networkInterfaces()).flat().find(entry => entry?.family === "IPv4" &&
+    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address))?.address;
+  if (!ip) { t.skip("No private IPv4 interface on this host."); return; }
+  const data = await mkdtemp(join(tmpdir(), "workspace-qr-"));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const { fingerprint } = await initializeLanHttps(data, ip);
+  const out = join(data, "enroll.svg");
+  const transfer = await shareLanEnrollment(data, ip, { out });
+  t.after(() => transfer.server.close());
+  assert.equal(transfer.fingerprint, fingerprint);
+  assert.match(await readFile(out, "utf8"), /<svg/);
+  assert.equal(new URL(transfer.url).hostname, ip);
+  await assert.rejects(shareLanEnrollment(data, ip, { out }), { code: "EEXIST" });
+  const base = new URL(transfer.url).origin;
+  assert.equal((await fetch(base + "/root.key")).status, 404);
+  assert.equal((await fetch(transfer.url, { method: "POST" })).status, 404);
+  const head = await fetch(transfer.url, { method: "HEAD" });
+  assert.equal(head.headers.get("content-type"), "application/pkix-cert");
+  assert.equal(await head.text(), "");
+  const stopped = once(transfer.server, "close");
+  const response = await fetch(transfer.url);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(new X509Certificate(Buffer.from(await response.arrayBuffer())).fingerprint256, fingerprint);
+  await stopped;
+  await assert.rejects(fetch(transfer.url));
+});

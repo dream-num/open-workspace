@@ -89,7 +89,8 @@ test("GAT-03: the first ten message locales display every offered first-run inst
       expect(lines[index + 1]).toContain(words.option(name, description));
       expect(screen.split("\n").some(line => line.includes(name) && line.includes(description))).toBe(true);
     }
-    coverage.push({ locale, language, coreNames: core.length, optionalNamesAndDescriptions: optional.length });
+    coverage.push({ locale, language, core: core.map(feature => ({ id: feature.id, name: label(feature, "name") })),
+      optional: optional.map(feature => ({ id: feature.id, name: label(feature, "name"), description: label(feature, "description") })) });
   }
   await info.attach("release-installer-coverage", { body: JSON.stringify(coverage, null, 2), contentType: "application/json" });
 });

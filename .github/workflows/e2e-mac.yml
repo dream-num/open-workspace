@@ -1,19 +1,19 @@
-name: Qualify two cameras on the two available physical LAN hosts
+name: Qualify a bounded private audience across two physical hosts
 on:
   workflow_dispatch:
     inputs:
       stages:
-        description: Room sizes for this attended private measurement
+        description: Stop after this attended sequence (two remote audience members)
         required: true
         type: choice
-        default: '32'
-        options: ['32', '32,100', '32,100,150,200,250', '32,100,150,200,250,330,375,500']
+        default: '8'
+        options: ['8', '8,32', '8,32,64']
 permissions:
   actions: read
   contents: read
 jobs:
   mac:
-    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-meet-four-workers-two-hosts' }}
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-meet-bounded-lan' }}
     runs-on: [self-hosted, macOS, ARM64, ow-mac]
     timeout-minutes: 88
     steps:
@@ -30,7 +30,9 @@ jobs:
         with:
           path: meet-private-tools
           persist-credentials: false
-          sparse-checkout: .github/scripts/private-meet-telemetry.ts
+          sparse-checkout: |
+            .github/scripts/private-meet-telemetry.ts
+            .github/scripts/private-meet-bounded-stage.ts
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
@@ -167,13 +169,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          target=0bc8033df89f3d25d4a6897c5f800b5fc3a2a39b
-          archive="$HOME/Library/Caches/open-workspace/acceptance/828-four-workers-0bc8033d/workload.tar.gz"
-          test "$(shasum -a 256 "$archive" | cut -d' ' -f1)" = 99914596936e4f844ecceb9288e2af69c2c1f2d21050923054277cb59530a498
+          target=d16bdc823974d08d868a6423c812d49bef0c6f03
+          archive="$HOME/Library/Caches/open-workspace/acceptance/828-bounded-d16bdc82/workload.tar.gz"
+          test "$(shasum -a 256 "$archive" | cut -d' ' -f1)" = 2a9b70fb7ea6a388f6be9c714047910c0ff7ede073932cfe2ef1df9f80afc4c9
+          python3 - "$archive" "$target" "$MEET_PRIVATE_STATE" <<'VERIFY'
+          import shutil,sys,tarfile
+          with tarfile.open(sys.argv[1], 'r:gz') as files:
+           assert files.pax_headers['comment'] == sys.argv[2], 'Archive has the wrong Git commit'
+          assert shutil.disk_usage(sys.argv[3]).free >= 1.8 * 2**30, 'Insufficient space before installing the pinned source'
+          VERIFY
+          echo "MEET_QUALIFICATION_SOURCE=$target" >> "$GITHUB_ENV"
           source_dir="$MEET_PRIVATE_STATE/source"
           mkdir "$source_dir"
           tar xzf "$archive" -C "$source_dir"
-          echo "Qualified source $target, tree a96a7afdb3bd3ed485ce1d728ab8576a451d48fe"
+          echo "Qualified source $target, tree 27b83fb4c3ac25da191e7669f407ab531e14cabe"
           worker="$HOME/Library/Caches/open-workspace/acceptance/607-private-camera/source-9dbce981/mediasoup-worker"
           test -x "$worker"
           test "$(shasum -a 256 "$worker" | cut -d' ' -f1)" = d104b41b61e09f2c9d65c2ceb9f09e13f011b2fdb073b28638b2bf4cff9e7102
@@ -226,7 +235,8 @@ jobs:
           done
           test -f "$state/telemetry-ready" || { echo 'No fresh cgroup, shared-memory and browser receipts from the remote receiver.' >&2; exit 1; }
           printf '%s\n' "$GITHUB_SHA" > "$report/telemetry-source.txt"
-          echo 0bc8033df89f3d25d4a6897c5f800b5fc3a2a39b > "$report/source.txt"
+          printf '%s\n' "$MEET_QUALIFICATION_SOURCE" > "$report/source.txt"
+          printf '%s\n' "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > "$report/run.txt"
           shasum -a 256 pnpm-lock.yaml services/media/pnpm-lock.yaml tests/perf/meet-room-device.ts tests/perf/meet-media-room.mts tests/perf/meet-video-sample.ts tests/perf/meet-network-path.ts tests/perf/meet-room-capacity.ts > "$report/digests.txt"
           shasum -a 256 < "$MEDIASOUP_WORKER_BIN" | awk '{print $1, "mediasoup-worker"}' >> "$report/digests.txt"
           node -p "require('./services/media/node_modules/mediasoup/package.json').version" > "$report/media-version.txt"
@@ -235,7 +245,7 @@ jobs:
           python3 - "$state" "$port" "$report" <<'PYLOAD'
           import json,os,pathlib,signal,subprocess,sys,time
           state=pathlib.Path(sys.argv[1]); report=pathlib.Path(sys.argv[3])
-          import re,shutil
+          import re,shutil,urllib.request
           remote=int((state/'forward-port').read_text())
           def pressure():
            free=int(re.search(r'free percentage: (\d+)%',subprocess.check_output(['/usr/bin/memory_pressure','-Q'],text=True)).group(1))
@@ -247,8 +257,8 @@ jobs:
            return m['diskFreeGiB']<1.25 or m['pressureLevel']>=4 or m['memoryFreePercent']<8
           initial=pressure(); (report/'director-initial.json').write_text(json.dumps(initial))
           assert initial['diskFreeGiB']>=1.8 and not unsafe(initial), 'The Mac is below its available room for this rehearsal.'
-          (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publishers':'leon_mac','receiverBrowserOrder':['leon_mac','win-univer'],'workers':4,'consumersPerWorker':500,'diskFloorGiB':1.25,'memoryPressureFloorPercent':8}))
-          supported=[32,100,150,200,250,330,375,500]
+          (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publishers':'leon_mac','receiverBrowserOrder':['leon_mac','win-univer'],'remoteAudience':2,'supportedRoomSizes':[8,32,64],'workers':4,'consumersPerWorker':500,'diskFloorGiB':1.25,'memoryPressureFloorPercent':8}))
+          supported=[8,32,64]
           stages=[int(n) for n in os.environ['MEET_PRIVATE_STAGES'].split(',')]
           assert stages and stages==supported[:len(stages)]
           binary='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -267,12 +277,23 @@ jobs:
              time.sleep(.5)
             local=int((profile/'DevToolsActivePort').read_text().splitlines()[0])
             assert 1024<=local<=65535 and local!=remote
+            def version(port):
+             with urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=3) as answer:
+              product=json.load(answer)['Browser']
+             assert re.fullmatch(r'(Headless)?Chrome/[0-9.]+',product)
+             return product.split('/')[1]
+            versions=[version(local),version(remote)]
+            verifier=pathlib.Path(os.environ['GITHUB_WORKSPACE'])/'meet-private-tools/.github/scripts/private-meet-bounded-stage.ts'
             for size in stages:
-             env=dict(os.environ,MEET_RECEIVER_ROUTE='service',MEET_MEDIA_PROFILE='two-cameras',MEET_RECEIVER_PORTS=f'{local},{remote}',MEET_PEOPLE=str(size),MEET_REPORT=str(report/f'meet-capacity-service-{size}.json'))
+             host=pressure()
+             if host['diskFreeGiB']<1.8 or unsafe(host) or (state/'telemetry-ready.lost').exists():
+              (report/'stop.json').write_text(json.dumps({'stage':size,'beforeStage':True,'host':host}))
+              raise RuntimeError('The next stage is outside the private resource budget.')
+             env=dict(os.environ,MEET_RECEIVER_COUNTS=f'{size-4},2',MEET_RECEIVER_ROUTE='service',MEET_MEDIA_PROFILE='two-cameras',MEET_RECEIVER_PORTS=f'{local},{remote}',MEET_PEOPLE=str(size),MEET_REPORT=str(report/f'meet-capacity-service-{size}.json'))
+             journal=report/'receiver-telemetry.jsonl'
              logs=[]; started=time.monotonic()
              proc=subprocess.Popen(['node','--test','tests/perf/meet-media-room.mts'],env=env,start_new_session=True)
              while proc.poll() is None:
-              journal=report/'receiver-telemetry.jsonl'
               host=pressure()
               if (state/'telemetry-ready.lost').exists() or time.time()-journal.stat().st_mtime>14 or unsafe(host):
                with (report/'stop.json').open('w') as out: json.dump({'stage':size,'host':host,'remoteLost':(state/'telemetry-ready.lost').exists(),'sinceRemoteJournalSeconds':time.time()-journal.stat().st_mtime},out)
@@ -300,11 +321,31 @@ jobs:
              if proc.returncode:
               time.sleep(4)  # Preserve the post-failure reachability and browser state on the director.
               raise subprocess.CalledProcessError(proc.returncode,proc.args)
+             if unsafe(pressure()) or (state/'telemetry-ready.lost').exists() or time.time()-journal.stat().st_mtime>14:
+              (report/'stop.json').write_text(json.dumps({'stage':size,'afterStage':True,'host':pressure()}))
+              raise RuntimeError('Fresh capacity and host receipts are required at the end of each stage.')
+             subprocess.run(['node',str(verifier),str(report),str(size),*versions],check=True)
            finally:
             try: os.killpg(browser.pid,signal.SIGTERM); browser.wait(timeout=8)
             except ProcessLookupError: pass
             except subprocess.TimeoutExpired: os.killpg(browser.pid,signal.SIGKILL); browser.wait(timeout=5)
           PYLOAD
+      - name: Sign and verify the receipts with the director key enrolled by the receiver
+        if: always() && env.MEET_PRIVATE_REPORT != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$MEET_PRIVATE_STATE
+          cd "$MEET_PRIVATE_REPORT"
+          umask 077
+          identity="director-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          public=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hostKey"])' "$state/offer/offer.json")
+          printf '%s\n' "$public" > director.pub
+          shasum -a 256 ./* > "$state/receipt-digests.txt"
+          mv "$state/receipt-digests.txt" receipt-digests.txt
+          printf '%s %s\n' "$identity" "$public" > "$state/allowed-signers"
+          ssh-keygen -Y sign -f "$state/host" -n ows-private-meet-receipt receipt-digests.txt
+          ssh-keygen -Y verify -f "$state/allowed-signers" -I "$identity" -n ows-private-meet-receipt -s receipt-digests.txt.sig < receipt-digests.txt
       - name: Keep the two-day private performance receipt
         uses: actions/upload-artifact@v4
         if: always() && env.MEET_PRIVATE_REPORT != ''
@@ -336,7 +377,7 @@ jobs:
           fi
           rm -rf "$MEET_PRIVATE_STATE"
   linux:
-    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-meet-four-workers-two-hosts' }}
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-meet-bounded-lan' }}
     runs-on: [self-hosted, Linux, X64, ow-linux, ow-meet-win-univer]
     timeout-minutes: 88
     steps:
@@ -353,7 +394,9 @@ jobs:
         with:
           path: meet-private-tools
           persist-credentials: false
-          sparse-checkout: .github/scripts/private-meet-telemetry.ts
+          sparse-checkout: |
+            .github/scripts/private-meet-telemetry.ts
+            .github/scripts/private-meet-bounded-stage.ts
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:

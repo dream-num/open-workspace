@@ -30,7 +30,7 @@ export function MailboxQuestion({ mailbox }: { mailbox: string }) {
       if (routedMailbox() === mailbox) setFailure(error instanceof Error ? error.message : t("copilot.mail.historyError"));
     } finally { setPending(false); }
   }
-  return <details className="cp-doc-sources">
+  return <details className="cp-doc-sources cp-mail-question">
     <summary>{t("copilot.mail.history")}</summary>
     <form onSubmit={event => { event.preventDefault(); void ask(); }}>
       <label>{t("copilot.mail.historyQuestion", { mailbox })}

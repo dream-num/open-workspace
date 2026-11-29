@@ -257,6 +257,28 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
       await citation.click();
       await expect(page.getByRole("heading", { name: "Cedar delivery" })).toBeVisible();
       await expect(page).toHaveURL(new RegExp("/all/" + encodeURIComponent(archived.id) + "$"));
+      // A real response still in flight for Alice must not appear after the mailbox selector changes to Bob.
+      let waiting = false;
+      const resume = Promise.withResolvers<void>();
+      duringHistoryCall = async prompt => { if (prompt.includes('"messages"')) { waiting = true; await resume.promise; } };
+      await script([{ text: JSON.stringify({ term: "Cedar" }) }, { text: JSON.stringify({ source: 1, excerpt: "on 3 June" }) }]);
+      try {
+        const summary = history.locator("summary");
+        if (!await history.getByRole("textbox").isVisible()) await summary.click();
+        await history.getByRole("textbox").fill("When does Cedar ship?");
+        const response = page.waitForResponse(row => row.url().endsWith("/copilot.mail.answer"));
+        await history.getByRole("button", { name: "Find an answer" }).click();
+        await expect.poll(() => waiting).toBe(true);
+        await page.getByRole("button", { name: "Mailbox: " + alice }).click();
+        await page.getByRole("menuitemradio", { name: new RegExp(bob) }).click();
+        await expect(page).toHaveURL(new RegExp("/mail/" + encodeURIComponent(bob) + "/inbox$"));
+        resume.resolve();
+        expect(await (await response).json()).toEqual({ found: true, excerpt: "on 3 June", source: { mailbox: alice, message: archived.id, subject: "Cedar delivery" } });
+        await expect(history.getByRole("link", { name: "Open email: Cedar delivery" })).toHaveCount(0);
+        await history.locator("summary").click();
+        await expect(history.getByRole("textbox", { name: "Question about " + bob })).toHaveValue("");
+        await expect(history).not.toContainText("on 3 June");
+      } finally { resume.resolve(); duringHistoryCall = undefined; }
       // A message moved to Trash is still readable through its direct link.
       for (const trashAt of [1, 2]) {
         await page.request.post(control + "reset");

@@ -5,6 +5,7 @@ import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-p
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { LocalizationService } from "@open-workspace/server-core/localization";
+import type { ChatPrivateInbox } from "@open-workspace/server-core/chat-targets";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { readCredentials } from "./chat-platform-credentials.ts";
@@ -49,6 +50,7 @@ export interface Receipt {
 export interface ReceiverReach {
   transport?: GuardedOutsideTransport;
   member?: MemberCheck;
+  inbox?(): ChatPrivateInbox | undefined;
 }
 
 /**
@@ -123,6 +125,20 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       if (await store.delivery(row.id, deliveryId)) {
         await alongside?.(store);
         return { status: 200 };
+      }
+      if (event.kind === "ignored" && row.privateChannelMessages && connector.speakerSigned) {
+        const message = connector.privateMessage?.(delivery);
+        const inbox = reach.inbox?.();
+        if (message && inbox && message.installation === row.installation && row.privateChannelSince !== undefined && message.sentAt > row.privateChannelSince) {
+          const binding = await inbox.binding(row.workspace, { installation: row.id, conversation: message.conversation }, message.sentAt, message.text.length);
+          if (binding) {
+            const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "private_message", state: "handed",
+              privateMessage: { ...binding, installationRevision: row.updatedAt, message } });
+            if (claimed) await events.publish(context, chatPlatformEvents.privateMessage.type, { installation: row.id, delivery: deliveryId }, { subject: row.id });
+            await alongside?.(store);
+            return { status: 200 };
+          }
+        }
       }
       if (event.kind === "ignored") {
         await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: event.reason, state: "ignored" });

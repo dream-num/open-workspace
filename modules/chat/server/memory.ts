@@ -229,6 +229,11 @@ export function memoryChat(): ChatRepository {
       async putStream(workspace, since) { t().streams.set(workspace, since); },
       uploadFolder: async (workspace, user, conversation) => t().folders.get(key(workspace, user, conversation)),
       async forwardingRule(workspace, id) { return copy(t().rules.get(key(workspace, id))); },
+      async incomingRule(workspace, address) {
+        const found = [...t().rules.values()].find(row => row.workspace === workspace && !row.removed &&
+          row.incoming?.installation === address.installation && row.incoming.conversation === address.conversation);
+        return found && copy(found);
+      },
       async forwardingRules(workspace, source, after, limit) {
         return copy([...t().rules.values()].filter(row => row.workspace === workspace && !row.removed && row.rule.id > after &&
           (source === undefined || source === row.rule.source.conversation)).sort((a, b) => a.rule.id < b.rule.id ? -1 : 1).slice(0, limit));

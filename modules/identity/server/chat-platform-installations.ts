@@ -58,7 +58,8 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
     }
     const connector = entry.connect();
     return { id: row.id, platform: row.platform, installation, appName: row.appName,
-      manifest: connector.manifest({ appName: row.appName, installation, revision: row.updatedAt, requestUrl }), requestUrl, botUserId: row.botUserId,
+      ...(row.privateChannelMessages && { privateChannelMessages: true }),
+      manifest: connector.manifest({ privateChannelMessages: row.privateChannelMessages, appName: row.appName, installation, revision: row.updatedAt, requestUrl }), requestUrl, botUserId: row.botUserId,
       state: row.state, verifiedAt: row.verifiedAt, reason: row.reason, revokedAt: row.revokedAt,
       credentials: shownCredentials(connector, row),
       createdAt: row.createdAt, updatedAt: row.updatedAt, createdBy: row.createdBy };
@@ -108,9 +109,10 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         return { installation, requestUrl: installation.requestUrl, manifest: installation.manifest };
       });
     }),
-    admin<{ id: string; state?: "on" | "off"; credentials?: Record<string, string>; botUserId?: string }>(ops.update, async (input, as) => {
+    admin<{ id: string; state?: "on" | "off"; privateChannelMessages?: boolean; credentials?: Record<string, string>; botUserId?: string }>(ops.update, async (input, as) => {
       const before = await existing(repository, as, input.id);
       const connector = sender.connector(before);
+      if (input.privateChannelMessages !== undefined && !connector.privateMessage) throw new WorkspaceError("unsupported", "This installation cannot receive ordinary private-channel messages.");
       if (input.botUserId !== undefined) checkManualId(connector, input.botUserId);
       const entered = input.credentials ?? {};
       const fields = new Map(connector.credentials.map(field => [field.id, field]));
@@ -146,6 +148,8 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         if (sending && sendingMark(connector, row) !== sendingMark(connector, before)) {
           throw new WorkspaceError("conflict", "The credentials changed while the platform was identifying the bot. Try again.");
         }
+        const priorState = row.state;
+        if (input.privateChannelMessages !== undefined) row.privateChannelMessages = input.privateChannelMessages;
         const from = connector.installationFrom;
         if (from !== undefined && Object.hasOwn(entered, from) && entered[from] !== row.installation) {
           const named = entered[from];
@@ -179,7 +183,10 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         }
         if (input.state === "off") row.state = "off";
         else if (input.state === "on" || row.state !== "off") row.state = enabledState(row, connector);
-        row.updatedAt = Math.max(now(), row.updatedAt + 1);
+        const at = now();
+        if (!row.privateChannelMessages) row.privateChannelSince = undefined;
+        else if (row.privateChannelSince === undefined || row.state !== priorState || sending) row.privateChannelSince = at;
+        row.updatedAt = Math.max(at, row.updatedAt + 1);
         await store.update(row);
         await changed(as, row, "updated");
         if (retry && sendable(connector, row)) await sender.retryIdentification(as, { id: row.id, sending: sendingMark(connector, row) }, retry);

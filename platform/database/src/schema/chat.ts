@@ -205,6 +205,10 @@ CREATE INDEX chat_forward_rules_source ON chat_forward_rules(workspace_id, conve
 
 const forwardDepartment = "ALTER TABLE chat_conversations ADD COLUMN department_id TEXT REFERENCES workspace_groups(id) ON DELETE SET NULL;";
 
+const privateChannelRule = `
+  ALTER TABLE chat_forward_rules ADD COLUMN incoming_channel TEXT;
+  CREATE UNIQUE INDEX chat_forward_rules_incoming ON chat_forward_rules(workspace_id, incoming_channel) WHERE incoming_channel IS NOT NULL;`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -216,6 +220,7 @@ export const chatMigrations: Migration[] = [
   { id: 288, name: "chat: record retry-safe forwards and their original message", sqlite: forwardReceipts, postgres: forwardReceipts },
   { id: 294, name: "chat: track a conversation’s one-way forwarding rules and positions", sqlite: forwardingRules, postgres: forwardingRules },
   { id: 296, name: "chat: bind a conversation to a forwarding department", sqlite: forwardDepartment, postgres: forwardDepartment },
+  { id: 298, name: "chat: pair one private platform channel with one standing rule", sqlite: privateChannelRule, postgres: privateChannelRule },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -294,6 +299,10 @@ const readOf = (user: string) => `COALESCE((SELECT r.position FROM chat_reads r 
 const mentionsUser = (user: string) => `(m.everyone = 1 OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id AND x.user_id = ${user}))`;
 
 export const chatStatements: ChatStatements = {
+  *incomingRule(workspace, address) {
+    const [row] = yield q("SELECT rule_json FROM chat_forward_rules WHERE workspace_id = ? AND incoming_channel = ?", workspace, JSON.stringify([address.installation, address.conversation]));
+    return row && JSON.parse(String(row.rule_json)) as StoredForwardRule;
+  },
   *forwardingRule(workspace, id) {
     const [row] = yield q("SELECT rule_json FROM chat_forward_rules WHERE workspace_id = ? AND id = ?", workspace, id);
     return row && JSON.parse(String(row.rule_json)) as StoredForwardRule;
@@ -306,9 +315,9 @@ export const chatStatements: ChatStatements = {
     return rows.map(row => JSON.parse(String(row.rule_json)) as StoredForwardRule);
   },
   *putForwardingRule(entry) {
-    yield q(`INSERT INTO chat_forward_rules (workspace_id, id, conversation_id, removed, rule_json) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (workspace_id, id) DO UPDATE SET removed = excluded.removed, rule_json = excluded.rule_json`,
-      entry.workspace, entry.rule.id, entry.rule.source.conversation, entry.removed ? 1 : 0, JSON.stringify(entry));
+    yield q(`INSERT INTO chat_forward_rules (workspace_id, id, conversation_id, removed, rule_json, incoming_channel) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET removed = excluded.removed, rule_json = excluded.rule_json, incoming_channel = excluded.incoming_channel`,
+      entry.workspace, entry.rule.id, entry.rule.source.conversation, entry.removed ? 1 : 0, JSON.stringify(entry), entry.incoming && !entry.removed ? JSON.stringify([entry.incoming.installation, entry.incoming.conversation]) : null);
   },
   *conversation(workspace, id) {
     const [row] = yield q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND id = ?", workspace, id);

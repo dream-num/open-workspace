@@ -1,4 +1,4 @@
-import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformPrivateMessage, PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import type { ChatConversations } from "@open-workspace/core/chat-platform-targets";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
@@ -17,6 +17,8 @@ export interface StoredInstallation extends Omit<ChatInstallation, "installation
   /** For a connector with `tenant`: the platform's organization the first verified delivery named, which every later
    * one must name. It goes with the installation's id: another id is another app, still to be heard from. */
   tenant?: string;
+  /** Only outside posts written since the current administrator consent may enter Chat. */
+  privateChannelSince?: number;
 }
 
 /**
@@ -47,7 +49,8 @@ export interface StoredChatDelivery {
   installationId: string;
   deliveryId: string;
   receivedAt: number;
-  outcome: "mention" | PlatformIgnoreReason;
+  outcome: "mention" | "private_message" | PlatformIgnoreReason;
+  privateMessage?: { rule: string; version: number; installationRevision: number; message: PlatformPrivateMessage };
   mention?: PlatformMention;
   state: "handed" | "ignored";
 }

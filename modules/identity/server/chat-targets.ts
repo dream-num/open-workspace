@@ -532,6 +532,54 @@ export function chatTargets(chat: ChatTargetServices) {
 
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
   const port: ChatTargets = {
+    async privateChannel(context, id, route, authorizeSource, speaker, installationRevision) {
+      async function selection() {
+        if (context.actor.kind !== "person" || context.role === "guest") return;
+        const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
+        if (!role || role === "guest") return;
+        const target = await targets.get(context.workspace, id);
+        if (!target || target.platform !== "slack" || target.connection !== "app" || !target.installation || !target.conversation ||
+            routeOf(target) !== route || !await mayUse({ ...context, role }, target, { purpose: "rule" }, groupsOf(context))) return;
+        const connection = await repository.installation(context.workspace, target.installation);
+        if (!connection?.privateChannelMessages || installationRevision !== undefined && connection.updatedAt !== installationRevision || connection.state !== "active" || connection.platform !== target.platform) return;
+        return { connection, conversation: target.conversation };
+      }
+      const chosen = await selection();
+      const connector = platforms.get("slack")?.conversations;
+      if (!chosen || !connector?.privateSpeaker) return;
+      const { connection, conversation } = chosen;
+      async function authorize() {
+        await authorizeSource();
+        const live = await selection();
+        if (!live || live.connection.id !== connection.id || live.connection.updatedAt !== connection.updatedAt || live.conversation !== conversation)
+          throw new WorkspaceError("forbidden", "The private channel is no longer authorized.");
+      }
+      async function sameChannel() {
+        const info = await sender.ask(connection, connector!.describe(conversation), connector!.described, authorize);
+        return !("failed" in info || "kind" in info) && info.workspace === connection.installation && info.privateChannel === conversation;
+      }
+      if (!await sameChannel()) return;
+      const address = { installation: connection.id, conversation };
+      if (!speaker) { await authorize(); return address; }
+      const people = connector.privateSpeaker;
+      const author = await sender.ask(connection, people.get(speaker), response => people.read(response, speaker, connection.installation), authorize);
+      if ("failed" in author || "kind" in author || !connector.members) return;
+      const roster = connector.members;
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const page = await sender.ask(connection, roster.list(conversation, cursor), roster.read, authorize);
+        if ("kind" in page || "failed" in page) return;
+        if (page.members.includes(speaker)) {
+          if (!await sameChannel()) return;
+          await authorize();
+          return { ...address, name: author.name };
+        }
+        cursor = page.next;
+        if (!cursor || cursor.length > 2000 || seen.has(cursor)) return;
+        seen.add(cursor);
+      } while (cursor);
+    },
     async ruleMembers(context, id, route, after, authorizeSource) {
       async function select() {
         if (context.actor.kind !== "person" || context.role === "guest") return;

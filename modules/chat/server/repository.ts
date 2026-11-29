@@ -1,3 +1,4 @@
+import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
 import type { ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import { token } from "@open-workspace/server-core/module";
 
@@ -77,7 +78,7 @@ export interface StoredMessage {
   thread: string;
   /** A person's id, or the connector's id when the app posted this message. */
   sender: string;
-  app?: { name: string; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
+  app?: { name: string; platform?: "slack"; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
   /** Highest task state sequence projected from the provider. */
   stateSequence?: number;
   sentAt: number;
@@ -108,7 +109,7 @@ export interface UnreadCounts { conversation: string; unread: number; mentions: 
 export interface ThreadUnread { root: string; unread: number; mentions: number }
 
 /** Minimal receipt retained for a forwarded message. The message body stays at its provider. */
-export interface ForwardOrigin { conversation: string; message: string; conversationName: string; authorName: string; sentAt: number }
+export interface ForwardOrigin { platform?: "slack"; conversation: string; message: string; conversationName: string; authorName: string; sentAt: number }
 export interface ForwardDelivery {
   address: string; message?: string; task?: string; origin: ForwardOrigin;
 }
@@ -117,6 +118,7 @@ export interface StoredForwardRule extends ForwardRuleView {
   workspace: string;
   position: number;
   activeSince: number;
+  incoming?: PrivateChannelAddress;
   removed?: boolean;
   routingVersion?: string;
   /** Reserved before Drive creates the private file. Retried preparation reuses the same id. */
@@ -128,6 +130,7 @@ export interface StoredForwardRule extends ForwardRuleView {
   pending?: { message: string; position: number; task?: string; flowEvent?: string; sourceRevision?: string; targets?: string[] };
 }
 export interface ChatRepository {
+  incomingRule(workspace: string, address: PrivateChannelAddress): Promise<StoredForwardRule | undefined>;
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;
   forwardingRules(workspace: string, source: string | undefined, after: string, limit: number): Promise<StoredForwardRule[]>;
   /** Read and write under the same organization's atomically fence. */

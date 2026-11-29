@@ -114,6 +114,8 @@ export interface DescribedConversation {
   sharedOutside?: boolean;
   /** The platform explicitly identifies the roster as internal to its tenant. Required before reading member identities. */
   internalRoster?: boolean;
+  /** Exact named private channel the bot is a member of in a single team; absence cannot authorize ingestion. */
+  privateChannel?: string;
 }
 export type PlatformConversations = { conversations: PlatformConversation[]; next?: string };
 
@@ -139,6 +141,10 @@ export interface ChatConversations {
   fits?(text: string): boolean;
   files?: ConversationFiles;
   /** One page of the authenticated app's visible conversation members. No unrequested profile lookup. */
+  privateSpeaker?: {
+    get(user: string): PlatformRequest;
+    read(response: PlatformResponse, user: string, team: string): { name: string } | PlatformFailure;
+  };
   members?: {
     list(conversation: string, cursor?: string): PlatformRequest;
     read(response: PlatformResponse): { members: string[]; next?: string } | PlatformFailure;

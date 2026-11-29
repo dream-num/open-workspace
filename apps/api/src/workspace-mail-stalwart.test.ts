@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
+import { recipientInbox } from "./testing-mail-inbox.ts";
 import { fileURLToPath } from "node:url";
 import { stalwartClient } from "@open-workspace/mail-server/stalwart";
 import type { MailSenderView } from "@open-workspace/core/notification";
@@ -262,35 +263,6 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-0
 });
 
 /** A separate mail client reads the real recipient's Inbox using that person's own local mailbox login. */
-async function bookingInbox(url: string, address: string, password: string) {
-  const headers = { authorization: `Basic ${Buffer.from(`${address}:${password}`).toString("base64")}`, "content-type": "application/json" };
-  const session = await fetch(`${url}/.well-known/jmap`, { headers });
-  assert.equal(session.status, 200);
-  const mail = "urn:ietf:params:jmap:mail";
-  const { primaryAccounts } = await session.json() as { primaryAccounts: Record<string, string> };
-  const accountId = primaryAccounts[mail];
-  assert.ok(accountId);
-  async function get<T>(calls: unknown[], method: string) {
-    const reply = await fetch(`${url}/jmap/`, { method: "POST", headers,
-      body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", mail], methodCalls: calls }) });
-    assert.equal(reply.status, 200);
-    const { methodResponses } = await reply.json() as { methodResponses: [string, unknown, string][] };
-    for (const [name] of methodResponses) assert.notEqual(name, "error");
-    const result = methodResponses.find(([name]) => name === method);
-    assert.ok(result);
-    return result[1] as T;
-  }
-  const folders = await get<{ list: { id: string; role?: string }[] }>([["Mailbox/get", { accountId, ids: null, properties: ["id", "role"] }, "boxes"]], "Mailbox/get");
-  const folder = folders.list.find(box => box.role === "inbox");
-  assert.ok(folder);
-  return async () => {
-    type Message = { subject: string; from: { email: string }[]; to: { email: string }[]; bodyValues: Record<string, { value: string }> };
-    const messages = await get<{ list: Message[] }>([["Email/query", { accountId, filter: { inMailbox: folder.id } }, "found"],
-      ["Email/get", { accountId, "#ids": { resultOf: "found", name: "Email/query", path: "/ids" },
-        properties: ["subject", "from", "to", "bodyValues"], fetchTextBodyValues: true }, "messages"]], "Email/get");
-    return messages.list;
-  };
-}
 
 for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-04 a guest receives one booking, Meet and private change link in their own inbox`, {
   skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
@@ -302,7 +274,7 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-0
   await set("mail.stalwart.secret", mailbox.secret);
   await set("outbound.from.address", SENDER);
   await set("outbound.route", "server");
-  const read = await bookingInbox(mailbox.url, "bob@openworkspace.test", mailbox.bobPassword);
+  const read = await recipientInbox(mailbox.url, "bob@openworkspace.test", mailbox.bobPassword);
   const date = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
   const calendar = "primary:hedy", title = "Guest appointment";
   const { id, version } = await ok<{ id: string; version: number }>("calendar.appointment.create", { calendar, settings: {

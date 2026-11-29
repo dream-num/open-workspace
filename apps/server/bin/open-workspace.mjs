@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { localServices, installLocalService, startLocalService } from "./local-service.mjs";
+import { installChat, startChat } from "./chat.mjs";
+import { existsSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
@@ -23,7 +25,7 @@ if (command === "start" || command.startsWith("--")) {
     },
   });
   if (values.help) {
-    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace admin first EMAIL [--data DIRECTORY]\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace add speech --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add media --package FILE.tgz --worker FILE [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace admin first EMAIL [--data DIRECTORY]\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add chat [--organization ID] [--archive FILE.zst] [--port PORT] [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace add speech --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add media --package FILE.tgz --worker FILE [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
     if (process.env.WORKSPACE_AUTH?.trim() === "local") {
@@ -76,6 +78,25 @@ if (command === "start" || command.startsWith("--")) {
           }
         }
       } catch (error) { console.error("The local " + role + " is unavailable: " + error.message); }
+    }
+    if ((process.env.WORKSPACE_MODULES ?? "").split(",").includes("chat")) {
+      const { localChatOrganizations } = await import("../runtime/apps/api/src/local-chat.js");
+      const { localServiceMembership } = await import("../runtime/apps/api/src/cluster-cli.js");
+      const { HEARTBEAT_MS } = await import("../runtime/platform/core/src/cluster.js");
+      const config = readConfig();
+      const organizations = await localChatOrganizations(prepared.data).catch(error => {
+        console.error("Local Chat enrollment could not be read: " + error.message);
+        return [];
+      });
+      for (const organization of organizations) {
+        try {
+          const membership = await localServiceMembership(config, "chat", organization);
+          if (membership) {
+            const running = await startChat({ data: prepared.data, membership, heartbeatMs: HEARTBEAT_MS, env: process.env });
+            void running.stopped.catch(() => console.error("The local Chat homeserver could not close."));
+          }
+        } catch (error) { console.error("The local Chat homeserver is unavailable: " + error.message); }
+      }
     }
     let lan;
     const serviceHttps = values.service && serviceLanHttps(process.env, settings);
@@ -158,6 +179,30 @@ if (command === "start" || command.startsWith("--")) {
   await enrollLocalService(readConfig({ ...process.env, WORKSPACE_DATA: data }), role, port);
   console.log("The " + role + " service is installed and enrolled. Start or restart the workspace to run it.");
   if (role === "speech") console.log("In Admin, add a private OpenAI-compatible connection at http://127.0.0.1:" + port + "/v1 using the key in " + join(data, "services", role, "provider.key") + ".");
+} else if (command === "add" && args[1] === "chat") {
+  const { values } = parseArgs({ args: args.slice(2), options: {
+    data: { type: "string" }, port: { type: "string" }, archive: { type: "string" }, organization: { type: "string" },
+  } });
+  const port = Number(values.port ?? 6167);
+  if ((values.port && !/^\d+$/.test(values.port)) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("The Chat port must be between 1 and 65535.");
+  const data = dataPath(values.data);
+  const { DEPLOYMENT_FILE, INSTALLATION_FILE, modulesOf } = await import("../runtime/apps/cli/src/installer.js");
+  const { featureOf, installed } = await import("../runtime/apps/api/src/modules.js");
+  const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
+  const { enrollLocalService } = await import("../runtime/apps/api/src/cluster-cli.js");
+  const env = { ...process.env, WORKSPACE_DATA: data };
+  if (!env.WORKSPACE_CONFIG_FILE && existsSync(join(data, DEPLOYMENT_FILE))) env.WORKSPACE_CONFIG_FILE = join(data, DEPLOYMENT_FILE);
+  if (!env.WORKSPACE_MODULES && existsSync(join(data, INSTALLATION_FILE))) {
+    const installation = JSON.parse(await readFile(join(data, INSTALLATION_FILE), "utf8"));
+    const entries = installed.map(({ manifest }) => ({ id: manifest.id, feature: featureOf[manifest.id], testing: manifest.testing, planned: manifest.state === "planned" }));
+    env.WORKSPACE_MODULES = modulesOf(entries, new Set(installation.features)).join(",");
+  }
+  await loadLicense(data, env);
+  const config = readConfig(env);
+  if (config.modules && !config.modules.includes("chat")) throw new Error("Install the Chat feature for this workspace first.");
+  await installChat({ data, archive: values.archive });
+  await enrollLocalService(config, "chat", port, values.organization);
+  console.log("The private Chat homeserver is enrolled. Start or restart the workspace to run it.");
 } else if (command === "add" && args[1] === "mail") {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, test: { type: "boolean" } } });
   if (!values.test) throw new Error("Only the local test can be added on this machine for now: open-workspace add mail --test. Connect a mail server of your own in Admin › Apps › Mail.");

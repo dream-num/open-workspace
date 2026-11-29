@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ProcessingState, TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { ArtifactPermissions, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
+import type { ArtifactPermissions, RecordedMeeting, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService, TranscriptResult } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
@@ -18,6 +18,25 @@ const transcriptResource = (workspace: string, id: string) => ({ workspace, id, 
 const recordingResource = (workspace: string, id: string) => ({ workspace, id, type: "recording.recording" });
 const unavailable = () => new WorkspaceError("not_found", "This transcript is not available.");
 const changed = () => new WorkspaceError("conflict", "The recording or its transcript changed during processing.");
+
+const checkpointOf = (part: RecordedMicrophone) => part.segment === undefined ? part.track : JSON.stringify([part.track, part.segment]);
+
+/** Keep a partially committed track on its original plan across worker restarts or code updates. */
+export function pendingMicrophones(meeting: RecordedMeeting, checkpoints: string[]) {
+  const completed = new Set(checkpoints);
+  const joined = new Map(meeting.joinedMicrophones?.map(mic => [mic.track, mic]));
+  for (const part of meeting.microphones) if (completed.has(checkpointOf(part))) joined.delete(part.track);
+  const pending: RecordedMicrophone[] = [];
+  for (const part of meeting.microphones) {
+    const selected = joined.get(part.track) ?? part;
+    const key = checkpointOf(selected);
+    if (!completed.has(key) && !completed.has(part.track)) {
+      pending.push(selected);
+      completed.add(key);
+    }
+  }
+  return pending;
+}
 
 export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResult): TranscriptSegment[] {
   const language = result.language?.trim() || "und";
@@ -129,9 +148,8 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
         return next;
       });
     }
-    for (const track of meeting.microphones) {
-      const checkpoint = track.segment === undefined ? track.track : JSON.stringify([track.track, track.segment]);
-      if (row.completedTracks.includes(checkpoint)) continue;
+    for (const track of pendingMicrophones(meeting, row.completedTracks)) {
+      const checkpoint = checkpointOf(track);
       await authorize();
       const bytes = await source.read(serviceContext, recordingRef.id, sourceRevision, track.track, signal, track.segment);
       const result = await models.transcribe({ use: speechUse, audio: { bytes, mediaType: "audio/ogg", durationMs: track.durationMs, authorize }, priority: "batch", signal }, context);

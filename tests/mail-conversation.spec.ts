@@ -103,7 +103,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     expect(await requests()).toEqual([]);
     const read = { toolCalls: [{ name: "mail_thread_get", arguments: target }] };
     const unrelated = { toolCalls: [{ name: "mail_thread_get", arguments: { mailbox: alice, message: otherId } }] };
-    await script([unrelated, read, { text: "The handoff reference is orchard-7241." }]);
+    await script([unrelated, read, { text: JSON.stringify({ text: "The handoff reference is orchard-7241." }) }]);
     await summary.click();
     const confirm = side.getByRole("alertdialog");
     // Each read outside the workspace follows the organization's normal approval policy.
@@ -122,7 +122,8 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     expect(JSON.stringify(turns[0].messages)).toContain("mail_thread_get");
     expect(JSON.stringify(turns[0].messages)).not.toContain(body);
     expect(JSON.stringify(turns[1].messages.filter(message => message.role === "tool"))).toContain("selected mail conversation");
-    expect(JSON.stringify(turns[2].messages.filter(message => message.role === "tool"))).toContain(body);
+    expect(turns[2].tools).toEqual([]);
+    expect(JSON.stringify(turns[2].messages.filter(message => message.role === "user"))).toContain(body);
     expect(JSON.stringify(turns)).not.toContain(other);
     const answer = "I received orchard-7241 and will complete the handoff.";
     await script([{ toolCalls: [{ name: "mail_draft_save", arguments: { mailbox: alice, reply: opened.id, subject: "Unverified guess", to: [bob], text: "Not from the conversation." } }] }, { text: "Your reply was saved without a write." }, { text: JSON.stringify({ text: answer }) }]);

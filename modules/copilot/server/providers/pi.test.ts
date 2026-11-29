@@ -133,8 +133,9 @@ test("a Mail summary withholds the answer until the full response and current re
   const read = { id: "read", name: "mail_thread_get", input: { mailbox: "group", message: "dispatch" } };
   const thread: AgentTool = { ...sheetRead, name: read.name, capability: "mail.thread.get", input: { type: "object" },
     execute: async () => ({ text: "The last message moved the pickup.", isError: false }) };
-  for (const outcome of ["allowed", "revoked", "truncated", "another call"]) {
-    const result = { text: "The pickup moved to Friday.", ...(outcome === "truncated" && { finish: "length" as const }),
+  for (const outcome of ["allowed", "revoked", "truncated", "filtered", "unknown finish", "another call"]) {
+    const result = { output: { text: "The pickup moved to Friday." }, ...(outcome === "truncated" && { finish: "length" as const }),
+      ...(outcome === "filtered" && { finish: "content-filter" as const }), ...(outcome === "unknown finish" && { finish: "other" as const }),
       ...(outcome === "another call" && { toolCalls: [{ ...read, id: "another" }] }) };
     const { models, asked } = scriptedModels([{ toolCalls: [read] }, result]);
     const { hooks, events } = recorder();
@@ -147,7 +148,7 @@ test("a Mail summary withholds the answer until the full response and current re
     const final = await run.done;
     assert.equal(asked.length, 2);
     assert.equal(asked[1].tools, undefined);
-    assert.deepEqual([final.state, final.answer], outcome === "allowed" ? ["done", result.text] : ["failed", ""]);
+    assert.deepEqual([final.state, final.answer], outcome === "allowed" ? ["done", result.output.text] : ["failed", ""]);
     if (outcome !== "allowed") assert.doesNotMatch(JSON.stringify(events), /Friday/);
   }
 });

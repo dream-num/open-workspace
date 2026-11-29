@@ -3,17 +3,29 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { MailAction, ResolvedContext } from "@open-workspace/copilot-contracts";
 
 /** Keep only the selected thread's oldest-first message bodies and authors for its summary. */
-function summarySource(result: unknown) {
+export function summarySource(result: unknown) {
   if (!result || typeof result !== "object" || !("subject" in result) || typeof result.subject !== "string" ||
       !("messages" in result) || !Array.isArray(result.messages) || !result.messages.length) {
     throw new WorkspaceError("invalid_input", "The selected conversation has no readable messages.");
   }
+  const earlier = new Set<string>();
   const messages = result.messages.map((message: unknown) => {
     if (!message || typeof message !== "object" || !("text" in message) || typeof message.text !== "string" ||
         !("from" in message) || typeof message.from !== "string") {
       throw new WorkspaceError("invalid_input", "The selected conversation contains an unreadable message.");
     }
-    return { from: message.from, text: message.text };
+    const full = message.text.replaceAll("\r\n", "\n");
+    // The native reply quotes an earlier body verbatim. Keep any quote whose original is absent or differs.
+    const quote = /\n\nOn [^\n]+ wrote:\n(>[\s\S]*)$/.exec(full);
+    let text = full;
+    if (quote && quote.index > 0) {
+      const lines = quote[1].split("\n");
+      if (lines.every(line => line.startsWith(">")) && earlier.has(lines.map(line => line.replace(/^> ?/, "")).join("\n"))) {
+        text = full.slice(0, quote.index);
+      }
+    }
+    earlier.add(full);
+    return { from: message.from, text };
   });
   return JSON.stringify({ subject: result.subject, messages });
 }

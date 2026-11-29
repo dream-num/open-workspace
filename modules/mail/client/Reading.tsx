@@ -111,7 +111,9 @@ export function FileCard({ card }: { card: MailCard }) {
   const t = useT();
   const link = useRef<HTMLAnchorElement>(null);
   const [visible, setVisible] = useState(false);
-  const [file, setFile] = useState<WorkspaceFile | null>();
+  const [checked, setChecked] = useState<{ card: MailCard; file: WorkspaceFile | null }>();
+  // A freshly read message can already deny access while an older Drive request is still in flight.
+  const file = checked?.card === card ? checked.file : undefined;
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
@@ -127,14 +129,14 @@ export function FileCard({ card }: { card: MailCard }) {
       if (!document.hidden) {
         const found = await fileAsNow(card.file).catch(() => null);
         if (!current) return;
-        setFile(found);
+        setChecked({ card, file: found });
       }
       // As in the editor, recheck access even when a revoked reader stops receiving file events.
       if (visible) timer = window.setTimeout(check, 3000);
     }
     void check();
     return () => { current = false; window.clearTimeout(timer); };
-  }, [card.file, visible, refresh]);
+  }, [card, visible, refresh]);
   if (file === null || (file === undefined && card.access !== "open")) {
     return <a ref={link} className="ml-card restricted" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.restrictedLabel")}>
       <span className="ml-card-cover" aria-hidden="true"><Lock size={32}/></span>

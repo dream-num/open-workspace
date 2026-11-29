@@ -288,6 +288,8 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await call(hedy, "mailfixture.provider.point", { endpoints: {}, remoteHosts: ["127.0.0.1"] });
     sheet = (await call<{ id: string }>(ada, "office.document.create", { kind: "sheet", name: "Budget 2027", rows: [["First budget"]] })).id;
 
+    await call(grace, "mail.label.create", { mailbox: BOB, name: "Reviewed card" });
+
     // Grace writes to Alice with notes; Ada forwards that message whole to Grace, with the sheet as a card.
     await call(grace, "mail.message.send", { mailbox: BOB, to: [ALICE], subject: "Notes", text: "The notes.", attachments: [{ name: "notes.txt", type: "text/plain", content: Buffer.from("step one").toString("base64") }] });
     await visit(ada, "#/mail");
@@ -371,11 +373,47 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await call(ada, "drive.file.update", { id: sheet, name: "Budget 2027 revised" });
     await expect(open).toHaveAccessibleName("Open Budget 2027 revised in a new tab");
     if (firstCover) await expect.poll(coverBytes, { timeout: 30_000 }).not.toBe(firstCover);
-    await call(ada, "drive.access.revoke", { id: sheet, subject: { kind: "user", id: idOf("Grace Hopper") } });
-    await expect(restricted).toBeVisible();
-    await expect(files.locator("img")).toHaveCount(0);
-    await expect(files).not.toContainText("Budget 2027 revised");
-    expect([403, 404]).toContain((await grace.request.get(api(`files/${sheet}`))).status());
+    // Applying a label rereads this open conversation, including its current authorization for each card.
+    const rereadCard = async (access: "open" | "restricted") => {
+      await grace.getByRole("button", { name: "Labels", exact: true }).click();
+      const answer = grace.waitForResponse(api("capabilities/mail.thread.get"));
+      await grace.getByRole("menuitemcheckbox", { name: "Reviewed card" }).click();
+      const { messages } = await (await answer).json();
+      expect(messages).toEqual(expect.arrayContaining([expect.objectContaining({
+        cards: expect.arrayContaining([expect.objectContaining({ file: sheet, access })]),
+      })]));
+      await grace.keyboard.press("Escape");
+    };
+    await rereadCard("open");
+    // An older successful Drive reply arriving after Mail reports a revocation must not reveal the card again.
+    const fileUrl = api(`files/${sheet}`);
+    const pending = Promise.withResolvers<void>();
+    const releaseOld = Promise.withResolvers<void>();
+    const releaseNew = Promise.withResolvers<void>();
+    await grace.route(fileUrl, async route => {
+      const response = await route.fetch();
+      if (response.ok()) pending.resolve();
+      await (response.ok() ? releaseOld : releaseNew).promise;
+      await route.fulfill({ response });
+    });
+    try {
+      await pending.promise;
+      await call(ada, "drive.access.revoke", { id: sheet, subject: { kind: "user", id: idOf("Grace Hopper") } });
+      await rereadCard("restricted");
+      await expect(restricted).toBeVisible();
+      const oldReply = grace.waitForResponse(response => response.url() === fileUrl && response.ok());
+      releaseOld.resolve();
+      await (await oldReply).finished();
+      await grace.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await expect(restricted).toBeVisible();
+      await expect(files.locator("img")).toHaveCount(0);
+      await expect(files).not.toContainText("Budget 2027 revised");
+      expect([403, 404]).toContain((await grace.request.get(fileUrl)).status());
+    } finally {
+      releaseOld.resolve();
+      releaseNew.resolve();
+      await grace.unroute(fileUrl);
+    }
 
     // A message with remote pictures and a tracking pixel shows neither until asked, then through the workspace (MAT-10).
     await seedHtml(BOB, {

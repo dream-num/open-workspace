@@ -214,7 +214,7 @@ export default {
   "meet.transcript.generate": "生成转写文字",
   "meet.transcript.endpoint": "麦克风 {endpoint}",
   "meet.transcript.silence": "未识别到语音。",
-  "meet.transcript.queuePosition": "{count, plural, =0 {下一份转写的是这段录音} other {前面还有 # 段录音等待转写}}",
+  "meet.transcript.queuePosition": "{count, plural, =0 {下一份转写的是这段录音} other {前面还有 # 个转写任务}}",
   "meet.transcript.retryTime": "转写正在等待，最早将于 {time, date, medium} {time, time, medium} 重试。",
   "meet.transcript.state.queued": "等待转写",
   "meet.transcript.state.running": "正在转写录音",

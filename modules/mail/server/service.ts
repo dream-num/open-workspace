@@ -145,6 +145,7 @@ export function createMail(deps: {
   events?: Events;
   audit?: AuditRepository;
   /** Who people of the organization are, by id; someone not a member is left out. */
+  activeMember?: (workspace: string, user: string) => Promise<boolean>;
   people?: (workspace: string, ids: string[]) => Promise<{ id: string; name: string }[]>;
   wait?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -250,9 +251,19 @@ export function createMail(deps: {
       }
     };
     if (mode === "test" && isAdministrator(context)) {
-      for (const { address, name } of await testMailboxes(await provider.client(context.workspace))) add(address, name);
+      const retained = new Set((await repository.bindings(context.workspace)).filter(row => row.retained).map(row => row.address));
+      for (const { address, name } of await testMailboxes(await provider.client(context.workspace))) if (!retained.has(address)) add(address, name);
     }
-    if (mode !== "off") for (const binding of bindings) if (binding.provider === "stalwart" && binding.state === "active") add(binding.address, context.actor.name || binding.address);
+    if (mode !== "off") for (const binding of bindings) {
+      if (ownsSettings(binding)) add(binding.address, context.actor.name || binding.address);
+      if (binding.provider === "stalwart" && binding.kind === "delegated" && binding.retained && owned.has(binding.via ?? "")) {
+        const writable = ["sharedMailboxes", "sendAs", "manageAccounts", "drafts", "labels", "archive", "trash", "deliveryStatus"];
+        const available = abilitiesOf("stalwart").map(entry => writable.includes(entry.ability)
+          ? { ...entry, available: false, reason: "This retained mailbox is read-only." } : entry);
+        found.push({ address: binding.address, name: binding.address, provider: "stalwart", kind: "delegated",
+          rights: { read: true, sendAs: false, manage: false }, conditions: conditions(), abilities: available, ...own });
+      }
+    }
     // E3: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
     // waits to be reconnected is listed with its state, so that the menu can say so (MAT-06).
     for (const binding of bindings) {
@@ -294,14 +305,14 @@ export function createMail(deps: {
 
   /** The stored mailbox through which a person reaches shared ones at the provider: their first own one there. */
   async function viaOf(workspace: string, user: string) {
-    return (await repository.bindings(workspace, user)).find((binding) => binding.provider === "stalwart" && binding.state === "active")?.address;
+    return (await repository.bindings(workspace, user)).find(ownsSettings)?.address;
   }
 
   /**
    * Whether the caller may use a mailbox for what they ask, checked on the server for each call (MAIL-004), and how
    * the provider reaches it. A mailbox they may not use is refused the same way whether it exists or not.
    */
-  async function use(context: ExecutionContext, address: string, need: "read" | "sendAs" = "read"): Promise<{ mailbox: Mailbox; access: MailboxAccess }> {
+  async function use(context: ExecutionContext, address: string, need: "read" | "sendAs" | "modify" = "read"): Promise<{ mailbox: Mailbox; access: MailboxAccess }> {
     const wanted = address.trim().toLowerCase();
     const own = await personal(context);
     const mine = own.find((mailbox) => mailbox.address === wanted);
@@ -313,6 +324,15 @@ export function createMail(deps: {
       const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
       return { mailbox: mine, access: { address: wanted, owner: context.actor.id, ...(binding?.via ? { via: binding.via } : {}) } };
     }
+    if (mine?.kind === "delegated") {
+      if (need !== "read") throw new WorkspaceError("forbidden", "This retained mailbox is read-only.");
+      const bindings = await repository.bindings(context.workspace, context.actor.id);
+      const binding = bindings.find(row => row.address === wanted && row.provider === "stalwart" && row.kind === "delegated");
+      if (!binding?.retained || !binding.via || !bindings.some(row => row.address === binding.via && ownsSettings(row))) {
+        throw new WorkspaceError("forbidden", "The successor no longer has this retained mailbox.");
+      }
+      return { mailbox: mine, access: { address: wanted, via: binding.via, retained: binding.retained } };
+    }
     if (mine) return { mailbox: mine, access: { address: wanted } };
     // Not one the person connected: it is the organization's mail server's, which may not be set up.
     await configured(context);
@@ -321,7 +341,7 @@ export function createMail(deps: {
     if (!member || !record || !(member.read || member.sendAs)) {
       throw new WorkspaceError("forbidden", `You may not use the mailbox ${wanted}. mail.mailbox.list names the ones you may.`, { hintCapabilities: ["mail.mailbox.list"] });
     }
-    if (need === "read" && !member.read) throw new WorkspaceError("forbidden", `You may send as ${wanted} but not read its mail.`);
+    if (need !== "sendAs" && !member.read) throw new WorkspaceError("forbidden", `You may send as ${wanted} but not read its mail.`);
     if (need === "sendAs" && !member.sendAs) throw new WorkspaceError("forbidden", `You may read ${wanted} but not send as it. Someone who manages it can let you.`);
     const via = await viaOf(context.workspace, context.actor.id) ?? own[0]?.address;
     if (!via) throw new WorkspaceError("precondition_failed", `You reach ${wanted} through a mailbox of your own on the organization's mail server, and you have none. An administrator gives you one in Admin › Apps › Mail.`);
@@ -787,7 +807,7 @@ export function createMail(deps: {
       if (current.mode === "test") overview.testMailboxes = await testMailboxes(client);
       const bindings = (await repository.bindings(context.workspace)).filter((binding) => binding.provider === "stalwart");
       const names = await namesOf(context.workspace, bindings.map((binding) => binding.user));
-      overview.bindings = bindings.map((binding) => ({ user: binding.user, name: names.get(binding.user) ?? binding.user, address: binding.address }));
+      overview.bindings = bindings.map((binding) => ({ user: binding.user, name: names.get(binding.user) ?? binding.user, address: binding.address, ...(binding.retained && { retained: true as const }) }));
       return overview;
     },
 
@@ -817,7 +837,7 @@ export function createMail(deps: {
     },
 
     async mark(context: ExecutionContext, input: { mailbox: string; messages: string[]; seen: boolean }) {
-      const { mailbox, access } = await use(context, input.mailbox);
+      const { mailbox, access } = await use(context, input.mailbox, "modify");
       const messages = [...new Set(input.messages)];
       await providerFor(mailbox.provider).mark(context.workspace, access, messages, input.seen);
       await deps.events?.publish(context, "mail.message.marked", { mailbox: mailbox.address, messages, seen: input.seen }, { subject: mailbox.address });
@@ -1094,7 +1114,7 @@ export function createMail(deps: {
     },
 
     async labelCreate(context: ExecutionContext, input: { mailbox: string; name: string }): Promise<{ mailbox: string; label: MailLabel }> {
-      const { mailbox, access } = await use(context, input.mailbox);
+      const { mailbox, access } = await use(context, input.mailbox, "modify");
       const name = labelName(input.name);
       const label = await able(mailbox, "labels", "createLabel")(context.workspace, access, name);
       await deps.events?.publish(context, "mail.label.changed", { mailbox: mailbox.address, label: label.id, name: label.name, state: "created" }, { subject: mailbox.address });
@@ -1102,14 +1122,14 @@ export function createMail(deps: {
     },
 
     async labelRename(context: ExecutionContext, input: { mailbox: string; label: string; name: string }): Promise<{ mailbox: string; label: MailLabel }> {
-      const { mailbox, access } = await use(context, input.mailbox);
+      const { mailbox, access } = await use(context, input.mailbox, "modify");
       const label = await able(mailbox, "labels", "renameLabel")(context.workspace, access, input.label, labelName(input.name));
       await deps.events?.publish(context, "mail.label.changed", { mailbox: mailbox.address, label: label.id, name: label.name, state: "renamed" }, { subject: mailbox.address });
       return { mailbox: mailbox.address, label };
     },
 
     async labelDelete(context: ExecutionContext, input: { mailbox: string; label: string }) {
-      const { mailbox, access } = await use(context, input.mailbox);
+      const { mailbox, access } = await use(context, input.mailbox, "modify");
       await able(mailbox, "labels", "deleteLabel")(context.workspace, access, input.label);
       await deps.events?.publish(context, "mail.label.changed", { mailbox: mailbox.address, label: input.label, state: "deleted" }, { subject: mailbox.address });
       return { mailbox: mailbox.address, label: input.label, deleted: true };
@@ -1117,7 +1137,7 @@ export function createMail(deps: {
 
     /** Puts labels on messages and takes them off, in one step. */
     async label(context: ExecutionContext, input: { mailbox: string; messages: string[]; add?: string[]; remove?: string[] }) {
-      const { mailbox, access } = await use(context, input.mailbox);
+      const { mailbox, access } = await use(context, input.mailbox, "modify");
       const add = [...new Set(input.add ?? [])];
       const remove = [...new Set(input.remove ?? [])].filter((id) => !add.includes(id));
       if (!add.length && !remove.length) throw new WorkspaceError("invalid_input", "Name a label to put on (add) or to take off (remove).");
@@ -1129,7 +1149,7 @@ export function createMail(deps: {
 
     /** Archives messages, moves them to the Trash, or back to the inbox (Gmail's Archive, Delete and Move to Inbox). */
     async move(context: ExecutionContext, input: { mailbox: string; messages: string[]; to: MailMove }) {
-      const { mailbox, access } = await use(context, input.mailbox);
+      const { mailbox, access } = await use(context, input.mailbox, "modify");
       const messages = [...new Set(input.messages)];
       const ability = input.to === "inbox" ? (mailbox.abilities?.find(entry => entry.ability === "archive")?.available ? "archive" : "trash") : input.to;
       await able(mailbox, ability, "move")(context.workspace, access, messages, input.to);
@@ -1233,12 +1253,57 @@ export function createMail(deps: {
       return { address, removed: true };
     },
 
+    /** Exposes an existing provider grant only after the operator has taken the leaver out of service. */
+    async retain(context: ExecutionContext, input: { former: string; successor: string; address: string; via: string }) {
+      administrator(context, "retain a leaver's mailbox");
+      await configured(context);
+      await deps.regions?.check(context, "stalwart");
+      const address = input.address.trim().toLowerCase();
+      const via = input.via.trim().toLowerCase();
+      if (!ADDRESS.test(address) || !ADDRESS.test(via) || address === via || input.former === input.successor) {
+        throw new WorkspaceError("invalid_input", "Choose two different people with separate mailboxes.");
+      }
+      if (!deps.activeMember || await deps.activeMember(context.workspace, input.former) || !await deps.activeMember(context.workspace, input.successor)) {
+        throw new WorkspaceError("precondition_failed", "Suspend the leaver in this organization and choose an active successor.");
+      }
+      const checkBindings = (rows: MailBindingRecord[]) => {
+        const same = rows.filter(row => row.address === address);
+        const prior = same.find(row => row.user === input.successor && row.via === via && row.retained?.former === input.former);
+        const readers = rows.filter(row => row.address === via && ownsSettings(row));
+        if (readers.length !== 1 || readers[0].user !== input.successor ||
+          same.length !== 1 || (!prior && !same.some(row => row.user === input.former && ownsSettings(row)))) {
+          throw new WorkspaceError("precondition_failed", "The original personal mailbox and the successor's own mailbox must be bound to the selected people.");
+        }
+        return prior;
+      };
+      checkBindings(await repository.bindings(context.workspace));
+      const providerAccess = await (await provider.client(context.workspace)).retainedAccess(address, via);
+      const result = { former: input.former, successor: input.successor, address, via, account: providerAccess.account, readOnly: true, sessionDrain: "operator" };
+      const changed = await repository.atomically(async store => {
+        const prior = checkBindings(await store.bindings(context.workspace));
+        if (prior?.retained) {
+          if (prior.retained.server !== providerAccess.server || prior.retained.account !== providerAccess.account || prior.retained.readerAccount !== providerAccess.readerAccount) {
+            throw new WorkspaceError("conflict", "The mail server or one of the original accounts has changed.");
+          }
+          return false;
+        }
+        if (!await store.removeBinding(context.workspace, input.former, address)) throw new WorkspaceError("conflict", "The original binding changed during retention.");
+        await store.putBinding({ workspace: context.workspace, user: input.successor, address, via, provider: "stalwart", state: "active", kind: "delegated", retained: { ...providerAccess, former: input.former }, createdAt: now() });
+        return true;
+      });
+      if (changed) await deps.events?.publish(context, "mail.mailbox.retained", result, { subject: address });
+      return result;
+    },
+
     /** Gives a person a mailbox the mail server holds, or takes it away (MAIL-010). For administrators. */
     async bind(context: ExecutionContext, input: { user: string; address: string; bound: boolean }) {
       administrator(context, "give people mailboxes");
       await configured(context);
       const address = input.address.trim().toLowerCase();
       if (input.bound) {
+        if ((await repository.bindings(context.workspace)).some(row => row.address === address && row.retained)) {
+          throw new WorkspaceError("conflict", "This mailbox is retained with read-only access.");
+        }
         if (!await isMember(context.workspace, input.user)) throw new WorkspaceError("invalid_input", `${input.user} is not a member of the organization.`);
         if (!await provider.hasMailbox(context.workspace, address)) throw new WorkspaceError("not_found", `The mail server has no mailbox ${address}. Its accounts are counted in Admin › Apps › Mail.`);
         if ((await repository.bindings(context.workspace, input.user)).some((binding) => binding.address === address && binding.provider !== "stalwart")) {

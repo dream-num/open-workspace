@@ -4,7 +4,7 @@ import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { row, side } from "./support/workspace";
 
-test("Drive summarizes one selected document without opening, changing or reading its neighbor", async ({ page }, info) => {
+test("Drive summarizes one native document and answers questions about the documents selected together", async ({ page }, info) => {
   test.setTimeout(90_000);
   const site = await freshServer(WITH_AI, "embedded");
   const model = await startModelStub();
@@ -27,7 +27,7 @@ test("Drive summarizes one selected document without opening, changing or readin
     const neighborText = "Staff rotation reserve XA-837.";
     const file = await call("office.document.create", { kind: "doc", name: title, text: selectedText });
     const neighbor = await call("office.document.create", { kind: "smartdoc", name: otherTitle, text: neighborText });
-    await call("drive.folder.create", { name: folderTitle });
+    const folder = await call("drive.folder.create", { name: folderTitle });
     const control = "http://127.0.0.1:" + model.port + "/stub/";
     await page.request.post(control + "reset");
     const requests = async () => (await (await page.request.get(control + "requests")).json() as {
@@ -55,8 +55,18 @@ test("Drive summarizes one selected document without opening, changing or readin
     await expect(row(page, title)).toHaveAttribute("aria-selected", "true");
     await expect(row(page, otherTitle)).toHaveAttribute("aria-selected", "true");
     await expect(shortcut).toHaveCount(0);
-    await row(page, folderTitle).click();
-    await expect(shortcut).toHaveCount(0);
+    const compare = panel.getByRole("listitem").filter({ hasText: "Compare the selected documents" });
+    const sourceList = panel.getByText("Can read 2 selected documents when you ask", { exact: true });
+    await expect(compare).toBeVisible();
+    await sourceList.click();
+    await expect(panel.locator(".cp-source-list li")).toHaveText([title, otherTitle]);
+    const sourceMeasures = { source: await sourceList.boundingBox(), suggestion: await compare.boundingBox() };
+    await info.attach("desktop-drive-selected-sources", { body: await panel.screenshot(), contentType: "image/png" });
+    await info.attach("desktop-drive-selected-source-measures", { body: JSON.stringify(sourceMeasures), contentType: "application/json" });
+    await row(page, folderTitle).click({ modifiers: ["ControlOrMeta"] });
+    await expect(panel.getByText("To ask about several files, select 2 to 20 readable Docs or Smart Docs.")).toBeVisible();
+    await expect(compare).toHaveCount(0);
+    await expect(panel.getByRole("textbox", { name: "Ask Copilot" })).toBeDisabled();
     await row(page, title).click();
     await expect(shortcut).toBeVisible();
     await page.getByRole("button", { name: "Clear selection" }).click();
@@ -85,12 +95,78 @@ test("Drive summarizes one selected document without opening, changing or readin
     expect(await call("office.doc.read", { id: file.id })).toBe(selectedText);
     expect(await call("office.doc.read", { id: neighbor.id })).toBe(neighborText);
 
+    await test.step("Drive answers from the documents selected together and drops a stale selection", async () => {
+      await page.request.post(control + "reset");
+      const unrelated = await call("office.document.create", { kind: "doc", name: "Other schedule", text: "Private winter reserve 3845." });
+      const pending = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+      const resolve = "**/capabilities/copilot.context.resolve";
+      await page.route(resolve, async route => {
+        const request = route.request().postDataJSON().context;
+        const response = await route.fetch();
+        if (request.providerId === "drive.documents" && request.resources.some((ref: { id: string }) => ref.id === unrelated.id)) {
+          pending.resolve();
+          await release.promise;
+        }
+        await route.fulfill({ response });
+      });
+      try {
+        await row(page, "Other schedule").click({ modifiers: ["ControlOrMeta"] });
+        await pending.promise;
+        await row(page, title).click();
+        await row(page, otherTitle).click({ modifiers: ["ControlOrMeta"] });
+        await expect(sourceList).toBeVisible();
+        const stale = page.waitForResponse(response => response.url().endsWith("/copilot.context.resolve") &&
+          response.request().postDataJSON().context.resources.some((ref: { id: string }) => ref.id === unrelated.id));
+        release.resolve();
+        await (await stale).finished();
+        await sourceList.click();
+        await expect(panel.locator(".cp-source-list li")).toHaveText([title, otherTitle]);
+        expect(await requests()).toEqual([]);
+        const answer = "Use loading gate G-419 and staffing reserve XA-837.";
+        await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ text: answer }] } });
+        const start = page.waitForRequest(req => req.url().endsWith("/copilot.run.start"));
+        const field = panel.getByRole("textbox", { name: "Ask Copilot" });
+        await field.fill("Which gate and staffing reserve should I use?");
+        await field.press("Enter");
+        const submitted = (await start).postDataJSON();
+        expect(submitted.docAction).toBe("referenceDocuments");
+        expect(submitted.context.contentRefs.map((ref: { input: object }) => ref.input)).toEqual([{ id: file.id }, { id: neighbor.id }]);
+        await expect(panel.locator(".cp-text").last()).toHaveText(answer);
+        const exchanges = await requests();
+        expect(exchanges).toHaveLength(1);
+        const sent = JSON.stringify(exchanges[0].messages);
+        expect(sent).toContain(selectedText);
+        expect(sent).toContain(neighborText);
+        expect(sent).not.toContain("Private winter reserve 3845.");
+        await expect(page).toHaveURL(site.origin + "/#/files");
+      } finally {
+        release.resolve();
+        await page.unroute(resolve);
+      }
+    });
+
     await call("drive.file.trash", { id: neighbor.id });
     await side(page, "Trash").click();
     await row(page, otherTitle).click();
     await expect(row(page, otherTitle)).toHaveAttribute("aria-selected", "true");
     await expect(panel.getByRole("status").filter({ hasText: "Can read " + otherTitle })).toHaveCount(0);
     await expect(shortcut).toHaveCount(0);
+
+    await test.step("Drive admits twenty sources and refuses the entire next selection", async () => {
+      const add = (number: number) => call("office.document.create", { folder: folder.id, kind: "doc", name: "Source " + number, text: "Inventory " + number });
+      for (let number = 1; number <= 20; number++) await add(number);
+      await page.goto(site.origin + "/#/files");
+      await row(page, folderTitle).dblclick();
+      const first = row(page, "Source 1");
+      await first.click();
+      await first.press("ControlOrMeta+a");
+      await expect(panel.getByText("Can read 20 selected documents when you ask", { exact: true })).toBeVisible();
+      await add(21);
+      const twentyFirst = row(page, "Source 21");
+      await twentyFirst.click({ modifiers: ["ControlOrMeta"] });
+      await expect(panel.getByText("To ask about several files, select 2 to 20 readable Docs or Smart Docs.")).toBeVisible();
+      await expect(panel.getByRole("textbox", { name: "Ask Copilot" })).toBeDisabled();
+    });
   } finally {
     try { await model.close(); } finally { await site.stop(); }
   }

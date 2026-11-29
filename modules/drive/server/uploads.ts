@@ -16,7 +16,7 @@ import {
 import type { FilesAccess } from "./access.ts";
 import { newBlobKey, UPLOAD_LIFETIME } from "./blobs.ts";
 import type { Announce } from "./documents.ts";
-import { putNewFile } from "./projects.ts";
+import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository, StoredUpload, UploadEntry } from "./repository.ts";
 
 /*
@@ -58,6 +58,7 @@ const tooLarge = (limit: number) => new WorkspaceError("invalid_input",
 export interface UploadOptions {
   /** The repository whose transactions remove the bytes a change stops naming (blobs.ts, `releasing`). */
   repository: FilesRepository;
+  putNewFile: PutNewFile;
   access: FilesAccess;
   blobs: BlobStorage;
   announce: Announce;
@@ -78,7 +79,7 @@ export function directUpload(caller: Caller): boolean {
 }
 
 export function uploadsOf(options: UploadOptions) {
-  const { repository, access, blobs, announce, largest, release } = options;
+  const { repository, putNewFile, access, blobs, announce, largest, release } = options;
   const now = options.now ?? Date.now;
 
   const sessionOf = (upload: StoredUpload, offset = upload.received): UploadSession => ({

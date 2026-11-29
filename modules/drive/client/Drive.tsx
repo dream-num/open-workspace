@@ -16,7 +16,7 @@ import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } 
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
-import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -279,17 +279,19 @@ export function Drive({ route, files }: AppPageProps) {
   // What the person may do here, as the server said for each file: inside a folder, adding needs its editors' access.
   const mayAdd = !here || can(here, "canCreateChild");
   const principal = session?.principal;
-  const selected = selection.length === 1 ? picked[0] : undefined;
-  const selectedDocument = !trash && selected && (selected.kind === "doc" || selected.kind === "smartdoc") ? selected.id : undefined;
+  const nativeSelection = !trash && selection.length > 0 && selection.length === picked.length &&
+    selection.length <= CONTEXT_MAX_RESOURCES && picked.every(file => file.kind === "doc" || file.kind === "smartdoc");
+  const documentIds = nativeSelection ? selection : undefined;
+  const multipleDocuments = !trash && selection.length > 1;
   const workspace = principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   useEffect(() => {
-    if (!selectedDocument) return;
-    const resource = { workspace, type: FILE_RESOURCE, id: selectedDocument };
+    if (!documentIds && !multipleDocuments) return;
+    const resources = (documentIds ?? []).map(id => ({ workspace, type: FILE_RESOURCE, id }));
     return provideSurface(() => ({
-      moduleId: "drive", surfaceId: "drive:selection", providerId: providerId("drive", "document"), resources: [resource],
-      contentRefs: [{ resource, ...capability("office.doc.read", { id: selectedDocument }, "the selected document") }],
+      moduleId: "drive", surfaceId: "drive:selection", providerId: providerId("drive", multipleDocuments ? "documents" : "document"), resources,
+      contentRefs: resources.map(resource => ({ resource, ...capability("office.doc.read", { id: resource.id }, "the selected document") })),
     }), "editor");
-  }, [selectedDocument, workspace]);
+  }, [documentIds, multipleDocuments, workspace]);
   const mayCreateDrive = session === null ? !sharingHere()
     : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));

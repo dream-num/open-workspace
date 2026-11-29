@@ -1,6 +1,6 @@
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { documentPassage, driveDocument, inlineDocument, matchesPassage, type ResolvedContext } from "@open-workspace/copilot-contracts";
+import { documentPassage, driveDocument, hasDriveDocuments, inlineDocument, matchesPassage, type ResolvedContext } from "@open-workspace/copilot-contracts";
 
 export function selectedDocument(context?: ResolvedContext, proofreading = false) {
   const passage = documentPassage(context);
@@ -47,13 +47,13 @@ export function selectedDriveDocument(context?: ResolvedContext) {
   };
 }
 
-/** A person explicitly chose the open document and the other native documents to read together. */
+/** Read the complete set of native documents explicitly chosen in Drive or in the editor. */
 export function referencedDocuments(context?: ResolvedContext) {
   const main = context?.resources[0];
-  if (!context || !main || context.moduleId !== "office" || context.surfaceId !== main.kind + ":" + main.ref.id ||
-      context.providerId !== "office." + main.kind || context.resources.length < 2 || context.refused.length ||
+  const editor = main && context.moduleId === "office" && context.surfaceId === main.kind + ":" + main.ref.id && context.providerId === "office." + main.kind;
+  if (!context || (!editor && !hasDriveDocuments(context)) || context.resources.length < 2 || context.refused.length ||
       context.resources.some(({ ref, kind }) => ref.type !== "drive.file" || (kind !== "doc" && kind !== "smartdoc"))) {
-    throw new WorkspaceError("forbidden", "Select readable documents from the open document's workspace.");
+    throw new WorkspaceError("forbidden", "Select readable native documents from the same workspace.");
   }
   const ids = new Set(context.resources.map(({ ref }) => ref.id));
   if (ids.size !== context.resources.length) throw new WorkspaceError("invalid_input", "Select each source document once.");

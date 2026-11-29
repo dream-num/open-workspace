@@ -441,3 +441,45 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the share
   const unchanged = await capability(teamDriveOperations.list.id, {}, manager);
   assert.equal(unchanged.body[0].memberCount, undefined);
 });
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": administrators can disable and restore shared drive creation (W15)", async t => {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (pg) t.after(() => pg.stop());
+  const { capability, call, person, mcp, app } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,files,drive,admin",
+    ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
+  });
+  const admin = await person("hedy", "admin");
+  const member = await person("ada", "member");
+  const guest = await person("eve", "guest");
+  const importer = await person("grace", "member");
+  const program = await app("Create shared drives", member);
+  const create = (name: string) => capability(teamDriveOperations.create.id, { name }, member);
+  const setting = { key: "files.allowSharedDriveCreation", value: false, expectedVersion: 0 };
+  const existing = await create("Existing");
+  assert.equal(existing.status, 200);
+  assert.equal((await capability("admin.setting.change", setting, member)).status, 403);
+  assert.equal((await capability("admin.setting.change", setting, admin)).status, 200);
+
+  const project = { kind: "project", name: "New project", parentId: null };
+  assert.equal((await create("Blocked")).status, 403);
+  const tool = { name: "drive_drive_create", arguments: { name: "Program drive" } };
+  const denied = await mcp("tools/call", tool, program.headers);
+  assert.equal(denied.body.result.isError, true);
+  assert.match(denied.body.result.content[0].text, /turned off shared drive creation/);
+  assert.equal((await call("POST", routes.files, project, member)).status, 403);
+  const entry = { ...project, createdAt: 1, modifiedAt: 1 };
+  const imported = await call("POST", routes.catalogImport, { files: [
+    { ...entry, id: "personal", kind: "folder" }, { ...entry, id: "blocked" },
+  ] }, importer);
+  assert.equal(imported.status, 403);
+  assert.deepEqual((await call("GET", routes.files, undefined, importer)).body, []);
+  assert.equal((await capability("drive.drive.get", { id: existing.body.id }, member)).status, 200);
+  assert.equal((await call("POST", routes.files, { ...project, kind: "folder" }, member)).status, 201);
+  assert.deepEqual((await capability("drive.drive.list", {}, member)).body.map((drive: TeamDrive) => drive.id), [existing.body.id]);
+
+  assert.equal((await capability("admin.setting.change", { ...setting, value: true, expectedVersion: 1 }, admin)).status, 200);
+  const allowed = await mcp("tools/call", tool, program.headers);
+  assert.equal(JSON.parse(allowed.body.result.content[0].text).name, tool.arguments.name);
+  assert.equal((await capability(teamDriveOperations.create.id, { name: "Guest drive" }, guest)).status, 403);
+});

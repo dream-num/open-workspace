@@ -947,6 +947,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (input.docAction === "summarizeDriveDocument" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
         throw new WorkspaceError("forbidden", "Select exactly one document and its content in Drive before summarizing it.");
       }
+      if (input.context?.providerId === "drive.documents" &&
+          (input.docAction !== "referenceDocuments" || input.context.resources.length !== input.context.contentRefs?.length)) {
+        throw new WorkspaceError("forbidden", "Provide one whole-document read for each selected Drive document.");
+      }
       if (input.docAction === "proofreadPassage" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
         throw new WorkspaceError("forbidden", "Select exactly one saved passage to proofread.");
       }

@@ -12,6 +12,9 @@
 .cp-conversation { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .cp-context { align-self: flex-start; max-width: calc(100% - 32px); margin: 0 16px 8px; padding: 6px 12px; box-sizing: border-box; border: 1px solid var(--ow-color-outline-variant);
   border-radius: 8px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-source-list { flex-shrink: 0; }
+.cp-source-list summary { cursor: pointer; }
+.cp-source-list ul { max-height: 10rem; overflow: auto; overflow-wrap: anywhere; margin: 6px 0 0; padding-inline-start: 18px; }
 .cp-context-page, .cp-context-file, .cp-context-none { border-style: dashed; }
 .cp-scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px 16px; }
 .cp-empty { padding: 24px 0 8px; }

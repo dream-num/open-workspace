@@ -54,6 +54,7 @@ Needs: W5 and W13.
 2. Apply Drive roles and ceilings through the file authorization service.
 3. Move subtrees across personal and team storage without changing IDs or content. Recheck access in the transaction that changes placement, and verify both orderings of a move and a permission change.
 4. Show membership and settings in Shared drives and let administrators recover shared drives without a manager.
+5. Admin › Apps › Drive controls new shared drives across the organization. The same check applies when someone creates, copies or imports a shared drive. [Desktop scenario](../../tests/team-drives.spec.ts) and [HTTP and MCP scenarios](../../apps/api/src/team-drives.test.ts).
 
 Proves: DRV-02, including immediate revocation and retaining files when a member leaves, and ADM-03, including manager recovery without reading the files.
 

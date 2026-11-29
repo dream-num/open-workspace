@@ -199,15 +199,25 @@ export function surfaceAction(key: string) {
   }
 }
 
-/** A single native document selected in Drive, after the server resolved its kind and the reader's access. */
-export function driveDocument(context?: ResolvedContext | null) {
-  if (context?.providerId !== "drive.document" || context.moduleId !== "drive" || context.surfaceId !== "drive:selection" ||
-      context.resources.length !== 1 || context.refused.length || context.contentRefs.length !== 1) return;
-  const [{ ref, kind }] = context.resources;
-  const [source] = context.contentRefs;
-  if ((kind === "doc" || kind === "smartdoc") && ref.type === "drive.file" && source.capability === "office.doc.read" &&
+/** Each Drive selection pairs the actual file kind and grant with exactly one whole-document read. */
+function completeDriveReads(context: ResolvedContext) {
+  if (context.moduleId !== "drive" || context.surfaceId !== "drive:selection" || context.refused.length ||
+      context.resources.length !== context.contentRefs.length) return false;
+  const ids = new Set(context.resources.map(({ ref }) => ref.id));
+  return ids.size === context.resources.length && context.resources.every(({ ref, kind }, index) => {
+    const source = context.contentRefs[index];
+    return (kind === "doc" || kind === "smartdoc") && ref.type === "drive.file" && source.capability === "office.doc.read" &&
       source.resource.workspace === ref.workspace && source.resource.type === ref.type && source.resource.id === ref.id &&
-      source.input.id === ref.id && Object.keys(source.input).length === 1) return ref;
+      source.input.id === ref.id && Object.keys(source.input).length === 1;
+  });
+}
+
+export function driveDocument(context?: ResolvedContext | null) {
+  if (context?.providerId === "drive.document" && context.resources.length === 1 && completeDriveReads(context)) return context.resources[0].ref;
+}
+
+export function hasDriveDocuments(context?: ResolvedContext | null) {
+  return context?.providerId === "drive.documents" && context.resources.length >= 2 && completeDriveReads(context);
 }
 
 /** The saved native title currently open in the presentation editor. Only its address is captured. */

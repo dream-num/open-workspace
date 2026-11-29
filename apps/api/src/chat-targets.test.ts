@@ -614,38 +614,42 @@ for (const engine of ["sqlite", "postgres"] as const) {
         const selfRoom = await ok<{ id: string }>("chat.conversation.self", {});
         const selfMessage = await ok<{ text: string }>("chat.message.get", { conversation: selfRoom.id, message: written.steps[0].outputValue.destinations[1].message });
         assert.equal(selfMessage.text, example.text);
-        // A replacement credential makes the queued route stale while its original address is being read.
-        const heldAddress = webhookAddresses.teams + "-held-flow";
-        const heldTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: heldAddress, conversation: "Held flow" });
-        const heldText = "A queued quote whose destination changed";
-        const onlyOutside = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition: {
-          ...definition, do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: heldText, recipients: [{ kind: "target", id: heldTarget.id }] } } }],
-        } });
-        await ok("automation.flow.turnon", { id: onlyOutside.id, revision: onlyOutside.draftRevision });
-        const queued = await ok<{ run: string }>("automation.flow.run", { id: onlyOutside.id, mode: "live", input: quote });
-        await drive();
-        const receipt = await ok<{ steps: { outputValue: Shown }[] }>("automation.run.get", { id: queued.run });
-        const task = receipt.steps[0].outputValue.destinations[0].task!;
-        let preparing!: () => void, resume!: () => void;
-        const entered = new Promise<void>(resolve => { preparing = resolve; });
-        const released = new Promise<void>(resolve => { resume = resolve; });
-        const reader = secrets.read.bind(secrets);
-        const held = t.mock.method(secrets, "read", async (ref: string) => {
-          const value = await reader(ref);
-          if (value === heldAddress) { preparing(); await released; }
-          return value;
-        });
-        const dispatch = drive();
-        try {
-          await entered;
-          await ok(ops.update.id, { id: heldTarget.id, address: heldAddress + "-replaced" });
-        } finally {
-          resume();
-          held.mock.restore();
-          await dispatch;
+        // Change standing policy while the worker is obtaining its final destination credential.
+        for (const change of ["destination", "chat", "automation"]) {
+          const heldAddress = webhookAddresses.teams + "-held-flow-" + change;
+          const heldTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: heldAddress, conversation: "Held flow " + change });
+          const heldText = "A queued quote with a changed " + change;
+          const onlyOutside = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition: {
+            ...definition, do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: heldText, recipients: [{ kind: "target", id: heldTarget.id }] } } }],
+          } });
+          await ok("automation.flow.turnon", { id: onlyOutside.id, revision: onlyOutside.draftRevision });
+          const queued = await ok<{ run: string }>("automation.flow.run", { id: onlyOutside.id, mode: "live", input: quote });
+          await drive();
+          const receipt = await ok<{ steps: { outputValue: Shown }[] }>("automation.run.get", { id: queued.run });
+          const task = receipt.steps[0].outputValue.destinations[0].task!;
+          let preparing!: () => void, resume!: () => void;
+          const entered = new Promise<void>(resolve => { preparing = resolve; });
+          const released = new Promise<void>(resolve => { resume = resolve; });
+          const reader = secrets.read.bind(secrets);
+          const held = t.mock.method(secrets, "read", async (ref: string) => {
+            const value = await reader(ref);
+            if (value === heldAddress) { preparing(); await released; }
+            return value;
+          });
+          const dispatch = drive();
+          try {
+            await entered;
+            if (change === "destination") await ok(ops.update.id, { id: heldTarget.id, address: heldAddress + "-replaced" });
+            else await ok("workspace.module.turn", { module: change, on: false });
+          } finally {
+            resume();
+            held.mock.restore();
+            await dispatch;
+          }
+          if (change !== "destination") await ok("workspace.module.turn", { module: change, on: true });
+          assert.equal((await outcome(task))?.sent, false, change);
+          assert.ok(!stand.posts.some(post => JSON.stringify(post.body).includes(heldText)), "the old and new receivers read zero bytes");
         }
-        assert.equal((await outcome(task))?.sent, false);
-        assert.ok(!stand.posts.some(post => JSON.stringify(post.body).includes(heldText)), "the old and new receivers read zero bytes");
         await ok("drive.access.grant", { id: flow.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
         const shared = await tool<Shown>("chat.flowmessage.preview", example);
         assert.equal(shared.personal, false);

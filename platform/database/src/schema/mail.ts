@@ -138,13 +138,13 @@ export interface MailBindingRow {
 }
 export const bindingValues = (binding: MailBindingRecord) => [
   binding.workspace, binding.user, binding.address, binding.provider, binding.state, binding.createdAt,
-  binding.secret ?? null, binding.kind ?? null, binding.via ?? null, binding.name ?? null, binding.retained ? JSON.stringify(binding.retained) : binding.server ? JSON.stringify(binding.server) : null, binding.reason ?? null,
+  binding.secret ?? null, binding.kind ?? null, binding.via ?? null, binding.name ?? null, JSON.stringify(binding.retained ?? binding.server) ?? null, binding.reason ?? null,
 ];
 export const bindingRow = (row: MailBindingRow): MailBindingRecord => ({
   workspace: row.workspace_id, user: row.user_id, address: row.address, provider: row.provider as MailBindingRecord["provider"], state: row.state as MailBindingRecord["state"], createdAt: Number(row.created_at),
   ...(row.secret_ref !== null ? { secret: row.secret_ref } : {}), ...(row.kind !== null ? { kind: row.kind as NonNullable<MailBindingRecord["kind"]> } : {}),
   ...(row.via !== null ? { via: row.via } : {}), ...(row.name !== null ? { name: row.name } : {}),
-  ...(row.server !== null ? row.provider === "stalwart" && row.kind === "delegated" ? { retained: JSON.parse(row.server) } : { server: JSON.parse(row.server) } : {}), ...(row.reason !== null ? { reason: row.reason } : {}),
+  ...(row.server !== null ? { [row.provider === "stalwart" && row.kind === "delegated" ? "retained" : "server"]: JSON.parse(row.server) } : {}), ...(row.reason !== null ? { reason: row.reason } : {}),
 });
 
 export interface MailSignInRow { id: string; workspace_id: string; user_id: string; provider: string; verifier: string; redirect_uri: string; created_at: Big; expires_at: Big }

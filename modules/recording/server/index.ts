@@ -1,4 +1,4 @@
-import { isWorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
@@ -76,6 +76,13 @@ export const recording: ServerModule = {
     } });
     services.provide(RECORDING_SPEECH_SOURCE, {
       ...recordingSpeechSource(services.get(RECORDING_REPOSITORY), permissions, stores?.area("recording")), automatic: recordings.automatic,
+      duringCapture(workspace, call, recording, reserve) {
+        return services.get(RECORDING_REPOSITORY).atomically(async store => {
+          const current = await store.current(workspace, call);
+          if (current?.id !== recording || current.state !== "recording") throw new WorkspaceError("precondition_failed", "Request notes while this recording is running.");
+          return reserve();
+        });
+      },
     });
     // A recording's access is its own (RTC-027): its owner, its grants, and its call's origin as the source a wider share needs.
     permissions.register(RECORDING_TYPE, { get: (workspace, id) => recordings.placement(workspace, id) });

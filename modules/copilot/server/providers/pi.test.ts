@@ -141,7 +141,7 @@ test("a Mail summary withholds the answer until the full response and current re
     const { hooks, events } = recorder();
     let checksAfterRead = 0;
     const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 3,
-      sourceRead: { name: thread.name, input: read.input, summarizeMail: true, async authorize(calls) {
+      sourceRead: { name: thread.name, input: read.input, summarizeMail: () => ({ parts: ["The last message moved the pickup."], limit: 16_000 }), async authorize(calls) {
         if (calls.length && ++checksAfterRead === 2 && outcome === "revoked") throw Error("The mailbox read grant was withdrawn.");
       } },
     }, [thread], hooks);
@@ -153,18 +153,60 @@ test("a Mail summary withholds the answer until the full response and current re
   }
 });
 
-test("a terminal selected-thread read requires no second model call or partial answer", async () => {
-  const denied = "This conversation is too long to summarize in full.";
-  const thread: AgentTool = { ...sheetRead, execute: async () => ({ text: denied, isError: true, terminal: true }) };
-  const read = { id: "read", name: thread.name, input: { id: "selected" } };
-  const { models, asked } = scriptedModels([{ toolCalls: [read] }]);
-  const { hooks, events } = recorder();
-  const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 3,
-    sourceRead: { name: thread.name, input: read.input, summarizeMail: true, authorize: async () => {} },
-  }, [thread], hooks);
-  const final = await run.done;
-  assert.deepEqual([final.state, final.answer, final.error, asked.length], ["failed", "", denied, 1]);
-  assert.equal(events.some(event => event.type === "text.delta"), false);
+test("authorized Mail parts are reduced once in order, within the real turn budget, with no intermediate text events", async () => {
+  const thread: AgentTool = { ...sheetRead, name: "mail_thread_get", capability: "mail.thread.get", input: { type: "object" },
+    execute: async () => ({ text: "Read the selected mail conversation.", isError: false }) };
+  const read = { id: "selected", name: thread.name, input: {} };
+  const part = (text: string) => JSON.stringify({ subject: "Pickup", messages: [{ from: "Ada", text }] });
+  for (const mode of ["complete", "revoked", "too few turns", "partial result", "invented excerpt", "invalid final index"]) {
+    const { models, asked } = scriptedModels([{ toolCalls: [read] }, { output: { context: "Origin on Monday.", latest: "Origin on Monday." } },
+      { output: { context: "Moved to Friday.", latest: mode === "invented excerpt" ? "Unsaid." : "Moved to Friday." }, ...(mode === "partial result" && { finish: "length" }) },
+      { output: { context: 0, latest: mode === "invalid final index" ? 9 : 0 } }]);
+    const { hooks, events } = recorder();
+    const supplied: string[] = [];
+    let transfers = 0;
+    const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context,
+      maxTurns: mode === "too few turns" ? 3 : 4, sourceRead: { name: thread.name, input: {}, summarizeMail(available) {
+        if (available < 2) throw Error("The conversation exceeds the allowed calls.");
+        return { parts: [part("Original purchase evidence. Origin on Monday."), part("Late schedule evidence. Moved to Friday.")], limit: 16_000 };
+      }, async authorize(reads) {
+        if (reads.length) {
+          if (++transfers === 2 && mode === "revoked") throw Error("The shared mailbox was withdrawn.");
+          supplied.push(reads.join(","));
+        }
+      } },
+    }, [thread], hooks);
+    const result = await run.done;
+    assert.equal(result.state, mode === "complete" ? "done" : "failed");
+    assert.equal(result.answer, mode === "complete" ? "Origin on Monday. Moved to Friday." : "");
+    assert.equal(asked.length, mode === "complete" || mode === "invalid final index" ? 4 : mode === "partial result" || mode === "invented excerpt" ? 3 : mode === "revoked" ? 2 : 1);
+    assert.doesNotMatch(JSON.stringify(events), /purchase evidence|schedule evidence|Unsaid/);
+    if (mode !== "complete") assert.ok(!events.some(event => event.type === "text.delta"));
+    if (mode === "complete") {
+      assert.equal(supplied.length, 4);
+      assert.match(JSON.stringify(asked[1].messages), /Original purchase evidence/);
+      assert.doesNotMatch(JSON.stringify(asked[1].messages), /Late schedule/);
+      assert.match(JSON.stringify(asked[2].messages), /Late schedule evidence/);
+      assert.match(JSON.stringify(asked[3].messages), /Origin on Monday.*Moved to Friday/);
+      assert.ok(asked.slice(1).every(input => input.tools === undefined && input.onText === undefined));
+    }
+    if (mode === "revoked") assert.doesNotMatch(JSON.stringify(asked), /Late schedule/);
+  }
+});
+
+test("a substantive revision remains selectable when the final mail part only acknowledges it", async () => {
+  const excerpts = ["Cargo is blankets.", "Pickup moved to Thursday.", "Acknowledged."];
+  const read = { id: "read", name: sheetRead.name, input: { id: "thread" } };
+  const { models, asked } = scriptedModels([{ toolCalls: [read] },
+    ...excerpts.map(text => ({ output: { context: text, latest: text } })), { output: { context: 0, latest: 1 } }]);
+  const parts = excerpts.map(text => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader", text }] }));
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 5,
+    sourceRead: { name: sheetRead.name, input: read.input, authorize: async () => {},
+      summarizeMail: () => ({ parts, limit: 16_000 }) },
+  }, [sheetRead], recorder().hooks);
+  assert.equal((await run.done).answer, "Cargo is blankets. Pickup moved to Thursday.");
+  assert.equal(asked.length, 5);
+  assert.match(JSON.stringify(asked.at(-1)?.messages), /Acknowledged/);
 });
 
 test("a personal Chat draft with empty, incomplete or tool output has nothing to insert", async () => {

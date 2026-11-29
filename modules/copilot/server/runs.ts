@@ -448,8 +448,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             return { text: clip(JSON.stringify(live.setup), TOOL_TEXT), isError: false };
           }
           if (live.setup && (entry.oneTimeResult || entry.id === "admin.setting.change")) return { text: "The confirmed operation completed.", isError: false };
-          if (live.bounded?.summarySource && entry.id === "mail.thread.get") {
-            return live.bounded.summarySource(output, TOOL_TEXT);
+          if (live.bounded?.summary && entry.id === "mail.thread.get") {
+            return live.bounded.summary.capture(output, TOOL_TEXT);
           }
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
@@ -858,6 +858,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       await store.putSession({ ...session, updatedAt: record.endedAt! });
       await events?.publish(live.base, "copilot.run.ended", { run: record.id, session: record.session, state: record.state }, { subject: record.session });
     }).catch(() => save(live));
+    live.bounded?.summary?.clear();
     live.ended = true;
     const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
     emit(live, { type: "run.finished", state: live.record.state, ...(proposal ? { identityProposal: proposal } : {}), ...(live.record.error ? { error: live.record.error } : {}) });
@@ -1045,7 +1046,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
-          ...(input.mailAction === "summarizeConversation" && { summarizeMail: true }),
+          ...(bounded.summary && { summarizeMail: bounded.summary.parts }),
           ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
           ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),

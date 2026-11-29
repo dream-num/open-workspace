@@ -10,6 +10,10 @@ on:
     - cron: "17 18 * * *"
   workflow_dispatch:
     inputs:
+      private_image:
+        description: "Only qualify and retain an offline Linux image for this private repository"
+        type: boolean
+        default: false
       local:
         description: "Run the unit tests on the project's own Linux machines (ow-linux)"
         type: boolean
@@ -45,11 +49,17 @@ jobs:
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
+          PRIVATE_IMAGE: ${{ inputs.private_image && github.event.repository.private }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           REF: ${{ github.ref }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$EVENT" = workflow_dispatch ] && [ "$PRIVATE_IMAGE" = true ]; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "image=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # A merge into the main line whose tree is the tree of the pull request's head, which passed, was tested
           # already: the same files are not tested again. The night's run still tests everything.
           if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
@@ -460,3 +470,57 @@ jobs:
           test -z "$(docker port "$("${compose[@]}" ps -q chat)")"
       - if: failure()
         run: docker logs workspace
+      - name: Save the checked image for an offline installation
+        if: github.event_name == 'workflow_dispatch' && inputs.private_image && github.event.repository.private
+        run: |
+          dir="$RUNNER_TEMP/private-image"
+          mkdir "$dir"
+          tag="open-workspace:$(git rev-parse --short=12 HEAD)"
+          docker tag open-workspace "$tag"
+          docker image inspect "$tag" --format '{{.Id}}' > "$dir/IMAGE_ID"
+          echo "$tag" > "$dir/TAG"
+          git rev-parse HEAD > "$dir/SOURCE"
+          docker image save "$tag" | gzip -1 > "$dir/open-workspace-linux-amd64.tar.gz"
+          cd "$dir"
+          sha256sum open-workspace-linux-amd64.tar.gz IMAGE_ID SOURCE TAG > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.private_image && github.event.repository.private
+        with:
+          name: private-linux-amd64-image
+          path: ${{ runner.temp }}/private-image
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  offline-image:
+    if: github.event_name == 'workflow_dispatch' && inputs.private_image && github.event.repository.private
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: private-linux-amd64-image
+          path: ${{ runner.temp }}/private-image
+      - name: Load the archive on a clean engine and retain Drive data across replacement
+        run: |
+          cd "$RUNNER_TEMP/private-image"
+          sha256sum --check SHA256SUMS
+          test "$(cat SOURCE)" = "$GITHUB_SHA"
+          tag=$(cat TAG)
+          if docker image inspect "$tag" > /dev/null 2>&1; then exit 1; fi
+          docker image load --input open-workspace-linux-amd64.tar.gz
+          test "$(docker image inspect "$tag" --format '{{.Id}}')" = "$(cat IMAGE_ID)"
+          docker volume create offline-workspace
+          start() {
+            docker run -d --pull=never --network=none --init --name offline-workspace --volume offline-workspace:/data "$tag"
+          }
+          start
+          id=$(docker exec -i offline-workspace node --input-type=module - < "$GITHUB_WORKSPACE/.github/scripts/verify-offline-image.mjs")
+          docker stop offline-workspace
+          test "$(docker inspect -f '{{.State.ExitCode}}' offline-workspace)" = 0
+          docker rm offline-workspace
+          start
+          docker exec -i offline-workspace node --input-type=module - "$id" < "$GITHUB_WORKSPACE/.github/scripts/verify-offline-image.mjs"
+          docker stop offline-workspace

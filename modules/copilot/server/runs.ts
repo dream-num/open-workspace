@@ -27,7 +27,7 @@ import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet } from "./sheet-selection.ts";
-import { selectedDocument } from "./doc-passage.ts";
+import { selectedDocument, selectedDriveDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
@@ -448,6 +448,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             return { text: clip(JSON.stringify(live.setup), TOOL_TEXT), isError: false };
           }
           if (live.setup && (entry.oneTimeResult || entry.id === "admin.setting.change")) return { text: "The confirmed operation completed.", isError: false };
+          if (live.bounded?.summarySource && entry.id === "mail.thread.get") {
+            return live.bounded.summarySource(output, TOOL_TEXT);
+          }
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
           forgetTaskReads(live.record);
@@ -931,12 +934,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const identity = setup === IDENTITY_CONTEXT;
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
         throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
-      const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
       if ([input.slideAction, input.sheetAction, input.docAction, input.chatAction, input.mailAction].filter(Boolean).length > 1) throw new WorkspaceError("invalid_input", "Choose one assistant shortcut.");
+      // Context resolution drops unavailable references. A single-file shortcut must reject an ambiguous selection as supplied.
+      if (input.docAction === "summarizeDriveDocument" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
+        throw new WorkspaceError("forbidden", "Select exactly one document and its content in Drive before summarizing it.");
+      }
+      const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
       let bounded: Live["bounded"];
-      if (input.slideAction) bounded = selectedSlide(resolved);
+      if (input.slideAction) bounded = selectedSlide(input.slideAction, resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
-      if (input.docAction) bounded = selectedDocument(resolved);
+      if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved);
       if (input.chatAction) bounded = chatConversation(resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
@@ -1038,13 +1045,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
-          ...(input.chatAction === "draftChatReply" && { replyToChat: true }),
+          ...(input.mailAction === "summarizeConversation" && { summarizeMail: true }),
+          ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
+          ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),
           async authorize(readCalls: readonly string[]) {
             const refusal = await checkAction(live, selectedTool, selectedInput);
             if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);
             const actor = acting(live);
             const current = await contexts.resolve(input.context!, actor);
+            if (input.slideAction === "suggestSlideTitle") selectedSlide(input.slideAction, current);
             const ref = selectionRead.resource;
             if (!current.contentRefs.some(entry => entry.capability === selectionRead.capability &&
                 entry.resource.workspace === ref.workspace && entry.resource.type === ref.type && entry.resource.id === ref.id)) {

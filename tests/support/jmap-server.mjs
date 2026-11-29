@@ -483,8 +483,14 @@ function run(name, args, who, responses, created) {
           ? textParts.map((part) => value.bodyValues?.[part.partId]?.value ?? "").join("\n")
           : Object.entries(value.bodyValues ?? {}).filter(([partId]) => partId !== htmlPart).map(([, part]) => part.value).join("\n");
         const language = (textParts ?? value.textBody ?? [])[0]?.language;
+        const calendarBlob = calendarPart && state.blobs[calendarPart.blobId];
+        if (calendarPart && !calendarBlob?.accounts.includes(account.id)) {
+          out.notCreated[key] = { type: "blobNotFound", notFound: [calendarPart.blobId] };
+          continue;
+        }
         const calendar = calendarPart ? {
-          method: /method=([A-Za-z-]+)/.exec(calendarPart["header:Content-Type"] ?? "")?.[1] ?? null, content: value.bodyValues?.[calendarPart.partId]?.value ?? "",
+          method: /method=([A-Za-z-]+)/.exec(calendarPart["header:Content-Type"] ?? "")?.[1] ?? null,
+          content: Buffer.from(calendarBlob.data, "base64").toString("utf8"),
         } : undefined;
         // Header fields given one by one (RFC 8621, section 4.1.3), such as Auto-Submitted, kept as they were given.
         const headers = Object.fromEntries(Object.entries(value).filter(([key]) => key.startsWith("header:")).map(([key, given]) => [key.split(":")[1], String(given).trim()]));

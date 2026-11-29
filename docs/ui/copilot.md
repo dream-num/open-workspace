@@ -15,6 +15,14 @@ In Drive, the Gemini button at the top right opens a page of its own (`drive.goo
 | Sources | A column 320px wide on the left, `#f8fafd`, border 1px `#dde3ea`, radius 16px. Two tabs, "Your sources" and "History", 14px/20px/500, the current one `#0b57d0` with a bar below. Empty: an illustration, "Add sources for deeper insights" in 16px/24px/500 and a filled "Add" button. At the bottom, an offer to let Gemini find sources in 14px/20px/500 `#444746` and "Suggested" |
 | Conversation | A greeting in 24px/32px/500 in the middle; suggestions as chips in 16px/20px/500 `#444746` ("Plan trip", "Track finances", "Organize tasks"); the input, 646px wide, 16px/24px, at the bottom; under it a notice in 11px/16px/500 `#747775` that Gemini can make mistakes, with "Learn more" |
 
+### Summarizing a document selected in Drive
+
+In Workspace, select one Doc or Smart Doc in Drive, open the assistant, and choose **Summarize the selected document**. The panel names the selected file before reading it. The answer uses that document’s contents with the reader’s current access. Removing the selection also removes the shortcut. The existing panel leaves the file list visible while the reader reviews the answer.
+
+On 2026-11-29, desktop Chrome at 1440×747 CSS pixels showed the Workspace panel at (1080, 0), 360×747. With the test document “Warehouse opening” selected, its source label at (1097, 64) measured 257.69×30. The summary suggestion at (1097, 450) measured 259.58×38. The [desktop scenario](../../tests/drive-selected-document.spec.ts) measures these controls while the selected file is visible in the list.
+
+The Google Drive measurements above cover opening Ask Gemini from the header. Google also documents selecting files as sources for questions and summaries. Workspace currently supports one native text document for this shortcut. [Google Drive source and summary workflow](https://support.google.com/drive/answer/14217860?hl=en)
+
 ## Gemini in Docs, measured on 2026-11-23
 
 Read in the owner's Business Plus test organization ([references.md](references.md), rule 7) at 1868×1041 CSS pixels, light theme, in a new document holding one test paragraph; Gemini was asked two questions.
@@ -49,6 +57,8 @@ The workspace's panel is 412px wide in all three editors, as Gemini's is in the 
 Narrow windows follow the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)); Google's editors have no page for a phone browser.
 
 OWS uses the existing Slides suggestion list for **Summarize this slide**. The action reads the selected slide and its speaker notes. The presentation-wide option stays available alongside it. Google documents presentation summaries and suggested prompts in its desktop side panel. [Google Slides help](https://support.google.com/docs/answer/14355071?co=GENIE.Platform%3DDesktop)
+
+In the collaborative Slides editor, **Suggest a clearer slide title** opens a plain-text proposal for the active slide’s saved title. **Replace slide title** applies it while the slide and revision match. A later edit requires a fresh suggestion. In desktop Chrome at 1440×747 the panel measured 412×687px and the replacement button measured 378×40px. The shortcut is available for an editable title placeholder containing plain text. With the private Qwen 2.5 0.5B model, the original “This is the plan for the reopening of the East Bridge on Friday” became “East Bridge Reopens on Friday” in one run.
 
 ## Shared Copilot layout (C1, measured on 2026-11-22)
 

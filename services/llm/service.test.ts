@@ -41,6 +41,13 @@ test("model inputs keep tool results attached to the preceding call and bound na
   assert.equal(recipients.maxItems, 100);
   assert.equal(mailbox.maxLength, 320);
   assert.throws(() => schema({ type: "array", minItems: 2, maxItems: 1 }, true), /length/);
+  const evidence = { type: "array", minItems: 1, items: { type: "string", minLength: 1 } };
+  assert.deepEqual(schema(evidence), evidence);
+  assert.throws(() => schema({ ...evidence, minItems: 2 }), /complex/);
+  const nullable = { anyOf: [{ type: "object", properties: { phrase: { type: "string" } } }, { type: "null" }] };
+  assert.deepEqual(schema(nullable), { oneOf: nullable.anyOf });
+  assert.deepEqual(Object.keys(nullable), ["anyOf"]);
+  assert.throws(() => schema({ anyOf: [{ type: "integer" }, { type: "number" }] }), /nullable/);
   assert.throws(() => schema({ type: ["object"] }), /type/);
   assert.throws(() => schema(JSON.parse('{"enum":[1e999]}')), /enumeration/);
   assert.throws(() => schema({ oneOf: Array.from({ length: 200 }, () => ({ type: "integer" })) }), /complex/);

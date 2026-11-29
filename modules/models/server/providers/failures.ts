@@ -1,8 +1,8 @@
-import { APICallError, RetryError } from "ai";
+import { APICallError, JSONParseError, NoObjectGeneratedError, RetryError, TypeValidationError } from "ai";
 
 /** Why a provider did not answer. `refused` and `failed` are its answer; `rate_limited` asks to come back later. */
 export class ProviderFailure extends Error {
-  readonly kind: "rate_limited" | "refused" | "failed" | "aborted";
+  readonly kind: "rate_limited" | "refused" | "failed" | "invalid_output" | "aborted";
   readonly status?: number;
   readonly temporary: boolean;
   readonly retryAfterMs?: number;
@@ -33,6 +33,9 @@ export function failureOf(error: unknown, signal?: AbortSignal): ProviderFailure
   if (error instanceof ProviderFailure) return error;
   if (RetryError.isInstance(error)) return failureOf(error.lastError, signal);
   if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) return new ProviderFailure("aborted", "The call was stopped.");
+  if (NoObjectGeneratedError.isInstance(error) && error.finishReason === "stop" && (JSONParseError.isInstance(error.cause) || TypeValidationError.isInstance(error.cause))) {
+    return new ProviderFailure("invalid_output", "The provider returned a value outside the requested schema.");
+  }
   if (APICallError.isInstance(error)) {
     const status = error.statusCode;
     if (status === 429) return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(error.responseHeaders) });

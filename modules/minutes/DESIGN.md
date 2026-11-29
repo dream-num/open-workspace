@@ -12,6 +12,8 @@ Editing a point requires current edit access and the caller’s expected draft r
 
 A suggested deadline must quote words from one of the action’s cited segments. Exact ISO dates, localized relative-day names and English “by Friday” expressions have deterministic civil-date interpretations. Unsupported expressions remain quotations. A capture with no business zone cannot supply a relative calendar date. The requesting user’s time zone never substitutes for the source. A program or person can explicitly set or clear the due date and a current organization member on the action. Changing an action in minutes grants no access and queues no work.
 
+Office uses the authorized Markdown export to create a pageless Univer Smart Doc. Its Summary groups supported topics, decisions and disagreements. Next steps contains supported actions and their confirmed owners or dates. Empty minutes say that the transcript had no supported points. Both forms keep the exact cited time intervals. Meeting text stays literal when Office imports it.
+
 Existing drafts use their exact readable transcript revision for citations, playback, export and editing. After a passage is corrected, the current revision can generate a new private draft. Earlier drafts and their native Docs keep their original IDs, citations and edits. The worker verifies its input is still current before sending or storing a newly generated result.
 
 The product contracts are in [Calls, Meet and meeting records](../../docs/requirements-rtc-meet.md).

@@ -64,3 +64,5 @@ An administrator's agent sets it up by the runbook [`admin-feishu-lark`](skills/
 - A tenant key and an `open_id` select a link made at workspace sign-in. Nothing else Feishu says about a person is read. A speaker of another tenant than the one the app runs in is outside the installation.
 - The app secret appears in one request, the exchange for a bearer, and no request is built with the bearer. Verifying and opening read the two keys and nothing else of what they are handed.
 - Feishu's API is written from its published pages, each named in the design. What a page does not say is under Open, not guessed in the code.
+
+**Forwarding-rule members (BR7).** An authorized source member can inspect an internal Feishu or Lark group's human members through the installed app's existing `im:chat:readonly` permission. Names appear alongside the app-specific open ID when the provider supplies them. Missing or external group visibility suppresses the roster. [Feishu Get group members](https://open.feishu.cn/document/server-docs/group/chat-member/get.md) · [Lark Get group members](https://open.larksuite.com/document/server-docs/group/chat-member/get.md)

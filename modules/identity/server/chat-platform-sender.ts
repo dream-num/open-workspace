@@ -293,12 +293,13 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
    * A read of the platform as the installation's app, for its targets: a conversation's name, a page of conversations
    * (BRG-002). It is sent at once with the current credentials and nothing of it is queued or kept.
    */
-  async function ask<T extends object>(row: StoredInstallation, request: PlatformRequest, interpret: (response: PlatformResponse) => T | PlatformFailure) {
+  async function ask<T extends object>(row: StoredInstallation, request: PlatformRequest, interpret: (response: PlatformResponse) => T | PlatformFailure,
+    authorize?: () => Promise<void>) {
     if (request.kind === "unsupported") return request;
     const platform = connector(row);
     if (row.state !== "active" || !sendable(platform, row)) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
     const credentials = await readCredentials(secrets, platform, row);
-    return transmit(platform, request, credentials, interpret);
+    return transmit(platform, request, credentials, interpret, authorize);
   }
 
   return { identify, revoke, connector, sendNow, member, fetchFor, ask,

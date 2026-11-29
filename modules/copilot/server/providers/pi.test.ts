@@ -26,7 +26,7 @@ function scriptedModels(answers: (Partial<GenerateResult> & { delayMs?: number }
         if (next.delayMs) await new Promise((resolve) => setTimeout(resolve, next.delayMs));
       }
       if (input.signal?.aborted) throw new Error("The call was stopped.");
-      return { text: next.text ?? "", output: next.output, toolCalls: next.toolCalls ?? [], finish: next.toolCalls?.length ? "tool-calls" : "stop", usage: { inputTokens: 10, outputTokens: 5 } } satisfies GenerateResult;
+      return { text: next.text ?? "", output: next.output, toolCalls: next.toolCalls ?? [], finish: next.finish ?? (next.toolCalls?.length ? "tool-calls" : "stop"), usage: { inputTokens: 10, outputTokens: 5 } } satisfies GenerateResult;
     },
   };
   return { models: service as unknown as ModelService, asked };
@@ -129,13 +129,51 @@ test("a Mail reply finishes only after saving one unsent draft through its write
   }
 });
 
-test("a personal Chat draft with an empty body or a further tool call has nothing to insert", async () => {
+test("a Mail summary withholds the answer until the full response and current read grant are checked", async () => {
+  const read = { id: "read", name: "mail_thread_get", input: { mailbox: "group", message: "dispatch" } };
+  const thread: AgentTool = { ...sheetRead, name: read.name, capability: "mail.thread.get", input: { type: "object" },
+    execute: async () => ({ text: "The last message moved the pickup.", isError: false }) };
+  for (const outcome of ["allowed", "revoked", "truncated", "filtered", "unknown finish", "another call"]) {
+    const result = { output: { text: "The pickup moved to Friday." }, ...(outcome === "truncated" && { finish: "length" as const }),
+      ...(outcome === "filtered" && { finish: "content-filter" as const }), ...(outcome === "unknown finish" && { finish: "other" as const }),
+      ...(outcome === "another call" && { toolCalls: [{ ...read, id: "another" }] }) };
+    const { models, asked } = scriptedModels([{ toolCalls: [read] }, result]);
+    const { hooks, events } = recorder();
+    let checksAfterRead = 0;
+    const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 3,
+      sourceRead: { name: thread.name, input: read.input, summarizeMail: true, async authorize(calls) {
+        if (calls.length && ++checksAfterRead === 2 && outcome === "revoked") throw Error("The mailbox read grant was withdrawn.");
+      } },
+    }, [thread], hooks);
+    const final = await run.done;
+    assert.equal(asked.length, 2);
+    assert.equal(asked[1].tools, undefined);
+    assert.deepEqual([final.state, final.answer], outcome === "allowed" ? ["done", result.output.text] : ["failed", ""]);
+    if (outcome !== "allowed") assert.doesNotMatch(JSON.stringify(events), /Friday/);
+  }
+});
+
+test("a terminal selected-thread read requires no second model call or partial answer", async () => {
+  const denied = "This conversation is too long to summarize in full.";
+  const thread: AgentTool = { ...sheetRead, execute: async () => ({ text: denied, isError: true, terminal: true }) };
+  const read = { id: "read", name: thread.name, input: { id: "selected" } };
+  const { models, asked } = scriptedModels([{ toolCalls: [read] }]);
+  const { hooks, events } = recorder();
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 3,
+    sourceRead: { name: thread.name, input: read.input, summarizeMail: true, authorize: async () => {} },
+  }, [thread], hooks);
+  const final = await run.done;
+  assert.deepEqual([final.state, final.answer, final.error, asked.length], ["failed", "", denied, 1]);
+  assert.equal(events.some(event => event.type === "text.delta"), false);
+});
+
+test("a personal Chat draft with empty, incomplete or tool output has nothing to insert", async () => {
   const read = { id: "read", name: sheetRead.name, input: { id: "selected" } };
-  for (const invalid of [{ output: { text: " " } }, { output: { text: "Unreviewed." }, toolCalls: [{ ...read, id: "extra" }] }]) {
+  for (const invalid of [{ output: { text: " " } }, { output: { text: "A partial reply." }, finish: "length" as const }, { output: { text: "Unreviewed." }, toolCalls: [{ ...read, id: "extra" }] }]) {
     const { models, asked } = scriptedModels([{ toolCalls: [read] }, invalid]);
     const { hooks, after } = recorder();
     const run = piProvider(models).start({ system: "S", history: [], prompt: "Draft a reply", use: "copilot.chat", context, maxTurns: 3,
-      sourceRead: { name: sheetRead.name, input: read.input, replyToChat: true, authorize: async () => {} },
+      sourceRead: { name: sheetRead.name, input: read.input, proposal: "chatReply", authorize: async () => {} },
     }, [sheetRead], hooks);
     const result = await run.done;
     assert.equal(result.state, "failed");
@@ -144,6 +182,50 @@ test("a personal Chat draft with an empty body or a further tool call has nothin
     assert.equal(asked.length, 2);
     assert.equal(asked[1].tools, undefined);
     assert.ok(asked[1].output);
+  }
+});
+
+test("the title suggestion accepts only one heading after its authorized read", async () => {
+  const read = { id: "source", name: sheetRead.name, input: { id: "selected" } };
+  const cases = [
+    { answer: { output: { title: "  Friday launch  " } }, expected: "Friday launch" },
+    { answer: { output: { title: "  " } }, expected: "" },
+    { answer: { output: { title: "A partial title" }, finish: "length" as const }, expected: "" },
+    { answer: { output: { title: "Friday launch\nAlso change the next slide" } }, expected: "" },
+    { answer: { output: { title: "First\u2028Second" } }, expected: "" },
+    { answer: { output: { title: "First\u2029Second" } }, expected: "" },
+    { answer: { output: { title: "Friday launch" }, toolCalls: [{ ...read, id: "additional" }] }, expected: "" },
+  ];
+  for (const { answer, expected } of cases) {
+    const { models, asked } = scriptedModels([{ toolCalls: [read] }, answer]);
+    const { hooks, after } = recorder();
+    const run = piProvider(models).start({ system: "S", history: [], prompt: "Suggest a heading", use: "copilot.chat", context, maxTurns: 3,
+      sourceRead: { name: read.name, input: read.input, proposal: "slideTitle", authorize: async () => {} },
+    }, [sheetRead], hooks);
+    const result = await run.done;
+    assert.equal(result.state, expected ? "done" : "failed");
+    assert.equal(result.answer, expected);
+    assert.deepEqual(after, [sheetRead.capability + ":ok"]);
+    assert.equal(asked[1].tools, undefined);
+    assert.deepEqual(asked[1].output?.required, ["title"]);
+  }
+});
+
+test("a private proposal is withheld when the person loses access during generation", async () => {
+  const read = { id: "selected", name: sheetRead.name, input: { id: "selected" } };
+  for (const proposal of ["slideTitle", "chatReply"] as const) {
+    const output = proposal === "slideTitle" ? { title: "Withheld title" } : { text: "Withheld reply" };
+    const { models, asked } = scriptedModels([{ toolCalls: [read] }, { output }]);
+    const { hooks, events } = recorder();
+    const run = piProvider(models).start({ system: "S", history: [], prompt: "Suggest wording", use: "copilot.chat", context, maxTurns: 3,
+      sourceRead: { name: read.name, input: read.input, proposal, authorize: async () => {
+        if (asked.length === 2) throw new Error("The source became unavailable during generation.");
+      } },
+    }, [sheetRead], hooks);
+    const result = await run.done;
+    assert.equal(result.state, "failed");
+    assert.equal(result.answer, "");
+    assert.equal(events.some(event => event.type === "text.delta"), false);
   }
 });
 

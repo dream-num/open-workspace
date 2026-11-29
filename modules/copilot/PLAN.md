@@ -2,8 +2,11 @@
 
 Docs and Smart Docs offer a read-only summary or rewrite proposal for an acknowledged selection. The server gives the chosen model only that passage read. The author can replace the matching saved selection with the reviewed plain text; a changed selection or revision requires a fresh proposal.
 
+Slides editors can request wording for the plain-text title of the active slide. The model must read the title at the saved revision. Only the author’s **Replace slide title** action writes it, subject to current edit permission and the same revision.
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+
+For a single native document selected in Drive, the panel offers a summary scoped to its current file ID. The server verifies the selected file kind, read operation and caller’s access, then requires a successful read before showing the model’s answer.
 
 ## C1.1: Contracts and profiles
 

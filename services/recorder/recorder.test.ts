@@ -20,11 +20,11 @@ const ffmpeg = process.env.WORKSPACE_FFMPEG ?? "ffmpeg", ffprobe = process.env.W
 const usable = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8" }).stdout?.includes("libopus") && spawnSync(ffprobe, ["-version"]).status === 0;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
-test("an Opus track sent over RTP is written in segments, joined, probed and served only to a signed request (RTC-038, RTC-040)", { skip: !usable && "FFmpeg with libopus is not installed" }, async (t) => {
+for (const segmentSeconds of [1, 600]) test(`an Opus track sent over RTP is finalized after its sender goes quiet with ${segmentSeconds}s segments (RTC-038, RTC-040)`, { skip: !usable && "FFmpeg with libopus is not installed" }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "recorder-test-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const base = 53000 + 2 * Math.floor(Math.random() * 400);
-  const recorder = createRecorder({ directory, receiveIp: "127.0.0.1", ports: [base, base + 99], segmentSeconds: 1, ffmpeg, ffprobe, capacity: { sessions: 2, tracks: 4 } });
+  const recorder = createRecorder({ directory, receiveIp: "127.0.0.1", ports: [base, base + 1], segmentSeconds, ffmpeg, ffprobe, capacity: { sessions: 2, tracks: 4 } });
   const secret = randomBytes(32).toString("hex");
   const app = serveRecorder({ recorder, secret });
   const port = await app.listen(0, "127.0.0.1");
@@ -44,7 +44,9 @@ test("an Opus track sent over RTP is written in segments, joined, probed and ser
   assert.deepEqual([target.ip, target.port % 2, target.rtcpPort], ["127.0.0.1", 0, target.port + 1]);
   assert.deepEqual((await ask("track.add", { operationId: "add-1", recordingId: "rec-1", trackId: "mic-1", kind: "audio" })).body.target, target, "the same operation answers the same ports");
   const opus = { codecs: [{ mimeType: "audio/opus", payloadType: 100, clockRate: 48000, channels: 2 }], encodings: [{ ssrc: 1234 }] };
-  assert.equal((await ask("track.start", { recordingId: "rec-1", trackId: "mic-1", rtpParameters: opus })).body.ready, true);
+  const start = () => ask("track.start", { recordingId: "rec-1", trackId: "mic-1", rtpParameters: opus });
+  assert.deepEqual((await Promise.all([start(), start()])).map(answer => answer.body.ready), [true, true]);
+  assert.equal((await ask("session.get", { recordingId: "rec-1" })).body.tracks[0].segments, 1, "both requests started one FFmpeg process");
 
   // What an exit sends: Opus over RTP to the address and ports the recorder answered, for three seconds.
   const sender = spawn(ffmpeg, ["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:a", "libopus", "-ac", "2",
@@ -52,9 +54,17 @@ test("an Opus track sent over RTP is written in segments, joined, probed and ser
   await new Promise((resolve) => sender.once("exit", resolve));
   await new Promise((resolve) => setTimeout(resolve, 500));
   const session = (await ask("session.get", { recordingId: "rec-1" })).body;
-  assert.equal(session.tracks[0].state, "receiving");
-  assert.ok(session.tracks[0].firstPacketMs !== undefined);
-  await ask("session.stop", { recordingId: "rec-1" });
+  if (segmentSeconds === 1) {
+    assert.equal(session.tracks[0].state, "receiving");
+    assert.ok(session.tracks[0].firstPacketMs !== undefined);
+  }
+  const stop = () => ask("session.stop", { recordingId: "rec-1" });
+  const [first, repeated] = await Promise.all([stop(), stop()]);
+  assert.equal(first.body.state, "stopped");
+  assert.equal(first.body.elapsedMs, repeated.body.elapsedMs);
+  await ask("session.open", { operationId: "open-2", recordingId: "rec-2", workspace: "acme", mode: "audio" });
+  const allocate = () => ask("track.add", { operationId: "add-2", recordingId: "rec-2", trackId: "mic-2", kind: "audio" });
+  assert.equal((await allocate()).body.error?.code, "capacity", "the track is still draining on its ports");
 
   let final = (await ask("session.finalize", { operationId: "fin-1", recordingId: "rec-1" })).body;
   for (let tries = 0; final.state === "running" && tries < 20; tries++) final = (await ask("session.finalize", { operationId: "fin-1", recordingId: "rec-1" })).body;
@@ -62,10 +72,12 @@ test("an Opus track sent over RTP is written in segments, joined, probed and ser
   if (final.state !== "done") return;
   const track = final.manifest.tracks[0];
   assert.deepEqual([track.trackId, track.codec?.mimeType, track.muxError], ["mic-1", "audio/opus", undefined]);
-  assert.ok(track.segments.length >= 2, `segments of one second: ${track.segments.length}`);
+  if (segmentSeconds === 1) assert.ok(track.segments.length >= 2, `segments of one second: ${track.segments.length}`);
+  else assert.equal(track.segments.length, 1, "the last segment is the whole recording");
   assert.ok(track.segments.every((segment) => segment.state === "valid"), JSON.stringify(track.segments));
   assert.ok(track.output?.playable, "the joined track plays");
-  assert.ok(track.output!.durationMs > 2000 && track.output!.durationMs < 4500, `duration ${track.output!.durationMs}`);
+  assert.ok(Math.abs(track.output!.durationMs - 3000) <= 100, `duration ${track.output!.durationMs}`);
+  assert.equal((await allocate()).body.target.port, target.port, "the drained port can be reused");
   assert.equal(track.output!.mediaType, "audio/ogg");
   assert.equal(sha256(readFileSync(join(directory, "rec-1", track.output!.name))), track.output!.sha256);
 

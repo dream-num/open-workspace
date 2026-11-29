@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { Availability } from "@open-workspace/core/capability";
+import type { ModelService } from "@open-workspace/server-core/models";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
+  cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_ATTACHMENTS_LIMIT, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
   type MailAbility, type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
   type MailDraft, type MailFolderList, type MailLabel, type MailMove,
   type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
@@ -22,7 +24,7 @@ import { gmailReasons } from "./providers/gmail.ts";
 import { imapReasons } from "./providers/imap.ts";
 import { microsoftReasons } from "./providers/microsoft.ts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { holdToConfirmed } from "@open-workspace/server-core/capabilities";
+import { holdToConfirmed, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
 import type { MailBindingRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
@@ -132,6 +134,8 @@ function labelName(name: string) {
 
 export function createMail(deps: {
   settings: MailSettings;
+  models?: Pick<ModelService, "generate" | "available">;
+  registry?: Pick<CapabilityRegistry, "check">;
   provider: ReturnType<typeof stalwartProvider>;
   /** E3: the providers of the mailboxes people connect themselves, and those connections. */
   providers?: Partial<Record<Exclude<MailProviderKind, "stalwart">, MailProvider>>;
@@ -706,8 +710,29 @@ export function createMail(deps: {
     if (!isAdministrator(context)) throw new WorkspaceError("forbidden", `Only the organization's administrators ${what}.`);
   }
 
+  const writingAvailable = async (context: ExecutionContext): Promise<Availability> => deps.models
+    ? deps.models.available(MAIL_WRITING_USE, context)
+    : { state: "not_configured", reason: "Install AI models and enable writing in Mail." };
   return {
     status,
+    writingAvailable,
+    async suggestDraft(context: ExecutionContext, mailbox: string, prompt: string, signal?: AbortSignal) {
+      const authorize = async () => {
+        const admission = await deps.registry?.check("mail.draft.suggest", { mailbox, prompt }, context);
+        if (!admission || admission.refusal) throw new WorkspaceError("forbidden", "The permission to request writing for this mailbox changed.");
+        await use(context, mailbox, "sendAs");
+      };
+      await authorize();
+      if (!prompt.trim()) throw new WorkspaceError("invalid_input", "Describe the email to write.");
+      if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable writing in Mail.");
+      const answer = await deps.models.generate({ use: MAIL_WRITING_USE, authorize, signal, messages: [
+        { role: "system", content: "Write only the plain-text body of a new email in the writer's language, following their instructions. Leave out addresses, subject and signature." },
+        { role: "user", content: prompt.trim() },
+      ] }, context).finally(authorize);
+      const text = answer.text.trim();
+      if (!text || answer.finish !== "stop" || answer.toolCalls.length) throw new WorkspaceError("unavailable", "The model did not return a complete email. Try again.");
+      return { text, notices: answer.notices ?? [] };
+    },
 
     async overview(context: ExecutionContext): Promise<MailOverview> {
       const current = await status(context);

@@ -31,9 +31,9 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | E1 | The contract; Stalwart over JMAP; Admin › Apps › Mail; the local test (MAT-01) | in progress |
 | E2 | Web Mail, sending once, the menu of mailboxes, shared mailboxes on Stalwart, [sender signatures](../../docs/ui/mail.md#sender-signature-mail-029) and [personal vacation replies](../../docs/ui/mail.md#vacation-responder-mail-028) | MAT-02, MAT-04 in part, MAT-16 and MAT-17. Setting, scheduling and ending a vacation reply passed through HTTP, MCP and the browser on SQLite and PostgreSQL, including the sender’s actual Stalwart Inbox. An owner can set or clear an editable per-mailbox signature and send it in a personal message. |
-| E3 | Gmail, Microsoft 365, IMAP with SMTP (MAT-06 to MAT-08) | done |
+| E3 | Gmail, Microsoft 365, IMAP with SMTP (MAT-06 to MAT-08) | A personal IMAP/SMTP binding passed native application-password, read, send and reconnect scenarios on SQLite and PostgreSQL. Production desktop Web Mail and MCP use the same binding. Gmail and Microsoft 365 have provider fixtures; qualification with external accounts remains open. |
 | E4 | Delivery tracking, messages as attachments, sheet cards, privacy (MAT-03, MAT-04, MAT-09, MAT-10) | done |
-| E5 | A company's deployment: PostgreSQL, the container, mail on the internet, operations, backup and restore (MAT-05) | planned |
+| E5 | A company's deployment: PostgreSQL, the container, mail on the internet, operations, backup and restore (MAT-05) | private managed Mail recovery on both workspace databases and separate PostgreSQL recovery for a connected Stalwart and its workspace; official Linux x64 container replacement and separate database accounts verified; internet exchanges pending |
 | E6 | Handing a leaver's mailbox over, bulk management (MAT-20, MAT-21) | planned |
 | E7 | End-to-end encrypted and password-protected mail, privacy aliases, encrypted file sharing (MAT-22) | planned |
 | E8 | Bringing old mail in, with Vandelay run apart (MAT-11 to MAT-15, [decision 0046](../../docs/decisions/0046-old-mail-brought-in-with-vandelay.md)) | in progress: the administrator's [migration and W14 task](../../services/mail-import/README.md) copy an existing personal IMAP binding to Stalwart, report counts and safe failures, resume and erase. Administrators can also use a private import-only credential. The [cutover guide](../../docs/guides/mail-cutover.md) and Admin checklist cover MX changes. With the organization's permission, members can import into their assigned Stalwart mailbox from Mail settings. An independently hosted two-way delivery drill remains open. |
@@ -47,6 +47,8 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - The provider holds the mail; the workspace keeps no copy of a mail store
 - Credentials are sealed on the server and never reach the browser or a log
 - Mail keeps its own meaning of access, checked on the server for each call
+
+In Web Mail, **Help me write** proposes plain text for the current composer. An administrator enables the Mail writing feature in Admin › Apps › AI models. Only the writer’s instructions go to the selected model. The writer reviews the result and can insert it above the existing message. Programs can request the same proposal with `mail.draft.suggest`.
 
 The first-day welcome (FR3, SET-021) goes to an active member’s personal Stalwart Inbox. A local-only installation can deliver it without a relay. The [acceptance](../../apps/api/src/workspace-mail-stalwart.test.ts) reads it in the member’s language and checks its workspace links and retry behavior.
 

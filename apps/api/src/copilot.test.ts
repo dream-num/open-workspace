@@ -951,3 +951,115 @@ copilotScenario("SUT-05: a member cannot enter the administrator's introduction 
   assert.equal((await capability("copilot.run.read", { id: started.body.id }, member)).status, 404);
   assert.equal((await capability("copilot.session.read", { id: started.body.session }, member)).status, 404);
 });
+
+copilotScenario("only a current slide editor may request or apply a saved title proposal", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  await connect({ capability: cap });
+  const deck = (await cap("office.document.create", { kind: "slide", name: "Public review" })).body.id;
+  const added = await cap("office.slide.add", { id: deck, slides: [{ title: "Private wording to review", notes: "Private speaker notes" }] });
+  assert.equal(added.status, 200);
+  const slide = added.body.slides[0].id;
+  const unit = await site.call("POST", `/workspace-api/files/${deck}/unit`, {}, owner);
+  assert.equal(unit.status, 200, JSON.stringify(unit.body));
+  const revision = unit.body.revision;
+  const read = { id: deck, slideId: slide, titleRevision: revision };
+  const surface = envelope("office", "office.slide", [fileRef(deck)], { surfaceId: `slide:${deck}`, selection: { slide },
+    contentRefs: [{ resource: fileRef(deck), capability: "office.slide.read", description: "Saved title", input: read }] });
+  const input = { slideAction: "suggestSlideTitle", prompt: "Suggest a title.", context: surface };
+  assert.equal((await cap("drive.access.grant", { id: deck, role: "viewer", subject: { kind: "user", id: "viewer" } })).status, 200);
+  assert.equal(JSON.parse((await site.capability("office.slide.read", read, viewer)).body), "Private wording to review");
+  assert.equal((await site.capability("copilot.run.start", input, viewer)).status, 403);
+  const update = { id: deck, slide, change: "set_title", expectedRevision: revision, text: "Unapproved wording" };
+  assert.equal((await site.capability("office.slide.change", update, viewer)).status, 403);
+  const program = await site.app("Slide reviewer", viewer, { items: [kindGrant("drive.file", "read", "edit")] });
+  const refused = (await site.mcp("tools/call", { name: "office_slide_change", arguments: update }, program.headers)).body.result;
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.code, "forbidden");
+  assert.equal((await cap("copilot.run.start", { ...input, context: { ...surface, surfaceId: "drive:selection" } })).status, 403);
+  assert.deepEqual(await asked(), []);
+  assert.equal(JSON.parse((await cap("office.slide.read", read)).body), "Private wording to review");
+});
+
+copilotScenario("Drive's selected document summary validates the exact source over HTTP and MCP before consulting a model", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), reader = await site.person("reader", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  await connect({ capability: cap });
+  const sourceText = "The green room opens at 09:17.";
+  const hiddenText = "The other room has inventory 87341.";
+  const doc = await cap("office.document.create", { kind: "doc", name: "Room schedule", text: sourceText });
+  const smart = await cap("office.document.create", { kind: "smartdoc", name: "Other schedule", text: hiddenText });
+  const folder = await cap("drive.folder.create", { name: "Schedules" });
+  for (const result of [doc, smart, folder]) assert.equal(result.status, 200, JSON.stringify(result.body));
+  const id = doc.body.id, other = smart.body.id;
+  const source = (id: string) => ({ resource: fileRef(id), capability: "office.doc.read", input: { id }, description: "selected document" });
+  const surface = (id: string) => envelope("drive", "drive.document", [fileRef(id)], { surfaceId: "drive:selection", contentRefs: [source(id)] });
+  const input = (context: object) => ({ prompt: "Summarize the selected document.", docAction: "summarizeDriveDocument", context });
+  const program = await site.app("Source inspector", owner);
+  async function invoke(data: object, app = program, who = owner) {
+    const call = () => site.mcp("tools/call", { name: "copilot_run_start", arguments: data }, app.headers);
+    const first = (await call()).body.result;
+    if (!first.structuredContent?.detail?.request?.id) return first;
+    const request = first.structuredContent.detail.request.id;
+    assert.equal((await site.capability("workspace.request.decide", { id: request, decision: "approve" }, who)).status, 200);
+    return (await call()).body.result;
+  }
+  const refused = [
+    { ...surface(id), resources: [] }, surface(folder.body.id),
+    { ...surface(id), workspaceId: "another-workspace" },
+    { ...surface(id), resources: [fileRef(id), fileRef(other)], contentRefs: [source(id), source(other)] },
+    { ...surface(id), contentRefs: [{ ...source(id), input: { id: other } }] },
+    { ...surface(id), contentRefs: [{ ...source(id), input: { id, range: { start: 0, end: 4 } } }] },
+  ];
+  for (const context of refused) {
+    const denied = await cap("copilot.run.start", input(context));
+    assert.equal(denied.status, 403);
+    assert.equal((await invoke(input(context))).isError, true);
+  }
+  const restricted = await site.capability("copilot.run.start", input(surface(id)), reader);
+  assert.equal(restricted.status, 403);
+  const readerApp = await site.app("Reader's source inspector", reader);
+  assert.equal((await invoke(input(surface(id)), readerApp, reader)).isError, true);
+  assert.deepEqual(await asked(), [], "no private text or title reaches the model on denial");
+
+  const settled = { capability: cap };
+  const earlierText = "Confidential prior conversation 704-AB.";
+  await script([{ text: earlierText }]);
+  const previous = await cap("copilot.run.start", { prompt: "Read back my private note." });
+  assert.equal(previous.status, 200);
+  const prior = await until(settled, previous.body.id, ended);
+  assert.equal(prior.answer, earlierText);
+  await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
+  // The second document is also a legitimate native source when explicitly selected by its reader.
+  await script([{ text: "A guess from its title." }, { text: "Inventory is 87341." }]);
+  const accepted = await invoke({ ...input(surface(other)), session: prior.session });
+  assert.ok(!accepted.isError, accepted.content[0]?.text);
+  const run = JSON.parse(accepted.content[0].text);
+  const finished = await until(settled, run.id, ended);
+  assert.equal(finished.state, "done");
+  assert.equal(finished.answer, "Inventory is 87341.");
+  const exchanges = await asked();
+  assert.ok(!JSON.stringify(exchanges[0].messages).includes(hiddenText));
+  assert.ok(JSON.stringify(exchanges.at(-1)!.messages).includes(hiddenText));
+  assert.ok(!JSON.stringify(exchanges).includes(sourceText));
+  assert.ok(!JSON.stringify(exchanges).includes(earlierText));
+  assert.equal(JSON.parse((await cap("office.doc.read", { id })).body), sourceText);
+  assert.equal(JSON.parse((await cap("office.doc.read", { id: other })).body), hiddenText);
+  assert.equal((await cap("drive.file.trash", { id })).status, 200);
+  const trashed = await cap("copilot.run.start", input(surface(id)));
+  assert.equal(trashed.status, 403, "a discarded Drive document must not start a summary");
+  assert.equal((await invoke(input(surface(id)))).isError, true);
+  const extraRef = input({ ...surface(other), contentRefs: [source(other), source(id)] });
+  assert.equal((await cap("copilot.run.start", extraRef)).status, 403, "an extra incoming content reference cannot fall away silently");
+  assert.equal((await invoke(extraRef)).isError, true);
+  assert.equal((await cap("workspace.module.turn", { module: "office", on: false })).status, 200);
+  const missingOffice = await cap("copilot.run.start", input(surface(other)));
+  assert.equal(missingOffice.status, 403);
+  assert.equal((await asked()).length, exchanges.length);
+});

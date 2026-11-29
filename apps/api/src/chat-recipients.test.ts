@@ -1,4 +1,6 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { FORWARD_RULE_FLOWS, type ForwardRuleFlows } from "@open-workspace/server-core/forward-rule-flows";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
@@ -6,6 +8,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -183,10 +186,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;
       const matrix = await homeserver(t);
-      let events!: Events, tasks!: Tasks;
+      let events!: Events, tasks!: Tasks, flows!: ForwardRuleFlows;
       const fixture: ServerModule = {
-        manifest: { id: "handoverfixture", testing: true, version: "1.0.0", platform: PLATFORM_API, requires: [EVENTS, TASKS] },
-        start(_context, services) { events = services.get(EVENTS); tasks = services.get(TASKS); return {}; },
+        manifest: { id: "handoverfixture", testing: true, version: "1.0.0", platform: PLATFORM_API, requires: [EVENTS, TASKS, FORWARD_RULE_FLOWS] },
+        start(_context, services) {
+          events = services.get(EVENTS);
+          tasks = services.get(TASKS);
+          flows = services.get(FORWARD_RULE_FLOWS);
+          return {};
+        },
       };
       const ws = await accountsServer(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,automation,chat,handoverfixture", WORKSPACE_TESTING: "1",
         WORKSPACE_WORKER: "off", WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
@@ -199,7 +207,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
         return answer.body as T;
       }
       async function drain() {
-        for (let i = 0; i < 16; i++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
+        const deadline = Date.now() + 10_000;
+        do {
+          await events.dispatch();
+          await tasks.tick();
+          await tasks.idle();
+          // A finished worker may have emitted another event or parked its receipt until Retry-After.
+          if (await events.dispatch()) continue;
+          const pending = (await Promise.all(["events", "automation"].map(queue =>
+            ws.database.work.tasks.list({ workspace: "default", queue, states: ["queued", "running", "waiting", "retrying"], limit: 1 })))).flat();
+          if (!pending.length) return;
+          const wait = Math.min(...pending.map(task => task.runAfter)) - Date.now();
+          if (wait > 0) await delay(Math.min(40, wait));
+        } while (Date.now() < deadline);
+        assert.fail("The forwarding outbox and task queue did not drain.");
       }
       const make = (name: string) => call<{ id: string }>("chat.conversation.create", { name, kind: "space", people: ["bob"] });
       const source = await make("Customer requests"), target = await make("Quotes");
@@ -217,9 +238,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const replay = await ws.mcp("tools/call", { name: "chat_forwardrule_customize", arguments: request }, manager);
       assert.notEqual(replay.body.result.isError, true, JSON.stringify(replay.body));
       assert.equal(JSON.parse(replay.body.result.content[0].text).flow, flow);
+      const dispatch = flows.dispatch.bind(flows);
+      let availableAt: number | undefined;
+      const interrupted = t.mock.method(flows, "dispatch", async (...args: Parameters<ForwardRuleFlows["dispatch"]>) => {
+        availableAt ??= Date.now() + 1_000;
+        if (Date.now() < availableAt) throw new WorkspaceError("unavailable", "The Flow service is busy.", { retryAfter: 1 });
+        return dispatch(...args);
+      });
       await post("First editable Flow message");
       await drain();
       assert.deepEqual(await inbox(), ["Accepted before the switch", "First editable Flow message"]);
+      assert.ok(interrupted.mock.callCount() >= 2);
+      interrupted.mock.restore();
       interface FlowView { enabled: boolean; draftRevision: number; definition: { schedule: unknown; do: object[] } }
       const current = await call<FlowView>("automation.flow.get", { id: flow });
       assert.equal(current.enabled, true);

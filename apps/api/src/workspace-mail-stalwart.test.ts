@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
+import { recipientInbox } from "./testing-mail-inbox.ts";
 import { fileURLToPath } from "node:url";
 import { stalwartClient } from "@open-workspace/mail-server/stalwart";
 import type { MailSenderView } from "@open-workspace/core/notification";
@@ -182,7 +183,7 @@ test("without the Mail module nothing offers the organization's own mail server,
 
 /** Use the checksum-verified Stalwart release when requested. Ordinary CI exercises the same workflow with a local JMAP fixture. */
 async function localMailInstance(context: TestContext) {
-  if (process.env.WORKSPACE_TEST_STALWART !== "1") return { url: await launch(context), secret: SECRET, bobPassword: "bob-secret" };
+  if (process.env.WORKSPACE_TEST_STALWART !== "1") return { url: await launch(context), secret: SECRET, bobPassword: "bob-secret", alicePassword: "alice-secret" };
   const { addMailTest, releaseUrl, startMailTest, waitForMailTest, STALWART } = await import(new URL("../../server/bin/mail.mjs", import.meta.url).href);
   const data = await mkdtemp(join(tmpdir(), "ows-application-mail-"));
   context.after(() => rm(data, { recursive: true, force: true }));
@@ -195,7 +196,7 @@ async function localMailInstance(context: TestContext) {
   assert.ok(child);
   context.after(async () => { if (child.exitCode === null) { const ended = once(child, "exit"); child.kill("SIGTERM"); await ended; } });
   await waitForMailTest(child, connection);
-  return { url: `http://127.0.0.1:${connection.port}`, secret: connection.secret as string, bobPassword: connection.passwords.bob as string };
+  return { url: `http://127.0.0.1:${connection.port}`, secret: connection.secret as string, bobPassword: connection.passwords.bob as string, alicePassword: connection.passwords.alice as string };
 }
 
 for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-08 delivers one localized first-day message to the newly bound personal inbox`, {
@@ -262,35 +263,6 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-0
 });
 
 /** A separate mail client reads the real recipient's Inbox using that person's own local mailbox login. */
-async function bookingInbox(url: string, address: string, password: string) {
-  const headers = { authorization: `Basic ${Buffer.from(`${address}:${password}`).toString("base64")}`, "content-type": "application/json" };
-  const session = await fetch(`${url}/.well-known/jmap`, { headers });
-  assert.equal(session.status, 200);
-  const mail = "urn:ietf:params:jmap:mail";
-  const { primaryAccounts } = await session.json() as { primaryAccounts: Record<string, string> };
-  const accountId = primaryAccounts[mail];
-  assert.ok(accountId);
-  async function get<T>(calls: unknown[], method: string) {
-    const reply = await fetch(`${url}/jmap/`, { method: "POST", headers,
-      body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", mail], methodCalls: calls }) });
-    assert.equal(reply.status, 200);
-    const { methodResponses } = await reply.json() as { methodResponses: [string, unknown, string][] };
-    for (const [name] of methodResponses) assert.notEqual(name, "error");
-    const result = methodResponses.find(([name]) => name === method);
-    assert.ok(result);
-    return result[1] as T;
-  }
-  const folders = await get<{ list: { id: string; role?: string }[] }>([["Mailbox/get", { accountId, ids: null, properties: ["id", "role"] }, "boxes"]], "Mailbox/get");
-  const folder = folders.list.find(box => box.role === "inbox");
-  assert.ok(folder);
-  return async () => {
-    type Message = { subject: string; from: { email: string }[]; to: { email: string }[]; bodyValues: Record<string, { value: string }> };
-    const messages = await get<{ list: Message[] }>([["Email/query", { accountId, filter: { inMailbox: folder.id } }, "found"],
-      ["Email/get", { accountId, "#ids": { resultOf: "found", name: "Email/query", path: "/ids" },
-        properties: ["subject", "from", "to", "bodyValues"], fetchTextBodyValues: true }, "messages"]], "Email/get");
-    return messages.list;
-  };
-}
 
 for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-04 a guest receives one booking, Meet and private change link in their own inbox`, {
   skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
@@ -302,7 +274,7 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-0
   await set("mail.stalwart.secret", mailbox.secret);
   await set("outbound.from.address", SENDER);
   await set("outbound.route", "server");
-  const read = await bookingInbox(mailbox.url, "bob@openworkspace.test", mailbox.bobPassword);
+  const read = await recipientInbox(mailbox.url, "bob@openworkspace.test", mailbox.bobPassword);
   const date = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
   const calendar = "primary:hedy", title = "Guest appointment";
   const { id, version } = await ok<{ id: string; version: number }>("calendar.appointment.create", { calendar, settings: {
@@ -340,4 +312,67 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-0
   const changed = await call("POST", "/workspace-api/bookings/manage/cancel", { token });
   assert.equal(changed.status, 200);
   assert.equal(changed.body.cancelled, true);
+});
+
+for (const database of ["sqlite", "postgres"] as const) test(`${database}: GAT-12 delivers localized invitations and occurrence cancellations to separate native inboxes`, {
+  skip: process.env.WORKSPACE_TEST_STALWART !== "1" || (database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL), timeout: 120_000,
+}, async context => {
+  const mail = await localMailInstance(context);
+  const { ok, hedy, set, person, database: store } = await workspace(context, database, `${MODULES},calendar,todos`);
+  await set("mail.stalwart.mode", "test");
+  await set("mail.stalwart.url", mail.url);
+  await set("mail.stalwart.secret", mail.secret);
+  await set("outbound.from.address", SENDER);
+  await set("outbound.route", "server");
+
+  async function guest(id: string, password: string, language: string, zone: string) {
+    const headers = await person(id, "member");
+    const email = `${id}@openworkspace.test`;
+    await store.accounts.putUser({ id, name: id, email }, Date.now(), true);
+    await ok("localization.preferences.update", { changes: {
+      uiLocale: { value: language, expectedVersion: 0 }, formatLocale: { value: language, expectedVersion: 0 },
+      timeZone: { value: zone, expectedVersion: 0 },
+    } }, headers);
+    return { email, language, read: await recipientInbox(mail.url, email, password) };
+  }
+  const alice = await guest("alice", mail.alicePassword, "en-US", "America/New_York");
+  const bob = await guest("bob", mail.bobPassword, "zh-CN", "Asia/Shanghai");
+  const title = "Winter planning";
+  const when = { kind: "zoned", start: "2026-12-03T09:00", end: "2026-12-03T10:00", timeZone: "Europe/London" };
+  const event = await ok<{ id: string; version: number }>("calendar.event.create", {
+    title, time: when, recurrence: "FREQ=WEEKLY;COUNT=3", attendees: ["alice", "bob"],
+  }, hedy);
+
+  async function received(reader: typeof alice, subject: string, method: "REQUEST" | "CANCEL", localTime: RegExp) {
+    const messages = await until(async () => (await reader.read()).filter(message => message.subject === subject), found => found.length > 0);
+    assert.equal(messages.length, 1);
+    const message = messages[0];
+    assert.deepEqual(message.from.map(entry => entry.email), [SENDER]);
+    assert.deepEqual(message.to.map(entry => entry.email), [reader.email]);
+    const parts = message.bodyStructure.subParts ?? [];
+    const text = parts.find(part => part.type === "text/plain");
+    const calendar = parts.find(part => part.type === "text/calendar");
+    assert.ok(text?.partId && calendar?.partId, "An independent mail client can read both the text and the calendar invitation");
+    assert.deepEqual(text.language, [reader.language]);
+    assert.match(message.bodyValues[text.partId].value.replace(/[  ]/g, " "), localTime);
+    assert.match(calendar["header:Content-Type"] ?? "", new RegExp(`(?:^|;)\\s*method="?${method}"?(?:;|$)`, "i"));
+    const ics = message.bodyValues[calendar.partId].value.replace(/\r?\n /g, "");
+    assert.ok(ics.includes(`METHOD:${method}`));
+    assert.ok(ics.includes(`UID:${event.id}@open-workspace`));
+    return ics;
+  }
+
+  const aliceInvite = await received(alice, "hedy invited you to “Winter planning”", "REQUEST", /Dec 3.*4:00 AM/);
+  const bobInvite = await received(bob, "hedy邀请您参加“Winter planning”", "REQUEST", /12月3日.*17:00/);
+  for (const ics of [aliceInvite, bobInvite]) assert.match(ics, /RRULE:FREQ=WEEKLY;COUNT=3/);
+
+  await ok("calendar.event.delete", { event: event.id, scope: "this", recurrenceId: "2026-12-10T09:00:00", expectedVersion: event.version }, hedy);
+  const aliceCancel = await received(alice, "hedy cancelled one occurrence of “Winter planning”", "CANCEL", /Dec 10.*4:00 AM/);
+  const bobCancel = await received(bob, "hedy取消了“Winter planning”中的一次", "CANCEL", /12月10日.*17:00/);
+  for (const ics of [aliceCancel, bobCancel]) {
+    assert.match(ics, /RECURRENCE-ID;TZID=Europe\/London:20261210T090000/);
+    assert.match(ics, /STATUS:CANCELLED/);
+    assert.doesNotMatch(ics, /RRULE:/);
+  }
+  for (const reader of [alice, bob]) assert.equal((await reader.read()).filter(message => message.subject.includes(title)).length, 2);
 });

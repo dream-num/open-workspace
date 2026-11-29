@@ -63,6 +63,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
     assert.deepEqual(await ok("minutes.summary.find", { transcript }), { summary });
     if (!valid) {
       assert.deepEqual([minutes.state, minutes.structuredResult], ["failed", []]);
+      const task = await app.database.work.tasks.get(summary);
+      assert.equal(task?.error?.code, "invalid_input");
+      assert.equal(task?.attempts, 1);
+      assert.equal((await call("minutes.summary.export", { summary })).status, 409);
       continue;
     }
     assert.equal(minutes.state, "ready", JSON.stringify((await app.database.work.tasks.get(summary))?.error));
@@ -73,7 +77,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
       { kind: "action", text: "Review results", evidence },
     ]);
     assert.deepEqual((await app.database.work.tasks.get(summary))?.output, { summary });
-    const calls = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; tools: string[]; responseFormat: { strict: boolean; schema: { properties: { items: { items: { required: string[]; properties: { due: { anyOf: { type: string }[] } } } } } } }; messages: { role: string; content: string }[] }[];
+    const calls = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; tools: string[]; responseFormat: { strict: boolean; schema: { properties: { items: { items: { required: string[]; properties: { segments: { items: { enum: string[] } }; due: { anyOf: { type: string }[] } } } } } } }; messages: { role: string; content: string }[] }[];
     const generations = calls.filter(entry => entry.path === "/v1/chat/completions");
     assert.equal(generations.length, 1);
     assert.deepEqual(generations[0].tools, []);
@@ -82,6 +86,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
     const itemSchema = format.schema.properties.items.items;
     assert.deepEqual([...itemSchema.required].sort(), Object.keys(itemSchema.properties).sort());
     assert.ok(itemSchema.properties.due.anyOf.some(type => type.type === "null"));
+    assert.deepEqual(itemSchema.properties.segments.items.enum, source.segments.map((segment: { segmentId: string }) => segment.segmentId));
     assert.deepEqual(JSON.parse(generations[0].messages.find(message => message.role === "user")!.content), [{ id: "mic-1:0", language: "en", text: speech }]);
     const program = await app.app("Minutes reader", ada, "read");
     const mcp = await app.mcp("tools/call", { name: toolName("minutes.summary.get"), arguments: { summary } }, program.headers);
@@ -141,5 +146,52 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
     assert.notEqual((await call("minutes.summary.get", { summary: next.summary })).status, 200);
     assert.notEqual((await call("minutes.summary.export", { summary })).status, 200);
     assert.notEqual((await call("minutes.summary.get", { summary })).status, 200);
+  }
+  // At the private grammar's limit both microphones still have their own passage IDs and times.
+  for (const count of [64, 65]) {
+    const first = await finishedRecording(app.database, app.data, "ada", "default");
+    const second = await finishedRecording(app.database, app.data, "ada", "default");
+    const capture = (await app.database.recordings.get("default", first.id))!;
+    const additional = (await app.database.recordings.get("default", second.id))!;
+    const track = { ...additional.tracks[0], id: "mic-2", sourceTrack: "rtp-2", endpoint: "second-mic", object: "second.ogg" };
+    const object = { ...additional.objects[0], track: "mic-2", name: "second.ogg" };
+    assert.ok(await app.database.recordings.atomically(store => store.put({ ...capture, revision: capture.revision + 1,
+      tracks: [...capture.tracks, track], objects: [...capture.objects, object] }, capture.revision)));
+    const recorded = (size: number) => {
+      const segments = Array.from({ length: size }, (_, id) => ({ id, seek: 0, start: id / 1000, end: (id + 1) / 1000,
+        text: "Meeting passage " + id, tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }));
+      return { transcript: { task: "transcribe", text: segments.map(s => s.text).join(" "), language: "en", duration: 0.12, segments } };
+    };
+    await control("script", { model: "whisper-1", responses: [recorded(count - 1), recorded(1)] });
+    const { transcript } = await ok("transcription.transcript.create", { recording: first.id });
+    const source = await terminal("transcription.transcript.get", { transcript });
+    assert.equal(source.segments.length, count);
+    const ids = ["mic-2:0", "mic-1:" + (count - 2)];
+    const answer = (segments: string[]) => ({ text: JSON.stringify({ items: [{ kind: "topic", text: "Two microphones", segments, due: null }] }) });
+    await control("script", { model: "gpt-4.1", responses: [answer(ids)] });
+    const { summary } = await ok("minutes.summary.generate", { transcript });
+    const minutes = await terminal("minutes.summary.get", { summary });
+    assert.equal(minutes.state, "ready");
+    assert.deepEqual(minutes.structuredResult[0].evidence, ids.map(id => {
+      const passage = source.segments.find((s: { segmentId: string }) => s.segmentId === id);
+      return { segmentId: id, transcriptRevision: source.revision, startMs: passage.startMs, endMs: passage.endMs };
+    }));
+    const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; responseFormat: { schema: { properties: { items: { items: { properties: { segments: { items: { enum?: string[] } } } } } } } } }[];
+    const format = requests.filter(req => req.path === "/v1/chat/completions").at(-1)!.responseFormat;
+    const entry = format.schema.properties.items.items.properties.segments.items;
+    if (count === 64) assert.deepEqual(entry.enum, source.segments.map((s: { segmentId: string }) => s.segmentId));
+    else {
+      assert.deepEqual(entry, { type: "string", minLength: 1 });
+      const corrected = await ok("transcription.transcript.edit", { transcript, expectedRevision: source.revision, segmentId: ids[0], text: "Corrected meeting passage" });
+      await control("script", { model: "gpt-4.1", responses: [answer([ids[0], "missing-microphone:0"])] });
+      const invalid = await ok("minutes.summary.generate", { transcript, expectedRevision: corrected.revision });
+      const rejected = await terminal("minutes.summary.get", { summary: invalid.summary });
+      assert.deepEqual([rejected.state, rejected.structuredResult], ["failed", []]);
+      const task = await app.database.work.tasks.get(invalid.summary);
+      assert.equal(task?.error?.code, "invalid_input");
+      assert.equal(task?.attempts, 1);
+      assert.equal((await call("minutes.summary.export", { summary: invalid.summary })).status, 409);
+      assert.deepEqual((await ok("minutes.summary.get", { summary })).structuredResult, minutes.structuredResult);
+    }
   }
 });

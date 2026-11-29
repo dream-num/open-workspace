@@ -140,6 +140,13 @@ const standsFor = (action: Action) => action === "read" || action === "read_hist
 /** The caller a request's context names, as the transport put it there. */
 const contextIn = (customData: CustomData | undefined) => customData?.context as ExecutionContext | undefined;
 const callerOf = (context: ExecutionContext): Caller => ({ workspace: context.workspace, user: context.actor.id, context });
+/** On each SDK commit attempt, a reviewed replacement still belongs to the revision its author saw. */
+export async function reviewedRevision(context: { customData: CustomData; expectedHeadRevision: number }, next: () => Promise<void>) {
+  const expected = context.customData.reviewedRevision;
+  if (expected !== undefined && expected !== context.expectedHeadRevision) throw new CollabError("REVISION_MISMATCH", "The reviewed revision changed.", { retryable: false });
+  await next();
+}
+
 const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
 
 export function setUpCollaboration(options: CollaborationOptions) {
@@ -205,6 +212,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
     }
     await next();
   });
+  service.use("commitChangeset", reviewedRevision);
   service.use("createUnit", async (ctx, next) => {
     // Only this module makes the unit of a file. What the SDK makes for itself, a conversion's, is its maker's alone.
     if (!ctx.customData.trusted) {
@@ -407,7 +415,8 @@ export function setUpCollaboration(options: CollaborationOptions) {
         unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
         sid: memberID, reqId: 1, mutations,
       });
-      const result = await service.submitChangeset({ changeset }, { userID: caller.user, memberID, customData: { context: caller.context, admitted: true } });
+      const expectedRevision = change && "expectedRevision" in change ? change.expectedRevision : undefined;
+      const result = await service.submitChangeset({ changeset }, { userID: caller.user, memberID, customData: { context: caller.context, admitted: true, reviewedRevision: expectedRevision } });
       if (result.status === "rejected" || result.status === "retry") {
         if (notification) await notification.cancel().catch(log);
         if (result.error.code === "PERMISSION_DENIED") throw new WorkspaceError("forbidden", result.error.message);

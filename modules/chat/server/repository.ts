@@ -13,6 +13,8 @@ export interface StoredConversation {
   workspace: string;
   id: string;
   kind: ConversationKind;
+  /** Set only by the organization administrator, independently of conversation and membership edits. */
+  department?: string;
   name: string;
   description?: string;
   /** The provider's room, once it was made there. */
@@ -148,6 +150,7 @@ export interface ChatRepository {
   /** The direct message of two people, by its key. */
   direct(workspace: string, key: string): Promise<StoredConversation | undefined>;
   putConversation(entry: StoredConversation): Promise<void>;
+  setDepartment(workspace: string, conversation: string, department: string | null): Promise<void>;
   /** Spaces the organization's members may find and join (CHAT-006). */
   discoverable(workspace: string): Promise<StoredConversation[]>;
   /** Every conversation that is not deleted, by id, for Admin. */

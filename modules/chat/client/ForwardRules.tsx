@@ -39,6 +39,36 @@ function useRules(source?: string) {
   return { rows, error, reload };
 }
 
+function PlatformMembers({ entry, target, name }: { entry: ForwardRuleView; target: string; name: string }) {
+  const t = useT();
+  const [page, setPage] = useState<{ members?: string[]; next?: string }>();
+  const [busy, setBusy] = useState(false);
+  const reading = useRef(0);
+  useEffect(() => () => { reading.current++; }, []);
+  async function read(after?: string) {
+    const sequence = ++reading.current;
+    setBusy(true);
+    try {
+      const result = await callCapability<{ members?: string[]; next?: string }>(forwardingRules.members.id, {
+        conversation: entry.rule.source.conversation, rule: entry.rule.id, target, ...(after && { after }),
+      });
+      if (sequence === reading.current) setPage(previous => result.members ? {
+        members: [...new Set([...(after ? previous?.members ?? [] : []), ...result.members])], next: result.next,
+      } : {});
+    } catch {
+      if (sequence === reading.current) setPage({});
+    } finally {
+      if (sequence === reading.current) setBusy(false);
+    }
+  }
+  return <div>
+    {page && <p aria-live="polite">{t("chat.rules.destinationMembers", { name,
+      people: page.members ? page.members.join(", ") || t("chat.rules.noMembers") : t("chat.rules.unknown") })}</p>}
+    {(!page || page.next) && <button type="button" className="text-button" disabled={busy}
+      onClick={() => void read(page?.next)}>{t(page?.next ? "chat.rules.morePeople" : "chat.rules.showPeople", { name })}</button>}
+  </div>;
+}
+
 function RuleRows({ rows, manager, admin, reload }: { rows: ForwardRuleView[]; manager?: boolean; admin?: boolean; reload(): void }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -61,7 +91,9 @@ function RuleRows({ rows, manager, admin, reload }: { rows: ForwardRuleView[]; m
   return <>{rows.length > 0 && <ul className="ch-members">{rows.map(entry => <li key={entry.rule.id}>
     <div><strong>{t("chat.rules.direction", { source: entry.sourceName, target: entry.destinations.map(dest => dest.name).join(", ") })}</strong>
       <p>{t(`chat.rules.state.${entry.rule.state}`)}{entry.rule.stopped && ` · ${t(`chat.rules.why.${entry.rule.stopped.why}`)}`}</p>
-      {entry.destinations.map(dest => <p key={dest.recipient.id}>{t("chat.rules.destinationMembers", { name: dest.name, people: dest.members ? dest.members.join(", ") || t("chat.rules.noMembers") : t("chat.rules.unknown") })}</p>)}
+      {entry.destinations.map(dest => !admin && dest.recipient.kind === "target"
+        ? <PlatformMembers key={entry.version + ":" + dest.recipient.id} entry={entry} target={dest.recipient.id} name={dest.name}/>
+        : <p key={dest.recipient.id}>{t("chat.rules.destinationMembers", { name: dest.name, people: dest.members ? dest.members.join(", ") || t("chat.rules.noMembers") : t("chat.rules.unknown") })}</p>)}
       {entry.flow && <p>{manager ? <a href={`#/flows/f/${encodeURIComponent(entry.flow)}`}>{t("chat.rules.openFlow")}</a> : t("chat.rules.managedInFlows")}</p>}
       {(manager || admin) && <div className="ch-dialog-actions">
         {manager && !entry.flow && <button type="button" className="text-button" disabled={busy} onClick={() => void customize(entry)}>{t("chat.rules.customize")}</button>}

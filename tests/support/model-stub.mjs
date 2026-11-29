@@ -59,7 +59,7 @@ function sample(schema) {
   return "stub";
 }
 
-export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription } = {}) {
+export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription, onChat } = {}) {
   const scripts = new Map();
   const requests = [];
   const server = createServer(async (request, response) => {
@@ -139,6 +139,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
 
       const asked = [...(body.messages ?? [])].reverse().find((message) => message.role === "user");
       const prompt = textOf(asked?.content);
+      await onChat?.(prompt);
       const schema = body.response_format?.json_schema?.schema;
       const tool = body.tools?.[0]?.function;
       const answered = (body.messages ?? []).some((message) => message.role === "tool");
@@ -152,7 +153,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         : scripted?.text === undefined && tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
       const usage = { prompt_tokens: tokens((body.messages ?? []).map((message) => textOf(message.content)).join(" ")), completion_tokens: tokens(content) };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
-      const finish = calls ? "tool_calls" : "stop";
+      const finish = calls ? "tool_calls" : scripted?.finish ?? "stop";
       if (!body.stream) {
         return json(response, 200, {
           id: "chatcmpl-stub", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: body.model,

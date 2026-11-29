@@ -40,6 +40,10 @@ Then, what the first part left: drafts kept in the provider's Drafts (`mail.draf
 
 **COP-03, COP-04, MAIL-023.** An open conversation contributes its mailbox and selected message to the assistant. The [browser case](../../tests/mail-conversation.spec.ts) reads the thread on request, reopens an unsent reply in the provider’s Drafts, and checks withdrawal of shared mailbox access.
 
+**Writing a new message.** The [desktop composer scenario](../../tests/mail-writing.spec.ts) covers disabled writing, the program entry point, the exact prompt sent to the model, editing during review, and saving the reviewed draft without sending. The [shared-mailbox test](../../apps/api/src/testing-mail-writing.ts) withdraws sending and delegated model permissions while a request is running or waiting.
+
+For selected-thread summaries, the [private desktop scenario](../../tests/verification/mail/README.md) exercises the approved shared-mailbox read, private Qwen, and ordinary access withdrawal. The Copilot input holds the complete bounded conversation; support for larger threads is tracked in [#778](https://github.com/dream-num/open-workspace/issues/778).
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.
@@ -51,7 +55,9 @@ Needs: E2.
 
 Proves: MAT-06, MAT-07, MAT-08.
 
-As built: steps 1 to 3. Its second part (DESIGN.md, "E3's second part as built"): Gmail's delegated mailboxes through the organization's service account with domain-wide delegation, once Google says the delegation is accepted; Microsoft 365's shared mailboxes found for a person among those administrators name, by asking Microsoft with the person's sign-in, since no published call lists them; IMAP and SMTP by OAuth (OAUTHBEARER or XOAUTH2) through the organization's sign-in service for its servers, beside the password for applications. Step 4 is partly done: the same service tests run against the JMAP stand-in and the IMAP and SMTP stand-in, each in its own file (webmail.test.ts, providers.test.ts); one contract suite run against both, and runs against a real Stalwart and a real IMAP server, are left to E5.
+As built: steps 1 to 3. Its second part (DESIGN.md, "E3's second part as built"): Gmail's delegated mailboxes through the organization's service account with domain-wide delegation, once Google says the delegation is accepted; Microsoft 365's shared mailboxes found for a person among those administrators name, by asking Microsoft with the person's sign-in, since no published call lists them; IMAP and SMTP by OAuth (OAUTHBEARER or XOAUTH2) through the organization's sign-in service for its servers, beside the password for applications. Step 4 has service tests against the JMAP and IMAP/SMTP stand-ins, plus a [private native MAT-08 scenario](../../tests/support/connected-imap-native.ts). SQLite and PostgreSQL use the same pinned Stalwart server for certificate-verified IMAP and authenticated SMTP submission. A member adds a real application password in desktop Web Mail, opens an incoming message and replies. The recipient signs in independently and reads the original addresses, reply and quoted text from their own inbox. A scoped MCP client searches the connected mailbox. The scenario also checks an incorrect and a revoked password, an unrelated member, the separate incoming and outgoing host policies, and the sealed reference in the binding. Public responses, audit entries and debug logs are checked for either password. Live Gmail and Microsoft 365 qualification remains open.
+
+The existing native Mail CI job runs the HTTP/MCP exchange on each database. For the production desktop variant, set `WORKSPACE_TEST_IMAP_WEB_ROOT` to the built Web Mail assets when running `node --test --test-concurrency=1 tests/support/mail-vacation-native.ts`. The scenario uses `WORKSPACE_TEST_STALWART_ARCHIVE` for the pinned upstream executable and `WORKSPACE_TEST_DATABASE_URL` for a disposable PostgreSQL database. Its temporary certificate is trusted only within the test process (Node.js 24.5 or later); OpenSSL creates it for the loopback listeners.
 
 ## E4: Delivery, original messages, sheet cards, privacy
 
@@ -77,6 +83,8 @@ Needs: E1 to E4.
 3. Watching health, the queue, delays, bounces and storage errors; backing up and restoring both sides together on a separate instance
 
 Proves: MAT-05.
+
+The private recovery drill uses the installed Stalwart test server, an encrypted workspace backup and a separate empty restore target. On SQLite and PostgreSQL workspaces it verifies an independent recipient login, an old message, original attachment bytes, the sender’s signature and a shared mailbox’s read-only membership after the original installation is removed. The managed mail store is SQLite in both cases. The connected-server drill uses separate PostgreSQL databases for Stalwart and the workspace. After taking a provider dump and encrypted workspace backup from the stopped services, it restores both into fresh databases, blocks connections to both originals and checks recipient login, attachment bytes, signature and shared mailbox permissions through the normal service. Repeat it with `WORKSPACE_TEST_STALWART_ARCHIVE`, a loopback `WORKSPACE_TEST_DATABASE_URL` and `node --test tests/support/mail-recovery-native.ts`. The [official Linux x64 container drill](../../tests/support/stalwart-oci-rehearsal.ts) recreates the pinned Stalwart 1.2.0 container, including removing its disposable volumes. The same recipient reopens the original message from PostgreSQL 16. Independent non-superuser logins can each reach only their own database. Public exchanges with Gmail and Outlook remain open. See [the operations guide](../../docs/guides/operations.md).
 
 ## E8: Bringing old mail in
 

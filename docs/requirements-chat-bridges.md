@@ -117,7 +117,7 @@ Those who manage the conversation create, pause, resume and remove its rules. Th
 "Customize in Flows" opens the same rule as a flow, with its source, target and fields; from then on the rule is the flow, listed in the settings as such. One rule never runs twice, as a rule and as a flow.
 
 **BRG-034 P1 Organization policy**
-Administrators set whether conversations may send outside at all, which conversations or spaces may (all, those of chosen groups, none), whether conversations with guests may, and which targets each may reach.
+Administrators set whether conversations may send outside at all, which conversations or spaces may (all, those of chosen groups, none), whether conversations with guests may, and which targets each may reach. Administrators explicitly bind each eligible group conversation or space to an organization department. Adding people from other departments preserves the association. An unbound conversation cannot forward outside in chosen-groups mode. [Owner decision](https://github.com/dream-num/open-workspace/issues/506#issuecomment-7252186502).
 
 **BRG-035 P1 Files leaving**
 Administrators set whether file copies may be sent to outside targets, per target or for all, and the largest size. Without that, files leave as links only, whatever a person or rule chooses.

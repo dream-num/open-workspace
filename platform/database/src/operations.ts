@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createReadStream, existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -36,6 +36,12 @@ import { openWorkspaceDatabase, type DatabaseKind, type WorkspaceDatabase } from
 const SQLITE_FILES = ["workspace.sqlite", "collaboration.sqlite"] as const;
 /** What a data directory holds that a set keeps otherwise, or never: the databases, the key, the work of the stores. */
 const LEFT_OUT = /^(workspace|collaboration)\.sqlite(-wal|-shm|-journal)?$|^secret\.key$|^journal\.syslog\.json$|(^|\/)\.pending(\/|$)/;
+
+// The managed private mail server keeps its own SQLite store, also when the workspace uses PostgreSQL.
+const MAIL_DATABASE = "mail/data/stalwart.sqlite3";
+const MAIL_DATABASE_FILES = /^mail\/data\/stalwart\.sqlite3(?:-wal|-shm|-journal)?$/;
+const MAIL_EXECUTABLE = /^data\/mail\/stalwart-[0-9A-Za-z.-]+\/stalwart$/;
+const mailKeyRequired = "The managed mail server is included in this backup. Give a customer-held backup key with --key-file.";
 
 /** The connection settings a PostgreSQL tool reads from its environment, so that no password is on a command line. */
 function postgresEnvironment(url: string): NodeJS.ProcessEnv {
@@ -147,16 +153,41 @@ export interface BackupOptions {
 export async function backUp(options: BackupOptions): Promise<BackupManifest> {
   const { config } = options;
   const now = options.now ?? Date.now;
+  const managed = existsSync(join(config.data, "mail"));
+  if (managed && !options.passphrase) throw new Error(mailKeyRequired);
   const set = await createSet(options.to, { ...(options.passphrase ? { passphrase: options.passphrase } : {}) });
   const notes: string[] = [];
   const last = await options.journal?.last();
   const takenAt = now();
   const work = await mkdtemp(join(tmpdir(), "workspace-backup-"));
+  let mailCopied = false;
   try {
     const copies = await copyDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl }, work);
     for (const copy of copies) {
       await set.add(copy.name, copy.role, createReadStream(copy.file));
       options.progress?.(`${copy.name}`);
+    }
+    if (managed) {
+      const bootstrap = join(config.data, "mail", "config.json");
+      if (!existsSync(bootstrap) || !existsSync(join(config.data, "mail", "connection.json"))) {
+        throw new Error("The managed mail installation is incomplete. Finish installing it before taking a backup.");
+      }
+      const settings = JSON.parse(await readFile(bootstrap, "utf8"));
+      const from = join(config.data, MAIL_DATABASE);
+      if (settings["@type"] !== "Sqlite" || typeof settings.path !== "string" || resolve(config.data, "mail", settings.path) !== resolve(from)) {
+        throw new Error("The mail bootstrap does not point to its managed SQLite store. Back up a custom mail deployment separately.");
+      }
+      if (!existsSync(from)) throw new Error("The managed mail database is missing. Check the mail service before taking a backup.");
+      const snapshot = join(work, "stalwart.sqlite3");
+      const mail = new Database(from, { readonly: true });
+      try {
+        mail.prepare("VACUUM INTO ?").run(snapshot);
+      } finally {
+        mail.close();
+      }
+      await set.add(`data/${MAIL_DATABASE}`, "originals", createReadStream(snapshot));
+      mailCopied = true;
+      options.progress?.("managed mail database");
     }
   } finally {
     await rm(work, { recursive: true, force: true });
@@ -165,7 +196,11 @@ export async function backUp(options: BackupOptions): Promise<BackupManifest> {
   const inside = resolve(options.to);
   let count = 0;
   for await (const path of filesUnder(config.data)) {
-    if (LEFT_OUT.test(path)) continue;
+    if (path.startsWith("mail/")) {
+      if (!set.encrypted) throw new Error(mailKeyRequired);
+      if (!mailCopied) throw new Error("The managed mail installation is incomplete or changed during backup. Finish installing it and retry.");
+    }
+    if (LEFT_OUT.test(path) || MAIL_DATABASE_FILES.test(path) || path === "mail/stalwart.log") continue;
     const full = resolve(config.data, path);
     if (full === inside || full.startsWith(inside + sep)) continue;
     await set.add(`data/${path}`, "originals", createReadStream(full));
@@ -233,6 +268,8 @@ export async function restore(options: RestoreOptions): Promise<RestoreReport> {
   if (manifest.database !== target.database) {
     throw new Error(`This set holds a ${manifest.database === "sqlite" ? "SQLite" : "PostgreSQL"} database: restore it into the same kind, then move it with pnpm db:move.`);
   }
+  const hasManagedMail = manifest.parts.some(part => part.path.startsWith("data/mail/"));
+  if (hasManagedMail && !key) throw new Error(mailKeyRequired);
   const directory = resolve(target.directory);
   if (!await isEmptyDirectory(directory)) throw new Error(`${directory} is not empty. A restore goes into an empty data directory, so that nothing of another installation mixes in.`);
   await mkdir(directory, { recursive: true });
@@ -254,8 +291,14 @@ export async function restore(options: RestoreOptions): Promise<RestoreReport> {
     for (const part of database) await extractPart(options.from, part, key, join(directory, part.path.slice("database/".length)));
   }
   options.progress?.("database restored");
+  if (hasManagedMail) await mkdir(join(directory, "mail"), { mode: 0o700 });
   for (const part of manifest.parts.filter((entry) => entry.role === "originals")) {
-    if (part.path.startsWith("data/")) await extractPart(options.from, part, key, join(directory, part.path.slice("data/".length)));
+    if (part.path.startsWith("data/")) {
+      const file = join(directory, part.path.slice("data/".length));
+      await extractPart(options.from, part, key, file);
+      // Only this installed upstream binary needs executable permission after its authenticated part has opened.
+      if (key && MAIL_EXECUTABLE.test(part.path)) await chmod(file, 0o700);
+    }
     else if (part.path.startsWith("objects/")) {
       const [, area, ...rest] = part.path.split("/");
       if (!options.objects) throw new Error("The set holds objects of an object store: restore with the deployment's object store set (WORKSPACE_STORAGE=s3).");

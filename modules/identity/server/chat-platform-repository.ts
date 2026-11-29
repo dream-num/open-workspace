@@ -1,4 +1,5 @@
 import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import type { ChatConversations } from "@open-workspace/core/chat-platform-targets";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -26,6 +27,16 @@ export const installationPlaceholder = (id: string) => "pending:" + id;
 /** The platform's id of the installation, or nothing while it is not known yet. */
 export const knownInstallation = (row: Pick<StoredInstallation, "id" | "installation">) =>
   row.installation === installationPlaceholder(row.id) ? undefined : row.installation;
+
+/** A bot installed in multiple company servers uses its administrator's public allowlist. */
+export function inAppWorkspace(connector: ChatConversations, app: StoredInstallation, workspace?: string) {
+  if (connector.mentionAccess) {
+    const setting = app.credentials[connector.mentionAccess.workspaceSetting];
+    return Boolean(workspace && setting && "value" in setting && connector.mentionAccess.includes(setting.value, workspace));
+  }
+  const known = knownInstallation(app);
+  return workspace === undefined || known === undefined || workspace === known;
+}
 
 /** An installation that is not off receives once every credential its connector declares and the bot's id are there. */
 export function enabledState(row: StoredInstallation, connector: Pick<ChatPlatformConnector, "credentials">) {

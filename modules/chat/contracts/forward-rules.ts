@@ -41,7 +41,7 @@ export const forwardingRules = {
   adminList: { id: "chat.forwardrule.supervise", input: object(pagination, []), output: page },
   create: { id: "chat.forwardrule.create", input: object({ conversation: id, recipient, operation: { type: "string", minLength: 8, maxLength: 64,
     description: "Caller-generated operation ID. Retrying the same selection returns the original rule, including after a pause." } }), output: view },
-  customize: { id: "chat.forwardrule.customize", input: change, output: object({ flow: id }) },
+  customize: { id: "chat.forwardrule.customize", input: change, output: object({ flow: id, needsActivation: { type: "boolean", description: "The original rule stays in charge until its manager activates the staged Flow in their session." } }, ["flow"]) },
   pause: { id: "chat.forwardrule.pause", input: change, output: view },
   resume: { id: "chat.forwardrule.resume", input: change, output: view },
   remove: { id: "chat.forwardrule.remove", input: change, output: object({ rule: id }) },

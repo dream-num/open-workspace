@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { FileSource } from "@univerjs-pro/collaboration-file-service";
 import type { ClusterView, EnableReport, NodeView } from "@open-workspace/core/cluster";
 import { localBlobStores, openBlobStores } from "@open-workspace/connector-storage";
+import { openPostgres } from "@open-workspace/database/postgres/database";
+import { workspaceMigrations } from "@open-workspace/database/schema";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { readConfig } from "@open-workspace/server-core/config";
@@ -75,6 +77,34 @@ async function alone(t: TestContext, modules = MODULES, settings: Record<string,
   await blobs.close();
   return { app, data, hedy, olga, grace };
 }
+
+test("cluster conversion refuses a destination claimed during the object copy", async t => {
+  const pg = await startTestPostgres();
+  t.after(() => pg.stop());
+  const url = await pg.database();
+  const target = await openPostgres(url, workspaceMigrations);
+  t.after(() => target.close());
+  const { startS3StandIn } = await import(pathToFileURL(s3Path).href);
+  let claimed = false;
+  const port = await startS3StandIn({ async beforeRequest(_method: string, path: string) {
+    if (claimed || !path.includes("report-1")) return;
+    await target.pool.query("INSERT INTO workspaces(id, name, created_at, created_by) VALUES ('outside', 'Another installation', 1, 'system')");
+    claimed = true;
+  } });
+  t.after(() => port.close());
+  const destination = new URL(objects("change-during-copy"));
+  destination.searchParams.set("endpoint", port.url);
+  const { app, data, olga } = await alone(t);
+  const scheduled = await app.capability("workspace.cluster.enable", { database: url, objects: destination.href, bus: valkey!.url }, olga);
+  assert.equal(scheduled.status, 200);
+  await app.server.close();
+  const said: string[] = [];
+  assert.equal(await enablePending(app.config, { version, features, log: line => said.push(line) }), false);
+  assert.ok(claimed);
+  assert.match(said.join("\n"), /now holds another workspace/);
+  assert.equal(readNodeFile(data), undefined);
+  assert.equal((await target.pool.query("SELECT name FROM workspaces WHERE id = 'outside'")).rows[0].name, "Another installation");
+});
 
 async function populateLocalSheet(app: Awaited<ReturnType<typeof accountsServer>>, id: string, owner: Headers) {
   const content = { id, sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Budget", cellData: { 3: { 0: { v: "Stored in the snapshot" } } } } } };

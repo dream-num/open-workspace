@@ -222,6 +222,7 @@ export default {
   "admin.module.identity": "账号",
   "admin.module.recording": "录制",
   "admin.module.meet": "会议",
+  "admin.module.minutes": "会议纪要",
   "admin.setting.meet.defaultAccess.label": "会议访问权限",
   "admin.setting.meet.defaultAccess.description": "选择哪些人可以直接加入新会议。默认的受信任模式允许组织成员和受邀者直接加入，其他人需要请求加入。",
   "admin.setting.meet.defaultAccess.option.open": "开放",

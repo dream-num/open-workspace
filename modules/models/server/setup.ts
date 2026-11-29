@@ -139,7 +139,7 @@ export function setupCapabilitiesOf(options: {
       const keyRef = key ? await secrets.write(key) : undefined;
       const connection: ModelConnection = {
         id, name: input.name?.trim() || preset.name, preset: preset.id, ...(address && address !== preset.address ? { address } : {}), ...(keyRef ? { keyRef } : {}),
-        private: false, limits: { concurrency: 4, timeoutMs: 120_000 }, enabled: true, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
+        private: preset.private ?? false, limits: { concurrency: 4, timeoutMs: 120_000 }, enabled: true, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
         health: { at, ok: true, models: listed.length },
       };
       try {

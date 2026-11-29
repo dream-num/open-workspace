@@ -142,7 +142,7 @@ async function administrator(server: Workspace, input: object = {}) {
 /** The models step through a program over MCP: the connection kept once it answered, then the main model. */
 async function connected(server: Workspace, who: Headers) {
   await greets("Hello Ada, the model works. I will help as soon as the set-up is done.");
-  const { body, error } = await server.tool("models_setup_connect", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY }, who);
+  const { body, error } = await server.tool("models_setup_connect", { preset: "self-hosted", name: "Stand-in", address: stub.url, key: KEY }, who);
   assert.equal(error, false, JSON.stringify(body));
   return body as { connection: { id: string }; greeting: string; proposal: { main: { connection: string; model: string }; fast?: object; speech?: object } };
 }
@@ -225,8 +225,8 @@ for (const engine of engines) {
       const answered = await connected(server, who);
       assert.equal(answered.greeting, "Hello Ada, the model works. I will help as soon as the set-up is done.");
       assert.deepEqual(answered.proposal.main, { connection: answered.connection.id, model: "gpt-4.1" });
-      const kept = (await server.ok("models.connection.list", {}, who)) as { id: string; keySet: boolean; health: { ok: boolean } }[];
-      assert.deepEqual(kept.map((entry) => [entry.id, entry.keySet, entry.health.ok]), [[answered.connection.id, true, true]]);
+      const kept = (await server.ok("models.connection.list", {}, who)) as { id: string; keySet: boolean; private: boolean; health: { ok: boolean } }[];
+      assert.deepEqual(kept.map((entry) => [entry.id, entry.keySet, entry.health.ok, entry.private]), [[answered.connection.id, true, true, true]]);
       assert.ok(!JSON.stringify(kept).includes(KEY), "the key is never shown again");
       // Kept, and not done until the main model is confirmed; confirming it turns nothing on.
       assert.equal((await server.step(who, "models.connection")).state, "todo");

@@ -114,3 +114,5 @@ Proves: CL-01 and CL-06 in `apps/api/src/collaboration-nodes.test.ts`, `server/c
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+The native document tools accept a reviewed summary as one paragraph. Refresh locates the same paragraph after reopening. A writer's edits or a missing anchor stop the refresh. The Office HTTP/MCP scenario checks that the body and its anchor share one revision on both databases.

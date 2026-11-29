@@ -249,7 +249,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 | Create an image in a document | [Google](https://support.google.com/docs/answer/15559738) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create audio from a document | [Google](https://support.google.com/docs/answer/16386234) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create a document from instructions | [Google](https://support.google.com/docs/answer/15541387) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | copilot.run.start, office.doc.read | copilot.spec.ts :: the assistant summarizes the selected Docs passage without reading its neighbours (COP-03, COP-09) | partial | The configured model can summarize a selected passage in the side panel. Inserting and refreshing an inline summary block remain open. |
+| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | copilot.run.start, office.doc.read, office.doc.write | doc-inline-summary.spec.ts :: Docs and Smart Docs insert, discard and refresh one reviewed summary paragraph | partial | A configured model summarizes the saved main body. A writer can review, discard, insert and refresh one native paragraph at the cursor in desktop Docs and Smart Docs. Refresh excludes the earlier summary. Multi-tab documents and Google’s in-canvas summary block controls remain outside this acceptance. |
 
 ### AI features — Sheets
 

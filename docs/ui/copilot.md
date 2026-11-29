@@ -173,3 +173,9 @@ On SQLite and PostgreSQL, the private Qwen2.5-0.5B-Instruct Q4_K_M model correct
 Google Docs offers Sources → Add from Drive and allows several files in a question. In Workspace the Sources disclosure sits above the existing composer. Searching and selecting documents uses the panel’s existing 14 px text, 20 px line height and 16 px side margins. Its labels remain keyboard accessible. The picker lists readable Docs and Smart Docs files. The open document is always included. A selection that exceeds the combined reading allowance is refused before a model call. [Google Docs source selection](https://support.google.com/docs/answer/14206696)
 
 Desktop Chrome qualification used the production build at 1440 × 900 CSS pixels on SQLite and PostgreSQL. Both native editors selected a file of the other document kind, showed two completed Office reads and displayed the resulting answer.
+
+## Accepting a document summary
+
+Google Docs lets a writer preview, accept, discard and refresh a summary block. Workspace offers these actions from the existing editor side panel and inserts the accepted paragraph into the native main body at the selected paragraph. A refreshed proposal leaves the accepted wording intact until the author accepts it. If an editor edits, removes or merges the accepted paragraph, refresh stops. [Google Docs desktop workflow](https://support.google.com/docs/answer/15628121)
+
+At 1440 × 900 CSS pixels, the Docs panel measured 412 × 840 px and **Accept summary** measured 378 × 40 px. The Smart Docs panel measured 360 × 900 px and its button measured 327 × 38 px. The browser scenario captures the proposal and accepted body for both formats. [Desktop summary scenario](../../tests/doc-inline-summary.spec.ts)

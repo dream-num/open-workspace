@@ -533,6 +533,8 @@ Open, with the current proposal. These are the parameters the requirements leave
 
 ## 22. Copilot and Sites
 
+In Docs and Smart Docs, Copilot can propose a one-paragraph summary of the main body. Applying it submits the native paragraph and its identifying document properties in a single revision-checked Office change.
+
 *Answers SUP-01 to SUP-03, COP-01 to COP-12 and SITE-01 to SITE-14 of the supplement, and WSA-001 to WSA-066 of the Workspace Agent's.*
 
 Two more modules of the ordinary kind. Each registers its capabilities, events, configuration and admin contributions, and core knows neither of them.

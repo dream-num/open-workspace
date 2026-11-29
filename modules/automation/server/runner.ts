@@ -1,6 +1,6 @@
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
-import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
+import { FLOW_PERSONAL_EVENT_METADATA, flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
@@ -40,6 +40,13 @@ export const EXECUTE = "automation.run.execute";
 export const WAIT_EXPIRE = "automation.wait.expire";
 const DAY = 24 * 60 * 60 * 1000;
 /** The codes trying again cannot change: the run stops at the step and says why. */
+/** An old outbox delivery or queued personal step does not survive a new opt-in. */
+function acceptsPersonalEvent(flow: DocumentFlow | undefined, revision: number, event: EventEnvelope | undefined) {
+  return Boolean(flow?.enabled && flow.activeRevision === revision && flow.enabledBy && event?.actorkind === "person"
+    && (flow.enabledBy.kind ?? "person") === "person" && flow.enabledBy.id === event.actorid
+    && flow.personalEventsAfter && Date.parse(event.time) > Date.parse(flow.personalEventsAfter));
+}
+
 const FINAL = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden", "not_found", "conflict", "precondition_failed", "unsupported", "not_enabled", "not_configured"]);
 
 /** What a person does about a failed step, by the kind of failure (FLW-032). The page says it in the reader's language by `code`. */
@@ -352,6 +359,7 @@ export function startRunner(options: RunnerOptions) {
       const legacy = await repository.flow(run.workspace, run.flow);
       const inherited = legacy?.createdAt === run.revision && await repository.isFileBacked(run.workspace, run.flow);
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
+      const personalEvent = run.mode === "live" && run.event && definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
@@ -394,6 +402,13 @@ export function startRunner(options: RunnerOptions) {
         let jumps = 0;
         while (index < list.length) {
           if (signal.aborted) throw new WorkspaceError("unavailable", "The run was asked to stop.");
+          if (personalEvent) {
+            const active = await repository.documentFlow(run.workspace, run.flow);
+            const trigger = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
+            if (!acceptsPersonalEvent(active, run.revision, trigger)) {
+              throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
+            }
+          }
           const [name, task] = entryOf(list[index]);
           const pointer = taskPointer(at, index, name);
           const flow = await one(name, task, pointer, variables, iteration);
@@ -755,6 +770,8 @@ export function startRunner(options: RunnerOptions) {
       const revision = await repository.revision(flow.workspace, flow.id, flow.activeRevision);
       const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
+      const personal = revision.definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
+      if (personal && !acceptsPersonalEvent(flow, flow.activeRevision, event)) continue;
       // A flow on a table is started by its watch, which reads the record as its runner (F4; tables.ts), never by the event alone.
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
@@ -766,6 +783,10 @@ export function startRunner(options: RunnerOptions) {
         correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
       };
       await repository.atomically(async (store) => {
+        if (personal) {
+          const active = await store.documentFlow(flow.workspace, flow.id);
+          if (!acceptsPersonalEvent(active, run.revision, event)) return;
+        }
         let reason: string | undefined;
         if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";
         else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";

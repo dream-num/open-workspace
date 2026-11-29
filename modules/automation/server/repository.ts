@@ -76,6 +76,8 @@ export interface DocumentFlow {
    * account an administrator chose (F3), marked by `kind`.
    */
   enabledBy?: RunActor;
+  /** The enabling event's instant. Personal starters accept only events newer than this opt-in. */
+  personalEventsAfter?: string;
   /** An organization's flow: the administrator who had it run as a service account, and when (F3). */
   service?: { by: { id: string; name: string }; at: number };
   /** The event type the active revision starts on, so that an event finds its flows at once. */

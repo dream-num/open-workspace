@@ -2,7 +2,7 @@ import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import {
-  checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
+  FLOW_PERSONAL_EVENT_METADATA, checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
   type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
@@ -207,6 +207,8 @@ export function documentCapabilities(options: DocumentOptions) {
     if (context.channel === "mcp" || context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
+    const personal = definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
+    if (personal && serviceAccount) throw new WorkspaceError("invalid_input", "A personal event flow must run as the person turning it on.");
     const runAs = await principal(context, serviceAccount);
     const { findings } = await verify(runAs.asked, definition, id);
     const errors = findings.filter((finding) => finding.severity === "error");
@@ -224,12 +226,20 @@ export function documentCapabilities(options: DocumentOptions) {
       enabledBy: runAs.actor, ...(runAs.service ? { service: runAs.service } : {}), ...(starterEvent ? { starterEvent } : {}), ...(schedule ? { schedule } : {}),
     };
     await repository.atomically(async (store) => {
+      if (personal) {
+        const active = await store.documentFlow(flow.workspace, id);
+        if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalEventsAfter) {
+          on = active;
+          return;
+        }
+      }
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
+      const enabled = await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
+      if (personal) on.personalEventsAfter = enabled.time;
       if (schedule && options.schedules) on = await options.schedules.wait(store, on); else await store.putDocumentFlow(on);
       if (watch) await store.putTableWatch(watch); else await store.removeTableWatch(context.workspace, id);
       await options.judgments?.arm(store, definition, context.workspace, id, revision);
-      await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
     });
     // What the revision before waited for is let go: its occurrence belongs to a rule that is no longer on.
     await options.schedules?.release(flow);

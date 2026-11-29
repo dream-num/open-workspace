@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { accountsServer } from "../../../apps/api/src/testing.ts";
@@ -24,9 +24,8 @@ const chinese = process.env.WORKSPACE_SPEECH_CHINESE_SAMPLE;
 if (variant === "tiny" && !chinese) throw new Error("Set WORKSPACE_SPEECH_CHINESE_SAMPLE to the upstream Mandarin reference recording.");
 const model = "sherpa-whisper-" + variant;
 const bilingual = variant === "tiny";
-const secondAt = bilingual ? 10_000 : 32_000;
 
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the recording queue saves real private speech and its original anchors with " + model + " (RAT-23)", { timeout: 120_000 }, async t => {
+async function verifyRecording(t: TestContext, engine: "sqlite" | "postgres", secondAt: number) {
   const scratch = await mkdtemp(join(tmpdir(), "meet-native-speech-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";
@@ -35,7 +34,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the recor
     "-filter_complex", `[1:a]adelay=${secondAt}:all=1[late];[0:a][late]amix=inputs=2:normalize=0`, "-c:a", "libopus", path]);
   const duration = await run(process.env.WORKSPACE_FFPROBE || "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path]);
   const durationMs = Math.round(Number(duration.stdout.trim()) * 1000);
-  assert.ok(bilingual ? durationMs > 14_000 && durationMs < 17_000 : durationMs > 48_000 && durationMs < 50_000);
+  assert.ok(bilingual ? durationMs > secondAt + 4000 && durationMs < secondAt + 7000 : durationMs > 48_000 && durationMs < 50_000);
   const audio = await readFile(path);
   const recognize = await whisper(directory, ffmpeg, variant);
   const received: Recognition[] = [];
@@ -91,8 +90,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the recor
   assert.equal(ready.language, bilingual ? "mul" : "en");
   const words = ready.segments.map((s: TranscriptSegment) => s.text).join(" ");
   assert.match(words, /early nightfall/i);
-  if (bilingual) assert.match(words, /\u65e9\u4e0a.*[\u9ede\u70b9]/u);
-  else assert.match(words, /lovely child/i);
+  if (bilingual) {
+    assert.deepEqual(expected.map(segment => segment.language), ["en", "zh"]);
+    assert.match(words, /\u65e9\u4e0a.*[\u9ede\u70b9]/u);
+  } else assert.match(words, /lovely child/i);
   const late = expected.find(segment => bilingual ? segment.language === "zh" : /as a direct consequence/i.test(segment.text));
   assert.ok(late && late.startMs >= secondAt && late.endMs <= durationMs + 1000);
   const program = await app.app("Meeting transcript reader", owner, "read");
@@ -102,4 +103,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the recor
   assert.deepEqual((await call(create, { recording })).body, created.body);
   assert.equal(received.length, 1);
   t.diagnostic(JSON.stringify({ durationMs, segments: expected.length, firstMs: expected[0].startMs, lateMs: late.startMs, lastMs: expected.at(-1)?.endMs }));
-});
+}
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  for (const secondAt of bilingual ? [10_000, 25 * 60_000] : [32_000]) {
+    test(engine + ": a second passage at " + secondAt / 1000 + " seconds keeps its original language and time with " + model + " (RAT-23)",
+      { timeout: 120_000 }, t => verifyRecording(t, engine, secondAt));
+  }
+}

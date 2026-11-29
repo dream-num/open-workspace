@@ -1,6 +1,6 @@
 import { CALL_DEFAULTS, CALL_RESOURCE, defaultCallPolicy, hosts, LOBBY_RESOURCE } from "@open-workspace/core/call";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
-import { JOIN_GRANT_USES, RTC_PERMISSIONS, type CallAuthority } from "@open-workspace/server-core/call-permissions";
+import { JOIN_GRANT_USES, MEETING_CAPTURE, RTC_PERMISSIONS, type CallAuthority } from "@open-workspace/server-core/call-permissions";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -32,7 +32,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION, REGION_POLICY, SERVER_SKILLS], provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE] },
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, MEMBERSHIPS, AUTHORIZATION, REGION_POLICY, SERVER_SKILLS], provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE] },
     start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
       services.find(SERVER_SKILLS)?.add("rtc", new URL("../skills/", import.meta.url));
@@ -51,7 +51,13 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           const refused = await residency.refusal(ctx, answer.call.id);
           if (refused) return { ...answer, media: refused };
         }
-        return media.prepare(ctx, answer);
+        const joined = await media.prepare(ctx, answer);
+        if (joined.endpoint && joined.media.state === "ready" && joined.call.origin.type === "meet.meeting" && hosts(joined.admission.role)) {
+          // A recording failure must never prevent the caller from entering or hide their media grant.
+          await services.find(MEETING_CAPTURE)?.hostJoined(ctx, joined.call.id)
+            .catch(error => app.log.warn(error, "Automatic meeting recording did not start"));
+        }
+        return joined;
       }, { membership: Boolean(members), meetingLimit: async () => (await configuration.value<number>("rtc.meetingParticipants")) ?? CALL_DEFAULTS.participants });
       region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));

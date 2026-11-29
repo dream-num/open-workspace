@@ -36,7 +36,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   assert.deepEqual(answer?.body.segments, [{ segmentId: "mic-1:0", sourceTrack: "mic-1", speaker: { endpointId: "room-mic" }, startMs: 1010,
     endMs: 1080, text: "A short meeting.", language: "en" }]);
   assert.equal(answer?.body.sourceRevision, 3);
-  assert.deepEqual(answer.body.you, { export: true });
+  assert.deepEqual(answer.body.you, { export: true, edit: true });
   const expectedRevision = answer.body.revision;
   const args = { transcript, expectedRevision };
   const exported = await app.capability("transcription.transcript.export", args, ada);
@@ -56,13 +56,38 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
     await app.database.access.putGrant("default", { type, resource, subject: { kind: "user", id: "visitor" }, role: "viewer", grantedBy: "ada", grantedAt: Date.now() });
   }
   const viewing = await app.capability("transcription.transcript.get", { transcript }, visitor);
-  assert.deepEqual([viewing.status, viewing.body.you], [200, { export: false }]);
+  assert.deepEqual([viewing.status, viewing.body.you], [200, { export: false, edit: false }]);
   assert.equal((await app.capability("transcription.transcript.export", args, visitor)).status, 403);
   const visitorProgram = await app.app("Subtitle viewer", visitor, "read");
   assert.equal((await mcpExport(visitorProgram.headers)).body.result.isError, true);
+  const originalSegment = answer.body.segments[0], base = { transcript, expectedRevision, segmentId: originalSegment.segmentId };
+  const correct = (input: object) => app.capability("transcription.transcript.edit", { ...base, ...input }, ada);
+  assert.equal((await app.capability("transcription.transcript.edit", { ...base, text: "Hidden" }, visitor)).status, 403);
+  assert.equal((await correct({ confirmedUserId: "outside" })).status, 400);
+  const written = await Promise.all(["A short greeting.", "A short briefing."].map(text => correct({ text, confirmedUserId: "visitor" })));
+  assert.deepEqual(written.map(result => result.status).sort(), [200, 409], JSON.stringify(written));
+  const winner = ["A short greeting.", "A short briefing."][written.findIndex(result => result.status === 200)];
+  const first = (await app.capability("transcription.transcript.get", { transcript }, ada)).body;
+  assert.deepEqual(first.segments, [{ ...originalSegment, text: winner, speaker: { endpointId: "room-mic", confirmedUserId: "visitor" } }]);
+  assert.deepEqual([first.originalRevision, first.revision, first.edited.by], [expectedRevision, expectedRevision + 1, "ada"]);
+  const writer = await app.app("Transcript editor", ada, "read write");
+  const editMcp = await app.mcp("tools/call", { name: toolName("transcription.transcript.edit"), arguments: { ...base, expectedRevision: first.revision, confirmedUserId: null } }, writer.headers);
+  assert.equal(editMcp.body.result?.isError, undefined, JSON.stringify(editMcp.body));
+  const last = (await app.capability("transcription.transcript.get", { transcript }, ada)).body;
+  assert.deepEqual(last.segments, [{ ...originalSegment, text: winner }]);
+  assert.equal(last.revision, expectedRevision + 2);
+  const historical = async (revision: number) => app.mcp("tools/call", { name: toolName("transcription.transcript.get"), arguments: { transcript, revision } }, program.headers);
+  const original = JSON.parse((await historical(expectedRevision)).body.result.content[0].text);
+  assert.deepEqual(original.segments, [originalSegment]); assert.equal(original.edited, undefined);
+  assert.deepEqual([original.revision, original.latestRevision, original.you.edit], [expectedRevision, last.revision, false]);
+  const middle = JSON.parse((await historical(first.revision)).body.result.content[0].text);
+  assert.deepEqual(middle.edited, first.edited); assert.deepEqual(middle.segments, first.segments);
+  assert.equal((await historical(expectedRevision - 1)).body.result.isError, true);
   const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; digest: string }[];
   assert.deepEqual(requests.filter(entry => entry.path === "/v1/audio/transcriptions").map(entry => entry.digest), [digest]);
   await app.capability("recording.recording.delete", { recording }, ada);
+  assert.equal((await historical(expectedRevision)).body.result.isError, true);
+  assert.notEqual((await correct({ expectedRevision: last.revision, text: "Revoked edit" })).status, 200);
   assert.notEqual((await app.capability("transcription.transcript.export", args, ada)).status, 200);
   assert.notEqual((await app.capability("transcription.transcript.get", { transcript }, ada)).status, 200, "losing the source also removes the derivative read");
 });

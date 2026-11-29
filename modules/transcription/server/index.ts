@@ -3,11 +3,13 @@ import { processingStates, transcriptSchema } from "@open-workspace/core/call-ar
 import { ARTIFACT_PERMISSIONS, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { editPassage } from "./revisions.ts";
 import { subtitles } from "./subtitles.ts";
 import { TRANSCRIPTS } from "./repository.ts";
 import { meetingTranscripts, processKind, speechUse } from "./service.ts";
@@ -20,16 +22,16 @@ const read = { module: "transcription", version: 1, channels, requires: { scopes
 
 export const transcription: ServerModule = {
   manifest: { id: "transcription", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [REGION_POLICY], provides: [MEETING_TRANSCRIPT_SOURCE],
+    requires: [CAPABILITIES, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [REGION_POLICY, MEMBERSHIPS], provides: [MEETING_TRANSCRIPT_SOURCE],
     models: [{ id: speechUse, kind: "transcription", label: "Meeting transcription", description: "Recognize speech on recorded microphones and return its timestamps.",
       priority: "batch", sends: ["recordings"] }],
     aiFeatures: [{ id: "transcription.meetings", name: "Transcribe meeting recordings", description: "Sends recorded microphone audio to the organization's chosen speech model when someone requests a transcript.",
       uses: [speechUse], runs: "asked" }],
-    events: ["changed", "ready"].map(state => ({
+    events: [...["changed", "ready"].map(state => ({
       type: "transcription.transcript." + state, version: 1, resource: "transcription.transcript",
       description: state === "ready" ? "All microphone tracks have been processed. Read the transcript with current permission." : "A private recording transcript was queued or a microphone track was checkpointed.",
       data: object({ transcript: id, state: { enum: processingStates }, revision }),
-    })) },
+    })), { type: "transcription.transcript.corrected", version: 1, resource: "transcription.transcript", description: "A person or their authorized program corrected a passage. Read its revision with current permission.", data: object({ transcript: id, revision }) }] },
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
@@ -48,15 +50,17 @@ export const transcription: ServerModule = {
       availability: context => models.available(speechUse, context),
       run: ({ recording }, context) => service.create(context, recording),
     };
-    const get: Capability<{ transcript: string }> = {
+    const get: Capability<{ transcript: string; revision?: number }> = {
       definition: { ...read, id: "transcription.transcript.get", acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
-        description: "Read a private transcript, its state, original timestamps, microphone endpoint and recognized language. Access to both this transcript and the source recording is required.",
-        input: object({ transcript: id }), output: transcriptSchema },
-      async run({ transcript }, context) {
-        const result = await service.get(context, transcript);
+        description: "Read a private transcript, its state, original timestamps, microphone endpoint and recognized language. Supply a completed revision to reopen the original or a correction. Access to both this transcript and the source recording is required.",
+        input: object({ transcript: id, revision }, ["transcript"]), output: transcriptSchema },
+      async run({ transcript, revision }, context) {
+        const result = await service.get(context, transcript, revision);
         if (result.state !== "ready") return result;
         const allowed = await registry.check("transcription.transcript.export", { transcript, expectedRevision: result.revision }, context);
-        return { ...result, you: { export: !allowed.refusal } };
+        const segment = result.segments[0];
+        const writable = segment && result.revision === result.latestRevision && await registry.check("transcription.transcript.edit", { transcript, expectedRevision: result.revision, segmentId: segment.segmentId, text: "Check permission" }, context);
+        return { ...result, you: { export: !allowed.refusal && result.revision === result.latestRevision, edit: Boolean(writable && !writable.refusal) } };
       },
     };
     const authorizeExport = (context: ExecutionContext, transcript: string) =>
@@ -74,12 +78,22 @@ export const transcription: ServerModule = {
         return { revision: result.revision, webvtt: subtitles(result.segments) };
       },
     };
+    const edit: Capability<{ transcript: string; expectedRevision: number; segmentId: string; text?: string; confirmedUserId?: string | null }> = {
+      definition: { ...read, id: "transcription.transcript.edit", kind: "command", effect: "write", requires: { scopes: ["write"] }, idempotent: false,
+        acts: [{ act: "edit", resource: "transcription.transcript", target: "transcript" }],
+        description: "Correct the words or confirmed speaker on one passage of a finished transcript. Omit a field to keep it or pass null to clear the speaker. Use the latest revision. The original words, time anchors and source microphone remain available.",
+        input: object({ transcript: id, expectedRevision: revision, segmentId: id, text: { type: "string", minLength: 1 }, confirmedUserId: { anyOf: [id, { type: "null" }] } }, ["transcript", "expectedRevision", "segmentId"]),
+        output: object({ transcript: id, revision }) },
+      check: async ({ transcript }, ctx) => { await permissions.artifact(ctx, { workspace: ctx.workspace, type: "transcription.transcript", id: transcript }, "transcript.edit"); return []; },
+      retainResult: false,
+      run: ({ transcript, expectedRevision, segmentId, ...change }, ctx) => editPassage(services.get(TRANSCRIPTS), permissions, services.get(EVENTS), services.find(MEMBERSHIPS), ctx, transcript, expectedRevision, segmentId, change),
+    };
     const find: Capability<{ recording: string; sourceRevision: number }> = {
       definition: { ...read, id: "transcription.transcript.find", acts: [{ act: "read", resource: "recording.recording", target: "recording" }],
         description: "Find the id of your transcript for one revision of a recording you can still read. An empty object means you have not requested this revision.",
         input: object({ recording: id, sourceRevision: revision }), output: object({ transcript: id }, []) },
       run: ({ recording, sourceRevision }, context) => service.find(context, recording, sourceRevision),
     };
-    return { capabilities: [create, get, find, exportText], status: () => ({ timestamps: true }) };
+    return { capabilities: [create, get, find, exportText, edit], status: () => ({ timestamps: true }) };
   },
 };

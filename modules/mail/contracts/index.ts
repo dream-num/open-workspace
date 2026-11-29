@@ -14,6 +14,9 @@ export const MAILBOX_RESOURCE = "mail.mailbox";
 /** Mail's prompted writing feature sends only the instructions the writer enters. */
 export const MAIL_WRITING_USE = "mail.compose";
 export const MAIL_WRITING_PROMPT_LIMIT = 4000;
+/** Proofread the complete supplied body within the same input budget as the writing prompt. */
+export const MAIL_PROOFREAD_BODY_LIMIT = MAIL_WRITING_PROMPT_LIMIT;
+export type MailWritingInput = { mailbox: string; prompt: string } | { mailbox: string; body: string };
 
 /** The demonstration domain of the local test (MAIL-011). `.test` is reserved and never reaches the internet (RFC 2606). */
 export const MAIL_TEST_DOMAIN = "openworkspace.test";

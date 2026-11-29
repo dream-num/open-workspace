@@ -25,7 +25,11 @@ export interface TrackRecord extends RecordingTrack {
   paused?: boolean;
 }
 /** A delivered object as kept: the view's, and the key of its bytes in the recording module's store. */
-export interface StoredObject extends RecordingObject { key: string }
+export interface StoredObject extends RecordingObject {
+  key: string;
+  /** Derived private input, timed from the start of the named original object. */
+  speech?: { startMs: number; original: string; index: number; count: number; sourceDurationMs: number };
+}
 
 export interface RecordingRecord {
   workspace: string;

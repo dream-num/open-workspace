@@ -89,3 +89,7 @@ It sends three seconds of Opus over RTP, lets the sender go quiet, then stops th
 ## Private one-machine installation
 
 The workspace operator can install the matching recorder tarball with [the server command](../../apps/server/README.md). The server supervises the recorder on loopback and stores its recording files under the workspace data directory. The optional process receives its own signing secret and recording settings. A removed role stops at the next membership heartbeat. Finish active recordings before restarting the workspace.
+
+## Long microphone transcription
+
+When the workspace requests speech preparation, the optional recorder decodes a continuous oversized Opus microphone once at 48 kHz. It writes losslessly compressed FLAC windows covering up to ten minutes each, with thirty seconds of common audio. An encoded window exceeding 25 MB is shortened before submission. The temporary PCM holds at most one ten-minute window, about 82.4 MiB for mono or 164.8 MiB for stereo. The joined microphone and original parts remain playable. A failed preparation or managed service shutdown removes its unfinished windows and PCM before the process exits.

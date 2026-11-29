@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { RECORDER_RPC, recorderRpcSigningText, type RecorderRpc, type RecorderRpcMethod } from "@open-workspace/core/recorder-service";
+import { prepareSpeechWindows } from "./speech-windows.ts";
+import { recorderObjects } from "./objects.ts";
 import { createRecorder } from "./recorder.ts";
 import { serveRecorder } from "./server.ts";
 
@@ -20,11 +22,20 @@ const ffmpeg = process.env.WORKSPACE_FFMPEG ?? "ffmpeg", ffprobe = process.env.W
 const usable = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8" }).stdout?.includes("libopus") && spawnSync(ffprobe, ["-version"]).status === 0;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
-for (const segmentSeconds of [1, 600]) test(`an Opus track sent over RTP is finalized after its sender goes quiet with ${segmentSeconds}s segments (RTC-038, RTC-040)`, { skip: !usable && "FFmpeg with libopus is not installed" }, async (t) => {
+for (const [segmentSeconds, shutdown] of [[1, false], [600, false], [600, true]] as const) test(shutdown ? "shutting down joins preparation and removes its private PCM and FLAC files (RTC-045)" : `an Opus track sent over RTP is finalized after its sender goes quiet with ${segmentSeconds}s segments (RTC-038, RTC-040)`, { skip: !usable && "FFmpeg with libopus is not installed" }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "recorder-test-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const base = 53000 + 2 * Math.floor(Math.random() * 400);
-  const recorder = createRecorder({ directory, receiveIp: "127.0.0.1", ports: [base, base + 1], segmentSeconds, ffmpeg, ffprobe, capacity: { sessions: 2, tracks: 4 } });
+  let preparing!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { preparing = resolve; });
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const recorder = createRecorder({ ...(shutdown && { prepareSpeechWindows: (encoder, folder, source, inspect, signal) =>
+    prepareSpeechWindows(encoder, folder, { ...source, durationMs: 1_800_001 }, async (...args) => {
+      const object = await inspect(...args);
+      preparing();
+      await hold;
+      return object;
+    }, signal) }), directory, receiveIp: "127.0.0.1", ports: [base, base + 1], segmentSeconds, ffmpeg, ffprobe, capacity: { sessions: 2, tracks: 4 } });
   const secret = randomBytes(32).toString("hex");
   const app = serveRecorder({ recorder, secret });
   const port = await app.listen(0, "127.0.0.1");
@@ -40,9 +51,9 @@ for (const segmentSeconds of [1, 600]) test(`an Opus track sent over RTP is fina
   assert.equal((await ask("node.describe", {})).body.engine.name, "ffmpeg");
 
   await ask("session.open", { operationId: "open-1", recordingId: "rec-1", workspace: "acme", mode: "audio" });
-  const { target } = (await ask("track.add", { operationId: "add-1", recordingId: "rec-1", trackId: "mic-1", kind: "audio" })).body;
+  const { target } = (await ask("track.add", { operationId: "add-1", recordingId: "rec-1", trackId: "mic-1", kind: "audio", prepareSpeech: shutdown })).body;
   assert.deepEqual([target.ip, target.port % 2, target.rtcpPort], ["127.0.0.1", 0, target.port + 1]);
-  assert.deepEqual((await ask("track.add", { operationId: "add-1", recordingId: "rec-1", trackId: "mic-1", kind: "audio" })).body.target, target, "the same operation answers the same ports");
+  assert.deepEqual((await ask("track.add", { operationId: "add-1", recordingId: "rec-1", trackId: "mic-1", kind: "audio", prepareSpeech: shutdown })).body.target, target, "the same operation answers the same ports");
   const opus = { codecs: [{ mimeType: "audio/opus", payloadType: 100, clockRate: 48000, channels: 2 }], encodings: [{ ssrc: 1234 }] };
   const start = () => ask("track.start", { recordingId: "rec-1", trackId: "mic-1", rtpParameters: opus });
   assert.deepEqual((await Promise.all([start(), start()])).map(answer => answer.body.ready), [true, true]);
@@ -66,6 +77,25 @@ for (const segmentSeconds of [1, 600]) test(`an Opus track sent over RTP is fina
   const allocate = () => ask("track.add", { operationId: "add-2", recordingId: "rec-2", trackId: "mic-2", kind: "audio" });
   assert.equal((await allocate()).body.error?.code, "capacity", "the track is still draining on its ports");
 
+  if (shutdown) {
+    const final = ask("session.finalize", { operationId: "fin-1", recordingId: "rec-1" });
+    await started;
+    const folder = join(directory, "rec-1");
+    const original = sha256(readFileSync(join(folder, "mic-1.ogg")));
+    assert.ok(readdirSync(folder).some(name => name.endsWith(".pcm")));
+    assert.ok(readdirSync(folder).some(name => name.endsWith(".flac")));
+    let closed = false;
+    const closing = recorder.close().then(() => { closed = true; });
+    try {
+      const retry = await ask("session.finalize", { operationId: "fin-2", recordingId: "rec-1" });
+      assert.equal(retry.status, 503);
+      assert.equal(closed, false, "shutdown is waiting for the running preparation");
+    } finally { release(); await closing; }
+    await final;
+    assert.equal(sha256(readFileSync(join(folder, "mic-1.ogg"))), original);
+    assert.equal(readdirSync(folder).some(name => name.includes(".speech.")), false);
+    return;
+  }
   let final = (await ask("session.finalize", { operationId: "fin-1", recordingId: "rec-1" })).body;
   for (let tries = 0; final.state === "running" && tries < 20; tries++) final = (await ask("session.finalize", { operationId: "fin-1", recordingId: "rec-1" })).body;
   assert.equal(final.state, "done", JSON.stringify(final));
@@ -90,4 +120,35 @@ for (const segmentSeconds of [1, 600]) test(`an Opus track sent over RTP is fina
   assert.equal(read.status, 200);
   assert.equal(sha256(Buffer.from(await read.arrayBuffer())), track.output!.sha256);
   assert.equal((await ask("session.discard", { recordingId: "rec-1" })).body.discarded, true);
+});
+
+
+test("a failed native decode clears its private scratch and retains the original object (RTC-045)", { skip: !usable && "FFmpeg is not installed" }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "recorder-damaged-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const source = "original.ogg";
+  const broken = readFileSync(new URL("../../tests/support/silent-microphone.ogg", import.meta.url)).subarray(0, 48);
+  writeFileSync(join(directory, source), broken);
+  const original = { name: source, mediaType: "audio/ogg", size: broken.length, sha256: sha256(broken), durationMs: 1_800_001, playable: true };
+  assert.equal(await prepareSpeechWindows(ffmpeg, directory, original, recorderObjects(ffprobe)), undefined);
+  assert.deepEqual(readdirSync(directory), [source]);
+  assert.equal(sha256(readFileSync(join(directory, source))), original.sha256);
+});
+
+test("a large encoded window is shortened while retaining its overlap and final samples (RTC-045)", { skip: !usable && "FFmpeg is not installed" }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "recorder-byte-limit-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const name = "microphone.ogg", inspect = recorderObjects(ffprobe);
+  assert.equal(spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "62", "-c:a", "libopus", join(directory, name)]).status, 0);
+  const source = await inspect(directory, name, "audio/ogg");
+  let encoded = 0;
+  const prepared = await prepareSpeechWindows(ffmpeg, directory, { ...source, size: 25_000_001 }, async (...args) => {
+    const object = await inspect(...args);
+    return ++encoded === 1 ? { ...object, size: 25_000_001 } : object;
+  });
+  assert.ok(prepared);
+  assert.equal(encoded, 3);
+  assert.deepEqual(prepared.entries.map(window => [window.startMs, window.object.durationMs]), [[0, 31_000], [1000, 61_000]]);
+  assert.equal(prepared.durationMs, 62_000);
+  assert.equal(readdirSync(directory).some(file => file.endsWith(".pcm")), false);
 });

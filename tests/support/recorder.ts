@@ -28,8 +28,8 @@ const signing = (direction: string, method: string, timestamp: string, nonce: st
   ["open-workspace-recorder-rpc-v1", direction, method, timestamp, nonce, sha256(body)].join("\n");
 const sign = (text: string) => createHmac("sha256", secret).update(text).digest();
 
-type Fault = "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "forget";
-interface Track { trackId: string; kind: "audio" | "video"; state: "allocated" | "ready" | "receiving" | "stopped" | "failed"; port: number; firstPacketMs?: number; endMs?: number; rtpParameters?: unknown; srtp: boolean; interrupted: number }
+type Fault = "retained-windows" | "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "forget";
+interface Track { trackId: string; prepareSpeech?: boolean; kind: "audio" | "video"; state: "allocated" | "ready" | "receiving" | "stopped" | "failed"; port: number; firstPacketMs?: number; endMs?: number; rtpParameters?: unknown; srtp: boolean; interrupted: number }
 interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; objects: Map<string, Buffer> }
 
 // A speech consumer needs a real encoded object; the protocol-only fixtures keep their per-track bytes.
@@ -59,6 +59,16 @@ function finish(session: Session) {
       const start = track.firstPacketMs!, end = sample && track.kind === "audio" ? start + 120 : track.endMs ?? stopped, middle = Math.round((start + end) / 2);
       const extension = track.kind === "audio" ? "ogg" : "webm";
       const codec = track.kind === "audio" ? { mimeType: "audio/opus", clockRate: 48000, channels: 2 } : { mimeType: "video/VP8", clockRate: 90000 };
+      if (fault === "retained-windows" && track.prepareSpeech) {
+        const length = 1_805_000, name = track.trackId + ".ogg";
+        const entries = [0, 570_000, 1_140_000, 1_710_000].map((startMs, index) => {
+          const file = object(track.trackId + ".speech." + index + ".flac", track.kind, Math.min(600_000, length - startMs));
+          return { startMs, object: { ...file, mediaType: "audio/flac" } };
+        });
+        return { trackId: track.trackId, kind: track.kind, firstPacketMs: start, codec,
+          segments: [{ index: 0, startMs: start, endMs: start + length, state: "valid" }],
+          output: object(name, track.kind, length), speechWindows: { durationMs: length, entries } };
+      }
       if (fault === "segmented-gap") {
         const ms = 120;
         return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments: [
@@ -94,7 +104,7 @@ const methods: Record<string, (request: Record<string, unknown>) => unknown> = {
     const session = sessionOf(request.recordingId);
     if (session.state !== "open") throw new Refusal("conflict", "This session stopped.");
     const id = String(request.trackId);
-    if (!session.tracks.has(id)) session.tracks.set(id, { trackId: id, kind: request.kind === "video" ? "video" : "audio", state: "allocated", port: (port += 2), srtp: false, interrupted: 0 });
+    if (!session.tracks.has(id)) session.tracks.set(id, { trackId: id, prepareSpeech: request.prepareSpeech === true, kind: request.kind === "video" ? "video" : "audio", state: "allocated", port: (port += 2), srtp: false, interrupted: 0 });
     const track = session.tracks.get(id)!;
     return { target: { ip: fault === "foreign-address" ? "203.0.113.9" : "127.0.0.1", port: track.port, rtcpPort: track.port + 1 } };
   },

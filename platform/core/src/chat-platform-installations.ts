@@ -126,6 +126,10 @@ export const chatPlatformCapabilities = {
   },
 } satisfies Record<string, CapabilityDefinition>;
 
+export const ownMentionReceived = "identity.platform.ownmention.received";
+export interface OwnMentionSource { id: string; platform: string; name: string }
+const source = object({ id, platform: id, name: id });
+
 export const chatPlatformEvents = {
   changed: {
     type: `${prefix}.installation.changed`, version: 1, description: "A chat installation was created, updated or removed, including automatic activation, first verified contact and token revocation.",
@@ -136,6 +140,11 @@ export const chatPlatformEvents = {
     description: "A connection the workers keep for an installation was connected, or is reconnecting with its reason. Every change of its state, not each message it carries.",
     data: object({ id, platform: id, installation: id, state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons } }, ["id", "platform", "installation", "state"]),
   },
+  ownMention: {
+    type: ownMentionReceived, version: 1, resource: "identity.account",
+    description: "A linked person mentioned an installed chat app. Flows must match the stored receipt against their selected source. The event contains no message or grant.",
+    data: object({ receipt: id }),
+  },
   mention: {
     type: `${prefix}.mention.received`, version: 1, description: "A signed platform mention was stored for hand-over. Its text stays in the delivery store.",
     data: { ...object({ installation: id, speaker: platformSpeakerSchema, conversation: id, deliveryId: id, account: id, delegation: platformDelegationSchema },
@@ -145,6 +154,21 @@ export const chatPlatformEvents = {
 
 const links = { type: "array", items: platformLinkSchema };
 const personal = { module: "identity", version: 1, channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
+export const ownMentionCapabilities = {
+  list: {
+    ...personal, id: "identity.platform.mentionsource.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.account" }],
+    description: "Lists named app conversations where your own linked mentions can start a Flow.",
+    input: object({}), output: { type: "array", items: source },
+  },
+  match: {
+    ...personal, id: "identity.platform.mentionsource.match", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "chat.target", target: "target" }],
+    description: "Checks whether your own signed mention still matches the selected named source and optional words. Returns only the match.",
+    input: object({ target: id, event: id, contains: { ...id, maxLength: 512 } }, ["target", "event"]), output: object({ matched: flag }),
+  },
+} satisfies Record<string, CapabilityDefinition>;
+
 export const platformLinkCapabilities = {
   list: {
     ...personal, id: "identity.platform.link.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },

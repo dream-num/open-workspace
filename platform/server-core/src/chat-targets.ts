@@ -41,7 +41,7 @@ export interface ChatTargetUse {
   /** Private retry key resolved by the forwarding service for exactly one concrete destination. */
   delivery?: string;
   /** A resolved flow text is scoped to one real file and recipient. The worker checks the same route before posting. */
-  flow?: { file: string; recipient: RecipientRef; routingVersion: string; event?: string };
+  flow?: { file: string; recipient: RecipientRef; routingVersion: string; event?: string; mention?: { target: string; event: string } };
   /** Chat alone supplies this after matching the original target to the active rule and its ordered event. */
   ruleFlowTarget?: { creator: string; target: string };
   /** One approved concrete destination, re-read by Chat immediately before the outside connection sends. */

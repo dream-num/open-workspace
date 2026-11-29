@@ -3,6 +3,7 @@ import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import type { ChatPrivateInbox, PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
+import { trackAppEdit } from "./app-posts.ts";
 import type { ChatProvider } from "./provider.ts";
 import type { chatForwarding } from "./forward.ts";
 import type { Chat } from "./service.ts";
@@ -51,30 +52,62 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
         if (!nativeRoot && (found.sender !== "rule:" + row.rule.id || found.app?.platform !== "slack")) return;
         return found.eventId;
       }
-      const root = await parent();
-      if (message.thread && !root) return;
+      const root = message.change ? undefined : await parent();
+      if (!message.change && message.thread && !root) return;
       const authorize = async () => {
         const live = await active(workspace, address, message.sentAt);
-        if (live?.row.rule.id !== row.rule.id || live.row.version !== row.version || live.route !== route || root && await parent() !== root) throw new WorkspaceError("forbidden", "The incoming channel pairing changed.");
+        if (live?.row.rule.id !== row.rule.id || live.row.version !== row.version || live.route !== route || root && await parent() !== root)
+          throw new WorkspaceError("forbidden", "The incoming channel pairing changed.");
       };
+      const connector = "rule:" + row.rule.id;
+      const installationRevision = binding.installationRevision;
       async function display() {
+        if (message.change === "remove") throw new WorkspaceError("invalid_input", "A removal has no message text.");
         const found = await privateChannel!(context, target.id, route, authorize, {
-          speaker: message.speaker.user, installationRevision: binding.installationRevision, text: message.text, textLimit: MESSAGE_LIMIT,
+          speaker: message.speaker.user, installationRevision, text: message.text, textLimit: MESSAGE_LIMIT,
         });
         if (!found?.name || found.text === undefined || found.installation !== address.installation || found.conversation !== address.conversation)
           throw new WorkspaceError("forbidden", "The incoming channel or its author is no longer authorized.");
         return { name: found.name, text: found.text };
       }
       try {
+        const original = message.change && nativeRoot === id ? await chat.repository.message(workspace, id) : undefined;
+        if (message.change && (!original || original.conversation !== room.id || original.sender !== connector ||
+            original.app?.platform !== "slack" || original.removedAt)) return;
+        if (message.change === "remove" && original) {
+          const recheck = async () => {
+            const found = await privateChannel(context, target.id, route, authorize, { installationRevision });
+            if (found?.installation !== address.installation || found.conversation !== address.conversation)
+              throw new WorkspaceError("forbidden", "The incoming channel is no longer authorized.");
+          };
+          await provider.redact(workspace, room.room!, original.eventId, undefined, recheck);
+          await chat.projectSent(context, room, { room: room.room!, eventId: "redaction:" + original.eventId,
+            at: message.sentAt, type: "redaction", target: original.eventId, sender: connector }, "author");
+          return;
+        }
+        if (message.change === "edit" && original?.stateSequence !== undefined && message.sequence <= original.stateSequence) return;
         const shown = await display();
         if (shown.text.length > MESSAGE_LIMIT) return;
-        const sent = await provider.send(workspace, room.room!, "rule:" + row.rule.id, {
-          id, ...(root && { root }), text: shown.text, mentions: [], everyone: false, files: [],
-          app: { connector: "rule:" + row.rule.id, requester: row.rule.createdBy, name: shown.name + " (Slack)", platform: "slack" },
-        }, id, async () => {
+        const draft = { id, ...(root && { root }), text: shown.text, mentions: [], everyone: false, files: [],
+          app: { connector, requester: row.rule.createdBy, name: shown.name + " (Slack)", platform: "slack" as const,
+            ...(message.change === "edit" && { sequence: message.sequence }) } };
+        const recheck = async () => {
           const current = await display();
           if (current.name !== shown.name || current.text !== shown.text) throw new WorkspaceError("forbidden", "The private message presentation changed before delivery.");
-        });
+        };
+        if (message.change === "edit" && original) {
+          const transaction = "app-edit-" + createHash("sha256").update(JSON.stringify([id, message.sequence])).digest("hex");
+          await trackAppEdit(chat.repository, workspace, id, transaction, true);
+          const receipt = await provider.edit(workspace, room.room!, connector, original.eventId, draft, transaction, recheck);
+          const edit = (await provider.read(workspace, room.room!, [receipt.eventId])).get(receipt.eventId);
+          if (edit?.type !== "edit" || edit.target !== original.eventId || edit.message.app?.connector !== connector ||
+              edit.message.app.sequence !== message.sequence || edit.message.app.platform !== "slack")
+            throw new WorkspaceError("conflict", "The private channel edit does not match its receipt.");
+          await chat.projectSent(context, room, edit);
+          await trackAppEdit(chat.repository, workspace, id, transaction, false);
+          return;
+        }
+        const sent = await provider.send(workspace, room.room!, connector, draft, id, recheck);
         if (sent.message.id !== id || sent.message.root !== root || sent.message.app?.platform !== "slack" || sent.message.app.connector !== "rule:" + row.rule.id) {
           throw new WorkspaceError("conflict", "The private channel delivery does not match its original receipt.");
         }

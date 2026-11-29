@@ -23,6 +23,17 @@ interface Dependencies {
 
 const digest = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
+/** Track a service edit so retention can settle the same Matrix transaction after a worker restart. */
+export async function trackAppEdit(repository: ChatRepository, workspace: string, id: string, transaction: string, pending: boolean) {
+  await repository.atomically(workspace, async (store) => {
+    const state = await store.editState(workspace, id);
+    if (!state || state.retaining) throw new WorkspaceError("not_found", "The app's message was removed.");
+    if (state.pending.includes(transaction) === pending) return;
+    await store.putEditState(workspace, id, { ...state,
+      pending: pending ? [...state.pending, transaction] : state.pending.filter(entry => entry !== transaction) });
+  });
+}
+
 /** The app has no workspace session. Its caller must still be admitted in the thread on every call, including a retry. */
 export function chatPosts({ repository, provider, admit, projectSent, outside, audit, now = Date.now }: Dependencies): ChatPosts {
   async function write(id: string, input: ChatPostTarget & ChatPostReach & { task?: string }, text: string, update?: { state: ChatTaskState; sequence: number; kept?: AnswerKept }) {
@@ -67,11 +78,7 @@ export function chatPosts({ repository, provider, admit, projectSent, outside, a
       if (stored.removedAt) throw new WorkspaceError("not_found", "The app's message was removed.");
       if (update && (stored.stateSequence === undefined || update.sequence > stored.stateSequence)) {
         const transaction = "app-edit-" + digest(id, String(update.sequence));
-        await repository.atomically(workspace, async (store) => {
-          const edit = await store.editState(workspace, id);
-          if (!edit || edit.retaining) throw new WorkspaceError("not_found", "The app's message was removed.");
-          if (!edit.pending.includes(transaction)) await store.putEditState(workspace, id, { ...edit, pending: [...edit.pending, transaction] });
-        });
+        await trackAppEdit(repository, workspace, id, transaction, true);
         const sent = await provider.edit(workspace, room, connector, stored.eventId, message, transaction);
         const edit = (await provider.read(workspace, room, [sent.eventId])).get(sent.eventId);
         if (edit?.type !== "edit" || edit.target !== stored.eventId || edit.message.app?.sequence !== update.sequence
@@ -79,11 +86,7 @@ export function chatPosts({ repository, provider, admit, projectSent, outside, a
           throw new WorkspaceError("unavailable", "The app's updated message is unavailable on the message server.");
         }
         await projectSent(context, conversation, edit);
-        await repository.atomically(workspace, async (store) => {
-          const edit = await store.editState(workspace, id);
-          if (!edit || edit.retaining) throw new WorkspaceError("not_found", "The app's message was removed.");
-          await store.putEditState(workspace, id, { ...edit, pending: edit.pending.filter((entry) => entry !== transaction) });
-        });
+        await trackAppEdit(repository, workspace, id, transaction, false);
       }
       return id;
     } catch (error) {

@@ -67,21 +67,43 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
   } };
 }
 
-/** Ordinary private-channel text is separate from bot mentions, edits and file events. */
+const messageStamp = (value: unknown): value is string => typeof value === "string" && /^\d{1,12}\.\d{6}$/.test(value);
+
+/** Only signed human private posts, their own edits, and Slack's tombstones enter a paired channel. */
 export function readSlackPrivateMessage(delivery: PlatformDelivery, botUserId?: string): PlatformPrivateMessage | undefined {
   const body = envelope(delivery);
   if (!botUserId || body?.type !== "event_callback" || body.is_ext_shared_channel !== false || !id(body.event_id)) return;
-  const team = body.team_id;
-  const event = body.event;
-  if (!id(team) || !/^T[A-Z0-9]+$/.test(team) || !record(event) || event.type !== "message" || event.channel_type !== "group") return;
-  if (["subtype", "edited", "bot_id", "app_id", "hidden", "files", "attachments"].some(key => key in event)) return;
-  if (event.user_team !== undefined && event.user_team !== team || event.team !== undefined && event.team !== team) return;
-  if (!id(event.user) || !/^[UW][A-Z0-9]+$/.test(event.user) || event.user === botUserId || !id(event.channel) || !/^[CG][A-Z0-9]+$/.test(event.channel)) return;
-  if (typeof event.text !== "string" || !event.text.trim() || !id(event.ts) || !/^\d{1,12}\.\d{6}$/.test(event.ts)) return;
-  const time = sentAt(event.ts);
-  if (time === undefined) return;
-  const thread = event.thread_ts;
-  if (thread !== undefined && (typeof thread !== "string" || !/^\d{1,12}\.\d{6}$/.test(thread) || BigInt(thread.replace(".", "")) > BigInt(event.ts.replace(".", "")))) return;
-  return { installation: team, conversation: event.channel, message: event.ts, ...(thread && thread !== event.ts && { thread }),
-    speaker: { platform: "slack", workspace: team, user: event.user }, text: event.text, sentAt: time };
+  const team = body.team_id, event = body.event;
+  if (!id(team) || !/^T[A-Z0-9]+$/.test(team) || !record(event) || event.type !== "message" || !id(event.channel) || !/^[CG][A-Z0-9]+$/.test(event.channel)) return;
+  const changing = event.subtype === "message_changed" || event.subtype === "message_deleted";
+  // Slack's hidden revision events may omit channel_type. The saved private target is checked live for every write.
+  if (event.channel_type !== "group" && !(changing && event.channel_type === undefined)) return;
+  if (event.team !== undefined && event.team !== team || event.user_team !== undefined && event.user_team !== team) return;
+  const address = { installation: team, conversation: event.channel };
+  if (event.subtype === "message_deleted") {
+    const original = event.deleted_ts, revision = event.event_ts ?? event.ts;
+    if (!messageStamp(original) || !messageStamp(revision) || !id(event.channel)) return;
+    const sequence = Number(revision.replace(".", ""));
+    if (!Number.isSafeInteger(sequence) || sequence <= Number(original.replace(".", ""))) return;
+    return { ...address, message: original, change: "remove", sequence, sentAt: Math.floor(sequence / 1000), text: "" };
+  }
+  const post = changing ? event.message : event;
+  if (!record(post) || ["subtype", "bot_id", "app_id", "hidden", "files", "attachments"].some(key => key in post)) return;
+  if (post.user_team !== undefined && post.user_team !== team || post.team !== undefined && post.team !== team) return;
+  if (!id(post.user) || !/^[UW][A-Z0-9]+$/.test(post.user) || post.user === botUserId) return;
+  if (typeof post.text !== "string" || !post.text.trim() || !messageStamp(post.ts)) return;
+  const thread = post.thread_ts;
+  if (thread !== undefined && (!messageStamp(thread) || BigInt(thread.replace(".", "")) > BigInt(post.ts.replace(".", "")))) return;
+  const common = { ...address, message: post.ts, ...(thread && thread !== post.ts && { thread }),
+    speaker: { platform: "slack", workspace: team, user: post.user }, text: post.text };
+  if (!changing) {
+    const time = sentAt(post.ts);
+    if (time !== undefined && !("edited" in post)) return { ...common, sentAt: time };
+    return;
+  }
+  const edited = post.edited;
+  if (!record(edited) || edited.user !== post.user || !messageStamp(edited.ts)) return;
+  const sequence = Number(edited.ts.replace(".", ""));
+  if (!Number.isSafeInteger(sequence) || sequence <= Number(post.ts.replace(".", ""))) return;
+  return { ...common, change: "edit", sequence, sentAt: Math.floor(sequence / 1000) };
 }

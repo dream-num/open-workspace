@@ -659,7 +659,7 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
         {selected?.people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></div>
     <div className="fl-field"><label htmlFor={id + "-words"}>{t("flows.chat.contains")}</label>
-      <input id={id + "-words"} disabled={!conversation} value={settings.contains ?? ""} maxLength={512}
+      <input id={id + "-words"} disabled={!conversation} value={settings.contains ?? ""}
         onChange={e => change(conversation, sender, e.target.value, settings.mention ?? "")}/></div>
     <div className="fl-field"><label htmlFor={id + "-mention"}>{t("flows.chat.mention")}</label>
       <select id={id + "-mention"} disabled={!conversation} value={settings.mention ?? ""} onChange={e => change(conversation, sender, settings.contains ?? "", e.target.value)}>

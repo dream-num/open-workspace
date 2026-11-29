@@ -29,7 +29,7 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
       if (!source.conversation || source.conversation.trim().startsWith("${"))
         return finding("chat_source", "Choose a fixed conversation before filtering its messages.", "Select a Chat conversation you can open.");
       if (source.settings !== undefined && !validChatFilter(source.settings))
-        return finding("chat_filter", "The Chat message filter is invalid.", "Use fixed text or an app mention of up to 512 characters.", "/document/metadata/chatMessage");
+        return finding("chat_filter", "The Chat message filter is invalid.", "Enter text to match or select an app mention.", "/document/metadata/chatMessage");
       try {
         if ((await room(context, source.conversation)).encrypted)
           return finding("chat_encrypted", "A flow cannot read an encrypted conversation.", "Choose a conversation whose messages Flows can read.");

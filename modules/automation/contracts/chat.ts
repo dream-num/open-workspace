@@ -19,5 +19,5 @@ export function chatStarter(definition: FlowDocument) {
 export function validChatFilter(value: unknown): value is ChatMessageFilter {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.entries(value).every(([key, entry]) => (key === "contains" || key === "mention") &&
-    typeof entry === "string" && entry.trim().length > 0 && entry.length <= 512);
+    typeof entry === "string" && entry.trim().length > 0);
 }

@@ -78,7 +78,7 @@ pnpm test:e2e
 
 `pnpm check` type-checks the page and the server and verifies the import boundaries below; `pnpm test:unit` runs the server's own tests with Node's test runner; `pnpm build` ends by checking the size of the script every visit starts with.
 
-Draft pull requests and components targeting another branch run documentation and static checks. Mark a pull request ready for review against `main` to run the database and browser suites, plus the installer and media checks selected by its changed files. Retargeting a ready pull request to `main` also starts these checks. Documentation-only changes keep their existing link and parity checks. Scheduled and manually requested qualifications remain available.
+Draft pull requests and components targeting another branch run documentation and static checks. Mark a pull request ready for review against `main` to run the database and browser suites, plus the installer and media checks selected by its changed files. Retargeting a ready pull request to `main` also starts these checks. Documentation-only changes keep their existing link and parity checks. Scheduled and manually requested qualifications remain available. When mail paths change, one GitHub-hosted Ubuntu job runs the selected native mail drills alongside the database unit shards. A failure in any selected drill fails the required check.
 
 ## Structure
 

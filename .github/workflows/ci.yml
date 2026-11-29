@@ -54,6 +54,7 @@ jobs:
       code: ${{ steps.decide.outputs.code }}
       image: ${{ steps.decide.outputs.image }}
       parity_only: ${{ steps.decide.outputs.parity_only }}
+      mail_selected: ${{ steps.decide.outputs.native_mail == 'true' || steps.decide.outputs.booking_mail == 'true' || steps.decide.outputs.mail_recovery == 'true' }}
       native_mail: ${{ steps.decide.outputs.native_mail }}
       booking_mail: ${{ steps.decide.outputs.booking_mail }}
       mail_recovery: ${{ steps.decide.outputs.mail_recovery }}
@@ -257,14 +258,45 @@ jobs:
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
           WORKSPACE_TEST_REDIS_URL: redis://127.0.0.1:6379
 
+  # A clean hosted machine runs the selected native protocols while the ordinary unit shards are running.
+  native-mail:
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.code == 'true' && needs.changes.outputs.mail_selected == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:15
+        command: postgres -c max_connections=1000 -c shared_buffers=512MB
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - run: node scripts/modules.mjs
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/open-workspace-mail-archives
+          key: native-mail-${{ runner.os }}-${{ runner.arch }}-stalwart-1.2.0-vandelay-1.0.8-${{ needs.changes.outputs.native_mail == 'true' && 'both' || 'stalwart' }}
+          restore-keys: native-mail-${{ runner.os }}-${{ runner.arch }}-stalwart-1.2.0-vandelay-1.0.8-
       - name: Prepare native mail archives
         id: mail_archives
-        if: ${{ !cancelled() && steps.machine.outcome == 'success' && matrix.shard == 1 && (needs.changes.outputs.native_mail == 'true' || needs.changes.outputs.booking_mail == 'true' || needs.changes.outputs.mail_recovery == 'true') }}
         env:
           NEED_VANDELAY: ${{ needs.changes.outputs.native_mail }}
         run: |
-          # A partial download cannot poison the persistent cache. Both fixtures check the same release before execution.
-          cache="$RUNNER_TOOL_CACHE/open-workspace-mail-archives"
+          # Verify cache hits and fresh downloads before passing an archive to any fixture.
+          cache="$RUNNER_TEMP/open-workspace-mail-archives"
           mkdir -p "$cache"
           fetch_release() {
             local repo="$1" tag="$2" file="$3" expected="$4"
@@ -283,8 +315,9 @@ jobs:
             echo "vandelay=$vandelay" >> "$GITHUB_OUTPUT"
           fi
 
-      # Run independently after machine and archive preparation, even if an earlier test failed.
+      # Each selected drill still runs after archive preparation when a preceding drill fails.
       - name: Real Stalwart mail settings, delivery and Vandelay migration
+        shell: bash
         if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.native_mail == 'true' }}
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
@@ -293,7 +326,9 @@ jobs:
           WORKSPACE_TEST_VANDELAY_ARCHIVE: ${{ steps.mail_archives.outputs.vandelay }}
         run: |
           pnpm --dir services/mail-import install --ignore-workspace --frozen-lockfile --prefer-offline
-          node --test --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts tests/support/mail-vacation-native.ts
+          node --test --test-reporter=tap --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts tests/support/mail-vacation-native.ts | tee "$RUNNER_TEMP/native-mail.tap"
+          grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/native-mail.tap"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/native-mail.tap"
 
       - name: Restore encrypted managed Mail on SQLite and PostgreSQL
         if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.mail_recovery == 'true' }}
@@ -324,11 +359,11 @@ jobs:
           grep -Fx '# pass 4' "$RUNNER_TEMP/booking-mail.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/booking-mail.tap"
 
-  # Keep the required check's name stable and fail it if the static checks or any unit shard failed.
+  # The required check covers static, every unit shard and any native mail drill selected by the changed paths.
   check:
     # A successful preview must never supply main's required check on the same commit.
     name: ${{ needs.changes.outputs.required == 'true' && 'check' || 'additional check' }}
-    needs: [changes, static, unit]
+    needs: [changes, static, unit, native-mail]
     if: always() && needs.changes.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -340,11 +375,16 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
           STATIC: ${{ needs.static.result }}
           UNIT: ${{ needs.unit.result }}
+          MAIL_SELECTED: ${{ needs.changes.outputs.mail_selected }}
+          NATIVE_MAIL: ${{ needs.native-mail.result }}
         run: |
           test "$CHANGES" = success
           if [ "$CODE" != "true" ]; then exit 0; fi
           test "$STATIC" = success
-          if [ "$FULL" = true ]; then test "$UNIT" = success; fi
+          if [ "$FULL" = true ]; then
+            test "$UNIT" = success
+            if [ "$MAIL_SELECTED" = true ]; then test "$NATIVE_MAIL" = success; fi
+          fi
 
   # Build the workspace and its cover render page in parallel. Each browser shard receives both outputs.
   e2e-build:

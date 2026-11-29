@@ -34,10 +34,20 @@ export function forwardingFlows(flows: DocumentFlows, documents: Documents, regi
       const view = await flows.view(context, flow, file);
       if (!isDeepStrictEqual(view.definition, definition) || view.enabled && (!input.enabled || view.activeRevision !== view.draftRevision || view.enabledBy?.id !== context.actor.id))
         throw new WorkspaceError("conflict", "The staged flow was edited before taking over this rule.");
+      if (input.enabledRevision !== undefined && (!view.enabled || view.activeRevision !== input.enabledRevision))
+        throw new WorkspaceError("conflict", "The manager changed the active Flow before the handover completed.");
       if (input.enabled && !view.enabled) {
+        // Changing the durable principal of a Flow is reserved to the person's own session.
+        if (context.channel === "mcp" || context.delegation || context.actor.kind !== "person") return "needsActivation";
         const { idempotencyKey: _parent, ...caller } = context;
         await registry.execute("automation.flow.turnon", { id: input.flow, revision: view.draftRevision }, caller);
       }
+      return "ready";
+    },
+    async active(workspace, file) {
+      const flow = await repository.documentFlow(workspace, file, "share");
+      if (flow?.enabled && flow.activeRevision && flow.enabledBy && flow.enabledBy.kind !== "service")
+        return { revision: flow.activeRevision, actor: flow.enabledBy.id };
     },
     async dispatch(workspace, flow, id) {
       const event = await events.get(id);

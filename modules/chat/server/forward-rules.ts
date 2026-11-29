@@ -136,6 +136,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       }
       if (publicView(current).version !== version || (action === "resume" && current.rule.state === "active") || (action === "pause" && current.rule.state === "paused")) throw stale();
       const at = now();
+      delete current.awaitingFlowEnable;
       current.version += 1;
       current.rule.changedAt = at;
       delete current.rule.paused;
@@ -156,7 +157,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     });
     return action === "remove" ? { rule: id } : publicView(row);
   }
-  async function customize(context: ExecutionContext, id: string, version: number) {
+  async function customize(context: ExecutionContext, id: string, version: number, enabledRevision?: number) {
     const port = handover?.flows();
     if (!port || !handover) throw new WorkspaceError("not_configured", "This workspace needs Flows and Drive to customize a forwarding rule.");
     const read = async (store: ChatRepository) => {
@@ -184,13 +185,19 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     });
     if (staged.flow) return { flow: staged.flow };
     const flow = staged.candidate!.id;
-    await port.prepare(context, { rule: id, flow, conversation: staged.rule.source.conversation, recipient: staged.rule.recipients[0],
-      name: `${staged.sourceName} → ${staged.destinations[0].name}`, enabled: staged.rule.state === "active" });
+    const prepared = await port.prepare(context, { rule: id, flow, conversation: staged.rule.source.conversation, recipient: staged.rule.recipients[0],
+      name: `${staged.sourceName} → ${staged.destinations[0].name}`, enabled: staged.rule.state === "active", enabledRevision });
+    if (prepared === "needsActivation") return { flow, needsActivation: true };
     return repo.atomically(context.workspace, async store => {
       const live = await read(store);
       if (live.flow === flow) return { flow };
       if (live.version !== version || live.candidate?.id !== flow) throw stale();
+      if (enabledRevision !== undefined) {
+        const active = await port.active(context.workspace, flow);
+        if (active?.revision !== enabledRevision || active.actor !== context.actor.id) throw stale();
+      }
       live.flow = flow;
+      if (live.rule.state !== "active") live.awaitingFlowEnable = true;
       live.flowAfter = await store.nextPosition(context.workspace);
       delete live.candidate;
       // Pending native or remote deliveries keep their signed version; readers see the handover as a new public revision.
@@ -199,5 +206,23 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       return { flow };
     });
   }
-  return { list, preview, create, update, customize };
+  async function enabled(workspace: string, file: string, revision: number, user: string) {
+    const id = ruleOfFlow(file);
+    const port = handover?.flows();
+    if (!id || !port || !handover) return;
+    const row = await repo.forwardingRule(workspace, id);
+    if (!row || row.removed || !(row.candidate?.id === file && row.candidate.manager === user || row.awaitingFlowEnable && row.flow === file)) return;
+    const active = await port.active(workspace, file);
+    if (active?.revision !== revision || active.actor !== user) return;
+    const role = (await chat.rolesOf(workspace, [user])).get(user);
+    if (!role || role === "guest") return;
+    const actor: ExecutionContext = { workspace, actor: { id: user, name: user, kind: "person" }, role, scopes: ["read", "write"], channel: "automation", requestId: file };
+    try {
+      if (row.flow) await update(actor, id, forwardRuleVersion(row), "resume");
+      else await customize(actor, id, row.version, revision);
+    } catch (error) {
+      if (!isWorkspaceError(error) || !["not_found", "forbidden", "conflict"].includes(error.code)) throw error;
+    }
+  }
+  return { list, preview, create, update, customize, enabled };
 }

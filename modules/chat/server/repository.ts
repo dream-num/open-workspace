@@ -121,6 +121,8 @@ export interface StoredForwardRule extends ForwardRuleView {
   candidate?: { id: string; manager: string; version: number };
   /** The previous sender drains every pre-handover position, including any outstanding transport receipt. */
   flowAfter?: number;
+  /** A paused rule converted with its Flow off may be resumed by its manager activating the Flow. */
+  awaitingFlowEnable?: boolean;
   pending?: { message: string; position: number; task?: string; flowEvent?: string; sourceRevision?: string; targets?: string[] };
 }
 export interface ChatRepository {

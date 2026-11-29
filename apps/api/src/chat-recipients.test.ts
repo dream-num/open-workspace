@@ -208,6 +208,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const post = (text: string) => call("chat.message.send", { conversation: source.id, text }, member);
       const inbox = async () => (await call<{ messages: { text: string; notice?: unknown }[] }>("chat.message.list", { conversation: target.id })).messages.filter(message => !message.notice).map(message => message.text);
       assert.notEqual((await ws.capability("chat.forwardrule.customize", request, member)).status, 200);
+      const fake = await ws.capability("chat.message.send", { conversation: source.id, id: "rule-flow-proposed", text: "Client message under a reserved ID" }, member);
+      assert.equal(fake.status, 400);
+      // A second rule from the recipient back to the source never treats a converted delivery as a new original.
+      await call("chat.forwardrule.create", { conversation: target.id, recipient: { kind: "conversation", id: source.id }, operation: "antiloop-rule" });
       await post("Accepted before the switch");
       const { flow } = await call<{ flow: string }>("chat.forwardrule.customize", request);
       const replay = await ws.mcp("tools/call", { name: "chat_forwardrule_customize", arguments: request }, manager);
@@ -231,5 +235,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const offers = await events.list({ workspace: "default", type: "chat.forwardrule.message", limit: 10 });
       assert.equal(offers.length, 3);
       for (const offer of offers) assert.deepEqual(Object.keys(offer.data as object).sort(), ["conversation", "flow", "message", "rule", "sender"]);
+      const parallel = await make("Program-staged handover");
+      const second = await call<{ rule: { id: string }; version: number }>("chat.forwardrule.create", { conversation: parallel.id, recipient: { kind: "conversation", id: target.id }, operation: "mcp-staged-rule" });
+      const offered = await ws.mcp("tools/call", { name: "chat_forwardrule_customize", arguments: { rule: second.rule.id, expectedVersion: second.version } }, manager);
+      assert.notEqual(offered.body.result.isError, true, JSON.stringify(offered.body));
+      const stage = JSON.parse(offered.body.result.content[0].text) as { flow: string; needsActivation: boolean };
+      assert.equal(stage.needsActivation, true);
+      const file = await call<FlowView>("automation.flow.get", { id: stage.flow });
+      assert.equal(file.enabled, false);
+      await call("chat.message.send", { conversation: parallel.id, text: "Legacy while awaiting human activation" }, member);
+      await drain();
+      assert.equal((await inbox()).at(-1), "Legacy while awaiting human activation");
+      await call("automation.flow.turnon", { id: stage.flow, revision: file.draftRevision });
+      await drain();
+      const state = await call<{ rules: { flow?: string }[] }>("chat.forwardrule.list", { conversation: parallel.id });
+      assert.equal(state.rules[0].flow, stage.flow);
+      await call("chat.message.send", { conversation: parallel.id, text: "Approved in the manager's session" }, member);
+      await drain();
+      assert.deepEqual((await inbox()).slice(-2), ["Legacy while awaiting human activation", "Approved in the manager's session"]);
+
     });
 }

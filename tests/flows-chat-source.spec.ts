@@ -38,6 +38,7 @@ test("BRG-040: a chosen conversation starts its flow only for matching messages"
       await db.accounts.putSession(createHash("sha256").update(token).digest("hex"), sender, now, now + 120_000);
     } finally { await db.close(); }
     await call("chat.member.add", { conversation: orders.id, people });
+    await call("chat.member.add", { conversation: other.id, people: [sender] });
     const summary = await call("chat.conversation.get", { conversation: orders.id });
     expect(summary.memberCount).toBe(51);
     expect(summary.people).toHaveLength(50);
@@ -80,7 +81,7 @@ test("BRG-040: a chosen conversation starts its flow only for matching messages"
     expect(JSON.parse(checked.content[0].text).findings.filter((finding: { severity: string }) => finding.severity === "error")).toEqual([]);
     await call("automation.flow.turnon", { id: flow.id, revision: draftRevision });
     const headers = { cookie: "ow_session=" + token, origin: server.origin };
-    await call("chat.message.send", { conversation: other.id, text: "Quote for the other space" });
+    await call("chat.message.send", { conversation: other.id, text: "Quote for the other space" }, headers);
     await call("chat.message.send", { conversation: orders.id, text: "Quote from the unselected author" });
     await call("chat.message.send", { conversation: orders.id, text: "Unrelated note" }, headers);
     await call("chat.message.send", { conversation: orders.id, text: "QUOTE 711: private amount 4830" }, headers);

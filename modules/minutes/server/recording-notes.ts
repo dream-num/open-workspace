@@ -60,13 +60,17 @@ export function recordingNotes(registry: CapabilityRegistry, tasks: Tasks, event
       return { transcript };
     } });
   tasks.define({ kind: afterTranscript, queue: "minutes", description: "Generate cited minutes from the organizer's requested transcript.",
-    async run(input: Capture & { transcript: string }, { context, signal }) {
+    async run(input: Capture & { transcript: string }, { context, signal, checkpoint, saveCheckpoint }) {
       await organizer(context, input.meeting);
-      const heard = await registry.execute("transcription.transcript.get", { transcript: input.transcript }, context, signal) as Transcript;
+      const revision = typeof checkpoint === "number" ? checkpoint : undefined;
+      const heard = await registry.execute("transcription.transcript.get", { transcript: input.transcript, revision }, context, signal) as Transcript;
       if (heard.recordingRef.id !== input.recording || heard.state !== "ready") throw new WorkspaceError("precondition_failed", "The selected recording's transcript is unavailable.");
-      const { summary } = await registry.execute("minutes.summary.generate", { transcript: heard.id, expectedRevision: heard.revision }, context, signal) as { summary: string };
-      await afterChild(afterSummary, summary, notes, { ...input, summary }, context);
-      return { summary };
+      // A retry after a correction must find the first draft, even if the worker died just after creating it.
+      if (revision === undefined) await saveCheckpoint(heard.revision);
+      const { summary: existing } = await registry.execute("minutes.summary.find", { transcript: heard.id, revision: heard.revision }, context, signal) as { summary?: string };
+      const result = existing ? { summary: existing } : await registry.execute("minutes.summary.generate", { transcript: heard.id, expectedRevision: heard.revision }, context, signal) as { summary: string };
+      await afterChild(afterSummary, result.summary, notes, { ...input, summary: result.summary }, context);
+      return result;
     } });
   tasks.define({ kind: afterSummary, queue: "minutes", description: "Create the organizer's private Smart Doc from their requested notes.",
     async run({ meeting, summary }: Capture & { summary: string }, { context, signal }) {

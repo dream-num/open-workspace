@@ -13,7 +13,7 @@ import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/a
 import { CALLS, CALL_SCHEDULES, type Calls } from "@open-workspace/server-core/calls";
 import { toolName } from "@open-workspace/core/capability";
 import { MODELS, type ModelService, type TranscribeInput } from "@open-workspace/server-core/models";
-import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { RetryLater, TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { device, mediaStandIn, opus, signalingClient, track, vp8 } from "./rtc-media.testing.ts";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
@@ -170,6 +170,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an organi
     const denied = await capability("minutes.recording.request", input, member);
     assert.equal(denied.status, 403, JSON.stringify(denied.body));
   }
+  // Interrupt the handoff after generation commits, before the next task can be registered.
+  const pause = "Simulated interruption before filing the private notes.";
+  const enqueue = tasks.enqueue.bind(tasks);
+  let interrupted: string | undefined;
+  t.mock.method(tasks, "enqueue", (...args: Parameters<Tasks["enqueue"]>) => {
+    if (args[0] === "minutes.recording.file" && !interrupted) {
+      interrupted = args[2].taskId;
+      throw new RetryLater(pause, 60_000);
+    }
+    return enqueue(...args);
+  });
   const requested = await ok("minutes.recording.request", input);
   const tool = await app.mcp("tools/call", { name: "minutes_recording_request", arguments: input }, who.ada);
   assert.ok(!tool.body.result.isError, JSON.stringify(tool.body.result));
@@ -182,7 +193,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an organi
   const filed = await eventually(() => repository.get("default", capture), r => !!r?.drive, "recording in the organizer's Drive");
   const speech = await eventually(() => ok("transcription.transcript.find", { recording: capture, sourceRevision: filed!.revision }), r => !!r.transcript, "requested transcript");
   const draft = await eventually(() => ok("minutes.summary.find", { transcript: speech.transcript }), r => !!r.summary, "private notes");
+  const completed = await eventually(() => ok("minutes.summary.get", draft), r => r.state === "ready", "the draft from the original transcript");
+  assert.ok(interrupted);
+  await eventually(() => tasks.get(interrupted!), task => task?.waitingFor === pause, "the interrupted handoff is parked");
+  await ok("transcription.transcript.edit", { transcript: speech.transcript, expectedRevision: completed.sourceRevision, segmentId: citation, text: "Corrected after the original draft." });
+  assert.ok(await tasks.wake(interrupted, pause));
   const notes = await eventually(() => ok("minutes.summary.get", draft), r => !!r.documentRef, "private cited document", 45_000);
+  assert.equal((await ok("minutes.summary.find", { transcript: speech.transcript })).summary, undefined);
   assert.ok(String(await ok("office.doc.read", { id: notes.documentRef.id })).includes(citation));
   assert.notEqual((await capability("office.doc.read", { id: notes.documentRef.id }, who.bob)).status, 200);
   await join(who.ada);

@@ -128,6 +128,17 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     const screenshot = test.info().outputPath("recording-transcript-desktop.png");
     await panel.screenshot({ path: screenshot });
     await test.info().attach("recording-transcript-desktop", { path: screenshot, contentType: "image/png" });
+
+    const audio = await readFile(new URL("./support/silent-microphone.ogg", import.meta.url));
+    const sample = { audio, durationMs: 120 };
+    const segmented = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id, sample,
+      [{ ...sample, startMs: 1000 }, { ...sample, startMs: 2_400_000 }]);
+    await page.goto(server.origin + "/#/file/" + segmented.id);
+    await panel.getByRole("button", { name: "Generate transcript" }).click();
+    await panel.getByRole("button", { name: "40:00", exact: true }).click();
+    await expect(player).toHaveAttribute("src", new RegExp("/" + segmented.id + "/objects/microphone\\.1\\.ogg$"));
+    await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.009);
+    expect(await player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeLessThan(0.2);
   } finally { await db.close(); await stub.close(); await server.stop(); }
 });
 

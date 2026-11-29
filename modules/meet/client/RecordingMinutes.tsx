@@ -9,18 +9,22 @@ import { minutesDocumentCommand, type MeetingSummary, type RecordingView, type T
 import { useRecordingResult } from "./recording-result";
 
 export function RecordingTime({ segment, recording, play }: {
-  segment: TranscriptSegment; recording: RecordingView; play(track: string, seconds: number): void;
+  segment: TranscriptSegment; recording: RecordingView; play(object: string, seconds: number): void;
 }) {
   const locale = useLocale(), track = recording.tracks.find(entry => entry.id === segment.sourceTrack);
-  const start = track?.segments[0]?.startMs, at = Math.floor(segment.startMs / 1000);
+  const part = track?.segments.find(entry => entry.index === segment.sourceSegment && entry.state === "valid" &&
+    entry.startMs <= segment.startMs && entry.endMs >= segment.endMs);
+  const object = segment.sourceSegment === undefined ? track?.object : part?.object;
+  const start = segment.sourceSegment === undefined ? track?.segments[0]?.startMs : part?.startMs;
+  const at = Math.floor(segment.startMs / 1000);
   const second = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2, useGrouping: false }).format(at % 60);
-  return <button type="button" disabled={!track?.object || start === undefined} onClick={() => {
-    if (start !== undefined) play(segment.sourceTrack, (segment.startMs - start) / 1000);
+  return <button type="button" disabled={!object || start === undefined} onClick={() => {
+    if (object && start !== undefined) play(object, (segment.startMs - start) / 1000);
   }}>{Math.floor(at / 60).toLocaleString(locale)}:{second}</button>;
 }
 
 export function RecordingMinutes({ transcript, recording, play }: {
-  transcript: Transcript; recording: RecordingView; play(track: string, seconds: number): void;
+  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void;
 }) {
   const t = useT(), mounted = useRef(false);
   const [available, setAvailable] = useState(false), [id, setId] = useState<string>();

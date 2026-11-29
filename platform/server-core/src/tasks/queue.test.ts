@@ -46,7 +46,7 @@ test("an owning module wakes the original principal's parked task exactly once",
   const seen: string[] = [];
   tasks.define(kind(async (_input, { context }) => { seen.push(context.actor.id); }));
   const task = await tasks.enqueue("test.thing.do", {}, ada, { waitingFor: "The source to finish." });
-  assert.deepEqual([task.state, task.waitingFor], ["waiting", "The source to finish."]);
+  assert.deepEqual([task.state, task.waitingFor, task.runAfter], ["waiting", "The source to finish.", undefined]);
   advance(86_400_000);
   await tasks.tick();
   assert.deepEqual(seen, []);

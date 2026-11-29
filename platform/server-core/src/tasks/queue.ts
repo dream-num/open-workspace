@@ -207,6 +207,9 @@ export interface TaskOptions {
 /** A pause that grows with each attempt, with jitter so that retries do not arrive together: 1 s, 2 s, 4 s … up to 5 min. */
 export const backoff = (attempt: number, random = Math.random) => Math.round(Math.min(300_000, 1000 * 2 ** Math.max(0, attempt - 1)) * (0.5 + random() / 2));
 
+// A signal-only wait has no public retry date.
+const untilSignalled = Number.MAX_SAFE_INTEGER;
+
 function completedFor(task: TaskRecord | undefined, workspace: string, kind: string, input: unknown): task is TaskRecord {
   return task?.state === "done" && task.workspace === workspace && task.kind === kind && isDeepStrictEqual(task.input, input);
 }
@@ -216,7 +219,7 @@ export function viewOf(task: TaskRecord, position?: number): TaskView {
     id: task.id, kind: task.kind, queue: task.queue, workspace: task.workspace, state: task.state, priority: task.priority,
     ...(position !== undefined ? { position } : {}), attempts: task.attempts, maxAttempts: task.maxAttempts, createdAt: task.createdAt,
     ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}), ...(task.endedAt !== undefined ? { endedAt: task.endedAt } : {}),
-    ...(task.state === "waiting" || task.state === "retrying" ? { runAfter: task.runAfter } : {}),
+    ...((task.state === "waiting" || task.state === "retrying") && task.runAfter !== untilSignalled ? { runAfter: task.runAfter } : {}),
     ...(task.waitingFor ? { waitingFor: task.waitingFor } : {}), ...(task.cancelRequested && task.state === "running" ? { cancelRequested: true } : {}),
     actor: { id: task.actor.id, name: task.actor.name, kind: task.actor.kind },
     ...(task.output !== undefined ? { output: task.output } : {}), ...(task.error ? { error: task.error } : {}),
@@ -499,7 +502,7 @@ export function createTasks(options: TaskOptions): Tasks {
         id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch",
         state: enqueueOptions.waitingFor ? "waiting" : "queued", ...(enqueueOptions.waitingFor && { waitingFor: enqueueOptions.waitingFor }),
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
-        runAfter: enqueueOptions.runAfter ?? (enqueueOptions.waitingFor ? Number.MAX_SAFE_INTEGER : at), ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
+        runAfter: enqueueOptions.runAfter ?? (enqueueOptions.waitingFor ? untilSignalled : at), ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
         actor: reach ? { ...context.actor, reach, ...(context[boundTargets] && { bindings: context[boundTargets] }), ...(rootTask && { rootTask }) } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
         // As the earlier task was asked for: the same principal, reach, scopes and app.

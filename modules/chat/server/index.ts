@@ -82,7 +82,8 @@ export const chat: ServerModule = {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("chat", new URL("../skills/", import.meta.url));
     const repository = services.get(CHAT_REPOSITORY);
-    const settings = chatSettingsOf(services.get(CONFIGURATION));
+    const configuration = services.get(CONFIGURATION);
+    const settings = chatSettingsOf(configuration);
     const events = services.find(EVENTS);
     const provider = matrixProvider((workspace) => settings.matrix(workspace));
     // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
@@ -139,7 +140,10 @@ export const chat: ServerModule = {
         notify: notifications.notify.bind(notifications),
         roles: (workspace, users) => readMembership(() => roles(workspace, users)),
       } : undefined, flowPort, services.find(TASKS));
-    const flowMessage = flowMessages({ chat: service, handover: deliveries, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), forward, targets: () => services.find(CHAT_TARGETS) });
+    const flowMessage = flowMessages({ chat: service, handover: deliveries, isOn: async workspace => {
+      const off = await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? [];
+      return !off.includes("chat") && !off.includes("automation");
+    }, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), forward, targets: () => services.find(CHAT_TARGETS) });
     services.provide(CHAT_FORWARD_DISPATCH, {
       allowFlow: flowMessage.allowFlow,
       resolve: (context, target, review) => review.rule ? deliveries.resolve(context, target, review) : forward.resolveDispatch(context, target, review),

@@ -16,6 +16,7 @@ import type { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
 interface Options {
   handover?: Pick<ReturnType<typeof forwardRuleDeliveries>, "flowAuthority" | "trackTarget">;
   chat: Chat;
+  isOn(workspace: string): Promise<boolean>;
   forward: Pick<ReturnType<typeof chatForwarding>, "resolve">;
   documents?: Documents;
   authorization?: Authorization;
@@ -37,7 +38,7 @@ function chatSource(event?: { type: string; subject?: string }) {
 }
 type Destination = FlowMessageResult["destinations"][number];
 
-export function flowMessages({ chat, documents, authorization, registry, forward, targets, handover }: Options) {
+export function flowMessages({ chat, isOn, documents, authorization, registry, forward, targets, handover }: Options) {
   async function personal(context: ExecutionContext, file: string) {
     const view = await documents?.metadata?.(callerOf(context), file);
     if (view?.kind !== "flow") throw missing();
@@ -65,7 +66,7 @@ export function flowMessages({ chat, documents, authorization, registry, forward
       }
       // A member ID is fixed even if that person also happens to be running this flow.
       const self = recipient.kind === "me" || recipient.kind === "conversation" && place?.ref.kind === "me";
-      const reason = self && !mine ? "sharedFlow" : !place ? "unavailable" : place.refusal ??
+      const reason = source?.conversation.encrypted ? "encrypted" : self && !mine ? "sharedFlow" : !place ? "unavailable" : place.refusal ??
         (!input.text.trim() ? "empty" : (place.target ? !targets()?.fits?.(place.target, input.text) : input.text.length > MESSAGE_LIMIT) ? "textLimit" : undefined);
       if (!reason && destinations.some(entry => entry.place?.key === place?.key && !entry.shown.reason)) continue;
       destinations.push({ place, shown: { recipient, name: place?.name ?? "Unavailable", state: reason ? "unavailable" : "preview",
@@ -75,6 +76,7 @@ export function flowMessages({ chat, documents, authorization, registry, forward
   }
 
   async function currentAuthority(context: ExecutionContext, file: string, input: FlowMessage, from?: string, event?: string) {
+    if (!await isOn(context.workspace)) throw refused();
     await handover?.flowAuthority(context.workspace, file, from, event);
     const role = (await chat.rolesOf(context.workspace, [context.actor.id])).get(context.actor.id);
     if (!role) throw refused();

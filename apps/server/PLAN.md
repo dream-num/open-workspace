@@ -24,3 +24,5 @@ The private one-machine installer checks the speech wrapper, platform-specific n
 - [ ] Qualify attended macOS system enrollment, phone enrollment and DNS-based renewal on the supported targets.
 
 An operator can transfer one public certificate or profile through a QR code on the enrolled private IPv4 address. The transfer checks the public issuer, shows the operator the root fingerprint and ends after one download. Device trust remains an operating-system approval.
+
+A private Linux x64 image rehearsal uses the Verify workflow's `private_image` input. It retains the image archive and its source, image configuration digest and checksums for two days, then loads the archive on a fresh host with registry access disabled for the container and checks its Drive data after replacement.

@@ -117,11 +117,16 @@ function platforms() {
         return answer(200, { ok: true, file_id: id, upload_url: `https://files.slack.com/upload/v1/${id}` });
       }
       if (method === "files.completeUploadExternal") { sharedFiles.push(JSON.parse(body)); return answer(200, { ok: true }); }
+      if (method === "users.info") {
+        const user = address.searchParams.get("user");
+        return answer(200, { ok: true, user: { id: user, team_id: "T0UNIVER", deleted: false, is_bot: false, profile: { display_name: "Ada Chen" } } });
+      }
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
       if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
       if (method === "conversations.info") {
         const channel = channels.find(item => item.id === address.searchParams.get("channel"));
-        return answer(200, channel ? { ok: true, channel: { ...channel, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
+        return answer(200, channel ? { ok: true, channel: { ...channel, is_im: false, is_mpim: false, is_private: channel.id === "G0BOARD01",
+          is_archived: false, is_member: inChannel, is_shared: sharedRoster, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
       }
       if (method === "conversations.members") {
         assert.equal(address.searchParams.get("channel"), "C0SALES01");
@@ -158,6 +163,101 @@ function platforms() {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: a signed ordinary Slack post enters its opted-in private space once and retains its original platform on forward (BRG-014, BRG-052)`,
+    { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const matrix = await homeserver(t), stand = platforms();
+    let events!: Events, tasks!: Tasks;
+    const observer: ServerModule = {
+      manifest: { id: "privatechannelfixture", testing: true, version: "1.0.0", platform: PLATFORM_API, requires: [EVENTS, TASKS] },
+      start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); return {}; },
+    };
+    const ws = await accountsServer(t, {
+      WORKSPACE_URL: "https://workspace.test", WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "off",
+      WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,slack,chatwebhooks,privatechannelfixture",
+      WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
+    }, [...installed, observer], { outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    const owner = await ws.person("space-manager", "owner"), reader = await ws.person("native-reader", "member");
+    const other = await ws.person("other-member", "member");
+    const call = async (id: string, input: object, actor = owner) => {
+      const answer = await ws.capability(id, input, actor);
+      assert.equal(answer.status, 200, id + " " + JSON.stringify(answer.body));
+      return answer.body;
+    };
+    const mcp = async (id: string, input: object, actor = reader) => {
+      const result = (await ws.mcp("tools/call", { name: toolName(id), arguments: input }, actor)).body.result;
+      assert.ok(!result.isError, JSON.stringify(result)); return JSON.parse(result.content[0].text);
+    };
+    const flush = async () => { for (let i = 0; i < 4; i++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); } };
+    const made = await call(installations.create.id, { platform: "slack", installation: "T0UNIVER" });
+    const id = made.installation.id;
+    await call(installations.update.id, { id, credentials: { botToken: BOT_TOKEN, signingSecret: testSecret } });
+    const source = await call(ops.create.id, { platform: "slack", connection: "app", installation: id, conversationId: "G0BOARD01" });
+    const same = await call(ops.create.id, { platform: "slack", connection: "app", installation: id, conversationId: "C0SUPPORT" });
+    const different = await call(ops.create.id, { platform: "teams", connection: "webhook", address: webhookAddresses.teams, conversation: "Blank" });
+    const room = await call("chat.conversation.create", { kind: "space", name: "Private board", people: ["native-reader"] });
+    const pair = { conversation: room.id, recipient: { kind: "target", id: source.id }, operation: "pair-the-board-channel", receivePrivateText: true };
+    assert.equal((await ws.capability("chat.forwardrule.create", pair, owner)).status, 403);
+    await call(installations.update.id, { id, privateChannelMessages: true });
+    assert.equal((await ws.capability("chat.forwardrule.create", pair, reader)).status, 403);
+    assert.equal((await ws.capability("chat.forwardrule.create", { ...pair, recipient: { kind: "target", id: same.id } }, owner)).status, 403);
+    const rule = await call("chat.forwardrule.create", pair);
+    assert.equal(rule.receivePrivateText, true);
+    const words = "The blue cedar shipment leaves Friday.";
+    const incoming = async (delivery: string, ts: string, text = words, secret = testSecret) => {
+      const body = JSON.stringify({ type: "event_callback", event_id: delivery, team_id: "T0UNIVER", is_ext_shared_channel: false,
+        event: { type: "message", channel_type: "group", channel: "G0BOARD01", user: "UOUTSIDE", ts, text } });
+      const sig = signed(body, String(Math.floor(Date.now() / 1000)), secret);
+      return (await ws.call("POST", new URL(made.requestUrl).pathname, body, { "content-type": "application/json", ...sig.headers as Headers })).status;
+    };
+    const stamp = () => (Date.now() / 1000).toFixed(6);
+    const ts = stamp();
+    assert.equal(await incoming("unsigned", ts, words, "another-signing-secret"), 401);
+    assert.equal(await incoming("ordinary-01", ts), 200);
+    assert.equal(await incoming("ordinary-01", ts), 200);
+    assert.equal(await incoming("same-message-another-delivery", ts), 200);
+    await flush();
+    const history = () => mcp("chat.message.list", { conversation: room.id });
+    const received = (await history()).messages.filter((item: { text: string }) => item.text === words);
+    assert.equal(received.length, 1);
+    const original = received[0];
+    assert.deepEqual(original.sender, { id: "rule:" + rule.rule.id, kind: "app", name: "Ada Chen (Slack)", platform: "slack" });
+    assert.equal((await ws.capability("chat.message.get", { conversation: room.id, message: original.id }, other)).status, 404);
+    assert.equal(stand.slackTexts.length, 0, "the incoming message looped back to its source");
+    const target = (kind: string, id: string) => ({ recipient: { kind, id } });
+    const input = { conversation: room.id, message: original.id };
+    const blocked = await mcp("chat.forward.preview", { ...input, recipients: [target("target", different.id)] });
+    assert.equal(blocked.destinations[0].refusal, "platform");
+    const sameInput = { ...input, recipients: [target("target", same.id)] };
+    const preview = await mcp("chat.forward.preview", sameInput);
+    assert.equal(preview.destinations[0].text, "Ada Chen (Slack)\n" + words);
+    await call("chat.message.forward", { ...sameInput, preview: preview.preview, operation: "same-platform-forward" }, reader);
+    await flush();
+    assert.deepEqual(stand.slackTexts, ["Ada Chen (Slack)\n" + words]);
+    const internal = await call("chat.conversation.create", { kind: "space", name: "Internal handover", people: ["native-reader"] });
+    const toNative = { ...input, recipients: [target("conversation", internal.id)] };
+    const approved = await call("chat.forward.preview", toNative, reader);
+    const native = await mcp("chat.message.forward", { ...toNative, operation: "within-the-workspace", preview: approved.preview });
+    const copied = await mcp("chat.message.get", { conversation: internal.id, message: native.deliveries[0].message });
+    assert.equal(copied.forwarded.authorName, "Ada Chen (Slack)");
+    const bounced = await mcp("chat.forward.preview", { conversation: internal.id, message: copied.id, recipients: [target("target", different.id)] });
+    assert.equal(bounced.destinations[0].refusal, "platform");
+    assert.equal(await incoming("shared-before-release", stamp(), "Private after rescope"), 200);
+    stand.setSharedRoster(true);
+    await flush();
+    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Private after rescope"));
+    stand.setSharedRoster(false);
+    assert.equal(await incoming("profile-withdrawn", stamp(), "Withdrawn"), 200);
+    await call(installations.update.id, { id, privateChannelMessages: false });
+    await call(installations.update.id, { id, privateChannelMessages: true });
+    await flush();
+    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Withdrawn"));
+    const logs = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.privateMessage.type, limit: 100 });
+    assert.ok(logs.length >= 2);
+    for (const logged of logs) assert.deepEqual(Object.keys(logged.data as object).sort(), ["delivery", "installation"]);
+  });
+
   test(`${engine}: BRG-040 personal Slack mentions start the selected Flow once and lose authority on unlink`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;

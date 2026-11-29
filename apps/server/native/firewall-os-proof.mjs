@@ -104,7 +104,12 @@ export async function nativeFirewallProbe(lans, run) {
     return rows.map(row => {
       assert.equal(row.action, "Allow"); assert.equal(row.direction, "Inbound");
       assert.deepEqual(row.iface, [lan.name]); assert.deepEqual(row.local, [lan.ip]);
-      assert.deepEqual(row.remote, [lan.subnet]); assert.deepEqual(row.profile.split(/,\s*/).sort(), ["Domain", "Private"]);
+      const [base, prefix] = lan.subnet.split("/");
+      const dotted = [0, 8, 16, 24].map(offset => 256 - 2 ** (8 - Math.max(0, Math.min(8, Number(prefix) - offset)))).join(".");
+      // NetSecurity's address filter serializes a native subnet using its dotted IPv4 mask.
+      assert.equal(row.remote.length, 1);
+      assert.ok([lan.subnet, base + "/" + dotted].includes(row.remote[0]), "The exact enrolled source subnet must be retained");
+      assert.deepEqual(row.profile.split(/,\s*/).sort(), ["Domain", "Private"]);
       const protocol = row.protocol.toLowerCase();
       assert.deepEqual(row.port, [protocol === "tcp" ? expected : "24018-24020"]);
       return protocol;

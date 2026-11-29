@@ -176,8 +176,9 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
 
 
     documentFlows: async (on, workspace) => (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(documentFlowRow),
-    documentFlow: async (on, workspace, id) => {
-      const row = (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+    documentFlow: async (on, workspace, id, lock) => {
+      const sql = "SELECT * FROM automation_documents WHERE workspace_id = $1 AND id = $2";
+      const row = (await on.query<DocumentFlowRow>(lock === "share" ? sql + " FOR SHARE" : sql, [workspace, id])).rows[0];
       return row && documentFlowRow(row);
     },
     startingDocuments: async (on, workspace, event) => (await on.query<DocumentFlowRow>(

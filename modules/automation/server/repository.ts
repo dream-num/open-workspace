@@ -446,7 +446,8 @@ export interface AutomationRepository {
   /** Move from the expected sequence to the next. A stale worker cannot overwrite a newer state. */
   updateMentionTask(task: StoredMentionTask, expectedSequence: number): Promise<boolean>;
   documentFlows(workspace: string): Promise<DocumentFlow[]>;
-  documentFlow(workspace: string, id: string): Promise<DocumentFlow | undefined>;
+  /** Hold the current enabled revision through the transaction that admits its event. */
+  documentFlow(workspace: string, id: string, lock?: "share"): Promise<DocumentFlow | undefined>;
   /** The enabled flows kept as files that an event of this type starts. */
   startingDocuments(workspace: string, event: string): Promise<DocumentFlow[]>;
   /** The enabled flows on a schedule, of every organization: what the server looks over when it starts. */

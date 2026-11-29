@@ -1,3 +1,4 @@
+import { previewForward } from "./forward.ts";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { forwardingRuleSchema, type ForwardingRule, type RuleRecipient } from "@open-workspace/core/recipient";
 
@@ -30,6 +31,9 @@ const page = object({ rules: { type: "array", items: view }, next: id }, ["rules
 const change = object({ rule: id, expectedVersion: version });
 
 export const forwardingRules = {
+  preview: { id: "chat.forwardrule.preview", input: object({ conversation: id, recipient, message: id,
+    example: { type: "string", minLength: 1, maxLength: 4096 } }, ["conversation", "recipient", "example"]),
+    output: previewForward.output },
   list: { id: "chat.forwardrule.list", input: object({ conversation: id, ...pagination }, ["conversation"]), output: page },
   adminList: { id: "chat.forwardrule.supervise", input: object(pagination, []), output: page },
   create: { id: "chat.forwardrule.create", input: object({ conversation: id, recipient, operation: { type: "string", minLength: 8, maxLength: 64,

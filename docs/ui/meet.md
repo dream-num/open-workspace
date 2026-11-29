@@ -119,6 +119,10 @@ At a 1440 × 900 desktop viewport, the transcript occupies the recording player'
 
 In the 1440 × 900 recording reader, the authorized reader can choose **Download subtitles (.vtt)** below the transcript segments. The 960 px transcript panel retains its original width. The installed desktop browser loaded the downloaded file as a native text track on SQLite and PostgreSQL: its one microphone cue began at 1.010 seconds and ended at 1.080 seconds. Downloading and reopening the reader made no additional speech-model call.
 
+The desktop reader lets an editor choose **Correct passage**, change the literal words and confirm or clear a speaker with the existing organization people picker. The microphone stays visible beside the passage. **Previous revision** reopens the original words, their playable times and the earlier minutes and editable Doc. **Next revision** returns to the corrected text and its separately generated draft. In production desktop Chrome, the earlier minutes retained their 960 px region at 1440 × 900 on SQLite and PostgreSQL. The focused scenario captures the original evidence after a correction. [Meeting minutes browser scenario](../../tests/meeting-minutes.spec.ts)
+
+**Find in transcript** searches the revision on screen. A reader can select the time beside a result to hear the original microphone. At 1440 × 900 the panel measured 960 px on SQLite and PostgreSQL. In production desktop Chrome, searching for `resume` found the corrected word `résumé`. Returning to the original revision cleared the search, and the same query yielded no passages. Searching for the original words found their unchanged time. [Recording reader browser scenario](../../tests/meeting-transcript.spec.ts)
+
 ### Cited meeting minutes
 
 A signed-in person opens a recording, generates its transcript and then chooses **Generate meeting minutes**. At 1440 × 900, production Chrome measured the minutes region at 960 px on SQLite and PostgreSQL. Its topic, decision, disagreement and proposed-action entries include time buttons. Choosing a time plays the cited microphone track at the original passage. The browser scenario reopens the draft and checks that generating it made one text model call. Its desktop capture is attached by [the browser test](../../tests/meeting-minutes.spec.ts).
@@ -126,6 +130,8 @@ A signed-in person opens a recording, generates its transcript and then chooses 
 An editor can revise one point and download the current draft as Markdown. In production desktop Chrome on both databases, the downloaded file retained the cited recording interval and showed typed markup as literal text. Reopening the recording showed the saved edit. In the same 960px reader, **Create private Doc** copies the current minutes revision and its cited recording times. **Open minutes document** opened the native Docs canvas in production desktop Chrome with both SQLite and PostgreSQL. Returning to the reader kept the same link without another model call.
 
 Google Meet saves the notes in a Google document and can share it according to the organizer's settings. The workspace currently displays a private structured draft on the recording page. A visual measurement of Google's post-meeting notes document remains open. [Google Meet's notes guide](https://support.google.com/meet/answer/14754931?hl=en)
+
+The action editor uses the workspace person picker and a calendar-date field in the same 960px desktop reader. A dated quotation sits above the editor and explicit **Use suggested date** and **Save changes** controls retain the date. The [production browser scenario](../../tests/meeting-minutes.spec.ts) picks a real member, saves the dates and reads them back in the downloaded Markdown on both databases. The Google sources above provide no equivalent measurements for this editor.
 
 ## Attendance reports
 

@@ -1,5 +1,7 @@
 import { sqliteMeetingSummaries } from "../sqlite/minutes.ts";
 import { postgresMeetingSummaries } from "../postgres/minutes.ts";
+import { sqliteRecordings } from "../sqlite/recording.ts";
+import { postgresRecordings } from "../postgres/recording.ts";
 import { sqliteTranscripts } from "../sqlite/transcription.ts";
 import { postgresTranscripts } from "../postgres/transcription.ts";
 import { sqliteMeet } from "../sqlite/meet.ts";
@@ -254,9 +256,13 @@ async function seeded() {
   await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
-  await sqliteTranscripts(database).add({ id: "transcript", workspace: "default", owner: "u-ada", call: "call", task: "transcript", sourceRevision: 3, revision: 2, state: "ready",
+  await sqliteRecordings(database).atomically(store => store.add({ id: "recording", workspace: "default", call: "call", origin: { type: "meet.meeting", id: "meeting" },
+    mode: "audio", state: "ready", startedBy: { id: "u-ada", name: "Ada" }, operationId: "capture", requestedAt: now, startedAt: now,
+    originTimeZone: "Europe/Paris", endedAt: now + 1000, updatedAt: now + 1000, revision: 3, objects: [], tracks: [], marks: [], gaps: [] }));
+  await sqliteTranscripts(database).add({ id: "transcript", workspace: "default", owner: "u-ada", call: "call", task: "transcript", sourceRevision: 3, revision: 3, originalRevision: 2, edited: { by: "u-ada", at: now }, state: "ready",
     recordingRef: { workspace: "default", type: "recording.recording", id: "recording" }, language: "en", completedTracks: ["mic"],
-    segments: [{ segmentId: "mic:0", sourceTrack: "mic", text: "Launch", language: "en", speaker: { endpointId: "room-mic" }, startMs: 1010, endMs: 1080 }] });
+    segments: [{ segmentId: "mic:0", sourceTrack: "mic", text: "Lunch", language: "en", speaker: { endpointId: "room-mic" }, startMs: 1010, endMs: 1080 }] });
+  await sqliteTranscripts(database).remember("default", "transcript", 3, { segmentId: "mic:0", text: "Launch" });
   await sqliteMeetingSummaries(database).add({ id: "minutes", workspace: "default", owner: "u-ada", call: "call", task: "minutes", sourceRevision: 2, revision: 2, state: "ready",
     transcriptRef: { workspace: "default", type: "transcription.transcript", id: "transcript" },
     structuredResult: [{ kind: "topic", text: "Launch", evidence: [{ transcriptRevision: 2, segmentId: "mic:0", startMs: 1010, endMs: 1080 }] }] });
@@ -331,7 +337,7 @@ function expectedTables() {
     { table: "language_packs", rows: 1 },
     { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
-    { table: "recording_recordings", rows: 0 }, { table: "transcription_transcripts", rows: 1 }, { table: "minutes_summaries", rows: 1 },
+    { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_connections", rows: 1 },
     { table: "chat_platform_signatures", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
@@ -459,7 +465,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal(await attendance.attendanceSetting("another", "call"), undefined);
   assert.deepEqual(await attendance.attendanceIntervals("another", "call"), []);
   assert.deepEqual(await postgresMeet(target).messages("default", "call", 5), await sqliteMeet(source).messages("default", "call", 5));
+  assert.equal((await postgresRecordings(target).get("default", "recording"))?.originTimeZone, "Europe/Paris");
   assert.deepEqual(await postgresTranscripts(target).forSource("default", "u-ada", "recording", 3), await sqliteTranscripts(source).get("default", "transcript"));
+  assert.deepEqual(await postgresTranscripts(target).changesAfter("default", "transcript", 2, 3), [{ revision: 3, previous: { segmentId: "mic:0", text: "Launch" } }]);
+  assert.deepEqual(await postgresTranscripts(target).changesAfter("other", "transcript", 2, 3), []);
   assert.deepEqual(await postgresMeetingSummaries(target).forSource("default", "u-ada", "transcript", 2), await sqliteMeetingSummaries(source).get("default", "minutes"));
   assert.equal(await postgresMeetingSummaries(target).forSource("other", "u-ada", "transcript", 2), undefined);
   const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];

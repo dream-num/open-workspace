@@ -37,6 +37,18 @@ export interface TranscriptSegment {
   text: string;
   language: string;
 }
+export interface TranscriptPassageSearch {
+  transcript: string;
+  revision: number;
+  query: string;
+  cursor?: string;
+  limit?: number;
+}
+export interface TranscriptMatches {
+  revision: number;
+  segments: TranscriptSegment[];
+  nextCursor?: string;
+}
 export interface Transcript {
   id: string;
   recordingRef: ResourceRef;
@@ -45,7 +57,11 @@ export interface Transcript {
   language: string;
   revision: number;
   segments: TranscriptSegment[];
-  you?: { export: boolean };
+  /** The first completed recognizer result and the newest human revision, when ready. */
+  originalRevision?: number;
+  latestRevision?: number;
+  edited?: { by: string; at: number };
+  you?: { export: boolean; edit?: boolean };
 }
 /** A summary item cites the exact source revision and time span of the supporting speech. */
 export interface SummaryItem {
@@ -53,6 +69,8 @@ export interface SummaryItem {
   text: string;
   assigneeId?: string;
   dueDate?: string;
+  /** A deadline quoted from a cited passage. Only an editor can set the confirmed dueDate. */
+  suggestedDue?: { phrase: string; segmentId: string; date?: string };
   edited?: { by: string; at: number };
   evidence: { transcriptRevision: number; segmentId: string; startMs: number; endMs: number }[];
 }
@@ -88,15 +106,26 @@ export const recordingSchema = object({
   id, callId: id, mode: { enum: recordingModes }, state: { enum: recordingStates }, manifestRef: resource,
   timeline: object({ startedAt: number, durationMs: number, gaps: array(object(span)) }, ["startedAt", "gaps"]), revision: number,
 }, ["id", "callId", "mode", "state", "timeline", "revision"]);
+const transcriptSegments = array(object({ segmentId: id, sourceTrack: id, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id }));
+export const searchTranscript = {
+  id: "transcription.transcript.search",
+  input: { type: "object", properties: {
+    transcript: { ...id, maxLength: 256 }, revision: { type: "integer", minimum: 1 },
+    query: { type: "string", minLength: 1, maxLength: 500 }, cursor: { type: "string", minLength: 1, maxLength: 1024 }, limit: { type: "integer", minimum: 1, maximum: 50 },
+  }, required: ["transcript", "revision", "query"], additionalProperties: false },
+  output: object({ revision: number, segments: transcriptSegments, nextCursor: id }, ["revision", "segments"]),
+} as const;
 export const transcriptSchema = object({
   id, recordingRef: resource, sourceRevision: number, state: { enum: processingStates }, language: id, revision: number,
-  segments: array(object({ segmentId: id, sourceTrack: id, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id })),
-  you: object({ export: { type: "boolean" } }),
+  segments: transcriptSegments,
+  originalRevision: number, latestRevision: number, edited: object({ by: id, at: number }),
+  you: object({ export: { type: "boolean" }, edit: { type: "boolean" } }, ["export"]),
 }, ["id", "recordingRef", "sourceRevision", "state", "language", "revision", "segments"]);
 export const summarySchema = object({
   id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" }, createDocument: { type: "boolean" } }, ["edit", "export"]),
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+    suggestedDue: object({ phrase: { type: "string", minLength: 1, maxLength: 160 }, segmentId: id, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["phrase", "segmentId"]),
     edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },
   }, ["kind", "text", "evidence"])),

@@ -14,6 +14,8 @@ function paragraphs(summary: MeetingSummary) {
   const lines = [name, `Transcript ${summary.transcriptRef.id}, revision ${summary.sourceRevision}`];
   for (const item of summary.structuredResult) {
     lines.push("", `${item.kind}: ${item.text}`);
+    if (item.assigneeId) lines.push("Confirmed owner: " + item.assigneeId);
+    if (item.dueDate) lines.push("Confirmed due date: " + item.dueDate);
     for (const cite of item.evidence) lines.push(`${cite.startMs}–${cite.endMs} ms · ${cite.segmentId} · v${cite.transcriptRevision}`);
   }
   return lines.join("\n");

@@ -14,3 +14,15 @@ const table = `
   );
 `;
 export const transcriptMigration: Migration = { id: 289, name: "private transcripts derived from exact recording revisions", sqlite: table, postgres: table };
+
+const corrections = `
+  CREATE TABLE transcription_corrections (
+    workspace_id TEXT NOT NULL,
+    transcript_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    previous TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, transcript_id, revision),
+    FOREIGN KEY (workspace_id, transcript_id) REFERENCES transcription_transcripts(workspace_id, id) ON DELETE CASCADE
+  );
+`;
+export const transcriptCorrectionsMigration: Migration = { id: 293, name: "original words and attribution before a transcript correction", sqlite: corrections, postgres: corrections };

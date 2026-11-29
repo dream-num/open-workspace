@@ -5,6 +5,7 @@ import { minutesDocumentCommand, summarySchema } from "@open-workspace/core/call
 import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TRANSCRIPT_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -18,7 +19,7 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY, MINUTES_DOCUMENTS], provides: [MEETING_MINUTES_SOURCE],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS], provides: [MEETING_MINUTES_SOURCE],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
     aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes from a transcript when a person requests them.", uses: [use], runs: "asked" }],
     events: ["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
@@ -26,7 +27,7 @@ export const minutes: ServerModule = {
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
-    const service = meetingMinutes(services.get(MEETING_SUMMARIES), services.get(MEETING_TRANSCRIPT_SOURCE), permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY));
+    const service = meetingMinutes(services.get(MEETING_SUMMARIES), services.get(MEETING_TRANSCRIPT_SOURCE), permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS));
     services.provide(MEETING_MINUTES_SOURCE, { async read(context, { summary, expectedRevision }) {
       await permissions.artifact(context, { workspace: context.workspace, type: "minutes.summary", id: summary }, "minutes.export");
       const draft = await service.get(context, summary);
@@ -36,13 +37,13 @@ export const minutes: ServerModule = {
     const native = services.find(MINUTES_DOCUMENTS);
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind, queue: "minutes", description: "Draft private, cited meeting minutes from an authorized transcript revision.", run: ({ summary }: { summary: string }, run) => service.process(summary, run) });
-    const generate: Capability<{ transcript: string }> = {
+    const generate: Capability<{ transcript: string; expectedRevision?: number }> = {
       definition: { ...common, id: "minutes.summary.generate", requires: { scopes: ["write"] }, kind: "command", effect: "write", openWorld: true,
         acts: [{ act: "create", resource: "transcription.transcript", target: "transcript", reaches: ["outside"] }],
         description: "Generate private meeting minutes from a finished transcript you may derive from; the workspace's model receives its passages and IDs, without audio. Topic, decision, disagreement and action drafts cite the source revision and times. Repeating a request returns the same minutes.",
-        input: object({ transcript: id }), output: object({ summary: id }) },
+        input: object({ transcript: id, expectedRevision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id }) },
       retainResult: false, availability: ctx => models.available(use, ctx),
-      check: async ({ transcript }, ctx) => { await service.authorizeGeneration(ctx, transcript); return []; }, run: ({ transcript }, ctx) => service.generate(ctx, transcript),
+      check: async ({ transcript }, ctx) => { await service.authorizeGeneration(ctx, transcript); return []; }, run: ({ transcript, expectedRevision }, ctx) => service.generate(ctx, transcript, expectedRevision),
     };
     const get: Capability<{ summary: string }> = {
       definition: { ...read, id: "minutes.summary.get", acts: [{ act: "read", resource: "minutes.summary", target: "summary" }],
@@ -66,14 +67,15 @@ export const minutes: ServerModule = {
         return { ...result, you: { ...you, createDocument: !available.refusal } };
       },
     };
-    const edit: Capability<{ summary: string; expectedRevision: number; item: number; text: string }> = {
+    const edit: Capability<{ summary: string; expectedRevision: number; item: number; text: string; assigneeId?: string | null; dueDate?: string | null }> = {
       definition: { ...common, id: "minutes.summary.edit", requires: { scopes: ["write"] }, kind: "command", effect: "write", openWorld: false,
         acts: [{ act: "edit", resource: "minutes.summary", target: "summary" }],
-        description: "Edit one point in private meeting minutes at the stated revision, keeping its original citations. The item index starts at zero. Read the current revision again after a conflict.",
-        input: object({ summary: id, expectedRevision: { type: "integer", minimum: 1 }, item: { type: "integer", minimum: 0 }, text: { type: "string", minLength: 1 } }),
+        description: "Edit one point in private meeting minutes at the stated revision, keeping its original citations. For an action, set an organization member as its owner or a calendar date as its deadline. Omit a field to keep it, or pass null to clear it. This edits only the minutes. The item index starts at zero. Read the current revision again after a conflict.",
+        input: object({ summary: id, expectedRevision: { type: "integer", minimum: 1 }, item: { type: "integer", minimum: 0 }, text: { type: "string", minLength: 1 },
+          assigneeId: { anyOf: [id, { type: "null" }] }, dueDate: { anyOf: [{ type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, { type: "null" }] } }, ["summary", "expectedRevision", "item", "text"]),
         output: object({ summary: id, revision: { type: "integer", minimum: 1 } }) },
       check: async ({ summary }, ctx) => { await permissions.artifact(ctx, { workspace: ctx.workspace, type: "minutes.summary", id: summary }, "minutes.edit"); return []; },
-      retainResult: false, run: ({ summary, expectedRevision, item, text }, ctx) => service.edit(ctx, summary, expectedRevision, item, text),
+      retainResult: false, run: ({ summary, expectedRevision, item, text, assigneeId, dueDate }, ctx) => service.edit(ctx, summary, expectedRevision, item, text, { assigneeId, dueDate }),
     };
     const exportText: Capability<{ summary: string }> = {
       definition: { ...read, id: "minutes.summary.export", acts: [{ act: "export", resource: "minutes.summary", target: "summary" }],
@@ -82,12 +84,13 @@ export const minutes: ServerModule = {
       check: async ({ summary }, ctx) => { await permissions.artifact(ctx, { workspace: ctx.workspace, type: "minutes.summary", id: summary }, "minutes.export"); return []; },
       run: ({ summary }, ctx) => service.exportText(ctx, summary),
     };
-    const find: Capability<{ transcript: string }> = {
+    const find: Capability<{ transcript: string; revision?: number }> = {
       definition: { ...read, id: "minutes.summary.find", acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
-        description: "Find the id of your private minutes for the current readable transcript revision. If none exist, canGenerate reports whether you may request them now.", input: object({ transcript: id }), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
-      async run({ transcript }, ctx) {
-        const found = await service.find(ctx, transcript);
-        if (found.summary) return found;
+        description: "Find your private minutes for a readable transcript revision, defaulting to the latest. Only the current revision can generate a new draft.", input: object({ transcript: id, revision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
+      async run({ transcript, revision }, ctx) {
+        const found = await service.find(ctx, transcript, revision);
+        if (found.summary) return { summary: found.summary };
+        if (found.historical) return { canGenerate: false };
         const allowed = await registry.check("minutes.summary.generate", { transcript }, ctx);
         return { canGenerate: !allowed.refusal };
       },

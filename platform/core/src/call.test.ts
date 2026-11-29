@@ -66,6 +66,11 @@ test("wire schemas require scoped bindings and preserve the source of each indep
   const summary = { id: "s", transcriptRef: { ...recordingRef, type: "transcription.transcript", id: "t" }, sourceRevision: 1, revision: 1, state: "ready",
     structuredResult: [{ kind: "action", text: "Report the result", evidence: [{ transcriptRevision: 1, segmentId: "seg", startMs: 0, endMs: 15 }] }] };
   assert.equal(ajv.validate(summarySchema, summary), true);
+  const point = summary.structuredResult[0];
+  const withSuggestion = (suggestedDue: unknown) => ({ ...summary, structuredResult: [{ ...point, suggestedDue }] });
+  assert.equal(ajv.validate(summarySchema, withSuggestion({ phrase: "tomorrow", segmentId: "seg", date: "2026-01-03" })), true);
+  assert.equal(ajv.validate(summarySchema, withSuggestion({ phrase: "when ready", segmentId: "seg" })), true);
+  assert.equal(ajv.validate(summarySchema, withSuggestion({ phrase: "tomorrow", date: "2026-01-03" })), false);
   assert.equal(ajv.validate(summarySchema, { ...summary, structuredResult: [{ kind: "action", text: "Report the result", evidence: [] }] }), false);
 });
 

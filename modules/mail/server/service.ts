@@ -145,7 +145,7 @@ export function createMail(deps: {
   events?: Events;
   audit?: AuditRepository;
   /** Who people of the organization are, by id; someone not a member is left out. */
-  activeMember?: (workspace: string, user: string) => Promise<boolean>;
+  activeMember?: (workspace: string, user: string, committing: boolean) => Promise<boolean>;
   people?: (workspace: string, ids: string[]) => Promise<{ id: string; name: string }[]>;
   wait?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -1263,9 +1263,12 @@ export function createMail(deps: {
       if (!ADDRESS.test(address) || !ADDRESS.test(via) || address === via || input.former === input.successor) {
         throw new WorkspaceError("invalid_input", "Choose two different people with separate mailboxes.");
       }
-      if (!deps.activeMember || await deps.activeMember(context.workspace, input.former) || !await deps.activeMember(context.workspace, input.successor)) {
-        throw new WorkspaceError("precondition_failed", "Suspend the leaver in this organization and choose an active successor.");
+      async function requireMembers(committing: boolean) {
+        if (!deps.activeMember || await deps.activeMember(context.workspace, input.former, committing) || !await deps.activeMember(context.workspace, input.successor, committing)) {
+          throw new WorkspaceError("precondition_failed", "Suspend the leaver in this organization and choose an active successor.");
+        }
       }
+      await requireMembers(false);
       const checkBindings = (rows: MailBindingRecord[]) => {
         const same = rows.filter(row => row.address === address);
         const prior = same.find(row => row.user === input.successor && row.via === via && row.retained?.former === input.former);
@@ -1279,19 +1282,19 @@ export function createMail(deps: {
       checkBindings(await repository.bindings(context.workspace));
       const providerAccess = await (await provider.client(context.workspace)).retainedAccess(address, via);
       const result = { former: input.former, successor: input.successor, address, via, account: providerAccess.account, readOnly: true, sessionDrain: "operator" };
-      const changed = await repository.atomically(async store => {
+      await repository.atomically(async store => {
+        await requireMembers(true);
         const prior = checkBindings(await store.bindings(context.workspace));
         if (prior?.retained) {
           if (prior.retained.server !== providerAccess.server || prior.retained.account !== providerAccess.account || prior.retained.readerAccount !== providerAccess.readerAccount) {
             throw new WorkspaceError("conflict", "The mail server or one of the original accounts has changed.");
           }
-          return false;
+          return;
         }
         if (!await store.removeBinding(context.workspace, input.former, address)) throw new WorkspaceError("conflict", "The original binding changed during retention.");
         await store.putBinding({ workspace: context.workspace, user: input.successor, address, via, provider: "stalwart", state: "active", kind: "delegated", retained: { ...providerAccess, former: input.former }, createdAt: now() });
-        return true;
+        await deps.events?.publish(context, "mail.mailbox.retained", result, { subject: address });
       });
-      if (changed) await deps.events?.publish(context, "mail.mailbox.retained", result, { subject: address });
       return result;
     },
 
@@ -1301,20 +1304,24 @@ export function createMail(deps: {
       await configured(context);
       const address = input.address.trim().toLowerCase();
       if (input.bound) {
-        if ((await repository.bindings(context.workspace)).some(row => row.address === address && row.retained)) {
-          throw new WorkspaceError("conflict", "This mailbox is retained with read-only access.");
-        }
         if (!await isMember(context.workspace, input.user)) throw new WorkspaceError("invalid_input", `${input.user} is not a member of the organization.`);
         if (!await provider.hasMailbox(context.workspace, address)) throw new WorkspaceError("not_found", `The mail server has no mailbox ${address}. Its accounts are counted in Admin › Apps › Mail.`);
-        if ((await repository.bindings(context.workspace, input.user)).some((binding) => binding.address === address && binding.provider !== "stalwart")) {
-          throw new WorkspaceError("conflict", `${input.user} connected ${address} at another provider themselves.`);
-        }
-        await repository.putBinding({ workspace: context.workspace, user: input.user, address, provider: "stalwart", state: "active", createdAt: now() });
-      } else if (!(await repository.bindings(context.workspace, input.user)).some((binding) => binding.address === address && binding.provider === "stalwart")
-        || !await repository.removeBinding(context.workspace, input.user, address)) {
-        throw new WorkspaceError("not_found", `${input.user} does not have ${address}.`);
       }
-      await deps.events?.publish(context, "mail.binding.changed", { user: input.user, address, bound: input.bound }, { subject: address });
+      await repository.atomically(async store => {
+        const rows = await store.bindings(context.workspace);
+        if (input.bound) {
+          if (rows.some(row => row.retained && (row.address === address || (row.via === address && row.user !== input.user)))) {
+            throw new WorkspaceError("conflict", "This address is part of a retained mailbox grant.");
+          }
+          if (rows.some(row => row.user === input.user && row.address === address && row.provider !== "stalwart")) {
+            throw new WorkspaceError("conflict", `${input.user} connected ${address} at another provider themselves.`);
+          }
+          await store.putBinding({ workspace: context.workspace, user: input.user, address, provider: "stalwart", state: "active", createdAt: now() });
+        } else if (!rows.some(row => row.user === input.user && row.address === address && row.provider === "stalwart") || !await store.removeBinding(context.workspace, input.user, address)) {
+          throw new WorkspaceError("not_found", `${input.user} does not have ${address}.`);
+        }
+        await deps.events?.publish(context, "mail.binding.changed", { user: input.user, address, bound: input.bound }, { subject: address });
+      });
       return { user: input.user, address, bound: input.bound };
     },
 

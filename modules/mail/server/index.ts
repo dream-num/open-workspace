@@ -88,7 +88,13 @@ export const mail: ServerModule = {
     const service = createMail({
       settings, provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
-      ...(memberships ? { activeMember: async (workspace: string, user: string) => (await memberships.of(user)).some(org => org.id === workspace), people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
+      ...(memberships ? {
+        activeMember: (workspace: string, user: string, committing: boolean) => {
+          const lookup = async () => (await memberships.of(user)).some(org => org.id === workspace);
+          return committing && memberships.withTransactionReads ? memberships.withTransactionReads(lookup) : lookup();
+        },
+        people: (workspace: string, ids: string[]) => memberships.people(workspace, ids),
+      } : {}),
     });
     const sender = services.find(OUTBOUND_MAIL);
     const tasks = services.find(TASKS);

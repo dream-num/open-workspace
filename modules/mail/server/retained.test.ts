@@ -59,3 +59,52 @@ test("a retained mailbox uses its original two native accounts and rejects chang
   assert.equal((await service.mailboxes(context)).length, 0);
   await assert.rejects(service.use(context, mailbox), { code: "forbidden" });
 });
+
+function checkpoint() {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  return { wait, release };
+}
+
+test("binding and retaining the same mailbox recheck current grants and membership at commit", async () => {
+  const original = { workspace, address, user: "former", provider: "stalwart", state: "active", createdAt: 1 } as const;
+  const own = { ...original, address: via, user: "successor" };
+  const repository = memoryMail();
+  await repository.putBinding(original);
+  await repository.putBinding(own);
+  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => key === "mail.stalwart.mode" ? "connected" as T : undefined, secret: async () => "disposable" });
+  const provider = stalwartProvider(async () => ({ url: server, user: "admin", secret: "disposable" }));
+  const client = await provider.client(workspace);
+  const started = checkpoint(), resume = checkpoint();
+  let active = true, holdMember = false, outboxUnavailable = true;
+  const events: string[] = [];
+  const service = createMail({
+    settings, repository, provider: { ...provider,
+      client: async () => ({ ...client, retainedAccess: async () => { if (holdMember) active = false; return retained; } }),
+      hasMailbox: async () => { started.release(); await resume.wait; return true; },
+    },
+    activeMember: async (_workspace, user) => user === own.user && active,
+    events: { publish: async (_context: unknown, type: string) => {
+      if (outboxUnavailable) throw new Error("Outbox unavailable");
+      events.push(type);
+    } } as never,
+  });
+  const admin = { ...context, role: "admin" as const };
+  const input = { former: original.user, successor: own.user, address, via };
+  holdMember = true;
+  await assert.rejects(service.retain(admin, input), { code: "precondition_failed" });
+  assert.deepEqual(await repository.bindings(workspace), [original, own]);
+  holdMember = false; active = true;
+  await assert.rejects(service.retain(admin, input), /Outbox unavailable/);
+  assert.deepEqual(await repository.bindings(workspace), [original, own]);
+  outboxUnavailable = false;
+  const pendingBind = service.bind(admin, { user: "other", address, bound: true });
+  await started.wait;
+  await service.retain(admin, input);
+  resume.release();
+  await assert.rejects(pendingBind, { code: "conflict" });
+  await assert.rejects(service.bind(admin, { user: "other", address: via, bound: true }), { code: "conflict" });
+  await service.retain(admin, input);
+  assert.deepEqual(events, ["mail.mailbox.retained"]);
+  assert.deepEqual((await repository.bindings(workspace)).map(row => row.user), [own.user, own.user]);
+});

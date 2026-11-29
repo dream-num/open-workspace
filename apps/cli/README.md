@@ -29,7 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W9 | Signing in, and commands for the capabilities served over HTTP | done |
 | EN3 | `backup`, `backup verify`, `restore` with `--apart`, on the server's machine | done |
 | X2 | A command per capability from the catalog, `open-workspace <module> <noun> <verb>`; JSON in and out, exit codes from the standard errors, `--wait`, `events tail`; files up and down; a workspace of one's own (AGT-07). Paging follows when capabilities page with a cursor; `sites` and `mail` commands with their modules | done |
-| FR1 | The installer's choices (`src/installer.ts`: features and data asked the first time, or `--features`, `--yes`, `--answers FILE`) and `setup <link>`, the first administrator from a terminal | in progress |
+| FR1 | The installer's choices (`src/installer.ts`: features and data asked in English or Simplified Chinese the first time, or `--features`, `--yes`, `--answers FILE`) and `setup <link>`, the first administrator from a terminal | in progress |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

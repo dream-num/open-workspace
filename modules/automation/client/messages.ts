@@ -330,6 +330,7 @@ export default {
   "flows.chat.anyRoom": "Any conversation I can read",
   "flows.chat.self": "My conversation",
   "flows.chat.pairedSlack": "Paired Slack channels",
+  "flows.chat.slackMentionHint": "Slack mentions arrive as plain text. Use Message contains to match words.",
   "flows.chat.unavailableChannel": "Unavailable Slack channel",
   "flows.chat.sender": "Sent by",
   "flows.chat.contains": "Message contains",

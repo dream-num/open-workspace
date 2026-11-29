@@ -49,6 +49,8 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
         return finding("chat_source", "Choose a fixed conversation before filtering its messages.", "Select a Chat conversation you can open.");
       if (source.settings !== undefined && !validChatFilter(source.settings))
         return finding("chat_filter", "The Chat message filter is invalid.", "Enter text to match or select an app mention.", "/document/metadata/chatMessage");
+      if (source.slackPair && validChatFilter(source.settings) && source.settings.mention)
+        return finding("chat_pair_mention", "Paired Slack messages do not carry native app mentions.", "Remove the app mention filter or choose a native Chat sender.", "/document/metadata/chatMessage/mention");
       try {
         if ((await room(context, source.conversation)).encrypted)
           return finding("chat_encrypted", "A flow cannot read an encrypted conversation.", "Choose a conversation whose messages Flows can read.");
@@ -78,7 +80,7 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
       if (!source) return true;
       const data = event.data as { conversation?: string; message?: string };
       const filter = source.settings ?? {};
-      if (!data.conversation || !data.message || !validChatFilter(filter)) return false;
+      if (!data.conversation || !data.message || !validChatFilter(filter) || source.slackPair && filter.mention) return false;
       if (source.conversation ? data.conversation !== source.conversation : source.settings !== undefined || source.slackPair) return false;
       const role = context.actor.kind === "service" ? "guest" : (await memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
       if (!role) return false;

@@ -68,23 +68,28 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await rules.getByRole("button", { name: "Close" }).click();
     const inbox = await call("chat.conversation.self", {});
     const flow = await call("automation.flow.create", { definition: {
-      document: { dsl: "1.0.0", name: "board-deliveries", namespace: "default", version: "1.0.0" },
-      schedule: { on: { one: { with: { type: "chat.message.created" } } } },
+      document: { dsl: "1.0.0", name: "board-deliveries", namespace: "default", version: "1.0.0", metadata: { chatMessage: { mention: "native-review-app" } } },
+      schedule: { on: { one: { with: { type: "chat.message.created", data: { conversation: room.id } } } } },
       do: [{ notify: { call: "chat.message.send:2@default", with: { conversation: inbox.id, text: "A shipment was announced." } } }],
     } });
     await page.goto(origin + "/#/flows/f/" + flow.id);
     await page.locator(".fl-starter .fl-card").click();
-    await page.getByLabel("Chat conversation", { exact: true }).selectOption(room.id);
+    const mentionFilter = page.getByLabel("Mentions this app", { exact: true });
+    await expect(mentionFilter).toBeEnabled();
+    await expect(mentionFilter).toHaveValue("native-review-app");
     const sender = page.getByLabel("Sent by", { exact: true });
     const channel = sender.getByRole("option", { name: /Slack.*review-board/ });
     await expect(channel).toHaveCount(1);
     const pair = (await call("chat.forwardrule.list", { conversation: room.id, incomingOnly: true })).rules[0];
     await sender.selectOption("rule:" + pair.rule.id);
+    await expect(mentionFilter).toBeDisabled();
+    await expect(mentionFilter).toHaveValue("");
+    await expect(mentionFilter).toHaveAccessibleDescription("Slack mentions arrive as plain text. Use Message contains to match words.");
     await page.getByLabel("Message contains").fill("shipment");
     await expect.poll(async () => {
       const draft = await call("automation.flow.get", { id: flow.id });
-      return [draft.definition.schedule.on.one.with.data.sender, draft.definition.document.metadata?.chatMessage?.contains];
-    }).toEqual(["rule:" + pair.rule.id, "shipment"]);
+      return [draft.definition.schedule.on.one.with.data.sender, draft.definition.document.metadata?.chatMessage?.contains, draft.definition.document.metadata?.chatMessage?.mention];
+    }).toEqual(["rule:" + pair.rule.id, "shipment", undefined]);
     const capture = info.outputPath("paired-slack-flow.png");
     await sender.locator("..").screenshot({ path: capture });
     await info.attach("Selected Slack channel", { path: capture, contentType: "image/png" });

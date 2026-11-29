@@ -287,11 +287,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.capability("chat.forwardrule.list", selectedRule, other)).status, 404);
     const inbox = await call("chat.conversation.self", {}, reader);
     assert.deepEqual((await mcp("chat.forwardrule.list", { ...selectedRule, conversation: inbox.id })).rules, []);
-    const flow = await call("automation.flow.create", { definition: {
+    const flowDefinition = {
       document: { dsl: "1.0.0", namespace: "default", name: "paired-channel", version: "1.0.0", metadata: { chatMessage: { contains: "Ask" } } },
       schedule: { on: { one: { with: { type: "chat.message.created", data: { conversation: room.id, sender: "rule:" + rule.rule.id } } } } },
       do: [{ notify: { call: "chat.message.send:2@default", with: { conversation: inbox.id, text: "A board request arrived." } } }],
-    } }, reader);
+    };
+    const invalid = await call("automation.flow.create", { definition: { ...flowDefinition, document: { ...flowDefinition.document,
+      metadata: { chatMessage: { contains: "Ask", mention: "native-review-app" } } } } }, reader);
+    const invalidRevision = { id: invalid.id, revision: invalid.draftRevision };
+    const findings = (await mcp("automation.flow.verify", invalidRevision)).findings;
+    assert.ok(findings.some((item: { severity: string; code: string; pointer: string }) => item.severity === "error" &&
+      item.code === "chat_pair_mention" && item.pointer === "/document/metadata/chatMessage/mention"));
+    assert.notEqual((await ws.capability("automation.flow.turnon", invalidRevision, reader)).status, 200);
+    const flow = await call("automation.flow.update", { id: invalid.id, expectedRevision: invalid.draftRevision, definition: flowDefinition }, reader);
     const flowRevision = { id: flow.id, revision: flow.draftRevision };
     await call("automation.flow.turnon", flowRevision, reader);
     const notices = async () => (await mcp("chat.message.list", { conversation: inbox.id })).messages

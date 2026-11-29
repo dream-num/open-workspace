@@ -64,8 +64,8 @@ export interface AgentTask {
     authorize(readCalls: readonly string[]): Promise<void>;
     /** A Mail reply has one destination chosen by the app. Only its body comes from the model. */
     replyDraft?: { name: string; input: Record<string, unknown> };
-    /** Chat returns reviewed text to its composer and requires no second capability. */
-    replyToChat?: boolean;
+    /** The selection produces a piece of text for the person to review before applying it. */
+    proposal?: "chatReply" | "slideTitle";
   };
   /** How many model calls the run may make. */
   maxTurns: number;

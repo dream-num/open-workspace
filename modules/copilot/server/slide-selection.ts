@@ -2,7 +2,7 @@ import type { CatalogEntry } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { slideTitle, type SlideAction, type ResolvedContext } from "@open-workspace/copilot-contracts";
 
-/** Give the model the selected native slide, including its notes, without disclosing the rest of the deck. */
+/** A summary reads the active slide and its notes. Title suggestions can read only its title at the saved revision. */
 export function selectedSlide(action: SlideAction, context?: ResolvedContext) {
   const slideId = (context?.selection as { slide?: unknown } | undefined)?.slide;
   const ref = context?.resources[0]?.ref;
@@ -11,7 +11,8 @@ export function selectedSlide(action: SlideAction, context?: ResolvedContext) {
     throw new WorkspaceError("forbidden", "Select a readable slide before summarizing it.");
   }
   const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
-  if (action === "suggestSlideTitle" && (!title || title.workspace !== ref.workspace || title.id !== ref.id || !context.resources[0].may.edit || context.refused.length)) {
+  if (action === "suggestSlideTitle" && (!title || title.workspace !== ref.workspace || title.id !== ref.id || context.resources[0].kind !== "slide" ||
+      context.surfaceId !== `slide:${ref.id}` || !context.resources[0].may.edit || context.refused.length)) {
     throw new WorkspaceError("forbidden", "Select an editable saved slide title before requesting wording.");
   }
   const source = context.contentRefs.find(entry => entry.capability === "office.slide.read" &&

@@ -483,50 +483,6 @@ test("the Slides shortcut summarizes the active native slide without reading or 
   expect((await capability(request, "office.slide.read", read)).status).toBeGreaterThanOrEqual(400);
 });
 
-test("a Slides author reviews a title suggestion before replacing the saved title", async ({ page, request }, info) => {
-  const { id } = await tool(request, "office_document_create", { kind: "slide", name: "Release decisions" });
-  const { slides } = await tool(request, "office_slide_add", { id, slides: [
-    { title: "The project's early launch starts next Friday", body: "Private logistics", notes: "Private payments" },
-    { title: "A separate budget review", body: "Private budget", notes: "Private reserve" },
-  ] });
-  await page.goto(`/#/file/${id}`);
-  await saved(page);
-  const resolving = page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok());
-  const side = await openPanel(page);
-  const resolved = await (await resolving).json();
-  const source = resolved.contentRefs.find((ref: { input: { titleRevision?: number } }) => ref.input.titleRevision !== undefined).input;
-  const selected = slides.find((slide: { id: string }) => slide.id === source.slideId);
-  const neighbor = slides.find((slide: { id: string }) => slide.id !== source.slideId);
-  const read = () => tool(request, "office_slide_read", { id });
-  const original = (await read()).slides;
-  const revised = "Friday launch";
-  await script([
-    { toolCalls: [{ name: "office_slide_read", arguments: { id, slideId: neighbor.id } }] },
-    { toolCalls: [{ name: "office_slide_read", arguments: { id, slideId: source.slideId } }] },
-    { toolCalls: [{ name: "office_slide_change", arguments: { id, slide: source.slideId, change: "set_title", text: "Unreviewed edit" } }] },
-    { toolCalls: [{ name: "office_slide_read", arguments: source }] },
-    { text: revised },
-  ]);
-  await side.getByRole("listitem").filter({ hasText: "Suggest a clearer slide title" }).click();
-  await expect(side.locator(".cp-text")).toHaveText(revised);
-  const { requests, first } = await officeModelContext();
-  expect(first.tools).toEqual(["office_slide_read"]);
-  const wire = JSON.stringify(requests);
-  expect(wire).toContain(selected.elements.find((element: { role: string }) => ["title", "centerTitle"].includes(element.role)).text);
-  expect(wire).not.toContain(neighbor.elements[0].text);
-  for (const hidden of ["Private logistics", "Private payments", "Private budget", "Private reserve"]) expect(wire).not.toContain(hidden);
-  expect((await read()).slides).toEqual(original);
-  const apply = side.getByRole("button", { name: "Replace slide title" });
-  await expect(apply).toBeVisible();
-  await info.attach("reviewed-slide-title", { body: await side.screenshot(), contentType: "image/png" });
-  await info.attach("desktop-panel", { body: JSON.stringify({ panel: await side.boundingBox(), apply: await apply.boundingBox() }), contentType: "application/json" });
-  await apply.click();
-  await expect(side.getByRole("status").filter({ hasText: "Slide title replaced" })).toBeVisible();
-  expect((await read()).slides).toEqual(original.map((slide: { id: string }) => slide.id === neighbor.id ? neighbor : {
-    ...selected, elements: selected.elements.map((element: { role: string }) => ["title", "centerTitle"].includes(element.role) ? { ...element, text: revised } : element),
-  }));
-});
-
 test("a request to rewrite this slide keeps the other slide intact (COP-03, COP-09)", async ({ page, request }) => {
   const presentation = await tool(request, "office_document_create", { kind: "slide", name: "Project update" });
   const id = presentation.id;

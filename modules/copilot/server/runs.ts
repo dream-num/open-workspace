@@ -1042,13 +1042,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
-          ...(input.chatAction === "draftChatReply" && { replyToChat: true }),
+          ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
+          ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),
           async authorize(readCalls: readonly string[]) {
             const refusal = await checkAction(live, selectedTool, selectedInput);
             if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);
             const actor = acting(live);
             const current = await contexts.resolve(input.context!, actor);
+            if (input.slideAction === "suggestSlideTitle") selectedSlide(input.slideAction, current);
             const ref = selectionRead.resource;
             if (!current.contentRefs.some(entry => entry.capability === selectionRead.capability &&
                 entry.resource.workspace === ref.workspace && entry.resource.type === ref.type && entry.resource.id === ref.id)) {

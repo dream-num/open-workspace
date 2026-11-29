@@ -54,12 +54,12 @@ export interface RecorderOptions {
 interface Run { startNumber: number; startedMs: number; ended?: "stopped" | "cut" }
 interface Track {
   trackId: string; kind: "audio" | "video"; state: RecorderTrack["state"]; port: number; reason?: string;
-  codec?: MediaRtpCodec; container?: (typeof containers)[string]; sdp?: string; process?: ChildProcess; stopping?: boolean;
+  codec?: MediaRtpCodec; container?: (typeof containers)[string]; sdp?: string; process?: ChildProcess; starting?: Promise<void>; stopping?: Promise<void>;
   firstPacketMs?: number; endMs?: number; runs: Run[]; interrupted: number;
 }
 interface Session {
   recordingId: string; workspace: string; mode: string; openedAt: number; state: RecorderSession["state"]; stoppedMs?: number;
-  tracks: Map<string, Track>; folder: string; final?: Promise<RecorderManifest>; failed?: string; manifest?: RecorderManifest;
+  tracks: Map<string, Track>; folder: string; final?: Promise<RecorderManifest>; failed?: string; manifest?: RecorderManifest; discarding?: Promise<void>;
 }
 
 export function createRecorder(options: RecorderOptions) {
@@ -78,7 +78,7 @@ export function createRecorder(options: RecorderOptions) {
   }
   const sessionOf = (value: unknown) => {
     const session = sessions.get(idOf(value, "recordingId"));
-    if (!session) throw new RecorderRefusal("not_found", "There is no such session.");
+    if (!session || session.discarding) throw new RecorderRefusal("not_found", "There is no such session.");
     return session;
   };
   const trackOf = (session: Session, value: unknown) => {
@@ -111,15 +111,20 @@ export function createRecorder(options: RecorderOptions) {
     const run: Run = { startNumber, startedMs: elapsed(session) };
     track.runs.push(run);
     const pattern = join(session.folder, `${track.trackId}.%06d.${track.container!.extension}`);
-    const child = spawn(options.ffmpeg, ["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file,udp,rtp,srtp,crypto",
+    const child = spawn(options.ffmpeg, ["-stdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file,udp,rtp,srtp,crypto",
       "-i", join(session.folder, `${track.trackId}.sdp`), "-map", "0", "-c", "copy", "-f", "segment", "-segment_time", String(options.segmentSeconds),
-      "-segment_format", track.container!.format, "-segment_start_number", String(startNumber), "-reset_timestamps", "1", pattern], { stdio: ["ignore", "ignore", "pipe"] });
+      "-segment_format", track.container!.format, "-segment_start_number", String(startNumber), "-reset_timestamps", "1", pattern], { stdio: ["pipe", "ignore", "pipe"] });
     track.process = child;
+    child.stdin.on("error", (error: NodeJS.ErrnoException) => { if (error.code !== "EPIPE") log(error.message); });
     child.stderr?.on("data", (chunk: Buffer) => log(`ffmpeg ${session.recordingId}/${track.trackId}: ${chunk.toString().trim()}`));
-    child.once("exit", () => {
+    child.once("exit", (code) => {
       if (track.process !== child) return;
       track.process = undefined;
-      if (track.stopping || session.state !== "open") { run.ended = "stopped"; return; }
+      if (track.stopping || session.state !== "open") {
+        run.ended = code === 0 ? "stopped" : "cut";
+        if (run.ended === "cut") track.interrupted++;
+        return;
+      }
       // Its input stopped without being asked to: the segment is cut there, and capture goes on in a new one.
       run.ended = "cut";
       track.interrupted++;
@@ -132,21 +137,40 @@ export function createRecorder(options: RecorderOptions) {
     while (track.firstPacketMs === undefined && session.state === "open" && (track.state === "ready" || track.state === "receiving")) {
       const files = (await readdir(session.folder).catch(() => [] as string[])).filter((name) => name.startsWith(track.trackId + ".") && !name.endsWith(".sdp"));
       for (const name of files) {
-        if (((await stat(join(session.folder, name)).catch(() => undefined))?.size ?? 0) > 0) { track.firstPacketMs = elapsed(session); track.state = "receiving"; return; }
+        const size = (await stat(join(session.folder, name)).catch(() => undefined))?.size ?? 0;
+        if (track.stopping) return;
+        if (size > 0) { track.firstPacketMs = elapsed(session); track.state = "receiving"; return; }
       }
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
   }
-  async function halt(track: Track) {
-    track.stopping = true;
+  async function startTrack(session: Session, track: Track, parameters: MediaRtpParameters, srtp?: MediaSrtpParameters) {
+    const sdp = sdpOf(track, parameters, srtp);
+    await writeFile(join(session.folder, `${track.trackId}.sdp`), sdp, { mode: 0o600 });
+    if (track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
+    capture(session, track);
+    // Ready once FFmpeg runs and has bound its ports; a quarter of a second covers its start on the light tier's machine.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (!track.process) throw new RecorderRefusal("unavailable", "FFmpeg did not start for this track.");
+    if (track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
+    track.state = "ready";
+    void watchFirst(session, track);
+  }
+  function halt(track: Track, at: number) {
+    if (track.stopping) return track.stopping;
+    track.endMs = at;
     const child = track.process;
-    if (!child || child.exitCode !== null) return;
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-    // SIGINT lets FFmpeg close its segment properly; one that does not stop in five seconds is ended.
-    child.kill("SIGINT");
-    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-    await exited;
-    clearTimeout(timer);
+    // A quiet SDP input can take FFmpeg's default ten-second read timeout to return and write the last container trailer.
+    const exited = new Promise<void>((resolve) => {
+      if (!child || child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
+      const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
+      child.once("close", () => { clearTimeout(timer); resolve(); });
+      child.stdin?.write("q\n");
+    });
+    track.stopping = Promise.all([exited, track.starting?.catch(() => undefined)]).then(() => {
+      if (track.state !== "failed") track.state = "stopped";
+    });
+    return track.stopping;
   }
 
   async function probe(path: string): Promise<{ playable: boolean; durationMs: number }> {
@@ -225,14 +249,13 @@ export function createRecorder(options: RecorderOptions) {
     return { recordingId: session.recordingId, stoppedMs: session.stoppedMs ?? elapsed(session), tracks };
   }
 
-  async function stopAll(session: Session) {
-    if (session.state !== "open") return;
-    session.stoppedMs = elapsed(session);
-    session.state = "stopped";
-    await Promise.all([...session.tracks.values()].map(async (track) => {
-      await halt(track);
-      if (track.state === "receiving" || track.state === "ready") { track.state = "stopped"; track.endMs = session.stoppedMs; }
-    }));
+  function stopAll(session: Session) {
+    if (session.stoppedMs === undefined) {
+      session.stoppedMs = elapsed(session);
+      session.state = "stopped";
+    }
+    const stoppedMs = session.stoppedMs;
+    return Promise.all([...session.tracks.values()].map(track => halt(track, stoppedMs)));
   }
   const once = async <T>(operationId: unknown, method: string, work: () => Promise<T>): Promise<T> => {
     const id = idOf(operationId, "operationId").slice(0, 64);
@@ -253,6 +276,7 @@ export function createRecorder(options: RecorderOptions) {
     async "session.open"(request) {
       const recordingId = idOf(request.recordingId, "recordingId");
       const known = sessions.get(recordingId);
+      if (known?.discarding) throw new RecorderRefusal("conflict", "This recording is being discarded.");
       if (known) return view(known);
       if (sessions.size >= options.capacity.sessions) throw new RecorderRefusal("capacity", "This recorder records as many sessions as it may.");
       const folder = join(options.directory, recordingId);
@@ -276,38 +300,31 @@ export function createRecorder(options: RecorderOptions) {
     },
     async "track.start"(request) {
       const session = sessionOf(request.recordingId), track = trackOf(session, request.trackId);
+      if (session.state !== "open" || track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
       if (track.state !== "allocated") return { ready: true };
-      if (session.state !== "open") throw new RecorderRefusal("conflict", "This session stopped.");
       const parameters = request.rtpParameters as MediaRtpParameters;
       if (!parameters || typeof parameters !== "object") throw invalid("rtpParameters is an object.");
-      const sdp = sdpOf(track, parameters, request.srtp as MediaSrtpParameters | undefined);
-      await writeFile(join(session.folder, `${track.trackId}.sdp`), sdp, { mode: 0o600 });
-      capture(session, track);
-      // Ready once FFmpeg runs and has bound its ports; a quarter of a second covers its start on the light tier's machine.
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      if (!track.process) throw new RecorderRefusal("unavailable", "FFmpeg did not start for this track.");
-      track.state = "ready";
-      void watchFirst(session, track);
+      track.starting ??= startTrack(session, track, parameters, request.srtp as MediaSrtpParameters | undefined)
+        .finally(() => { track.starting = undefined; });
+      await track.starting;
       return { ready: true };
     },
     async "track.stop"(request) {
       const session = sessionOf(request.recordingId), track = trackOf(session, request.trackId);
-      if (track.state === "stopped" || track.state === "failed") return { stopped: false };
-      await halt(track);
-      track.state = "stopped";
-      track.endMs = elapsed(session);
+      if (track.stopping || track.state === "failed") return { stopped: false };
+      void halt(track, elapsed(session));
       return { stopped: true };
     },
     async "session.get"(request) { return view(sessionOf(request.recordingId)); },
-    async "session.stop"(request) { const session = sessionOf(request.recordingId); await stopAll(session); return view(session); },
+    async "session.stop"(request) { const session = sessionOf(request.recordingId); void stopAll(session); return view(session); },
     async "session.finalize"(request): Promise<RecorderFinal> {
       const session = sessionOf(request.recordingId);
-      await stopAll(session);
+      const stopped = stopAll(session);
       if (session.manifest) return { state: "done", manifest: session.manifest };
       if (session.failed) return { state: "failed", reason: session.failed };
       if (!session.final) {
         session.state = "finalizing";
-        session.final = finish(session);
+        session.final = stopped.then(() => finish(session));
         session.final.then((manifest) => { session.manifest = manifest; session.state = "finalized"; }, (error: Error) => { session.failed = error.message; });
       }
       // Answered now when it is quick; otherwise the workspace's queue asks again.
@@ -319,9 +336,12 @@ export function createRecorder(options: RecorderOptions) {
     async "session.discard"(request) {
       const session = sessions.get(idOf(request.recordingId, "recordingId"));
       if (!session) return { discarded: false };
-      await stopAll(session);
-      sessions.delete(session.recordingId);
-      await rm(session.folder, { recursive: true, force: true });
+      session.discarding ??= stopAll(session).then(async () => {
+        await session.final?.catch(() => undefined);
+        await rm(session.folder, { recursive: true, force: true });
+        sessions.delete(session.recordingId);
+      }).finally(() => { session.discarding = undefined; });
+      await session.discarding;
       return { discarded: true };
     },
   };
@@ -347,7 +367,7 @@ export function createRecorder(options: RecorderOptions) {
     /** Where a finished object of a session is, when it is one the manifest names. */
     objectPath(recordingId: string, name: string): string | undefined {
       const session = sessions.get(recordingId);
-      if (!session?.manifest) return undefined;
+      if (!session?.manifest || session.discarding) return undefined;
       const named = session.manifest.tracks.some((track) => track.output?.name === name || track.segments.some((segment) => segment.object?.name === name));
       return named && !name.includes("/") ? join(session.folder, name) : undefined;
     },

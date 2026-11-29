@@ -1,64 +1,89 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
+name: Inspect the interrupted private meeting receiver
 on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+  push:
+    branches: [wp/private-meet-win-univer-diagnostic-46288116182]
+permissions: {}
 jobs:
-  e2e:
-    name: On-demand Mac browser tests
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+  diagnose:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    runs-on: [self-hosted, Linux, X64, ow-meet-win-univer]
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - name: Recover resource counters for the interrupted receiver
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          set -eu
+          test "$RUNNER_NAME" = win-univer
+          python3 - <<'PY'
+          import datetime, json, os, pathlib, re, subprocess
+          task = '46288116182-1'
+          name = 'meet-receiver-' + task
+          start = '2026-11-29T17:10:00Z'
+          end = '2026-11-29T17:19:00Z'
+          def read_cmd(args):
+              try:
+                  out = subprocess.run(args, capture_output=True, text=True, timeout=12)
+                  return out.stdout if out.returncode == 0 else None
+              except (OSError, subprocess.TimeoutExpired):
+                  return None
+          print('Kernel boot time UTC:', datetime.datetime.fromtimestamp(int(re.search(r'^btime (\d+)', pathlib.Path('/proc/stat').read_text(), re.M)[1]), datetime.timezone.utc).isoformat())
+          events = read_cmd(['docker', 'events', '--since', start, '--until', end, '--filter', 'type=container', '--filter', 'label=ows-meet-window='+task, '--format', '{{.Action}} {{.Time}} {{index .Actor.Attributes "exitCode"}} {{.ID}}'])
+          safe_ids = set()
+          print('Docker event history readable:', events is not None)
+          for row in (events or '').splitlines():
+              parts = row.split()
+              if len(parts) >= 3 and parts[0] in ('create','start','stop','kill','oom','die','destroy') and parts[1].isdigit() and re.fullmatch('[a-f0-9]{12,64}',parts[-1]):
+                  safe_ids.add(parts[-1][:12])
+                  print('Owned-container event:',parts[0],parts[1], 'exit='+parts[-2] if len(parts)==4 and parts[-2].isdigit() else '')
+          inspect = read_cmd(['docker','inspect','--format','{{index .Config.Labels "ows-meet-window"}} {{.State.Status}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.Id}}', name])
+          parts = (inspect or '').split()
+          if len(parts)==5 and parts[0]==task and re.fullmatch('[a-f0-9]{12,64}',parts[-1]):
+              safe_ids.add(parts[-1][:12])
+              print('Owned container current status, OOMKilled and exit code:', *parts[1:4])
+          else:
+              print('No matching container state available.')
+          temp = pathlib.Path(os.environ['RUNNER_TEMP']).resolve()
+          recovered = False
+          for area in temp.glob('meet-window.*'):
+              marker = area/'browser-container'
+              samples = area/'receiver-samples.json'
+              try:
+                  if area.is_symlink() or marker.is_symlink() or not marker.is_file() or marker.stat().st_size>120 or marker.read_text().strip()!=name: continue
+                  if samples.is_symlink() or not samples.is_file() or samples.stat().st_size>300000: continue
+                  rows = json.loads(samples.read_text())
+                  for row in rows:
+                      if isinstance(row,dict) and isinstance(row.get('s'),int) and isinstance(row.get('memAvailableKiB'),int) and re.fullmatch(r'[0-9.]+% [0-9.]+[A-Za-z]+ / [0-9.]+[A-Za-z]+ [0-9]+',str(row.get('container',''))):
+                          print('Previous receiver sample:', row['s'], row['memAvailableKiB'], row['container'])
+                          recovered = True
+              except (OSError, TypeError, ValueError):
+                  pass
+          print('Matching receiver samples recovered:', recovered)
+          kernel = read_cmd(['journalctl','--no-pager','--utc','-k','--since',start,'--until',end,'-o','cat'])
+          lines=(kernel or '').splitlines()
+          oom = [line.lower() for line in lines if re.search(r'oom-kill|out of memory|killed process',line,re.I)]
+          print('Kernel entries readable in exact time window:', any(line and 'No entries' not in line for line in lines))
+          print('Kernel OOM lines in window:',len(oom), 'including the owned container ID:',sum(any(i in line for i in safe_ids) for line in oom))
+          PY
+
+      - name: Release the abandoned receiver after its counters are recorded
+        shell: bash
+        run: |
+          set -eu
+          test "$RUNNER_NAME" = win-univer
+          name=meet-receiver-46288116182-1
+          if test "$(docker inspect --format '{{index .Config.Labels "ows-meet-window"}}' "$name" 2>/dev/null || true)" = 46288116182-1; then
+            docker stop --time 5 "$name" >/dev/null
+            echo 'Stopped the container belonging to the interrupted meeting.'
+          fi
+          python3 - <<'PY'
+          import os, pathlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP']).resolve()
+          for folder in root.glob('meet-window.*'):
+              marker=folder/'browser-container'
+              if folder.is_symlink() or marker.is_symlink() or not marker.is_file() or marker.stat().st_size>120: continue
+              if marker.read_text().strip()!='meet-receiver-46288116182-1': continue
+              for filename in ('client','client.pub','known'):
+                  path=folder/filename
+                  if path.is_file() and not path.is_symlink(): path.unlink()
+              print('Released this receiver’s temporary connection identity. Existing counters are retained.')
+          PY

@@ -773,6 +773,9 @@ export function startRunner(options: RunnerOptions) {
         correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
       };
       await repository.atomically(async (store) => {
+        const active = await store.documentFlow(flow.workspace, flow.id, "share");
+        if (!active?.enabled || active.activeRevision !== run.revision || !active.enabledBy ||
+            active.enabledBy.id !== run.actor.id || (active.enabledBy.kind ?? "person") !== (run.actor.kind ?? "person")) return;
         let reason: string | undefined;
         if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";
         else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";

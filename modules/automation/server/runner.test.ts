@@ -45,6 +45,35 @@ test("event redelivery retries a failed task enqueue and keeps one run and task"
   assert.equal((await tasks.get(kept[0].task))?.state, "queued");
 });
 
+test("a Chat event cannot start an old revision or actor after its source read", async t => {
+  const repository = memoryAutomation();
+  const tasks = createTasks({ repository: memoryTasks() });
+  tasks.defineQueue({ name: "automation", concurrency: 1, organizationShare: 1, timeoutMs: 1000, maxWaiting: 100, maxWaitingPerOrganization: 100 });
+  const events = createEvents({ outbox: memoryOutbox(), tasks });
+  const enqueue = t.mock.method(tasks, "enqueue");
+  const owner = { id: "ada", name: "Ada" };
+  const event: EventEnvelope = {
+    specversion: "1.0", id: "post", type: "chat.message.created", source: "/chat", data: { conversation: "room", message: "post" },
+    time: new Date(0).toISOString(), datacontenttype: "application/json", typeversion: 1, workspace: "default", module: "chat",
+    actorid: "sender", actorkind: "person", requestid: "request", correlationid: "chain",
+  };
+  const flow = { id: "f1", workspace: event.workspace, name: "Chat", owner, createdAt: 0, enabled: true, enabledBy: owner, activeRevision: 1, starterEvent: event.type };
+  await repository.putRevision({ flow: flow.id, workspace: flow.workspace, revision: 1, savedAt: 0, verified: true, definition: {
+    document: { dsl: flowDslVersion, namespace: "default", name: "chat", version: "1.0.0" }, schedule: { on: { one: { with: { type: event.type } } } }, do: [],
+  } });
+  let change: Partial<typeof flow> = {};
+  const runner = startRunner({ repository, tasks, events, registry: createRegistry(), blocked: async () => [],
+    limits: async () => ({ runsPerDay: 30, steps: 50, loop: 20, aiSteps: 0, pauseAfterFailedRuns: 0, pauseAfterFailingDays: 0 }),
+    acceptsChat: async () => { await repository.putDocumentFlow({ ...flow, ...change }); return true; },
+  });
+  for (change of [{ enabled: false }, { activeRevision: 2 }, { enabledBy: { id: "bea", name: "Bea" } }]) {
+    await repository.putDocumentFlow(flow);
+    await runner.starting(event);
+    assert.deepEqual(await repository.documentRuns(flow.workspace, { flow: flow.id, limit: 10 }), []);
+  }
+  assert.equal(enqueue.mock.callCount(), 0);
+});
+
 test("a run that ends settles the requests its steps waited for, and nothing else (AP3)", async () => {
   const repository = memoryAutomation();
   const tasks = createTasks({ repository: memoryTasks() });

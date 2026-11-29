@@ -2,7 +2,7 @@
 
 This package assembles the API process, CLI and browser assets for an installation with Node.js and npm. The package is built from the checkout. It uses the same modules and configuration as the source and container entry points.
 
-**Today.** For a local network, the installed command prepares and renews a private IPv4 certificate and starts a single server with [LAN HTTPS](../../docs/guides/installation.md#https-on-a-private-ipv4-address). The local Debian, RPM, macOS and Windows packages include Node 24. They install a dedicated service through systemd, launchd or Windows Service Control Manager. FR1: the first `open-workspace start` asks where data is kept and which features to install, or takes `--features`, `--yes` or `--answers FILE`, then starts with accounts of the workspace's own on the loopback address and the chosen features' modules and prints the set-up link ([apps/cli](../cli/DESIGN.md)); `WORKSPACE_AUTH=local` keeps the installation console below. The package builder emits JavaScript for the installed API and CLI, includes the web and embedded editor pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers.
+**Today.** For a local network, the installed command prepares and renews a private IPv4 certificate and starts a single server with [LAN HTTPS](../../docs/guides/installation.md#https-on-a-private-ipv4-address). The local Debian, RPM, macOS and Windows packages include Node 24. They install a dedicated service through systemd, launchd or Windows Service Control Manager. FR1: the first `open-workspace start` asks where data is kept and which features to install, or takes `--features`, `--yes` or `--answers FILE`, then starts with accounts of the workspace's own on the loopback address and the chosen features' modules and prints the set-up link ([apps/cli](../cli/DESIGN.md)); `WORKSPACE_AUTH=local` keeps the installation console below. The package builder emits JavaScript for the installed API and CLI, includes the web and embedded editor pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers. Private media and recorder packages can enroll alongside the workspace. The media package can also run on a separate host.
 
 When the owner publishes a GitHub release, the [installation workflow](../../.github/workflows/server-install.yml) tests the server tarball against SQLite and PostgreSQL, including upgrades and recovery. After both pass, it attaches that tarball to the release. Download the `open-workspace-server-<version>.tgz` asset and install it on a machine with Node 24 and npm:
 
@@ -10,6 +10,8 @@ When the owner publishes a GitHub release, the [installation workflow](../../.gi
 npm install --global ./open-workspace-server-*.tgz
 open-workspace start
 ```
+
+With company sign-in, name the first administrator on the server machine with `open-workspace admin first ada@example.com --data ./workspace-data`. Use the same deployment settings and data directory when starting the server. The verified address can claim the role once. See [accounts](../../docs/guides/accounts.md).
 
 To build from source, use the package manager pinned in the root manifest:
 
@@ -21,6 +23,10 @@ npm pack ./apps/server/dist
 ```
 
 On the target machine, install the resulting tarball with npm and run `open-workspace start` through its installed bin. The package reads ordinary server settings, including database, authentication and worker configuration. Its other CLI commands use the same executable. Optional document cover rendering runs in the separately installed covers service, selected with `WORKSPACE_COVERS_URL`.
+
+On a single machine, install the optional recorder from the matching private package with `open-workspace add recorder --package ./open-workspace-recorder-service-0.1.0.tgz --data ./workspace-data`, then restart the workspace. The recorder listens on loopback, defaults to port 3040 and uses its own role and signing secret. Pass `--port` when first installing it to use another port. The API and recorder need separate ports. If the API port changes to the recorder’s port, the workspace starts with recording unavailable. Removing its node in Admin › Cluster stops the supervised recorder. An explicitly configured external recorder takes precedence. The [recorder guide](../../services/recorder/README.md) covers the FFmpeg tools needed to capture tracks.
+
+To carry calls on the same host, run `open-workspace add media --package ./open-workspace-media-service-0.1.0.tgz --worker /path/to/mediasoup-worker --data ./workspace-data` and restart. Supply the [standalone media package](../../services/media/README.md) and its matching worker for the host. The control port defaults to 3030 on loopback. Set `WORKSPACE_RTC_ANNOUNCED_ADDRESS` to the address participants can reach and allow the configured media ports. The workspace manages the local signing keys. Removing the media node stops it independently of the recorder.
 
 [Design](DESIGN.md) · [Plan](PLAN.md) · [Package issue](https://github.com/dream-num/open-workspace/issues/51)
 

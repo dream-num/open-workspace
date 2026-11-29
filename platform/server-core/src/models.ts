@@ -189,7 +189,7 @@ export interface Embeddings {
 export interface AudioBytes { bytes: Uint8Array; mediaType: string }
 /** One immutable recorder output. The recorder, after probing its encoded bytes, reports the playable duration. */
 export interface RecordedAudio extends AudioBytes {
-  mediaType: "audio/ogg";
+  mediaType: "audio/ogg" | "audio/flac";
   durationMs: number;
   /** Recheck the source and its task grant before each release to a provider, after obtaining the connection slot. */
   authorize(): Promise<void>;

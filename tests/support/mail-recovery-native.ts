@@ -109,8 +109,12 @@ async function seedCopies(phase: TestContext, site: Site, origin: string, passwo
 
 async function installTestMail(source: string) {
   const asset = STALWART.assets[`${process.platform}-${process.arch}` as keyof typeof STALWART.assets];
-  return addMailTest({ data: source, log() {}, loadClient: async () => ({ stalwartClient }),
+  // An underscore can begin any generated base64url credential, including one retained in a backup.
+  const generateSecret = () => "_" + randomBytes(24).toString("base64url").slice(1);
+  const local = await addMailTest({ data: source, log() {}, generateSecret, loadClient: async () => ({ stalwartClient }),
     fetch: async (url: Parameters<typeof fetch>[0], opts?: RequestInit) => String(url) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(archive!)) : fetch(url, opts) });
+  assert.ok([local.secret, local.passwords.alice, local.passwords.bob].every(value => value.startsWith("_")));
+  return local;
 }
 
 async function workspaceCommand(environment: Record<string, string>, args: string[]) {
@@ -181,6 +185,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": recover l
     await ok(site, admin, "workspace.restore.release", { id: restoreId });
     assert.equal((await site.capability("mail.mailbox.list", {}, oldCookie)).status, 401);
     await verifyCopies(phase, site, viewer, sender);
+    await recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, alice, local.passwords.alice);
+    const verifier = "{SHA256}" + createHash("sha256").update(local.secret).digest("base64");
+    await assert.rejects(recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, local.user, verifier), { actual: 401 });
     const messages = await (await recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, bob, local.passwords.bob))();
     assert.equal(messages.filter(message => message.subject === subject).length, 1);
     await assert.rejects(recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, bob, randomBytes(24).toString("hex")), { actual: 401 });

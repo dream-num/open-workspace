@@ -105,10 +105,16 @@ async function install(data, platform, release, fetcher, log) {
   return binary;
 }
 
+/** The recovery setting is a verifier. Untagged base64url secrets starting with "_" are parsed as BSDi crypt. */
+export function recoveryAdmin({ user, secret }) {
+  if (typeof secret !== "string" || !secret.length) throw new Error("The managed mail administrator credential is missing.");
+  return user + ":{SHA256}" + createHash("sha256").update(secret).digest("base64");
+}
+
 /** Runs the instance. In recovery mode it serves only its management on the loopback port; otherwise its listeners. */
 function run(binary, data, connection, recovery, childEnv) {
   const env = {
-    ...process.env, ...childEnv, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}`,
+    ...process.env, ...childEnv, STALWART_RECOVERY_ADMIN: recoveryAdmin(connection), STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}`,
     ...(recovery ? { STALWART_RECOVERY_MODE: "true", STALWART_RECOVERY_MODE_BIND: "127.0.0.1", STALWART_RECOVERY_MODE_PORT: String(connection.port) } : {}),
   };
   return spawn(binary, ["--config", join(directory(data), "config.json")], { cwd: directory(data), env, stdio: ["ignore", "ignore", "pipe"] });
@@ -291,7 +297,7 @@ async function exchange(connection, fetcher, loadClient) {
  * message each way that must and must not arrive. A retry keeps what an earlier run made.
  */
 export async function addMailTest(options) {
-  const { data, log = console.log } = options;
+  const { data, log = console.log, generateSecret = secret } = options;
   const platform = options.platform ?? `${process.platform}-${process.arch}`;
   const release = options.release ?? STALWART;
   const fetcher = options.fetch ?? globalThis.fetch;
@@ -301,7 +307,7 @@ export async function addMailTest(options) {
   let connection;
   if (await exists(connectionFile(data))) connection = JSON.parse(await readFile(connectionFile(data), "utf8"));
   else {
-    connection = { version: release.version, port: options.port ?? await freePort(), user: "admin", secret: secret(), passwords: Object.fromEntries(PEOPLE.map((person) => [person, secret()])) };
+    connection = { version: release.version, port: options.port ?? await freePort(), user: "admin", secret: generateSecret(), passwords: Object.fromEntries(PEOPLE.map((person) => [person, generateSecret()])) };
   }
   await freePort(connection.port);
   connection.version = release.version;
@@ -341,9 +347,10 @@ export async function startMailTest(data, env = process.env, childEnv = {}) {
   if (!await exists(binary)) throw new Error("The installed mail executable is missing. Repair it with open-workspace add mail --test.");
   await prepareConfiguration(data);
   await freePort(connection.port);
+  const admin = recoveryAdmin(connection);
   const logFile = await open(join(directory(data), "stalwart.log"), "a", 0o600);
   const child = spawn(binary, ["--config", join(directory(data), "config.json")], {
-    env: { ...process.env, ...childEnv, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
+    env: { ...process.env, ...childEnv, STALWART_RECOVERY_ADMIN: admin, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
     cwd: directory(data), stdio: ["ignore", logFile.fd, logFile.fd],
   });
   const onExit = () => child.kill("SIGTERM");

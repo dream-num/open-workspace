@@ -1,5 +1,5 @@
 import { addMailTest as provision, startMailTest as start } from "./bin/mail.mjs";
-export { releaseUrl, STALWART, waitForMailTest, waitForOwnedMail } from "./bin/mail.mjs";
+export { recoveryAdmin, releaseUrl, STALWART, waitForMailTest, waitForOwnedMail } from "./bin/mail.mjs";
 
 // Stalwart 1.2 fetches its optional web admin before listening, even in recovery. These tests use only
 // the mail protocols. A loopback proxy on reserved port zero refuses HTTPS from this child immediately.

@@ -56,7 +56,7 @@ function literal(value: unknown) {
 }
 
 // Native grammar construction happens before inference. Bound its work and refuse unsupported constraints.
-export function schema(value: unknown): GbnfJsonSchema<{}> {
+export function schema(value: unknown, toolProposal = false): GbnfJsonSchema<{}> {
   if (JSON.stringify(value ?? null).length > 16384) return invalid("The model schema is too large.");
   let nodes = 0;
   function check(raw: unknown, depth: number) {
@@ -87,6 +87,10 @@ export function schema(value: unknown): GbnfJsonSchema<{}> {
         case "const":
           if (!literal(content)) return invalid("Unsupported literal.");
           break;
+        case "minimum": case "maximum": case "exclusiveMinimum": case "exclusiveMaximum":
+          // llama.cpp can suggest a number; the workspace enforces its capability bounds before execution.
+          if (!toolProposal || typeof content !== "number" || !Number.isFinite(content)) return invalid("Unsupported numeric model constraint.");
+          break;
         case "oneOf":
           if (!Array.isArray(content) || !content.length) return invalid("Invalid alternatives.");
           for (const alternative of content) check(alternative, depth + 1);
@@ -108,7 +112,7 @@ export function functions(value: unknown): ChatModelFunctions | undefined {
     const tool = record(entry), fn = record(tool.function);
     if (tool.type !== "function" || typeof fn.name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(fn.name) || Object.hasOwn(definitions, fn.name)) return invalid("Invalid or duplicate tool name.");
     definitions[fn.name] = { ...(typeof fn.description === "string" && { description: fn.description }),
-      ...(fn.parameters !== undefined && { params: schema(fn.parameters) }) };
+      ...(fn.parameters !== undefined && { params: schema(fn.parameters, true) }) };
   }
   return Object.keys(definitions).length ? definitions : undefined;
 }

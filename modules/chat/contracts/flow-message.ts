@@ -39,7 +39,11 @@ export const flowMessage = {
       mcp: "Make a flow with this action and run it using automation_flow_run. Inspect its example with chat_flowmessage_preview.",
       cli: "Run the saved flow with automation flow run. Its file and source authority come from the run.",
     },
-    requires: { scopes: ["write"] }, acts: [{ act: "post", resource: "chat.conversation", reaches: ["people", "outside"] }],
+    requires: { scopes: ["write"] }, acts: [
+      { act: "post", resource: "chat.conversation", reaches: ["people"] },
+      { act: "post", resource: "organization.member", reaches: ["people"] },
+      { act: "send_external", resource: "chat.target", reaches: ["people", "outside"] },
+    ],
     description: "Send message. Post only the selected text to each chosen Chat recipient, or queue that text for an authorized outside conversation. Expressions may select fields and fixed member IDs. Me requires a private, personally owned flow. A test run previews each destination.",
     input: object(fields), output,
   },

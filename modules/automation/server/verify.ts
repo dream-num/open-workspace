@@ -411,7 +411,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
         if (refusal.code === "invalid_input" && holdsExpression(input)) warning("input_check", refusal.message, fix, `${pointer}/with`);
         else if (refusal.code === "not_found" && entry.acts?.length && entry.acts.every(act => {
           const target = act.target && input[act.target];
-          return isExpression(target) && references(parse(expressionBody(target))).length > 0;
+          return typeof target === "string" && safeReferences(target).length > 0;
         })) warning("runtime_target", "The resource ID comes from the run.", "The step will check access to the actual resource before running.", `${pointer}/with`);
         else error(`step_${refusal.code}`, refusal.message, fix, `${pointer}/with`);
       }

@@ -21,7 +21,9 @@ function PendingTranscriptStatus({ id, state }: { id: string; state: "queued" | 
         // Transcription uses the same ID for its artifact and its private workspace task.
         const task = await callCapability<TaskView>("workspace.task.get", { id });
         if (!live) return;
-        setTask({ state: task.state, position: task.position, runAfter: task.runAfter });
+        // A decision wait can be woken early; its expiration is not a speech retry deadline.
+        const timedRetry = task.state === "retrying" || task.error?.code === "rate_limited" || task.error?.code === "unavailable";
+        setTask({ state: task.state, position: task.position, runAfter: timedRetry ? task.runAfter : undefined });
         if (finished(task.state)) return;
       } catch (error) {
         if (!live) return;

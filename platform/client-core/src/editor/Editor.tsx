@@ -11,7 +11,7 @@ import { coverAfterEditing } from "../covers";
 import { appName, appOfKind, describe, editorFor, kindById, messagesOf, returnLabel, type FileViewProps } from "../apps";
 import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
-import { can, formatActivity, type Kind, type WorkspaceFile } from "../model";
+import { can, formatActivity, portableSnapshot, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere, useSession } from "../account";
 import { PanelButtons } from "../panels";
 import { provideSurface } from "../surface";
@@ -580,7 +580,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     if (!loaded) return;
     await flushRef.current();
     await requireFileAccess("canDownload");
-    download(new Blob([JSON.stringify({ sdk: "1.6.0", kind, name: file.name, data: loaded.session.save() }, null, 2)], { type: "application/json" }),
+    download(new Blob([portableSnapshot(kind, file.name, loaded.session.save())], { type: "application/json" }),
       `${file.name}.univer.json`);
   }
   /** Saves pending edits, runs `next`, then navigates to the route it returns. */
@@ -675,7 +675,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     // Taking the changes out as a file is a download: the file's settings decide it, and the server is asked again.
     download: async () => {
       await requireFileAccess("canDownload");
-      download(new Blob([JSON.stringify({ sdk: "1.6.0", kind, name: file.name, data: await draftContent() }, null, 2)], { type: "application/json" }),
+      download(new Blob([portableSnapshot(kind, file.name, await draftContent())], { type: "application/json" }),
         `${copyName}.univer.json`);
     },
     review: () => setUnsaved({ reason: offered?.reason ?? "conflict", place: "kept", preview: offered?.preview ?? "", live: false, open: true }),

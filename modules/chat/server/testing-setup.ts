@@ -1,3 +1,4 @@
+import { chatForwarding } from "./forward.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { FileCapabilities } from "@open-workspace/core/access";
@@ -151,7 +152,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   drive.follow(async (conversation) => (await repository.members("acme", conversation)).filter((member) => member.state === "active").map((member) => member.user));
   const search = chatSearch(chat, repository, provider);
   const recipients = chatRecipients({ chat, settings, registry, targets: () => options.targets });
-  registry.register(chatCapabilities(chat, { search, recipients, settings, provider, repository, calls: options.calls }));
+  const forward = chatForwarding({ chat, settings, registry, documents: drive.documents, targets: () => options.targets, origin: "https://workspace.example.test" });
+  registry.register(chatCapabilities(chat, { search, recipients, forward, settings, provider, repository, calls: options.calls }));
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
   return { chat, call, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry };

@@ -76,7 +76,11 @@ export interface SavedContent { snapshot: unknown; preview: string }
 export const DOCUMENTS = token<Documents>("workspace.documents", "the files, for the modules that work on what is inside them");
 
 /** The latest committed editor revision, including changes not yet mirrored to Drive. */
-export const EDITOR_SNAPSHOTS = token<Pick<Documents, "read">>("office.snapshots", "current editor snapshots for authorized readers");
+export interface EditorSnapshots extends Pick<Documents, "read"> {
+  /** The editor's own download of an authorized native file. Unavailable when its format or export is not allowed. */
+  download?(caller: Caller, id: string): Promise<{ name: string; content: Uint8Array } | undefined>;
+}
+export const EDITOR_SNAPSHOTS = token<EditorSnapshots>("office.snapshots", "current editor snapshots for authorized readers");
 
 /** A native file prepared by Office in the worker, with a fresh server-generated id. */
 export interface PreparedFirstDayFile extends SavedContent { id: string; name: string }

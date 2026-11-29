@@ -42,3 +42,6 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - A mention must identify a speaker on the installing team and come from a channel outside Slack Connect. Ignored deliveries carry fixed codes for logs and counters.
 - A Slack team and user id select a link made at workspace sign-in. A Slack profile or role grants no access.
 - The connector declares two credentials, `signingSecret` and `botToken`, both secret. The signing secret is an input to verification alone. The bot token is what requests are sent with, and the caller adds it when it sends.
+
+
+**Forwarded file copies (BR3).** A channel target can receive an uploaded Drive file through Slack's staged upload API when both the sender and the organization authorize it. A fresh permission check precedes sharing. Older installations need the new `files:write` scope. The native two-engine qualification includes actual binary bytes and withdrawal during staging.

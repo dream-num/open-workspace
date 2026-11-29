@@ -13,6 +13,7 @@ import type { Mention } from "./text.ts";
  */
 
 export type { Mention } from "./text.ts";
+export * from "./forward.ts";
 
 /**
  * Direct messages are two people; a group conversation a few, without a name; a space is named, with managers and
@@ -200,7 +201,10 @@ export function callCardState(notice: CallNotice, reader: string): CallCardState
   return own ? "noAnswer" : "missed";
 }
 
+export interface ForwardedMessage { conversationName: string; authorName: string; sentAt: number; source?: ChatLink }
 export interface ChatMessage {
+  /** The source link is returned only while this reader can still open the original message. */
+  forwarded?: ForwardedMessage;
   id: string;
   conversation: string;
   /** The root of the thread this message replies in; absent for the main timeline. */
@@ -379,6 +383,8 @@ const message = id("The message, as chat.message.list gives it.");
 const thread = { type: ["string", "null"], description: "The root of the thread, or null for the main timeline." };
 
 export const chatEvents: EventDefinition[] = [
+  inboxEvent("chat.message.forwarded", "The sender's receipt for forwarding one message to one destination. No text, file name or address is published.",
+    { message, state: { enum: ["queued", "sent", "refused"] } }),
   conversationEvent("chat.conversation.created", "A direct message, group conversation or space was made, or a person's conversation with themselves the first time it was used. Its first members are in chat.member.added events.",
     { conversation, kind: { type: "string", enum: [...conversationKinds] } }),
   conversationEvent("chat.conversation.changed", "A conversation's name, description or settings changed, or a group conversation became a space. `fields` names what changed.",

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { PlatformResponse } from "@open-workspace/core/chat-platform";
-import type { ChatWebhook, TargetFailure, TargetSent } from "@open-workspace/core/chat-platform-targets";
+import { slackText, slackTextLength, slackTextLimit, type ChatWebhook, type TargetFailure, type TargetSent } from "@open-workspace/core/chat-platform-targets";
 import { byStatus, checkAddress, failed, json, parsed, within, type AddressRule } from "./address.ts";
 
 /*
@@ -11,7 +11,7 @@ import { byStatus, checkAddress, failed, json, parsed, within, type AddressRule 
  */
 
 function webhook(platform: string, name: string, rule: AddressRule, parts: Omit<ChatWebhook, "platform" | "name" | "check">): ChatWebhook {
-  return { platform, name, check: address => checkAddress(address, rule, name), ...parts };
+  return { platform, name, fits: text => within(text, parts.limits.text, parts.limits.bytes) === text, check: address => checkAddress(address, rule, name), ...parts };
 }
 
 /**
@@ -27,9 +27,10 @@ const slackRefusals: Record<string, TargetFailure> = {
 };
 export const slackWebhook = webhook("slack", "Slack", { hosts: ["hooks.slack.com"], path: /^\/services\/[TE][A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+$/ }, {
   secrets: [],
-  limits: { text: 40_000, windows: [{ posts: 1, seconds: 1 }] },
+  fits: text => slackTextLength(text) <= slackTextLimit,
+  limits: { text: slackTextLimit, windows: [{ posts: 1, seconds: 1 }] },
   post: (address, text) => ({ url: address, headers: json, body: JSON.stringify({
-    text: within(text, 40_000).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), unfurl_links: false, unfurl_media: false,
+    text: slackText(within(text, slackTextLimit, slackTextLimit, slackTextLength)), unfurl_links: false, unfurl_media: false,
   }) }),
   posted(response) {
     if (response.status === 200 && response.body.trim() === "ok") return { sent: true };
@@ -88,6 +89,10 @@ export const googleChatWebhook = webhook("googlechat", "Google Chat", {
 }, {
   secrets: [],
   limits: { text: 4_096, windows: [{ posts: 1, seconds: 1 }] },
+  fits: text => {
+    const rendered = googleChatText(text);
+    return within(rendered, 4_096) === rendered;
+  },
   unit: address => "space:" + (googleChatSpace.exec(new URL(address).pathname)?.[1] ?? address),
   post: (address, text) => ({ url: address, headers: json, body: JSON.stringify({ text: within(googleChatText(text), 4_096), markupSyntax: "MARKUP_SYNTAX_CHAT" }) }),
   posted: byStatus,
@@ -141,6 +146,7 @@ const feishuBytes = (text: string) => Buffer.byteLength(JSON.stringify(feishuLin
 function feishuWebhook(platform: "feishu" | "lark", name: string, host: string): ChatWebhook {
   return webhook(platform, name, { hosts: [host], path: /^\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9-]+$/ }, {
     secrets: [{ id: "signingSecret", required: false }],
+    fits: text => within(text, 20_000, 19_000, feishuBytes) === text,
     limits: { text: 20_000, bytes: 19_000, windows: [{ posts: 5, seconds: 1 }, { posts: 100, seconds: 60 }] },
     post(address, text, secrets, now) {
       const message = { msg_type: "post", content: { post: { [platform === "feishu" ? "zh_cn" : "en_us"]: { title: "", content: feishuLines(within(text, 20_000, 19_000, feishuBytes)) } } } };

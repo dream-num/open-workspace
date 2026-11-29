@@ -195,18 +195,24 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
 });
 
 test("a substantive revision remains selectable when the final mail part only acknowledges it", async () => {
-  const excerpts = ["Cargo is blankets.", "Pickup moved to Thursday.", "Acknowledged."];
+  const excerpts = [{ context: "Cargo is blankets.", latest: "Pickup was Tuesday." },
+    { context: "The warehouse checked.", latest: "Pickup moved to Thursday." },
+    { context: "Acknowledged.", latest: "Acknowledged." }];
   const read = { id: "read", name: sheetRead.name, input: { id: "thread" } };
   const { models, asked } = scriptedModels([{ toolCalls: [read] },
-    ...excerpts.map(text => ({ output: { context: text, latest: text } })), { output: { context: 0, latest: 1 } }]);
-  const parts = excerpts.map(text => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader", text }] }));
+    ...excerpts.map(output => ({ output })), { output: { context: 0, latest: 1 } }]);
+  const parts = excerpts.map(note => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader", text: note.context + " " + note.latest }] }));
   const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 5,
     sourceRead: { name: sheetRead.name, input: read.input, authorize: async () => {},
       summarizeConversation: () => ({ parts, limit: 16_000 }) },
   }, [sheetRead], recorder().hooks);
   assert.equal((await run.done).answer, "Cargo is blankets. Pickup moved to Thursday.");
   assert.equal(asked.length, 5);
-  assert.match(JSON.stringify(asked.at(-1)?.messages), /Acknowledged/);
+  const reduction = asked.at(-1)!.messages.at(-1)!.content;
+  assert.equal(typeof reduction, "string");
+  const data = JSON.parse((reduction as string).split("\n").at(-1)!);
+  assert.deepEqual(data.context.map((row: { text: string }) => row.text), excerpts.map(note => note.context));
+  assert.deepEqual(data.latest.map((row: { text: string }) => row.text), [...excerpts].reverse().map(note => note.latest));
 });
 
 test("a personal Chat draft with empty, incomplete or tool output has nothing to insert", async () => {

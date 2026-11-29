@@ -69,6 +69,7 @@ export interface AgentTask {
     /** The selection produces a piece of text for the person to review before applying it. */
     proposal?: "chatReply" | "slideTitle";
     /** Editorial guidance for the tool-free correction pass, separate from agent navigation and service metadata. */
+    reviewSlideText?(paragraphs: string[][]): void;
     proofreading?: { policy?: string; preferences?: string };
     quoteChatMessages?: boolean;
     /** Summarize the approved conversation in chronological order within the remaining model calls. */

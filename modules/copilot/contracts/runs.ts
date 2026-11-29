@@ -127,7 +127,7 @@ export interface RunView {
   answer: string;
   target?: RunTarget;
   /** What Copilot saw when the run started. */
-  context?: Pick<ResolvedContext, "moduleId" | "surfaceId" | "providerId" | "sight" | "note"> & { resources: ResourceRef[]; identityProposal?: IdentityProposal };
+  context?: Pick<ResolvedContext, "moduleId" | "surfaceId" | "providerId" | "sight" | "note"> & { resources: ResourceRef[]; identityProposal?: IdentityProposal; slideParagraphs?: string[][] };
   /** The version of the profile in effect the run used. */
   profileVersion: string;
   /** The agent provider that ran it, and the use of a model it asked for. */
@@ -162,7 +162,7 @@ export type RunEvent =
   | RunEventOf<"answered", { ask: string; allowed: boolean }>
   | RunEventOf<"steered", { text: string; input?: "voice" }>
   | RunEventOf<"state", { state: RunState }>
-  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string; identityProposal?: IdentityProposal }>;
+  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string; identityProposal?: IdentityProposal; slideParagraphs?: string[][] }>;
 export type RunEventType = RunEvent["type"];
 
 /**
@@ -179,7 +179,7 @@ export type MailAction = typeof mailActions[number];
 export const chatActions = ["summarizeChat", "summarizeUnreadChat", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
 
-export const slideActions = ["summarizeSlide", "suggestSlideTitle"] as const;
+export const slideActions = ["summarizeSlide", "suggestSlideTitle", "reviseSlideText"] as const;
 export type SlideAction = typeof slideActions[number];
 
 export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
@@ -220,6 +220,19 @@ export function slideTitle(context?: { moduleId: string; providerId?: string; se
   const revision = source.input.titleRevision;
   if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
   return { workspace: source.resource.workspace, id: source.resource.id, slideId, revision };
+}
+
+/** One selected text box and its saved revision. Its words are fetched only after the author requests them. */
+export function slideTextBox(context?: { moduleId: string; providerId?: string; selection?: unknown; contentRefs?: ContentRef[] } | null) {
+  if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;
+  const selection = context.selection as { slide?: unknown; element?: unknown } | undefined;
+  if (!selection || typeof selection.slide !== "string" || !selection.slide || typeof selection.element !== "string" || !selection.element) return;
+  const source = context.contentRefs?.find(entry => entry.capability === "office.slide.read" &&
+    entry.input.slideId === selection.slide && entry.input.element === selection.element && entry.input.expectedRevision !== undefined);
+  const revision = source?.input.expectedRevision;
+  if (!source || source.resource.type !== "drive.file" || source.input.id !== source.resource.id || Object.keys(source.input).length !== 4 ||
+      typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  return { workspace: source.resource.workspace, id: source.resource.id, slideId: selection.slide, element: selection.element, revision };
 }
 
 export interface DocumentPassage {

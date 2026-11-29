@@ -147,6 +147,7 @@ interface Live {
   /** Organization settings visible to the administrator in a setup conversation. */
   setup?: SetupSettings;
   identityVersion?: number;
+  slideParagraphs?: string[][];
   bounded?: ReturnType<typeof mailConversation> & Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument">>;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
@@ -843,6 +844,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const draft = identityProposal(live.answer.value, live.identityVersion);
       if (draft) record.context.identityProposal = draft;
     }
+    if (record.state === "done" && live.slideParagraphs && record.context && "providerId" in record.context) record.context.slideParagraphs = live.slideParagraphs;
     record.answer = result.answer || answerOf(live);
     record.endedAt = now();
     if (result.error) record.error = result.error;
@@ -863,7 +865,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     live.bounded?.summary?.clear();
     live.ended = true;
     const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
-    emit(live, { type: "run.finished", state: live.record.state, ...(proposal ? { identityProposal: proposal } : {}), ...(live.record.error ? { error: live.record.error } : {}) });
+    emit(live, { type: "run.finished", state: live.record.state, ...(proposal ? { identityProposal: proposal } : {}),
+      ...(record.state === "done" && live.slideParagraphs && { slideParagraphs: live.slideParagraphs }), ...(live.record.error ? { error: live.record.error } : {}) });
     setTimeout(() => lives.delete(runKey(record.workspace, record.id)), KEEP_MS).unref?.();
   }
 
@@ -1056,6 +1059,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           ...(bounded.summary && { summarizeConversation: bounded.summary.parts }),
           ...((input.chatAction === "summarizeChat" || input.chatAction === "summarizeUnreadChat") && { quoteChatMessages: true }),
           ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
+          ...(input.slideAction === "reviseSlideText" && { reviewSlideText(paragraphs: string[][]) { live.slideParagraphs = paragraphs; } }),
           ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
           ...(input.docAction === "proofreadPassage" && { proofreading: { policy: profile.policy?.text, preferences: preferences.value } }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),
@@ -1064,7 +1068,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);
             const actor = acting(live);
             const current = await contexts.resolve(input.context!, actor);
-            if (input.slideAction === "suggestSlideTitle") selectedSlide(input.slideAction, current);
+            if (input.slideAction && input.slideAction !== "summarizeSlide") selectedSlide(input.slideAction, current);
             if (input.docAction === "proofreadPassage") selectedDocument(current, true);
             if (input.docAction === "referenceDocuments") referencedDocuments(current);
             const ref = selectionRead.resource;

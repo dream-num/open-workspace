@@ -9,7 +9,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, S
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, matchesPassage, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, matchesPassage, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
@@ -119,12 +119,15 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
   const { run } = turn;
   const [draftResult, setDraftResult] = useState<"used" | "full">();
   const [applied, setApplied] = useState<"saving" | "done" | "changed" | "failed">();
-  const { passage, title } = turn;
+  const { passage, title, box } = turn;
   const dismissed = turn.proofreading === "dismissed";
   async function applyProposal() {
-    if ((!passage && !title) || applied === "saving" || applied === "done") return;
+    if ((!passage && !title && !box) || applied === "saving" || applied === "done") return;
     const surface = describeSurface();
-    if (title) {
+    if (box) {
+      const here = slideTextBox(surface);
+      if (!here || here.workspace !== box.workspace || here.id !== box.id || here.slideId !== box.slideId || here.element !== box.element || here.revision !== box.revision) { setApplied("changed"); return; }
+    } else if (title) {
       const here = slideTitle(surface);
       if (!here || here.workspace !== title.workspace || here.id !== title.id || here.slideId !== title.slideId || here.revision !== title.revision) { setApplied("changed"); return; }
     } else if (passage) {
@@ -133,7 +136,10 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
     }
     setApplied("saving");
     try {
-      if (title) {
+      if (box) {
+        if (!run.context?.slideParagraphs) { setApplied("failed"); return; }
+        await callCapability(capability("office.slide.change"), { id: box.id, slide: box.slideId, change: "set_text", element: box.element, paragraphs: run.context.slideParagraphs, expectedRevision: box.revision }, { idempotencyKey: "copilot-slide-text:" + run.id });
+      } else if (title) {
         await callCapability(capability("office.slide.change"), { id: title.id, slide: title.slideId, change: "set_title", text: run.answer, expectedRevision: title.revision }, { idempotencyKey: "copilot-title:" + run.id });
       } else if (passage) await callCapability(capability("office.doc.write"), { id: passage.id, range: passage.range, mode: "selection", text: run.answer }, { idempotencyKey: "copilot-passage:" + run.id });
       setApplied("done");
@@ -150,15 +156,17 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
         ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step}/></ul>
-        : dismissed ? null : <div key={part.message + index} className="cp-text">{passage || title ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown>}</div>)}
+        : dismissed ? null : <div key={part.message + index} className="cp-text">{passage || title || box ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown>}</div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
     {turn.proofreading && run.state === "done" && !run.answer && <p role="status">{t("copilot.doc.noCorrections")}</p>}
-    {run.state === "done" && run.answer.trim() && (passage || title) && !target && applied !== "done" && !dismissed && <>
-      <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(title ? "copilot.slide.applyTitle" : turn.proofreading ? "copilot.doc.applyCorrections" : "copilot.doc.applyPassage")}</button>
+    {run.state === "done" && run.answer.trim() && (passage || title || (box && run.context?.slideParagraphs)) && !target && applied !== "done" && !dismissed && <>
+      <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(box ? "copilot.slide.applyText" : title ? "copilot.slide.applyTitle" : turn.proofreading ? "copilot.doc.applyCorrections" : "copilot.doc.applyPassage")}</button>
       {turn.proofreading && <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => store.dismissCorrections(run.id)}>{t("copilot.doc.dismissCorrections")}</button>}
     </>}
-    {applied && applied !== "saving" && <p role="status">{t(title
+    {applied && applied !== "saving" && <p role="status">{t(box
+      ? applied === "done" ? "copilot.slide.textApplied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.textFailed"
+      : title
       ? applied === "done" ? "copilot.slide.applied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.applyFailed"
       : applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
     {run.state === "done" && run.answer.trim() && turn.draftTarget && turn.draftTarget === surfaceDraftTarget() && draftResult !== "used" &&
@@ -200,6 +208,7 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   }
   if (resolved?.sight === "content" && resolved.providerId === providerId("office", "slide") &&
       resolved.contentRefs.some(ref => ref.capability === capability("office.slide.read") && typeof ref.input.slideId === "string")) {
+    if (slideTextBox(resolved) && resolved.resources[0]?.may.edit) return ["reviseSlideText", "summarizeSlide", "summarizeFile"];
     return slideTitle(resolved) && resolved.resources[0]?.may.edit ? ["summarizeSlide", "suggestSlideTitle", "summarizeFile"] : ["summarizeSlide", "summarizeFile", "whatCanYouDo"];
   }
   if (resolved?.sight === "content" && resolved.providerId.endsWith(".sheet")) return ["summarizeSheet", "totalRow", "explainSelection"];

@@ -6,7 +6,7 @@ export const forwardRuleChanged = "chat.forwardrule.changed";
 export const forwardRuleMessage = "chat.forwardrule.message";
 
 export const forwardPolicySettings = {
-  scope: "chat.forward.outsideScope", guests: "chat.forward.roomsWithGuests", destinations: "chat.forward.allowedDestinations",
+  scope: "chat.forward.outsideScope", departments: "chat.forward.allowedDepartments", guests: "chat.forward.roomsWithGuests", destinations: "chat.forward.allowedDestinations",
 } as const;
 
 /** Each entry scopes one target to one source conversation. The literal * permits all sources and targets. */
@@ -26,6 +26,13 @@ const id = { type: "string", minLength: 1 } as const;
 const version = { type: "integer", minimum: 1 } as const;
 const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema & { type: "object" } =>
   ({ type: "object", additionalProperties: false, properties, required });
+const department = { type: ["string", "null"], minLength: 1, description: "An existing organization group ID, or null to remove the association." } satisfies JsonSchema;
+export const setForwardDepartment = {
+  id: "chat.admin.department.set",
+  input: object({ conversation: id, department, expectedDepartment: department }),
+  output: object({ conversation: id, department }),
+} as const;
+
 const recipient = object({ kind: { enum: ["member", "conversation", "target", "outsidePerson"] }, id });
 const view = object({ rule: forwardingRuleSchema, version, sourceName: id, flow: id, destinations: { type: "array", items: object({ recipient, name: id,
   members: { type: "array", items: id, description: "Names the caller may see. Absent when the destination membership is unknown." } }, ["recipient", "name"]) } }, ["rule", "version", "sourceName", "destinations"]);
@@ -37,6 +44,9 @@ export const forwardingRules = {
   preview: { id: "chat.forwardrule.preview", input: object({ conversation: id, recipient, message: id,
     example: { type: "string", minLength: 1, maxLength: 4096 } }, ["conversation", "recipient", "example"]),
     output: previewForward.output },
+  members: { id: "chat.forwardrule.members", input: object({ conversation: id, rule: id, target: id,
+    after: { type: "string", minLength: 1, maxLength: 2048 } }, ["conversation", "rule", "target"]),
+    output: object({ members: { type: "array", items: id }, next: id }, []) },
   list: { id: "chat.forwardrule.list", input: object({ conversation: id, ...pagination }, ["conversation"]), output: page },
   adminList: { id: "chat.forwardrule.supervise", input: object(pagination, []), output: page },
   create: { id: "chat.forwardrule.create", input: object({ conversation: id, recipient, operation: { type: "string", minLength: 8, maxLength: 64,

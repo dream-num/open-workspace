@@ -22,6 +22,7 @@ import { knownInstallation, type StoredInstallation } from "./chat-platform-repo
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
 import english from "./messages.ts";
+import { readTargetMembers } from "./chat-target-members.ts";
 import chinese from "./messages.zh-CN.ts";
 
 /*
@@ -35,6 +36,7 @@ import chinese from "./messages.zh-CN.ts";
  */
 
 export interface ChatTargetServices extends ChatPlatformServices {
+  rosterKey(): Buffer;
   registry?: Pick<CapabilityRegistry, "check">;
   targets: ChatTargetRepository;
   forward?(): ChatForwardDispatch | undefined;
@@ -242,33 +244,28 @@ export function chatTargets(chat: ChatTargetServices) {
     }
   }
 
-  async function sendFiles(as: ExecutionContext, row: StoredTarget, review: ChatForwardReview, text: string, files: ChatForwardFile[]): Promise<TargetSent> {
+  async function sendFiles(as: ExecutionContext, row: StoredTarget, text: string, files: ChatForwardFile[], authorize: () => Promise<void>): Promise<TargetSent> {
     const api = platforms.get(row.platform)?.conversations?.files;
     const installation = row.installation && await repository.installation(as.workspace, row.installation);
     if (!api || !installation || !row.conversation || installation.state !== "active") return failure("connection_off");
     const staged: { id: string; title: string }[] = [];
     try {
       for (const file of files) {
-        const slot = await sender.ask(installation, api.begin(file.name, file.size), api.slot);
+        const slot = await sender.ask(installation, api.begin(file.name, file.size), api.slot, authorize);
         if ("kind" in slot) return failure("unknown");
         if ("failed" in slot) return failure(targetFailureOf(slot.failed));
+        await authorize();
         const uploaded = await transport({ method: "POST", url: slot.url, headers: { "content-type": "application/octet-stream" }, body: "",
-          upload: { size: file.size, sha256: file.sha256, bytes: await file.open() }, timeoutMs: ATTEMPT_TIMEOUT });
+          upload: { size: file.size, sha256: file.sha256, bytes: await file.open(), authorize }, timeoutMs: ATTEMPT_TIMEOUT });
         if (uploaded.status !== 200) return failure(uploaded.status === 429 ? "rate_limited" : "unreachable");
         staged.push({ id: slot.id, title: file.name });
       }
-      // Only completion shares the files. A target edit, lost role or revoked Drive permission while uploading stops here.
-      const current = await targets.get(as.workspace, row.id);
-      const roles = await chat.memberships?.roles?.(as.workspace, [as.actor.id]);
-      const role = roles?.get(as.actor.id);
-      if (!current || current.updatedAt !== row.updatedAt || !role || role === "guest" || !await usable(current)) return failure("not_allowed");
-      const ready = await chat.forward?.()?.resolve({ ...as, role }, row.id, review);
-      if (!ready || ready.text !== text || ready.files?.length !== files.length) return failure("not_allowed");
       const live = await repository.installation(as.workspace, installation.id);
       if (!live || live.state !== "active") return failure("connection_off");
-      const result = await sender.ask(live, api.complete(row.conversation, staged, text), api.completed);
+      const result = await sender.ask(live, api.complete(row.conversation, staged, text), api.completed, authorize);
       return "kind" in result ? failure("unknown") : "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true };
     } catch (error) {
+      if (error instanceof WorkspaceError && error.code === "forbidden") return failure("not_allowed");
       if (error instanceof RetryLater || error instanceof WorkspaceError && error.code === "rate_limited") return failure("rate_limited");
       return failure("unreachable");
     }
@@ -324,15 +321,27 @@ export function chatTargets(chat: ChatTargetServices) {
         }
         await saveCheckpoint({ delivery });
       }
-      // Check a standing rule after credential preparation, including bearer exchange and each step of an app send.
+      // A queued decision can change while credentials, upload slots or files are being prepared.
       const authorize = use.flow ? async () => {
         if (!await chat.forward?.()?.allowFlow?.(context, id, use, text!)) throw new WorkspaceError("forbidden", "The flow or its destination no longer permits this delivery.");
-      } : review?.rule ? async () => {
-        const current = await chat.forward?.()?.resolve(context, id, review);
-        if (!current || current.text !== text) throw new WorkspaceError("forbidden", "The forwarding rule no longer permits this delivery.");
+      } : review ? async () => {
+        const current = await targets.get(context.workspace, id);
+        if (!current || current.updatedAt !== row.updatedAt || !await usable(current)) {
+          throw new WorkspaceError("forbidden", "The target no longer permits this delivery.");
+        }
+        let caller = context;
+        // Chat resolves a standing rule as its current creator from the system task's rule identity.
+        if (!review.rule) {
+          const roles = await chat.memberships?.roles?.(context.workspace, [context.actor.id]);
+          const role = roles?.get(context.actor.id);
+          if (!role || role === "guest") throw new WorkspaceError("forbidden", "The sender no longer belongs to the organization as a member.");
+          caller = { ...context, role };
+        }
+        const allowed = await chat.forward?.()?.resolve(caller, id, review);
+        if (!allowed || allowed.text !== text) throw new WorkspaceError("forbidden", "The source no longer permits this delivery.");
       } : undefined;
-      const result: TargetSent & { retryAfterMs?: number } = files?.length && review
-        ? await sendFiles(context, row, review, text, files) : await send(context, row, text, authorize);
+      const result: TargetSent & { retryAfterMs?: number } = files?.length && authorize
+        ? await sendFiles(context, row, text, files, authorize) : await send(context, row, text, authorize);
       if (!result.sent && result.why === "rate_limited") {
         if (delivery) await saveCheckpoint({});
         throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
@@ -505,8 +514,25 @@ export function chatTargets(chat: ChatTargetServices) {
     && (!use.ruleFlowTarget || (use.purpose === "flow" && Boolean(use.flow?.event && use.delivery)))
     && (use.purpose === "rule" ? context.actor.kind === "system" && use.rule !== undefined && context.actor.id === ruleActorId(use.rule.id) : context.actor.kind !== "system");
 
+  const routeOf = (row: StoredTarget) => digest(JSON.stringify([row.platform, row.connection, row.installation, row.conversation, row.addressKey]));
+
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
   const port: ChatTargets = {
+    async ruleMembers(context, id, route, after, authorizeSource) {
+      async function select() {
+        if (context.actor.kind !== "person" || context.role === "guest") return;
+        const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
+        if (!role || role === "guest") return;
+        const row = await targets.get(context.workspace, id);
+        if (!row || row.connection !== "app" || !row.installation || !row.conversation || routeOf(row) !== route ||
+            !await mayUse({ ...context, role }, row, { purpose: "rule" }, groupsOf(context))) return;
+        const connection = await repository.installation(context.workspace, row.installation);
+        const connector = platforms.get(row.platform)?.conversations;
+        if (connection?.state !== "active" || connection.platform !== row.platform || !connector?.members) return;
+        return { connection, conversation: row.conversation, connector };
+      }
+      return readTargetMembers(chat, context, id, route, after, select, authorizeSource);
+    },
     fits(target, text) {
       const connector = target.connection === "webhook" ? platforms.webhook(target.platform) : platforms.get(target.platform)?.conversations;
       // App connectors that send the complete payload and report a refusal need no truncation-specific preflight.
@@ -563,7 +589,7 @@ export function chatTargets(chat: ChatTargetServices) {
       const row = await targets.get(context.workspace, id);
       if (row && await mayUse(context, row, use, groups) && await usable(row)) {
         // Administrators may replace a webhook under the same public name and target id. Bind a preview to its actual route.
-        const routingVersion = digest(JSON.stringify([row.platform, row.connection, row.installation, row.conversation, row.addressKey]));
+        const routingVersion = routeOf(row);
         found.push({ ...target(row), routingVersion });
       }
     }

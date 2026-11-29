@@ -42,7 +42,7 @@ function PendingTranscriptStatus({ id, state }: { id: string; state: "queued" | 
   return t(`meet.transcript.state.${task?.state === "running" ? "running" : state}`);
 }
 
-export function RecordingTranscript({ recording, play }: { recording: RecordingView; play(track: string, seconds: number): void }) {
+export function RecordingTranscript({ recording, play }: { recording: RecordingView; play(object: string, seconds: number): void }) {
   const t = useT();
   const [installed, setInstalled] = useState(false), [loaded, setLoaded] = useState(false);
   const [id, setId] = useState<string>();

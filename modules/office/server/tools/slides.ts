@@ -82,6 +82,25 @@ export function readPresentation(presentation: Presentation, slideId?: string): 
   return { ...deck, slides: [slideView(presentation, slides[index], index + 1)] };
 }
 
+/** A reviewed title names an existing native slide literally, including IDs made solely of digits. */
+export function reviewSlideTitle(presentation: Presentation, slideId: string, replacement?: string) {
+  const slide = presentation.getSlides().find(page => page.getId() === slideId);
+  if (!slide) throw new SlideError("The selected slide is no longer available.");
+  const { elements, elementOrder = [] } = slide.getData();
+  const title = elementOrder.map(id => elements[id]).find((element): element is ISlidePlaceholderElement =>
+    element?.type === PageElementTypeEnum.Placeholder && TITLES.includes(element.placeholder.type));
+  if (!title?.text?.trim() || title.placeholder.textConfig?.textData || title.placeholder.textConfig?.textDataByLevel) {
+    throw new SlideError("Select a slide with a plain-text title.");
+  }
+  if (replacement === undefined) return title.text;
+  const current = slide.getElementById(title.id);
+  if (!current || !replacement.trim()) throw new SlideError("A replacement title must contain text.");
+  const index = elementOrder.indexOf(title.id);
+  slide.deleteElement(current);
+  slide.insertElement({ ...title, text: replacement }, index);
+  return replacement;
+}
+
 /** A slide by its number, counted from 1 as the filmstrip counts them, or by its id. */
 function slideAt(presentation: Presentation, given: string | number | undefined): { slide: Slide; index: number } {
   if (given === undefined || given === "") throw new SlideError("Say which slide in `slide`: its number, counted from 1, or its id.");

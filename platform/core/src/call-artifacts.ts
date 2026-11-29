@@ -31,6 +31,8 @@ export interface TranscriptSegment {
   segmentId: string;
   /** The track inside the source recording, used to seek into the original audio. */
   sourceTrack: string;
+  /** The stored recorder segment when this passage was recognized from one part of the track. */
+  sourceSegment?: number;
   startMs: number;
   endMs: number;
   /** The source endpoint or speaker label does not assert a person's identity. */
@@ -107,7 +109,7 @@ export const recordingSchema = object({
   id, callId: id, mode: { enum: recordingModes }, state: { enum: recordingStates }, manifestRef: resource,
   timeline: object({ startedAt: number, durationMs: number, gaps: array(object(span)) }, ["startedAt", "gaps"]), revision: number,
 }, ["id", "callId", "mode", "state", "timeline", "revision"]);
-const transcriptSegments = array(object({ segmentId: id, sourceTrack: id, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id }));
+const transcriptSegments = array(object({ segmentId: id, sourceTrack: id, sourceSegment: number, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id }, ["segmentId", "sourceTrack", "startMs", "endMs", "speaker", "text", "language"]));
 export const searchTranscript = {
   id: "transcription.transcript.search",
   input: { type: "object", properties: {
@@ -150,7 +152,7 @@ export interface RecordingMark {
   epoch?: number;
   detail?: string;
 }
-export interface RecordingSegmentView { index: number; startMs: number; endMs: number; state: "valid" | "interrupted" | "invalid"; reason?: string }
+export interface RecordingSegmentView { index: number; startMs: number; endMs: number; state: "valid" | "interrupted" | "invalid"; reason?: string; object?: string }
 /**
  * One source on the timeline. Its origin is a device of an account, and says nothing of who spoke (RTC-016, RTC-039).
  * `sourceTrack` is the original track's id in the call; a track published again after its media was placed again is
@@ -221,7 +223,7 @@ const trackSchema = object({
   id, sourceTrack: id, source: { enum: ["microphone", "camera", "screen", "screen-audio"] }, kind: { enum: ["audio", "video"] }, participant: id,
   user: object({ id, name: text }), endpoint: id, mediaEpoch: number, offsetMs: number, endMs: number,
   state: { enum: ["pending", "receiving", "ended", "failed"] }, codec: object({ mimeType: id, clockRate: number, channels: number }, ["mimeType", "clockRate"]),
-  segments: array(object({ index: number, startMs: number, endMs: number, state: { enum: ["valid", "interrupted", "invalid"] }, reason: text }, ["index", "startMs", "endMs", "state"])),
+  segments: array(object({ index: number, startMs: number, endMs: number, state: { enum: ["valid", "interrupted", "invalid"] }, reason: text, object: id }, ["index", "startMs", "endMs", "state"])),
   gaps: array(span2), object: id, reason: text,
 }, ["id", "sourceTrack", "source", "kind", "participant", "user", "endpoint", "mediaEpoch", "state", "segments", "gaps"]);
 export const recordingViewSchema = object({

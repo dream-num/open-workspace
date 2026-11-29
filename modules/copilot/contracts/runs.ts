@@ -179,7 +179,7 @@ export type MailAction = typeof mailActions[number];
 export const chatActions = ["summarizeChat", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
 
-export const slideActions = ["summarizeSlide"] as const;
+export const slideActions = ["summarizeSlide", "suggestSlideTitle"] as const;
 export type SlideAction = typeof slideActions[number];
 
 export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
@@ -207,6 +207,18 @@ export function driveDocument(context?: ResolvedContext | null) {
   if ((kind === "doc" || kind === "smartdoc") && ref.type === "drive.file" && source.capability === "office.doc.read" &&
       source.resource.workspace === ref.workspace && source.resource.type === ref.type && source.resource.id === ref.id &&
       source.input.id === ref.id && Object.keys(source.input).length === 1) return ref;
+}
+
+/** The saved native title currently open in the presentation editor. Only its address is captured. */
+export function slideTitle(context?: { moduleId: string; providerId?: string; selection?: unknown; contentRefs?: ContentRef[] } | null) {
+  if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;
+  const slideId = (context.selection as { slide?: unknown } | undefined)?.slide;
+  const source = context.contentRefs?.find(entry => entry.capability === "office.slide.read" && entry.input.titleRevision !== undefined);
+  if (!source || typeof slideId !== "string" || !slideId || source.input.slideId !== slideId ||
+      source.resource.type !== "drive.file" || source.input.id !== source.resource.id || Object.keys(source.input).length !== 3) return;
+  const revision = source.input.titleRevision;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  return { workspace: source.resource.workspace, id: source.resource.id, slideId, revision };
 }
 
 export interface DocumentPassage {

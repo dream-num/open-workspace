@@ -282,7 +282,28 @@ export function chatForwarding(deps: ForwardDeps) {
     }
   }
 
-  return { plan, send, resolveDispatch, resolve, outsideRefusal, textFits, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
+  async function ruleMembers(context: ExecutionContext, input: { conversation: string; rule: string; target: string; after?: string }) {
+    const { conversation, rule, target, after } = input;
+    async function current() {
+      const source = await chat.within(context, conversation);
+      const row = await chat.repository.forwardingRule(context.workspace, rule);
+      if (!row || row.removed || row.rule.source.conversation !== conversation ||
+          !row.rule.recipients.some(recipient => recipient.kind === "target" && recipient.id === target)) {
+        throw new WorkspaceError("not_found", "This forwarding destination is unavailable.");
+      }
+      if (source.conversation.encrypted || source.role === "guest" || await outsideRefusal(context.workspace, conversation, target)) return;
+      return row.routingVersion;
+    }
+    const route = await current();
+    if (!route) return {};
+    const authorize = async () => {
+      const decision = await registry?.check("chat.forwardrule.members", input, context);
+      if (!decision || decision.refusal || await current() !== route) throw new WorkspaceError("forbidden", "This rule's destination members are no longer available.");
+    };
+    return await deps.targets()?.ruleMembers?.(context, target, route, after, authorize) ?? {};
+  }
+
+  return { plan, send, resolveDispatch, resolve, outsideRefusal, ruleMembers, textFits, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
     const resolved = await plan(context, input);
     return { preview: resolved.preview, destinations: resolved.destinations.map(entry => entry.shown) };
   } };

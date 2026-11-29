@@ -9,7 +9,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, S
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, matchesPassage, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, matchesPassage, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
@@ -117,14 +117,22 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
   const { run } = turn;
   const [draftResult, setDraftResult] = useState<"used" | "full">();
   const [applied, setApplied] = useState<"saving" | "done" | "changed" | "failed">();
-  const passage = turn.passage;
-  async function applyPassage() {
-    if (!passage || applied === "saving" || applied === "done") return;
-    const here = documentPassage(describeSurface());
-    if (!here || here.workspace !== passage.workspace || !matchesPassage(passage, { id: here.id, range: here.range })) { setApplied("changed"); return; }
+  const { passage, title } = turn;
+  async function applyProposal() {
+    if ((!passage && !title) || applied === "saving" || applied === "done") return;
+    const surface = describeSurface();
+    if (title) {
+      const here = slideTitle(surface);
+      if (!here || here.workspace !== title.workspace || here.id !== title.id || here.slideId !== title.slideId || here.revision !== title.revision) { setApplied("changed"); return; }
+    } else if (passage) {
+      const here = documentPassage(surface);
+      if (!here || here.workspace !== passage.workspace || !matchesPassage(passage, { id: here.id, range: here.range })) { setApplied("changed"); return; }
+    }
     setApplied("saving");
     try {
-      await callCapability(capability("office.doc.write"), { id: passage.id, range: passage.range, mode: "selection", text: run.answer }, { idempotencyKey: "copilot-passage:" + run.id });
+      if (title) {
+        await callCapability(capability("office.slide.change"), { id: title.id, slide: title.slideId, change: "set_title", text: run.answer, expectedRevision: title.revision }, { idempotencyKey: "copilot-title:" + run.id });
+      } else if (passage) await callCapability(capability("office.doc.write"), { id: passage.id, range: passage.range, mode: "selection", text: run.answer }, { idempotencyKey: "copilot-passage:" + run.id });
       setApplied("done");
     } catch { setApplied("failed"); }
   }
@@ -139,12 +147,14 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
         ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step}/></ul>
-        : <div key={part.message + index} className="cp-text">{turn.passage ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown>}</div>)}
+        : <div key={part.message + index} className="cp-text">{passage || title ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown>}</div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
-    {run.state === "done" && run.answer.trim() && passage && !target && applied !== "done" &&
-      <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyPassage()}>{t("copilot.doc.applyPassage")}</button>}
-    {applied && applied !== "saving" && <p role="status">{t(applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
+    {run.state === "done" && run.answer.trim() && (passage || title) && !target && applied !== "done" &&
+      <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(title ? "copilot.slide.applyTitle" : "copilot.doc.applyPassage")}</button>}
+    {applied && applied !== "saving" && <p role="status">{t(title
+      ? applied === "done" ? "copilot.slide.applied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.applyFailed"
+      : applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
     {run.state === "done" && run.answer.trim() && turn.draftTarget && turn.draftTarget === surfaceDraftTarget() && draftResult !== "used" &&
       <button type="button" className="cp-chip" onClick={() => setDraftResult(insertSurfaceDraft(turn.draftTarget!, run.answer) ? "used" : "full")}>{t("copilot.chat.insertReply")}</button>}
     {draftResult && <p role="status">{t(draftResult === "used" ? "copilot.chat.insertedReply" : "copilot.chat.replyTooLong")}</p>}
@@ -182,7 +192,7 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   }
   if (resolved?.sight === "content" && resolved.providerId === providerId("office", "slide") &&
       resolved.contentRefs.some(ref => ref.capability === capability("office.slide.read") && typeof ref.input.slideId === "string")) {
-    return ["summarizeSlide", "summarizeFile", "whatCanYouDo"];
+    return slideTitle(resolved) && resolved.resources[0]?.may.edit ? ["summarizeSlide", "suggestSlideTitle", "summarizeFile"] : ["summarizeSlide", "summarizeFile", "whatCanYouDo"];
   }
   if (resolved?.sight === "content" && resolved.providerId.endsWith(".sheet")) return ["summarizeSheet", "totalRow", "explainSelection"];
   if (resolved?.sight === "content" || resolved?.sight === "file") return ["summarizeFile", "whatCanYouDo"];

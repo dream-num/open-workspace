@@ -4,7 +4,7 @@ import { ShapeTypeEnum } from "@univerjs-pro/engine-shape";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
 import {
   AddSlidePageCommand, createSlideByLayout, RemoveSlidePageCommand, SetSlideZoomRatioOperation,
-  SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData,
+  PageElementTypeEnum, PlaceholderTypeEnum, SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData,
 } from "@univerjs-pro/slides";
 import type { FSlide } from "@univerjs-pro/slides/facade";
 import { UniverSlidesChartPlugin } from "@univerjs-pro/slides-chart";
@@ -334,14 +334,22 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
-      surface: () => {
+      surface: saved => {
         const active = deck.getActiveSlide();
+        const page = active?.getData();
+        const title = page?.elementOrder?.map(id => page.elements[id]).find(element =>
+          element?.type === PageElementTypeEnum.Placeholder &&
+          (element.placeholder.type === PlaceholderTypeEnum.Title || element.placeholder.type === PlaceholderTypeEnum.CenterTitle));
+        const canReview = title?.type === PageElementTypeEnum.Placeholder && title.text?.trim() &&
+          !title.placeholder.textConfig?.textData && !title.placeholder.textConfig?.textDataByLevel;
         return {
           providerId: providerId("office", "slide"),
           ...(active ? { selection: { slide: active.getId() } } : {}),
           contentRefs: [
             capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation"),
             ...(active ? [capability("office.slide.read", { id: file.id, slideId: active.getId() }, "The active slide and its speaker notes")] : []),
+            ...(active && saved && together && canReview ? [capability("office.slide.read",
+              { id: file.id, slideId: active.getId(), titleRevision: deck.getPresentation().getRev() }, "The saved title of the active slide")] : []),
           ],
         };
       },

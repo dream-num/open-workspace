@@ -48,6 +48,14 @@ A deployment without a journal can still be restored; it is told that revocation
    With `--key-file`, every part is encrypted with AES-256-GCM under a key derived from yours, and the manifest is sealed. Without it the set is not encrypted and holds no secret key: then keep the secret key apart, and give it to the restore.
    A workspace with `open-workspace add mail --test` requires `--key-file`. The set seals the local mail credentials and the installed executable, and includes a consistent SQLite snapshot of the running mail server on either workspace database. Incoming mail, attachments and mailbox accounts live in this snapshot. To capture the workspace permissions and mail at the same cut, pause mail traffic and administrative changes during the backup. A keyless set that contains managed Mail is refused during restore. Take a new encrypted set from the running installation. An independently operated mail server needs its own provider backup.
 
+   **Connected Stalwart on PostgreSQL.** Give the workspace and Stalwart separate PostgreSQL databases and non-superuser accounts. Each account should own its database. Remove public CONNECT from those databases and grant access only to the corresponding service and authorized operators. For one recovery point, stop mail admission, finish active deliveries and pause changes to mail and workspace permissions. Stop both services before taking the workspace set and the provider snapshot. Store them together under the same recovery time. When PostgreSQL holds all the provider's data and blobs, run the following with the provider's PostgreSQL client credentials supplied by your secret manager:
+
+   ```sh
+   pg_dump --format=custom --no-owner --no-privileges --file=provider.dump
+   ```
+
+   Encrypt the provider dump with your backup service. The workspace key protects the workspace set. Back up the provider's separate blob store too if you configured one. Keep its bootstrap settings and credential references in the deployment backup. [Stalwart storage](https://stalw.art/docs/storage/backends/postgresql/) · [Stalwart backup and restore](https://stalw.art/docs/management/backup/)
+
 3. Check the set, here or wherever you copied it:
 
    ```sh
@@ -99,6 +107,14 @@ A drill restores the latest backup into a separate environment, under another ad
 4. Check what you came to check: people and their files, shares, shared drives. Release the hold to let people of the drill sign in; outside subscriptions stay paused.
 
    For an installation using the SQLite Office store, open a known sheet in the restored copy and check a saved value and its history. Reopen a comment and a draft worktree and download an existing attachment. A release test runs these commands against an encrypted set and compares native revisions, sheet blocks, comment generations, worktree membership and attachment bytes with the source at backup time. Later source edits stay in the original installation.
+
+For a **connected Stalwart restore**, create two empty databases for the drill. Restore the workspace set with `--apart`. Restore the provider dump into the other empty database, with that destination's credentials in the environment:
+
+```sh
+pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbname="$PGDATABASE" provider.dump
+```
+
+Point the drill's Stalwart bootstrap at the restored provider database and its restored blob store. Isolate the drill from production endpoints and outbound SMTP before starting either service. Set the restored workspace's Mail connection to the drill's Stalwart. Verify an existing recipient can sign in, an old message opens with its original attachment bytes, and a read-only shared mailbox member can read but cannot send. Check the original delivery receipt for each recipient as well. The [native recovery test](../../tests/support/mail-recovery-native.ts) compares the original message ID and its delivery and bounce results with both source databases rejecting connections. The [official container rehearsal](../../.github/workflows/mail-container-rehearsal.yml) also checks that separate PostgreSQL service logins cannot connect to each other's database and that replacing Stalwart preserves a private Inbox. It runs manually on an isolated Linux x64 host with the official Stalwart 1.2.0 and PostgreSQL 16 images.
 
 ## 5. Why someone can or cannot open a file
 

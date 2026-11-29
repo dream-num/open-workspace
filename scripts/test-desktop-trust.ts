@@ -11,7 +11,8 @@ import { promisify } from "node:util";
 import { certificate, newSerial } from "../platform/server-core/src/tls/certificate.ts";
 import { initializeLanHttps, renewLanHttps } from "../platform/server-core/src/tls/lan.ts";
 
-if (process.argv[2] !== "--disposable") throw new Error("This test changes system trust. Use --disposable on a fresh test machine.");
+const applePolicy = process.platform === "darwin" && process.argv[2] === "--macos-policy";
+if (!applePolicy && process.argv[2] !== "--disposable") throw new Error("This test changes system trust. Use --disposable on a fresh test machine.");
 const run = promisify(execFile);
 const directory = await mkdtemp(join(tmpdir(), "workspace-desktop-trust-"));
 const marker = "Enrolled workspace";
@@ -35,7 +36,9 @@ try {
   const anchors = redHat ? "/etc/pki/ca-trust/source/anchors" : "/usr/local/share/ca-certificates";
   const installed = join(anchors, "open-workspace-test-" + root.fingerprint256.replaceAll(":", "") + ".crt");
   const refreshLinux = () => redHat ? run("update-ca-trust", ["extract"]) : run("update-ca-certificates", []);
+  let policyRoot = false;
   async function enroll(add: boolean) {
+    if (applePolicy) { policyRoot = add; return; }
     if (windows) {
       if (add) await run(certutil, ["-addstore", "-f", "Root", source]);
       else await run(certutil, ["-delstore", "Root", root.fingerprint.replaceAll(":", "")]);
@@ -52,6 +55,16 @@ try {
     } else throw new Error("Unknown desktop trust store.");
   }
   async function probe(pem: string, name: string, allowed: boolean) {
+    if (applePolicy) {
+      const leaf = join(directory, "presented.pem");
+      await writeFile(leaf, new X509Certificate(pem).toString());
+      const args = ["verify-cert", "-L", "-N", "-p", "ssl", "-n", name, "-c", leaf, "-c", join(issued, "issuer.pem")];
+      if (policyRoot) args.push("-r", source);
+      const checked = run("/usr/bin/security", args);
+      if (allowed) await checked;
+      else await assert.rejects(checked, (err: Error & { code?: number }) => err.code === 1);
+      return;
+    }
     const server = createServer({ cert: pem, key: pem }, (_request, response) => response.end(marker));
     server.listen(0, windows && name !== "other.invalid" ? name : "127.0.0.1");
     await once(server, "listening");
@@ -82,7 +95,7 @@ try {
   }
   const original = await read("server.pem");
   await probe(original, address, false);
-  console.log("Verified refusal before enrollment. Installing the temporary public root.");
+  console.log(applePolicy ? "Testing macOS SSL policy with an explicit temporary anchor; the system keychain stays untouched." : "Verified refusal before enrollment. Installing the temporary public root.");
   await enroll(true);
   try {
     await probe(original, address, true);
@@ -105,5 +118,5 @@ try {
     await probe(renewed, address, true);
   } finally { await enroll(false); }
   await probe(await read("server.pem"), address, false);
-  console.log("Desktop trust passed: refused before enrollment, accepted the private IPv4, refused other IPv4, DNS and IPv6 identities, accepted renewal, and refused after removal.");
+  console.log(applePolicy ? "macOS SSL policy accepts the single allowed IPv4 and renewed leaf and rejects unrelated identities. Interactive system enrollment remains separate." : "Desktop trust passed: refused before enrollment, accepted the private IPv4, refused other IPv4, DNS and IPv6 identities, accepted renewal, and refused after removal.");
 } finally { await rm(directory, { recursive: true, force: true }); }

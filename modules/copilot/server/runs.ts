@@ -1028,9 +1028,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return connectorMention ? runs.read(record.id, context) : view(record, live);
         }
         const selectionRead = (input.docAction || input.sheetAction || input.slideAction) && resolved?.contentRefs[0];
-        const sourceRead = bounded && selectionRead ? {
-          name: toolName(selectionRead.capability), input: bounded.check(selectionRead.capability, selectionRead.input),
-          async authorize() {
+        const selectedTool = selectionRead && tools.find(tool => tool.capability === selectionRead.capability);
+        if (selectionRead && !selectedTool) throw new WorkspaceError("forbidden", "The selected content is unavailable to the assistant.");
+        const selectedInput = bounded && selectionRead && bounded.check(selectionRead.capability, selectionRead.input);
+        const sourceRead = selectedTool && selectedInput && selectionRead ? {
+          name: selectedTool.name, input: selectedInput,
+          async authorize(readCall?: string) {
+            const refusal = await checkAction(live, selectedTool, selectedInput);
+            if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);
             const actor = acting(live);
             const current = await contexts.resolve(input.context!, actor);
             const ref = selectionRead.resource;
@@ -1040,9 +1045,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             }
             const rule = await registry.agentDecision(actor, { id: selectionRead.capability, effect: "none" });
             if (rule.decision === "forbidden") throw new WorkspaceError("forbidden", rule.because);
+            if (readCall !== undefined) {
+              // Check the exact read again, including any confirmation the person gave for that call.
+              const admission = await registry.check(selectedTool.capability, selectedInput, { ...actor, idempotencyKey: `copilot.run:${live.record.id}:${readCall}` });
+              if (admission.refusal) throw new WorkspaceError(admission.refusal.code, admission.refusal.message);
+            }
           },
         } : undefined;
-        if (sourceRead && !tools.some(tool => tool.name === sourceRead.name)) throw new WorkspaceError("forbidden", "The selected content is unavailable to the assistant.");
         live.agent = provider.start({ system, ...(sourceRead && { sourceRead }), history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
         const abort = () => stop(live);
         signal?.addEventListener("abort", abort, { once: true });

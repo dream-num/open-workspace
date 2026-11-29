@@ -52,7 +52,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "context" | "sourceRead">): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead">): StreamFn {
   let requestedSource = false;
   return (model, transcript, options) => {
     const stream = createAssistantMessageEventStream();
@@ -76,10 +76,12 @@ export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "
       try {
         const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
         const source = task.sourceRead;
-        const needsSource = source && !transcript.messages.some(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError);
+        const read = source && transcript.messages.find(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError);
+        const call = read?.role === "toolResult" ? read.toolCallId : undefined;
+        const needsSource = source && call === undefined;
         if (needsSource && requestedSource) throw new Error("The selected content could not be read. Select it again and retry.");
         const answer = await models.generate({
-          use: task.use, messages: modelMessages(transcript.messages), ...(source && { authorize: source.authorize }), ...(tools.length ? { tools } : {}), priority: "interactive",
+          use: task.use, messages: modelMessages(transcript.messages), ...(source && { authorize: () => source.authorize(call) }), ...(tools.length ? { tools } : {}), priority: "interactive",
           ...(options?.signal ? { signal: options.signal } : {}), ...(needsSource ? {} : { onText: add }),
         }, task.context);
         // A model that did not stream gives its text at the end.
@@ -125,7 +127,7 @@ function piTool(tool: AgentTool): PiTool<object> {
   };
 }
 
-export function piProvider(models: ModelService): AgentProvider {
+export function piProvider(models: Pick<ModelService, "generate">): AgentProvider {
   return {
     id: "pi",
     // pi streams, calls tools and stops; a run lives in this process, so it is not resumed after a restart, and it

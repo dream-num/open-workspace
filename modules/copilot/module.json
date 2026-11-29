@@ -9,6 +9,38 @@
     "zh-CN": {
       "name": "智能助手",
       "description": "每个应用旁边的工作区助手。"
+    },
+    "zh-TW": {
+      "name": "工作區助理",
+      "description": "在各應用程式中使用工作區內建的助理。"
+    },
+    "ja-JP": {
+      "name": "アシスタント",
+      "description": "どのアプリからでもワークスペース内蔵のアシスタントを利用できます。"
+    },
+    "ko-KR": {
+      "name": "어시스턴트",
+      "description": "모든 앱에서 워크스페이스에 내장된 어시스턴트를 이용합니다."
+    },
+    "de-DE": {
+      "name": "Assistent",
+      "description": "Der integrierte Assistent des Arbeitsbereichs steht in jeder App bereit."
+    },
+    "fr-FR": {
+      "name": "Assistant",
+      "description": "Retrouvez l’assistant intégré de l’espace de travail dans chaque application."
+    },
+    "es-ES": {
+      "name": "Asistente",
+      "description": "Usa el asistente integrado del espacio de trabajo en cualquier aplicación."
+    },
+    "pt-BR": {
+      "name": "Assistente",
+      "description": "Use o assistente integrado do espaço de trabalho em qualquer aplicativo."
+    },
+    "ar-SA": {
+      "name": "المساعد",
+      "description": "استخدم مساعد مساحة العمل المدمج في أي تطبيق."
     }
   }
 }

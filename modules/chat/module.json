@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "聊天",
       "description": "私信、群组对话和空间。"
+    },
+    "zh-TW": {
+      "name": "即時通訊",
+      "description": "傳送私人訊息，在群組和聊天室中交談。"
+    },
+    "ja-JP": {
+      "name": "チャット",
+      "description": "ダイレクトメッセージ、グループでの会話、スペースを利用できます。"
+    },
+    "ko-KR": {
+      "name": "채팅",
+      "description": "개인 메시지, 그룹 대화, 스페이스를 이용합니다."
+    },
+    "de-DE": {
+      "name": "Chat",
+      "description": "Direktnachrichten, Gruppengespräche und Chatbereiche nutzen."
+    },
+    "fr-FR": {
+      "name": "Chat",
+      "description": "Échangez des messages directs ou discutez en groupe et dans des espaces."
+    },
+    "es-ES": {
+      "name": "Chat",
+      "description": "Envía mensajes directos y conversa en grupos y espacios."
+    },
+    "pt-BR": {
+      "name": "Chat",
+      "description": "Envie mensagens diretas e converse em grupos e espaços."
+    },
+    "ar-SA": {
+      "name": "المحادثة",
+      "description": "أرسل رسائل مباشرة وتحدث في مجموعات ومساحات."
     }
   }
 }

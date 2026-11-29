@@ -244,10 +244,13 @@ export interface DocumentPassage {
 /** The acknowledged main document revision used to propose and accept an inline summary. */
 export function inlineDocument(context?: { moduleId: string; providerId?: string; contentRefs?: ContentRef[]; viewState?: unknown } | null) {
   if (context?.moduleId !== "office" || (context.providerId !== "office.doc" && context.providerId !== "office.smartdoc")) return;
-  const ref = context.contentRefs?.find(item => item.capability === "office.doc.read" && item.input.summaryRevision !== undefined);
-  const revision = ref?.input.summaryRevision;
-  if (!ref || ref.resource.type !== "drive.file" || ref.input.id !== ref.resource.id || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
-  const before = (context.viewState as { beforeParagraph?: unknown } | undefined)?.beforeParagraph;
+  const [ref] = context.contentRefs ?? [];
+  if (context.contentRefs?.length !== 1 || ref?.capability !== "office.doc.read" || ref.resource.type !== "drive.file" ||
+      ref.input.id !== ref.resource.id || ref.input.range !== undefined) return;
+  const view = (context.viewState as { inlineSummary?: { revision?: unknown; beforeParagraph?: unknown } } | undefined)?.inlineSummary;
+  const revision = ref.input.summaryRevision ?? view?.revision;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  const before = view?.beforeParagraph;
   return { workspace: ref.resource.workspace, id: ref.resource.id, revision, ...(typeof before === "string" && before && { beforeParagraph: before }) };
 }
 

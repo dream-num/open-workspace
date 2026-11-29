@@ -27,7 +27,7 @@ import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
-import { referencedDocuments, selectedDocument, selectedDriveDocument, selectedInlineDocument } from "./doc-passage.ts";
+import { ordinaryDocumentContext, referencedDocuments, selectedDocument, selectedDriveDocument, selectedInlineDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
@@ -951,6 +951,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         throw new WorkspaceError("forbidden", "Select exactly one saved passage to proofread.");
       }
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
+      if (input.docAction !== "inlineDocumentSummary") ordinaryDocumentContext(resolved);
       let bounded: Live["bounded"];
       if (input.slideAction) bounded = selectedSlide(input.slideAction, resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);

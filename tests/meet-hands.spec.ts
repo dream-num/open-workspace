@@ -17,7 +17,14 @@ test("people see the raised-hand queue and the host lowers one hand or the obser
     await host.getByRole("button", { name: "Raise hand" }).click();
     for (const queue of queues) await expect(queue.getByRole("listitem")).toHaveText(["Ada Lovelace", "Hedy Lamarr"]);
     await expect(queues[1].getByRole("button")).toHaveCount(0);
-    await info.attach("meet-raised-hand-queue", { body: await host.screenshot(), contentType: "image/png" });
+    const panel = await host.getByRole("complementary", { name: "People" }).boundingBox();
+    const row = await queues[0].getByRole("listitem").first().boundingBox();
+    const control = await queues[0].getByRole("button", { name: "Lower Ada Lovelace’s hand" }).boundingBox();
+    expect(panel && row && control).toBeTruthy();
+    await info.attach("meet-raised-hand-measures", { body: JSON.stringify({ panel, row, control }), contentType: "application/json" });
+    const screenshot = info.outputPath("meet-raised-hand-queue.png");
+    await host.screenshot({ path: screenshot });
+    await info.attach("meet-raised-hand-queue", { path: screenshot, contentType: "image/png" });
     await queues[0].getByRole("button", { name: "Lower Ada Lovelace’s hand" }).click();
     await expect(member.getByRole("button", { name: "Raise hand" })).toBeVisible();
     await expect(queues[0].getByRole("listitem")).toHaveText(["Hedy Lamarr"]);

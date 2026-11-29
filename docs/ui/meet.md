@@ -138,3 +138,9 @@ The action editor uses the workspace person picker and a calendar-date field in 
 [Google Meet's organizer guide](https://support.google.com/meet/answer/10090454) places attendance tracking in Host controls and describes each person's arrival, exit and total attendance. Workspace follows that control placement. Its organizer opens the report from the meeting's entry under Meetings and downloads a CSV. Google documents delivery by email. Its guide does not give panel or table dimensions.
 
 The Workspace production browser check uses two signed-in people. At 1440×900 it opens the organizer's report, and at 390×844 the 358px-wide dialog leaves a 16px margin on either side. Each participant has labeled arrival, exit and duration rows; Download CSV and Close use the shared 40px actions. Each view uses the existing Meet home and Host controls. A live Google organizer report was unavailable for direct measurement.
+
+## Raised hands in People
+
+On a 1440×900 desktop, the workspace’s People panel measured 360px wide, with a 312×48px row for each raised hand and a 40×40px button to lower it. The existing Google reference above measured a 358px panel. The [moderator’s reference](https://support.google.com/meet/answer/10159750) puts the raised-hand queue in People and offers individual and collective lowering.
+
+The [desktop scenario](../../tests/meet-hands.spec.ts) opens the same call as a host and a participant. Both see the names in raise-time order. Lowering one hand updates that person’s button and lowering the displayed queue clears it in both windows. Actions on an older roster require a refresh if a selected hand changed. Auto-lowering after someone speaks and camera gestures remain separate work.

@@ -234,6 +234,8 @@ Built with WA4 on 2026-11-25: the starter "When my agent decides", the step "Ask
 
 The Chat starter puts the conversation, sender, words and app mention in the existing step panel. The [production browser case](../../tests/flows-chat-source.spec.ts) measured the conversation selector and the text field at 528 × 48 CSS pixels in a 1440 × 900 viewport on both databases. The Workspace Studio step panel recorded above uses 526 × 48 fields. The sender and mention choices follow the selected conversation.
 
+For an outside app, **I mention the app in a connected conversation** lists eligible named conversations after the speaker completes the platform link consent. The panel explains that it watches only the person’s own verified mentions. The author can add a word or phrase to the selected conversation. The desktop browser case above reads the saved choice through the public API and attaches the rendered panel and selector measurements.
+
 ### Preview a Chat message
 
 In the step picker, **Send message** opens the recipient picker and the ordinary flow field editor. The author can type text, insert individual values from the starter or a previous step, and use a member ID from the data. A personal flow also offers Me. For expressions, example values are entered locally. Only the resulting text and recipient references are submitted for preview. Each recipient gets a separate rendering. **Use this message** applies the reviewed selection to the draft.

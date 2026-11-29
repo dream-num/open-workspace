@@ -146,7 +146,8 @@ async function ownsListener(pid, port) {
     try {
       const { stdout } = await runTool("/usr/sbin/lsof", ["-nP", "-a", "-p", String(pid), "-iTCP@127.0.0.1:" + port, "-sTCP:LISTEN", "-Fp"],
         { timeout: 2000, encoding: "utf8" });
-      return stdout.trim() === "p" + pid;
+      const fields = stdout.trim().split("\n");
+      return fields[0] === "p" + pid && fields.some(field => /^f\d+$/.test(field));
     } catch (error) {
       if (error.code === 1) return false; // No matching open descriptor.
       throw error;

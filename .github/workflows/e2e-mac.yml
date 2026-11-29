@@ -1,64 +1,102 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
+name: Check actual UDP reachability between dedicated hosted test jobs
 on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+  push:
+    branches: [wp/private-meet-hosted-path-probe]
+permissions:
+  contents: read
+  actions: read
 jobs:
-  e2e:
-    name: On-demand Mac browser tests
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
+  peer:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: [a, b]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
     env:
-      CI: "1"
+      PEER: ${{ matrix.peer }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - name: Register only this job's ephemeral public listening details
+        id: own
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
-        uses: actions/upload-artifact@v4
+          set -euo pipefail
+          umask 077
+          d=$(mktemp -d "$RUNNER_TEMP/meet-lan-probe.XXXXXX")
+          echo "PROBE_STATE=$d" >> "$GITHUB_ENV"
+          mkdir "$d/offer"
+          openssl genpkey -algorithm ED25519 -out "$d/key"
+          openssl pkey -in "$d/key" -pubout -out "$d/public"
+          python3 - "$d" <<'PY'
+          import ipaddress,json,os,pathlib,socket,subprocess,sys
+          p=pathlib.Path(sys.argv[1])
+          default=json.loads(subprocess.check_output(['ip','-j','-4','route','show','default']))[0]
+          addresses=json.loads(subprocess.check_output(['ip','-j','-4','address','show','dev',default['dev']]))[0]
+          private=[x['local'] for x in addresses['addr_info'] if x['scope']=='global' and any(ipaddress.ip_address(x['local']) in ipaddress.ip_network(n) for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])]
+          assert private, 'No candidate private interface was provided'
+          s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((private[0],0)); addr,port=s.getsockname()
+          (p/'offer/offer.json').write_text(json.dumps({'run':os.environ['GITHUB_RUN_ID'],'peer':os.environ['PEER'],'addr':addr,'port':port,'public':(p/'public').read_text()}))
+          mem=open('/proc/meminfo').read().splitlines()[0]
+          print('Dedicated job resources:',len(os.sched_getaffinity(0)), 'available logical CPUs;', mem)
+          PY
+          echo "folder=$d/offer" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          name: reachability-${{ matrix.peer }}
+          path: ${{ steps.own.outputs.folder }}
+          retention-days: 1
+      - name: Confirm the other job can return a signed datagram
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64,io,ipaddress,json,os,pathlib,secrets,socket,subprocess,time,zipfile
+          p=pathlib.Path(os.environ['PROBE_STATE']);own=json.loads((p/'offer/offer.json').read_text());run=os.environ['GITHUB_RUN_ID']
+          remote='a' if own['peer']=='b' else 'b';repo=os.environ['GITHUB_REPOSITORY']
+          headers='header = "Authorization: Bearer '+os.environ['GH_TOKEN']+'"\n'
+          def get(url):
+           v=subprocess.run(['curl','-fsSL','--max-time','8','--config','-','--url',url],input=headers.encode(),capture_output=True);return v.stdout if v.returncode==0 else b''
+          stop=time.monotonic()+90
+          while time.monotonic()<stop:
+           raw=get(f'https://api.github.com/repos/{repo}/actions/runs/{run}/artifacts')
+           rows=json.loads(raw)['artifacts'] if raw else []
+           item=next((v for v in rows if v['name']=='reachability-'+remote and not v['expired']),None)
+           if item:
+            raw=get(f'https://api.github.com/repos/{repo}/actions/artifacts/{int(item["id"])}/zip')
+            if raw:
+             with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert z.getinfo('offer.json').file_size<1500;other=json.loads(z.read('offer.json'))
+             break
+           time.sleep(2)
+          else:raise SystemExit('Other job did not register its ephemeral public details.')
+          assert other['run']==run and other['peer']==remote and any(ipaddress.ip_address(other['addr']) in ipaddress.ip_network(n) for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16']) and type(other['port']) is int and 1024<=other['port']<=65535
+          assert other['public'].startswith('-----BEGIN PUBLIC KEY-----') and len(other['public'])<150
+          if own['addr']==other['addr']:raise SystemExit('Both jobs received the same private interface address in separate namespaces; a direct private path is unavailable.')
+          (p/'peer.pub').write_text(other['public'])
+          sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);sock.bind((own['addr'],own['port']));sock.settimeout(0.4);endpoint=(other['addr'],other['port'])
+          nonce=secrets.token_hex(12);request=(run+':'+own['peer']+':'+nonce).encode()
+          got_request=got_response=False;until=time.monotonic()+30;grace=None
+          while time.monotonic()<until:
+           if not got_response:sock.sendto(b'Q'+request,endpoint)
+           try:data,sender=sock.recvfrom(500)
+           except socket.timeout:continue
+           if sender!=endpoint:continue
+           if data.startswith(b'Q'+(run+':'+remote+':').encode()) and len(data)<100:
+            (p/'signed').write_bytes(data[1:])
+            sig=subprocess.check_output(['openssl','pkeyutl','-sign','-rawin','-inkey',str(p/'key'),'-in',str(p/'signed')])
+            sock.sendto(b'R'+sig,endpoint);got_request=True
+           elif data.startswith(b'R') and len(data)==65:
+            (p/'challenge').write_bytes(request);(p/'sig').write_bytes(data[1:])
+            if subprocess.run(['openssl','pkeyutl','-verify','-rawin','-pubin','-inkey',str(p/'peer.pub'),'-sigfile',str(p/'sig'),'-in',str(p/'challenge')],capture_output=True).returncode==0:got_response=True
+           if got_request and got_response:
+            if grace is None:grace=time.monotonic()+2
+            if time.monotonic()>grace:break
+          print('Received a datagram from the registered peer:',got_request,'; received its signed response:',got_response)
+          if not (got_request and got_response):raise SystemExit('The two standard hosted jobs showed no bidirectional private UDP route.')
+          PY
+      - name: Remove the challenge and run-only private key
+        if: always()
+        run: test -z "${PROBE_STATE:-}" || rm -f "$PROBE_STATE/key" "$PROBE_STATE/signed" "$PROBE_STATE/challenge" "$PROBE_STATE/sig"

@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { chooseFeatures, type Feature } from "../apps/cli/src/installer";
+import { installerMessages } from "../apps/cli/src/installer-messages";
 import { interfaceLanguages } from "../platform/core/src/localization";
+import { loadFeatures } from "../scripts/features.mjs";
 import { firstTen, releaseLanguageReport } from "./support/release-languages";
 
 test("GAT-03: shipped interface languages distinguish module fallback and bundled editor packs", async ({}, info) => {
@@ -31,4 +34,35 @@ test("GAT-03: shipped interface languages distinguish module fallback and bundle
     }
   }
   for (const locale of ["ar-SA", "fa-IR"]) expect(report.languages.find(row => row.locale === locale)?.direction).toBe("rtl");
+});
+
+test("GAT-03: the first ten message locales display every offered first-run installer choice", async ({}, info) => {
+  const catalog: Feature[] = loadFeatures(process.cwd());
+  const offered = catalog.filter(feature => !feature.planned);
+  const core = offered.filter(feature => feature.core);
+  const optional = offered.filter(feature => !feature.core);
+  const coverage = [];
+  for (const locale of firstTen) {
+    const language = locale === "zh-CN" ? "zh-CN" : "en-US";
+    const words = installerMessages[language];
+    const lines: string[] = [], prompts: string[] = [];
+    const choices = await chooseFeatures(catalog, {
+      interactive: true, now: () => 0, say: line => lines.push(line),
+      ask: async question => { prompts.push(question); return ""; },
+    }, locale);
+    const label = (feature: Feature, field: "name" | "description") => {
+      const value = language === "zh-CN" ? feature.translations[language]?.[field] ?? "" : feature[field];
+      expect(value.trim(), `${locale} ${feature.id}.${field}`).toBeTruthy();
+      return value;
+    };
+    expect(prompts).toEqual([words.choose]);
+    expect(lines[0]).toBe(words.core(core.map(feature => label(feature, "name"))));
+    expect(lines.slice(1)).toHaveLength(optional.length);
+    for (const [index, feature] of optional.entries()) {
+      expect(lines[index + 1]).toContain(words.option(label(feature, "name"), label(feature, "description")));
+    }
+    expect([...choices].sort()).toEqual(offered.map(feature => feature.id).sort());
+    coverage.push({ locale, language, coreNames: core.length, optionalNamesAndDescriptions: optional.length });
+  }
+  await info.attach("release-installer-coverage", { body: JSON.stringify(coverage, null, 2), contentType: "application/json" });
 });

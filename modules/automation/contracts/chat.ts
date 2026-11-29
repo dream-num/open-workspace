@@ -1,3 +1,4 @@
+import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import type { FlowDocument } from "./index.ts";
 
 /** Conversation and sender are ordinary CloudEvents data filters. Text and mentions require an authorized message read. */
@@ -20,4 +21,15 @@ export function validChatFilter(value: unknown): value is ChatMessageFilter {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.entries(value).every(([key, entry]) => (key === "contains" || key === "mention") &&
     typeof entry === "string" && entry.trim().length > 0);
+}
+
+/** Named personal sources require a fresh check of the signed receipt; general listeners cannot consume them. */
+export const personalMentionEvent = (type: unknown) => type === ownMentionReceived || type === chatPlatformEvents.mention.type;
+export function ownMentionSource(definition: FlowDocument): { target: string; contains?: string } | undefined {
+  const filter = definition.document.metadata?.ownMention;
+  if (!filter || typeof filter !== "object" || Array.isArray(filter)) return;
+  const { target, contains } = filter as Record<string, unknown>;
+  if (typeof target !== "string" || !target.trim() || Object.keys(filter).some(key => key !== "target" && key !== "contains")) return;
+  if (contains !== undefined && (typeof contains !== "string" || !contains.trim() || contains.length > 512)) return;
+  return { target, ...(typeof contains === "string" && { contains }) };
 }

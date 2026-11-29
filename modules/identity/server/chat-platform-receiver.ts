@@ -152,8 +152,13 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       await alongside?.(store);
       if (claimed && link) {
         await chat.grants!.bindDelivery(row.id, deliveryId, link.item);
-        await events.publish(context, chatPlatformEvents.mention.type,
+        const receipt = await events.publish(context, chatPlatformEvents.mention.type,
           { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account, delegation: link.delegation }, { subject: row.id });
+        if (registered.conversations?.can.mentions && !mention.directMessage && !mention.outside) {
+          const person = { kind: "person" as const, id: link.account, name: link.account };
+          await events.publish({ ...context, actor: person, causationId: receipt.id }, chatPlatformEvents.ownMention.type,
+            { receipt: receipt.id }, { subject: link.account });
+        }
       } else if (claimed && !mention.outside && chat.grants && url && connector.supports.privateReplies) {
         const invitation = await privateLinkRequest(store, chat.grants, connector, row, mention, url, at, settings, localization);
         if (invitation) return { status: 200, row, privateRequest: invitation.request, notice: invitation.notice };

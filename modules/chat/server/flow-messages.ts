@@ -1,3 +1,4 @@
+import { ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { createHash } from "node:crypto";
 import { flowMessage, type FlowMessage, type FlowMessagePreview, type FlowMessageResult } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
@@ -75,6 +76,11 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
     return { personal: mine, destinations };
   }
 
+  async function authorizeMention(context: ExecutionContext, mention?: { target: string; event: string }) {
+    if (!mention) return;
+    const result = await registry?.execute(ownMentionCapabilities.match.id, mention, context) as { matched: boolean } | undefined;
+    if (!result?.matched) throw refused();
+  }
   async function currentAuthority(context: ExecutionContext, file: string, input: FlowMessage, from?: string, event?: string) {
     if (!await isOn(context.workspace)) throw refused();
     await handover?.flowAuthority(context.workspace, file, from, event, context.actor.id);
@@ -98,6 +104,7 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
         const original = rule?.rule.recipients[0];
         if (!rule || !original || original.kind !== "target" || original.id !== target || rule.rule.createdBy !== use.ruleFlowTarget.creator || use.ruleFlowTarget.target !== target) return false;
       }
+      await authorizeMention(context, proof.mention);
       const input = { text, recipients: [proof.recipient] };
       const current = await currentAuthority(context, proof.file, input, use.from, proof.event);
       if (current.role === "guest") return false;
@@ -113,6 +120,9 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
   async function send(input: FlowMessage, context: ExecutionContext): Promise<FlowMessageResult> {
     const step = context.flowStep;
     if (context.channel !== "automation" || !step || !context.idempotencyKey) throw new WorkspaceError("unsupported", "Send message is a step of a saved flow.");
+    const source = step.event?.type === ownMentionReceived;
+    const mention = source && step.event?.mentionTarget && context.causationId ? { target: step.event.mentionTarget, event: context.causationId } : undefined;
+    if (source && !mention) throw refused();
     const from = chatSource(step.event);
     const event = step.event?.type === "chat.forwardrule.message" ? context.causationId : undefined;
     const standing = await handover?.flowAuthority(context.workspace, step.file, from, event, context.actor.id);
@@ -124,6 +134,7 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
       if (!place) throw refused();
       const key = digest([context.workspace, context.actor.id, step.file, context.idempotencyKey, place.key]);
       const authorize = async () => {
+        await authorizeMention(context, mention);
         const current = await currentAuthority(context, step.file, input, from, event);
         const check = (await plan(current, step.file, { recipients: [shown.recipient], text: input.text }, from, event)).destinations[0];
         if (check.shown.reason || check.place?.key !== place.key || check.place?.routingVersion !== place.routingVersion) throw refused();
@@ -132,7 +143,7 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
       if (place.target) {
         if (!place.routingVersion) throw refused();
         const [queued] = await targets()?.send(context, [place.target.id], input.text, {
-          purpose: "flow", from, delivery: key, flow: { file: step.file, recipient: shown.recipient, routingVersion: place.routingVersion, ...(event && { event }) },
+          purpose: "flow", from, delivery: key, flow: { file: step.file, recipient: shown.recipient, routingVersion: place.routingVersion, ...(event && { event }), ...(mention && { mention }) },
           ...(standing?.rule.recipients[0].kind === "target" && standing.rule.recipients[0].id === place.target.id && { ruleFlowTarget: { creator: standing.rule.createdBy, target: place.target.id } }),
         }) ?? [];
         if (!queued) throw refused();

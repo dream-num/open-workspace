@@ -72,7 +72,7 @@ export interface ExecutionContext {
    */
   idempotencyKey?: string;
   /** Supplied by the flow runner only. A step may check its real file and the subject of the event which started it. */
-  flowStep?: { file: string; event?: { type: string; subject?: string } };
+  flowStep?: { file: string; event?: { type: string; subject?: string; mentionTarget?: string } };
   /** Set when the work belongs to a long-running task. */
   taskId?: string;
   /**

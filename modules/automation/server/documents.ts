@@ -1,3 +1,4 @@
+import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
@@ -504,7 +505,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }, async (_input, context) => {
       const blocked = new Set(await options.settings.blocked(context.workspace));
       // Automation's own events are of flows, not starters, apart from a record added to a table (F4).
-      return options.events.definitions().filter((event) => !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
+      return options.events.definitions().filter((event) => event.type !== chatPlatformEvents.mention.type && !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
         .map((event) => ({ type: event.type, module: event.type.split(".")[0], description: event.description, ...(event.resource ? { resource: event.resource } : {}), data: event.data }));
     }),
     capability<Record<string, never>>({

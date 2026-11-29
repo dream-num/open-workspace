@@ -143,6 +143,8 @@ export interface ChatConversations {
   /** Read back an ambiguous paired post using a marker chosen before the single write. */
   pairedText?: {
     post(conversation: string, text: string, marker: string, thread?: string): PlatformRequest;
+    revise(conversation: string, message: string, text?: string): PlatformRequest;
+    revised(response: PlatformResponse, conversation: string, message: string, removed: boolean): { sent: true } | PlatformFailure;
     history(conversation: string, thread?: string, cursor?: string): PlatformRequest;
     receipt(response: PlatformResponse, bot: string, marker: string, thread?: string): { message?: string; next?: string } | PlatformFailure;
   };

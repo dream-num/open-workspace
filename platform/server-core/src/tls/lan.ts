@@ -72,10 +72,15 @@ export async function initializeLanHttps(data: string, ip: string, now = Date.no
 }
 
 /** Publish a fresh leaf and key together. Readers either open the old bundle or the complete replacement. */
-export async function renewLanHttps(data: string, now = Date.now()) {
+export async function renewLanHttps(data: string, now = Date.now(), expectedIssuer?: string) {
   const dir = join(data, "lan-https");
   const ip = await readLanAddress(data);
   const issuer = await readFile(join(dir, "issuer.pem"), "utf8");
+  const ca = new X509Certificate(issuer);
+  const root = new X509Certificate(await readFile(join(dir, "root.pem")));
+  if (!ca.checkIssued(root) || !ca.verify(root.publicKey) || (expectedIssuer && ca.fingerprint256 !== expectedIssuer)) {
+    throw new Error("The local HTTPS issuer does not match the enrolled authority.");
+  }
   const signer = createPrivateKey(await readFile(join(dir, "issuer-key.pem")));
   const updated = serverPem(ip, issuer, signer, now);
   const next = join(dir, `.server-${randomUUID()}`);

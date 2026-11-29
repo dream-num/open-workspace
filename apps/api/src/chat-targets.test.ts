@@ -122,7 +122,7 @@ function platforms() {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: BAT-01 to BAT-08: native forwarding, private flow fields, previews, outside delivery and target administration over HTTP and MCP`,
+  test(`${engine}: BAT-01, BAT-02 and BAT-04 to BAT-08: native forwarding, private flow fields, previews, outside delivery and target administration over HTTP and MCP`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;
       const matrix = await homeserver(t);
@@ -654,7 +654,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.equal(blocked.state, "failed", JSON.stringify(blocked));
         await drive();
         assert.equal(before().length, 1, "a shared Me anywhere in the selection refuses every recipient");
-
+        const fixed = [recipients[0], recipients[2]];
+        const revised = await ok<{ draftRevision: number }>("automation.flow.update", { id: flow.id, expectedRevision: flow.draftRevision,
+          definition: { ...definition, do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: selected, recipients: fixed } } }] } });
+        await ok("automation.flow.turnon", { id: flow.id, revision: revised.draftRevision });
+        const sharedRun = await runQuote("live");
+        assert.equal(sharedRun.state, "done", JSON.stringify(sharedRun));
+        assert.equal(sharedRun.steps[0].outputValue.personal, false);
+        assert.deepEqual(sharedRun.steps[0].outputValue.destinations.map(entry => entry.state), ["queued", "sent"]);
+        await drive();
+        assert.equal(before().length, 2, "the shared flow may still send to a fixed target and a member id from its data");
+        assert.ok(!JSON.stringify(before()).includes(quote.amount));
       }
       await checkFlowMessage();
 

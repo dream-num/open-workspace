@@ -299,6 +299,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.database.chat.recordForward("default", "other-member", "older-copy", { address: "room:" + internal.id, message: older.id,
       origin: { platform: "slack", conversation: internal.id, message: copied.id, conversationName: internal.name,
         authorName: copied.forwarded.authorName, sentAt: copied.sentAt } });
+    const olderAddress = { conversation: internal.id, message: older.id };
+    assert.deepEqual((await call("chat.message.get", olderAddress)).forwarded, copied.forwarded);
+    assert.deepEqual((await mcp("chat.message.get", olderAddress, other)).forwarded, visible);
+    const olderTimeline = await mcp("chat.message.list", { conversation: internal.id }, other);
+    assert.deepEqual(olderTimeline.messages.find((entry: { id: string }) => entry.id === older.id).forwarded, visible);
     const olderInput = { ...second, message: older.id };
     const olderPreview = await call("chat.forward.preview", olderInput, other);
     const resent = await mcp("chat.message.forward", { ...olderInput, preview: olderPreview.preview, operation: "forward-older-copy" }, other);

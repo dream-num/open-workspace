@@ -10,8 +10,8 @@ on:
       host:
         description: Isolated machine for the browser load and media service
         type: choice
-        default: macos-15
-        options: [macos-15, ubuntu-24.04]
+        default: ubuntu-24.04
+        options: [ubuntu-24.04, macos-15]
       people:
         description: Distinct people in one meeting
         type: choice
@@ -25,7 +25,7 @@ concurrency:
 jobs:
   media:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ inputs.host || 'macos-15' }}
+    runs-on: ${{ inputs.host || 'ubuntu-24.04' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

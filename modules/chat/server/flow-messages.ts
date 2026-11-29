@@ -27,6 +27,11 @@ function targetKind(recipient: RecipientRef) {
   if (recipient.kind === "member" || recipient.kind === "me" && !recipient.target) return "organization.member";
   return "chat.target";
 }
+function chatSource(event?: { type: string; subject?: string }) {
+  if (event?.type !== "chat.message.created" && event?.type !== "chat.forwardrule.message") return undefined;
+  if (!event.subject) throw refused();
+  return event.subject;
+}
 type Destination = FlowMessageResult["destinations"][number];
 
 export function flowMessages({ chat, documents, authorization, registry, forward, targets }: Options) {
@@ -92,8 +97,7 @@ export function flowMessages({ chat, documents, authorization, registry, forward
   async function send(input: FlowMessage, context: ExecutionContext): Promise<FlowMessageResult> {
     const step = context.flowStep;
     if (context.channel !== "automation" || !step || !context.idempotencyKey) throw new WorkspaceError("unsupported", "Send message is a step of a saved flow.");
-    const from = step.event?.type === "chat.message.created" ? step.event.subject : undefined;
-    if (step.event?.type === "chat.message.created" && !from) throw refused();
+    const from = chatSource(step.event);
     const { destinations, personal: mine } = await plan(context, step.file, input, from);
     if (context.preview) return { personal: mine, destinations: destinations.map(entry => entry.shown) };
     if (destinations.some(entry => entry.shown.reason)) throw refused();
@@ -135,7 +139,7 @@ export function flowMessages({ chat, documents, authorization, registry, forward
     async resources(input, context) {
     const step = context.flowStep;
     if (!step) return [];
-    const source = step.event?.type === "chat.message.created" ? step.event.subject : undefined;
+    const source = chatSource(step.event);
     const file = { workspace: context.workspace, type: "drive.file", id: step.file };
     const { destinations } = await plan(context, step.file, input, source);
     const resources = destinations.map(({ shown, place }) => {

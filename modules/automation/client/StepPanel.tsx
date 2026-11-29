@@ -448,7 +448,7 @@ export function StepPanel(props: PanelProps) {
       <fieldset disabled={!editable}>
         <legend className="sr-only">{t("flows.panel.inputs")}</legend>
         {chatSend && <ChatSendAction key={JSON.stringify([props.file, node.pointer, input])} file={props.file}
-          from={eventType === "chat.message.created" ? (definition.schedule as { on?: { one?: { with?: { data?: { conversation?: string } } } } }).on?.one?.with?.data?.conversation : undefined}
+          from={eventType === "chat.message.created" || eventType === "chat.forwardrule.message" ? (definition.schedule as { on?: { one?: { with?: { data?: { conversation?: string } } } } }).on?.one?.with?.data?.conversation : undefined}
           input={input} onChange={change} textControl={(value, onChange) => <PiecesInput value={value} onChange={onChange} variables={variables}
             schema={{ type: "string" }} label={t("flows.chatMessage.text")}/>}
           memberControl={onPick => <VariablePicker variables={variables} schema={{ type: "string" }} onPick={onPick}/>}/>}

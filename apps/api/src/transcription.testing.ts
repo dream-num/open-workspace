@@ -7,24 +7,39 @@ import { turnOnWithDefaults } from "./testing.ts";
 
 // 120 ms of silence encoded with FFmpeg's Ogg/Opus muxer, the recorder's output format.
 const silence = readFileSync(new URL("../../../tests/support/silent-microphone.ogg", import.meta.url));
-export async function finishedRecording(db: WorkspaceDatabase, data: string, owner: string, workspace: string, microphone = { audio: silence, durationMs: 120 }) {
+export interface SpeechFixturePart { audio: Buffer; durationMs: number; startMs: number }
+export async function finishedRecording(db: WorkspaceDatabase, data: string, owner: string, workspace: string, microphone = { audio: silence, durationMs: 120 }, parts?: SpeechFixturePart[]) {
   const { audio, durationMs } = microphone;
-  const id = randomUUID(), key = randomUUID(), now = Date.now();
-  const writer = await localBlobStores(data).area("recording").begin(key);
-  await writer.write([audio], { final: true });
-  const digest = createHash("sha256").update(audio).digest("hex");
-  await writer.commit({ size: audio.length, sha256: digest });
+  const id = randomUUID(), now = Date.now();
+  const store = localBlobStores(data).area("recording");
+  async function keep(name: string, bytes: Buffer, durationMs: number) {
+    const key = randomUUID();
+    const writer = await store.begin(key);
+    await writer.write([bytes], { final: true });
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    await writer.commit({ size: bytes.length, sha256 });
+    return { track: "mic-1", name, key, mediaType: "audio/ogg", size: bytes.length, durationMs, sha256 };
+  }
+  const output = await keep("microphone.ogg", audio, durationMs);
+  const objects = [output];
+  const segments = [];
+  for (const [index, part] of (parts ?? []).entries()) {
+    const object = await keep("microphone." + index + ".ogg", part.audio, part.durationMs);
+    objects.push(object);
+    segments.push({ index, startMs: part.startMs, endMs: part.startMs + part.durationMs, state: "valid" as const, object: object.name });
+  }
+  const meetingDuration = segments.length ? segments.at(-1)!.endMs : 1000 + durationMs;
   const folder = randomUUID();
   await db.files.put(workspace, owner, planCreate([], { id: folder, kind: "folder", name: "Meet Recordings", parentId: null }, now));
   await db.files.put(workspace, owner, planCreate(await db.files.list(workspace, owner), { id, kind: "recording", name: "Weekly briefing", parentId: folder }, now));
   await db.recordings.add({ workspace, id, call: randomUUID(), origin: { type: "meet.meeting", id: randomUUID() }, mode: "audio", state: "ready",
-    startedBy: { id: owner, name: "Organizer" }, operationId: randomUUID(), requestedAt: now, startedAt: now, endedAt: now + 1000 + durationMs, durationMs: 1000 + durationMs,
+    startedBy: { id: owner, name: "Organizer" }, operationId: randomUUID(), requestedAt: now, startedAt: now, endedAt: now + meetingDuration, durationMs: meetingDuration,
     revision: 3, updatedAt: now, marks: [], gaps: [], drive: { file: id, folder, owner, scheduled: false, shared: [], at: now },
     tracks: [{ id: "mic-1", sourceTrack: "rtp-1", source: "microphone", kind: "audio", participant: "p1", endpoint: "room-mic",
       user: { id: owner, name: "Organizer" }, mediaEpoch: 1, state: "ended", exitOperation: "capture", offsetMs: 900, object: "microphone.ogg",
-      segments: [{ index: 0, startMs: 1000, endMs: 1000 + durationMs, state: "valid" }], gaps: [] }],
-    objects: [{ track: "mic-1", name: "microphone.ogg", key, mediaType: "audio/ogg", size: audio.length, durationMs, sha256: digest }] });
-  return { id, digest };
+      segments: segments.length ? segments : [{ index: 0, startMs: 1000, endMs: 1000 + durationMs, state: "valid" }], gaps: [] }],
+    objects });
+  return { id, digest: output.sha256 };
 }
 
 export async function configureSpeech(call: Parameters<typeof turnOnWithDefaults>[0], endpoint: { url: string; key: string; model?: string; private?: boolean }) {

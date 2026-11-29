@@ -15,19 +15,56 @@ function microphones(recording: RecordingRecord): RecordedMicrophone[] {
   const microphones: RecordedMicrophone[] = [];
   for (const track of recording.tracks) {
     if (track.source !== "microphone" || track.kind !== "audio") continue;
-    const object = recording.objects.find(item => item.name === track.object && item.track === track.id);
-    // Silence before this track starts or after it stops is outside its object. A gap inside concatenated audio is not.
+    if (!track.endpoint) {
+      if (partial) continue;
+      throw new WorkspaceError("unsupported", "The recording does not identify the microphone endpoint.");
+    }
+    const objects = new Map(recording.objects.filter(item => item.track === track.id).map(item => [item.name, item]));
+    const parts: RecordedMicrophone[] = [];
+    const seen = new Set<number>(), names = new Set<string>();
+    let previousEnd = 0;
+    for (const segment of track.segments) {
+      if (!Number.isSafeInteger(segment.index) || segment.index < 0 || seen.has(segment.index) ||
+          !Number.isSafeInteger(segment.startMs) || segment.startMs < previousEnd ||
+          !Number.isSafeInteger(segment.endMs) || segment.endMs < segment.startMs) {
+        throw new WorkspaceError("unsupported", "The recording has ambiguous microphone segments.");
+      }
+      previousEnd = segment.endMs;
+      seen.add(segment.index);
+      if (segment.state !== "valid") {
+        if (partial) continue;
+        throw new WorkspaceError("unsupported", "A complete recording contains an interrupted microphone segment.");
+      }
+      if (!segment.object) continue;
+      const object = objects.get(segment.object);
+      if (!object || object.mediaType !== "audio/ogg" || object.size <= 0 || object.size > FILE_LIMIT ||
+          object.durationMs <= 0 || segment.endMs - segment.startMs !== object.durationMs || names.has(object.name)) {
+        throw new WorkspaceError("unsupported", "A stored microphone segment has unusable timing or audio.");
+      }
+      names.add(object.name);
+      parts.push({ track: track.id, endpoint: track.endpoint, segment: segment.index, object: object.name, offsetMs: segment.startMs, durationMs: object.durationMs });
+    }
+    const valid = track.segments.filter(segment => segment.state === "valid").length;
+    if (parts.length && parts.length === valid) {
+      microphones.push(...parts);
+      continue;
+    }
+    const object = track.object && objects.get(track.object);
+    // A legacy joined object can account for missing part bindings only when no capture gap was collapsed.
     const [first] = track.segments;
     const continuous = track.segments.every((segment, index, all) => segment.state === "valid" && segment.endMs > segment.startMs &&
       (index === 0 || segment.startMs === all[index - 1].endMs));
-    if (!object || object.mediaType !== "audio/ogg" || !track.endpoint || !first || !continuous ||
-        object.durationMs <= 0 || !Number.isSafeInteger(object.durationMs) || object.size <= 0 || object.size > FILE_LIMIT) {
-      if (partial) continue;
-      throw new WorkspaceError("unsupported", "This microphone needs a complete, continuous Ogg track of at most 25 MB to bind words to the recording timeline.");
+    // A ready recording with one original track can retain the muxer's measured codec padding.
+    const singleOriginal = !partial && !parts.length && track.segments.length === 1;
+    if (object && object.mediaType === "audio/ogg" && object.size > 0 && object.size <= FILE_LIMIT &&
+        object.durationMs > 0 && Number.isSafeInteger(object.durationMs) && first && continuous &&
+        (singleOriginal || object.durationMs === previousEnd - first.startMs)) {
+      microphones.push({ track: track.id, endpoint: track.endpoint, object: object.name, offsetMs: first.startMs, durationMs: object.durationMs });
+    } else if (partial) {
+      microphones.push(...parts);
+    } else {
+      throw new WorkspaceError("unsupported", "The complete microphone is missing verified audio or continuous timestamps.");
     }
-    // A partial capture can keep only its first surviving segment as the track's default object.
-    if (partial && object.durationMs !== track.segments.at(-1)!.endMs - first.startMs) continue;
-    microphones.push({ track: track.id, endpoint: track.endpoint, object: object.name, offsetMs: first.startMs, durationMs: object.durationMs });
   }
   if (!microphones.length) throw new WorkspaceError("unsupported", "This recording contains no complete microphone audio with usable timestamps.");
   return microphones;
@@ -55,9 +92,9 @@ export function recordingSpeechSource(repository: RecordingRepository, permissio
       return { recording: id, call: record.call, revision: record.revision, microphones: microphones(record), ...(clock && { clock }) };
     },
     async authorize(context, id, revision) { await jobRecording(context, id, revision); },
-    async read(context, id, revision, track, signal) {
+    async read(context, id, revision, track, signal, segment) {
       const record = await jobRecording(context, id, revision);
-      const microphone = microphones(record).find(item => item.track === track);
+      const microphone = microphones(record).find(item => item.track === track && item.segment === segment);
       const object = microphone && record.objects.find(item => item.track === track && item.name === microphone.object);
       if (!object || !blobs) throw missing();
       signal.throwIfAborted();

@@ -66,3 +66,46 @@ test("a partial recording can transcribe its intact microphone without moving wo
   assert.ok(await f.repository.put({ ...partial, revision: 7, tracks: [damaged] }, 6));
   await assert.rejects(f.source.describe(context, "rec"), { code: "unsupported" });
 });
+
+test("speech reads each stored manifest segment by its own index across a missing interval", async () => {
+  const f = await fixture();
+  const base = f.record.objects[0];
+  const segments = [
+    { index: 0, startMs: 100, endMs: 1100, state: "valid" as const, object: "early.ogg" },
+    { index: 1, startMs: 1100, endMs: 2000, state: "interrupted" as const },
+    { index: 2, startMs: 2_400_000, endMs: 2_401_000, state: "valid" as const, object: "late.ogg" },
+  ];
+  assert.ok(await f.repository.put({ ...f.record, state: "partial", revision: 6, tracks: [{ ...f.track, segments }],
+    objects: [base, ...["early.ogg", "late.ogg"].map(name => ({ ...base, name, key: name }))] }, 5));
+  const { microphones } = await f.source.describe(context, "rec");
+  assert.deepEqual(microphones.map(part => [part.track, part.endpoint, part.segment, part.offsetMs, part.object]), [
+    ["mic", "endpoint1", 0, 100, "early.ogg"], ["mic", "endpoint1", 2, 2_400_000, "late.ogg"],
+  ]);
+  const signal = AbortSignal.timeout(1000);
+  for (const index of [1, undefined, 3]) await assert.rejects(f.source.read(context, "rec", 6, "mic", signal, index), { code: "not_found" });
+  assert.equal(f.opens(), 0);
+  assert.deepEqual(await f.source.read(context, "rec", 6, "mic", signal, 2), f.stored);
+  f.deny();
+  await assert.rejects(f.source.read(context, "rec", 6, "mic", signal, 0), /withdrawn/);
+  assert.equal(f.opens(), 1);
+});
+
+test("a ready recording accounts for every microphone and interval before speech can run", async () => {
+  const f = await fixture(), base = f.record.objects[0];
+  const first = { index: 0, startMs: 100, endMs: 1100, state: "valid" as const, object: "early.ogg" };
+  const last = { index: 1, startMs: 1100, endMs: 2100, state: "valid" as const };
+  const track = { ...f.track, segments: [first, last] };
+  const objects = [{ ...base, durationMs: 2000 }, { ...base, name: "early.ogg" }];
+  const record = { ...f.record, tracks: [track], objects, revision: 6 };
+  assert.ok(await f.repository.put(record, 5));
+  // Both original intervals fit the independently recorded whole object exactly.
+  assert.deepEqual((await f.source.describe(context, "rec")).microphones.map(part => [part.object, part.offsetMs, part.durationMs]), [["mic.ogg", 100, 2000]]);
+  const missing = { ...record, objects: objects.slice(1), revision: 7 };
+  assert.ok(await f.repository.put(missing, 6));
+  await assert.rejects(f.source.describe(context, "rec"), { code: "unsupported" });
+  assert.ok(await f.repository.put({ ...missing, state: "partial", revision: 8 }, 7));
+  assert.deepEqual((await f.source.describe(context, "rec")).microphones.map(part => part.object), ["early.ogg"]);
+  assert.ok(await f.repository.put({ ...record, tracks: [{ ...track, endpoint: "" }, track], revision: 9 }, 8));
+  await assert.rejects(f.source.describe(context, "rec"), { code: "unsupported" });
+  assert.equal(f.opens(), 0);
+});

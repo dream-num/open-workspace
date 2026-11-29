@@ -169,6 +169,28 @@ test("a connector upload streams its approved bytes and rejects a changed digest
   const digest = createHash("sha256").update(bytes).digest("hex");
   assert.equal((await sendPublic({ ...input, upload: { bytes: parts(), size: bytes.length, sha256: digest } })).status, 200);
   assert.deepEqual(bodies, [bytes]);
+  // Bind disclosure to the time the verified local bytes actually leave, even for an empty file.
+  for (const content of [bytes, Buffer.alloc(0)]) {
+    const firstChunk = Promise.withResolvers<void>();
+    const finishRead = Promise.withResolvers<void>();
+    let allowed = true;
+    async function* heldSource() {
+      if (content.length) yield content.subarray(0, 2);
+      firstChunk.resolve();
+      await finishRead.promise;
+      if (content.length) yield content.subarray(2);
+    }
+    const pending = sendPublic({ ...input, upload: {
+      size: content.length, sha256: createHash("sha256").update(content).digest("hex"), bytes: heldSource(),
+      authorize: async () => { if (!allowed) throw new Error("The source no longer permits this copy."); },
+    } });
+    await firstChunk.promise;
+    allowed = false;
+    finishRead.resolve();
+    await assert.rejects(pending, /no longer permits/);
+    assert.equal(requests, 1);
+    assert.equal(bytesReceived, bytes.length);
+  }
   for (const [size, sha256] of [[bytes.length, "0".repeat(64)], [bytes.length - 1, digest], [bytes.length + 1, digest]] as const) {
     await assert.rejects(sendPublic({ ...input, upload: { bytes: parts(), size, sha256 } }));
     assert.deepEqual([requests, bytesReceived], [1, bytes.length], "a rejected file did not open a request or send its prefix");

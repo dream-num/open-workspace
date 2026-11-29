@@ -2,12 +2,15 @@ name: Private official Stalwart container rehearsal
 on: workflow_dispatch
 permissions:
   contents: read
+
 jobs:
   container:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Verify the published image and recreate it over its private PostgreSQL store
-        shell: bash
-        run: node tests/support/stalwart-oci-rehearsal.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Replace the mail container and verify its isolated database and Inbox
+        run: node tests/support/stalwart-oci-rehearsal.ts

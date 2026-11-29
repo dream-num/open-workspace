@@ -99,6 +99,8 @@ export interface RecordedMeeting {
   call: string;
   revision: number;
   microphones: RecordedMicrophone[];
+  /** Verified, bounded continuous objects that can replace their own parts before the worker commits any of them. */
+  joinedMicrophones?: RecordedMicrophone[];
 }
 export interface RecordingSpeechSource {
   /** Optional recording lifecycle for personal automatic transcription. Media always uses the ordinary source checks. */

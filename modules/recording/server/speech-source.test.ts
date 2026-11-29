@@ -109,3 +109,38 @@ test("a ready recording accounts for every microphone and interval before speech
   await assert.rejects(f.source.describe(context, "rec"), { code: "unsupported" });
   assert.equal(f.opens(), 0);
 });
+
+test("a bounded joined microphone must account for every part without a discontinuity", async () => {
+  const f = await fixture();
+  const parts = [{ index: 0, startMs: 180, endMs: 680, state: "valid" as const, object: "first.ogg" },
+    { index: 1, startMs: 680, endMs: 1180, state: "valid" as const, object: "second.ogg" }];
+  const track = { ...f.track, segments: parts };
+  const joined = f.record.objects[0];
+  const objects = [joined, ...parts.map(p => ({ ...joined, name: p.object, key: p.object, durationMs: 500 }))];
+  let revision = 5;
+  const install = async (update: Partial<RecordingRecord> = {}) => {
+    assert.ok(await f.repository.put({ ...f.record, tracks: [track], objects, ...update, revision: revision + 1 }, revision));
+    revision++;
+    return f.source.describe(context, "rec");
+  };
+  const allowed = await install();
+  assert.deepEqual(allowed.joinedMicrophones, [{ track: "mic", endpoint: "endpoint1", object: "mic.ogg", offsetMs: 180, durationMs: 1000 }]);
+  assert.equal(allowed.microphones.length, 2);
+  assert.deepEqual(await f.source.read(context, "rec", revision, "mic", AbortSignal.timeout(1000)), f.stored);
+  for (const update of [
+    { marks: [{ atMs: 680, kind: "muted" as const, track: "mic" }] },
+    { marks: [{ atMs: 80, kind: "muted" as const, track: "mic" }] },
+    { marks: [{ atMs: 680, kind: "epoch" as const }] },
+    { tracks: [{ ...track, gaps: [{ startMs: 679, endMs: 681 }] }] },
+    { tracks: [{ ...track, segments: [parts[0], { ...parts[1], index: 2 }] }] },
+    { objects: [{ ...joined, durationMs: 999 }, ...objects.slice(1)] },
+    { objects: [{ ...joined, size: 25_000_001 }, ...objects.slice(1)] },
+  ]) {
+    assert.equal((await install(update)).joinedMicrophones, undefined);
+    await assert.rejects(f.source.read(context, "rec", revision, "mic", AbortSignal.timeout(1000)), { code: "not_found" });
+  }
+  assert.ok((await install({ marks: [{ atMs: 680, kind: "muted", track: "another-mic" }] })).joinedMicrophones);
+  f.deny();
+  await assert.rejects(f.source.read(context, "rec", revision, "mic", AbortSignal.timeout(1000)), { code: "forbidden" });
+  assert.equal(f.opens(), 1);
+});

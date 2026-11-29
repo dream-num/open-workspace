@@ -3,16 +3,28 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ArtifactPermissions, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
-import type { RecordingRecord, RecordingRepository } from "./repository.ts";
+import type { RecordingRecord, RecordingRepository, TrackRecord } from "./repository.ts";
 
 const missing = () => new WorkspaceError("not_found", "This recording is not available.");
 // The whole-file transcription endpoint accepts at most 25 MB. Larger inputs require chunking before admission.
 const FILE_LIMIT = 25_000_000;
 
-function microphones(recording: RecordingRecord): RecordedMicrophone[] {
+// The optional installed speech service bounds a decoded request to thirty minutes.
+const JOIN_LIMIT_MS = 30 * 60_000;
+
+function interrupted(record: RecordingRecord, track: TrackRecord, start: number, end: number) {
+  const intersects = (gap: { startMs: number; endMs: number }) => gap.startMs < end && gap.endMs > start;
+  if (track.gaps.some(intersects) || record.gaps.some(intersects) || track.paused) return true;
+  const relevant = record.marks.filter(mark => !mark.track || mark.track === track.id);
+  const initialMute = relevant.filter(mark => mark.atMs <= start && (mark.kind === "muted" || mark.kind === "unmuted")).at(-1);
+  return initialMute?.kind === "muted" || relevant.some(mark => mark.atMs > start && mark.atMs < end &&
+    ["muted", "unmuted", "interrupted", "epoch", "left", "joined"].includes(mark.kind));
+}
+
+function microphoneSources(recording: RecordingRecord) {
   const partial = recording.state === "partial";
   if (!partial && recording.state !== "ready") throw new WorkspaceError("conflict", "Finish recording before transcribing its microphone tracks.");
-  const microphones: RecordedMicrophone[] = [];
+  const microphones: RecordedMicrophone[] = [], joinedMicrophones: RecordedMicrophone[] = [];
   for (const track of recording.tracks) {
     if (track.source !== "microphone" || track.kind !== "audio") continue;
     if (!track.endpoint) {
@@ -45,10 +57,6 @@ function microphones(recording: RecordingRecord): RecordedMicrophone[] {
       parts.push({ track: track.id, endpoint: track.endpoint, segment: segment.index, object: object.name, offsetMs: segment.startMs, durationMs: object.durationMs });
     }
     const valid = track.segments.filter(segment => segment.state === "valid").length;
-    if (parts.length && parts.length === valid) {
-      microphones.push(...parts);
-      continue;
-    }
     const object = track.object && objects.get(track.object);
     // A legacy joined object can account for missing part bindings only when no capture gap was collapsed.
     const [first] = track.segments;
@@ -56,10 +64,17 @@ function microphones(recording: RecordingRecord): RecordedMicrophone[] {
       (index === 0 || segment.startMs === all[index - 1].endMs));
     // A ready recording with one original track can retain the muxer's measured codec padding.
     const singleOriginal = !partial && !parts.length && track.segments.length === 1;
-    if (object && object.mediaType === "audio/ogg" && object.size > 0 && object.size <= FILE_LIMIT &&
+    const joined = object && object.mediaType === "audio/ogg" && object.size > 0 && object.size <= FILE_LIMIT &&
         object.durationMs > 0 && Number.isSafeInteger(object.durationMs) && first && continuous &&
-        (singleOriginal || object.durationMs === previousEnd - first.startMs)) {
-      microphones.push({ track: track.id, endpoint: track.endpoint, object: object.name, offsetMs: first.startMs, durationMs: object.durationMs });
+        (singleOriginal || object.durationMs === previousEnd - first.startMs)
+      ? { track: track.id, endpoint: track.endpoint, object: object.name, offsetMs: first.startMs, durationMs: object.durationMs } : undefined;
+    if (parts.length && parts.length === valid) {
+      microphones.push(...parts);
+      if (joined && parts.length > 1 && !names.has(joined.object) && joined.durationMs <= JOIN_LIMIT_MS &&
+          track.segments.every((part, index) => index === 0 || part.index === track.segments[index - 1].index + 1) &&
+          !interrupted(recording, track, joined.offsetMs, previousEnd)) joinedMicrophones.push(joined);
+    } else if (joined) {
+      microphones.push(joined);
     } else if (partial) {
       microphones.push(...parts);
     } else {
@@ -67,7 +82,7 @@ function microphones(recording: RecordingRecord): RecordedMicrophone[] {
     }
   }
   if (!microphones.length) throw new WorkspaceError("unsupported", "This recording contains no complete microphone audio with usable timestamps.");
-  return microphones;
+  return { microphones, ...(joinedMicrophones.length ? { joinedMicrophones } : {}) };
 }
 
 export function recordingSpeechSource(repository: RecordingRepository, permissions: Pick<ArtifactPermissions, "artifact" | "job">, blobs?: Pick<BlobStorage, "read">): RecordingSpeechSource {
@@ -89,12 +104,14 @@ export function recordingSpeechSource(repository: RecordingRepository, permissio
       await permissions.artifact(context, ref(context.workspace, id), "transcript.create");
       const record = await load(context, id);
       const clock = record.startedAt !== undefined && record.originTimeZone ? { startedAt: record.startedAt, timeZone: record.originTimeZone } : undefined;
-      return { recording: id, call: record.call, revision: record.revision, microphones: microphones(record), ...(clock && { clock }) };
+      return { recording: id, call: record.call, revision: record.revision, ...microphoneSources(record), ...(clock && { clock }) };
     },
     async authorize(context, id, revision) { await jobRecording(context, id, revision); },
     async read(context, id, revision, track, signal, segment) {
       const record = await jobRecording(context, id, revision);
-      const microphone = microphones(record).find(item => item.track === track && item.segment === segment);
+      const sources = microphoneSources(record);
+      const microphone = sources.microphones.find(item => item.track === track && item.segment === segment) ??
+        (segment === undefined ? sources.joinedMicrophones?.find(item => item.track === track) : undefined);
       const object = microphone && record.objects.find(item => item.track === track && item.name === microphone.object);
       if (!object || !blobs) throw missing();
       signal.throwIfAborted();

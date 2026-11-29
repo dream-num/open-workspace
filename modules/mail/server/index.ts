@@ -55,9 +55,9 @@ export const mail: ServerModule = {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
     requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
     models: [{ id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
-      description: "Proposes the body of an email from the instructions a writer types." }],
+      description: "Proposes email wording from the writer’s instructions or proofreads the draft body they submit." }],
     aiFeatures: [{ id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
-      description: "Propose email text for review. Only the writer's instructions reach the selected model." }],
+      description: "Generate or proofread email text for review. The selected model receives the instructions or draft body the writer submits." }],
     configuration: mailSettings, events: [...mailEvents, vacationChanged, signatureChanged],
   },
   async start(context, services) {

@@ -293,7 +293,9 @@ export function Composer({ draft, mailbox, visible, writing, ref, onChange, onCl
       {problem && <p className="ml-problem" role="alert">{problem}</p>}
       <footer className="ml-composer-actions">
         <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : "mail.compose.send")}</button>
-        <WritingHelp key={draft.send + changed} availability={writing} mailbox={draft.from}
+        <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
+          availability={writing} mailbox={draft.from} body={draft.text}
+          replace={text => { if (latest.current.send === draft.send && latest.current.text === draft.text) set({ text }); }}
           insert={text => set({ text: draft.text ? text + (draft.text.startsWith("\n") ? "" : "\n\n") + draft.text : text })}/>
         <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
         <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>

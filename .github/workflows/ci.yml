@@ -86,7 +86,7 @@ jobs:
           if [ "$code" = false ] && echo "$changed" | grep -Fxq docs/parity/business-plus.md; then echo "parity_only=true" >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^(services/mail-import/|modules/mail/|apps/server/(bin/mail\.mjs|mail\.test\.ts)$|apps/api/src/testing-mail-(import|inbox|shared|signature|vacation|writing)\.ts$|tests/support/(connected-imap-native|deferred-mail|mail-vacation-native)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_mail=true" >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^(modules/calendar/(contracts/booking|server/(index|booking-[^/]+|public-booking|visitor-booking))\.ts$|modules/meet/server/(index|service)\.ts$|modules/notifications/server/outbound/|modules/mail/server/providers/stalwart\.ts$|apps/(api/src/(workspace-mail-stalwart\.test|testing-mail-inbox)\.ts|server/bin/mail\.mjs)$|platform/(server-core/src/outbound-mail|database/src/(sqlite|postgres|schema)/calendar)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "booking_mail=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -Eq '^(apps/server/bin/mail\.mjs|apps/cli/src/operations\.ts|platform/(server-core/src/operations/(backup|restore)|database/src/operations)\.ts|tests/support/mail-recovery-native\.ts|\.github/(scripts/postgres-recovery-client\.sh|workflows/ci\.yml))$' <<< "$changed"; then echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(apps/server/bin/mail\.mjs|apps/cli/src/operations\.ts|platform/(server-core/src/operations/(backup|restore)|database/src/operations)\.ts|tests/support/(mail-recovery-native|postgres-mail-native)\.ts|\.github/(scripts/postgres-recovery-client\.sh|workflows/ci\.yml))$' <<< "$changed"; then echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^(services/(media|recorder)/|modules/(meet|rtc|recording|transcription)/|platform/(core|server-core)/src/(call|record|transcrib|media-service)|apps/server/build-service\.mjs$|tests/meeting-organizer-transcript\.spec\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_recording=true" >> "$GITHUB_OUTPUT"; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
@@ -288,7 +288,7 @@ jobs:
           export PATH="$clients:$PATH"
           pg_dump --version
           node --test --test-reporter=tap --test-concurrency=1 tests/support/mail-recovery-native.ts | tee "$RUNNER_TEMP/mail-recovery.tap"
-          grep -Fx '# pass 6' "$RUNNER_TEMP/mail-recovery.tap"
+          grep -Fx '# pass 9' "$RUNNER_TEMP/mail-recovery.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/mail-recovery.tap"
 
       - name: Deliver a guest booking to its real Stalwart recipient

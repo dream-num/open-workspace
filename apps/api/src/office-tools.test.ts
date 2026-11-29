@@ -512,7 +512,7 @@ scenario("one native revision persists inline summary text and its anchor after 
     assert.equal((await mcp("office.doc.read", { id, summaryRevision: await revision() })).refused, true);
     assert.equal(await http("office.doc.read", { id }), "Author-owned " + original);
 
-    const another = await http("office.document.create", { kind, name: "Insertion point", text: "Before this summary\nAfter this summary" });
+    const another = await http("office.document.create", { kind, name: "Insertion point", text: "Before this summary\n\nAfter this summary" });
     const originalFile = await call("GET", "/workspace-api/files/" + another.id + "/content");
     const beforeParagraph = originalFile.body.body.paragraphs.at(-1).paragraphId;
     const unit = await call("POST", "/workspace-api/files/" + another.id + "/unit", {});

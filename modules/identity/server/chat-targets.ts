@@ -288,6 +288,7 @@ export function chatTargets(chat: ChatTargetServices) {
       if (typeof id !== "string" || typeof text !== "string" || !isUse(use)) throw new WorkspaceError("invalid_input", "A send to a chat target is queued through CHAT_TARGETS.send, with what it is for.");
       const review = use.review, delivery = use.delivery;
       async function finish(result: TargetSent) {
+        if (review?.rule && delivery && typeof id === "string") await chat.forward?.()?.finished?.(context, id, review, result);
         if (review && delivery && chat.audit) {
           await chat.audit.add({ id: `chat-forward-result:${delivery}`, workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel,
             capability: "chat.message.forward", outcome: result.sent ? "done" : result.why === "not_allowed" ? "forbidden" : "unavailable",
@@ -486,6 +487,14 @@ export function chatTargets(chat: ChatTargetServices) {
       const connector = target.connection === "webhook" ? platforms.webhook(target.platform) : platforms.get(target.platform)?.conversations;
       // App connectors that send the complete payload and report a refusal need no truncation-specific preflight.
       return connector?.fits?.(text) ?? (connector !== undefined && target.connection !== "webhook");
+    },
+    async ruleRefusal(context, id, use) {
+      if (use.purpose !== "rule" || !mayQueue(context, use)) return "policy";
+      const row = await targets.get(context.workspace, id);
+      if (!row) return "targetRemoved";
+      if (!await mayUse(context, row, use, groupsOf(context))) return "policy";
+      if (!await usable(row)) return row.tested?.why === "removed" ? "targetRemoved" : "connectionOff";
+      return undefined;
     },
     async mine() {
       // "Me on <platform>" needs a platform whose app writes to one person and the person's linked account there; no

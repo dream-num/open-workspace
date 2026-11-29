@@ -156,10 +156,12 @@ export const chat: ServerModule = {
         await deliveries.changed(event.workspace, conversation, rule);
       },
     });
-    events?.subscribe({ name: "chat.forwardFlowEnabled", types: ["automation.flow.enabled"],
-      wants: event => Boolean(event.subject?.startsWith("chat-rule-")) && event.actorkind === "person",
+    events?.subscribe({ name: "chat.forwardFlowState", types: ["automation.flow.enabled", "automation.flow.disabled"],
+      wants: event => Boolean(event.subject?.startsWith("chat-rule-")),
       async handle(event) {
-        if (await isOn(event.workspace)) await rules.enabled(event.workspace, event.subject!, (event.data as { revision: number }).revision, event.actorid);
+        if (!await isOn(event.workspace)) return;
+        if (event.type === "automation.flow.disabled") await rules.disabled(event.workspace, event.subject!, event.actorid);
+        else if (event.actorkind === "person") await rules.enabled(event.workspace, event.subject!, (event.data as { revision: number }).revision, event.actorid);
       },
     });
     events?.subscribe({ name: "chat.forwardFlowCompleted", types: ["automation.run.completed", "automation.run.failed", "automation.run.cancelled"],

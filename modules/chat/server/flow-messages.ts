@@ -48,7 +48,7 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
   }
 
   async function plan(context: ExecutionContext, file: string, input: FlowMessage, from?: string, event?: string) {
-    const standing = event ? await handover?.flowAuthority(context.workspace, file, from, event) : undefined;
+    const standing = event ? await handover?.flowAuthority(context.workspace, file, from, event, context.actor.id) : undefined;
     const mine = await personal(context, file);
     const source = from ? await chat.within(context, from) : undefined;
     const use: ChatTargetUse = { purpose: "flow", ...(from && { from }) };
@@ -77,7 +77,7 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
 
   async function currentAuthority(context: ExecutionContext, file: string, input: FlowMessage, from?: string, event?: string) {
     if (!await isOn(context.workspace)) throw refused();
-    await handover?.flowAuthority(context.workspace, file, from, event);
+    await handover?.flowAuthority(context.workspace, file, from, event, context.actor.id);
     const role = (await chat.rolesOf(context.workspace, [context.actor.id])).get(context.actor.id);
     if (!role) throw refused();
     const current: ExecutionContext = { ...context, role, channel: "automation",
@@ -94,7 +94,7 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
     if (use.purpose !== "flow" || !proof) return false;
     try {
       if (use.ruleFlowTarget) {
-        const rule = await handover?.flowAuthority(context.workspace, proof.file, use.from, proof.event);
+        const rule = await handover?.flowAuthority(context.workspace, proof.file, use.from, proof.event, context.actor.id);
         const original = rule?.rule.recipients[0];
         if (!rule || !original || original.kind !== "target" || original.id !== target || rule.rule.createdBy !== use.ruleFlowTarget.creator || use.ruleFlowTarget.target !== target) return false;
       }
@@ -115,7 +115,7 @@ export function flowMessages({ chat, isOn, documents, authorization, registry, f
     if (context.channel !== "automation" || !step || !context.idempotencyKey) throw new WorkspaceError("unsupported", "Send message is a step of a saved flow.");
     const from = chatSource(step.event);
     const event = step.event?.type === "chat.forwardrule.message" ? context.causationId : undefined;
-    const standing = await handover?.flowAuthority(context.workspace, step.file, from, event);
+    const standing = await handover?.flowAuthority(context.workspace, step.file, from, event, context.actor.id);
     const { destinations, personal: mine } = await plan(context, step.file, input, from, event);
     if (context.preview) return { personal: mine, destinations: destinations.map(entry => entry.shown) };
     if (destinations.some(entry => entry.shown.reason)) throw refused();

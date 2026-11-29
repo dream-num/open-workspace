@@ -251,13 +251,15 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
     const row = await repo.forwardingRule(workspace, id);
     if (row?.flow === flow && row.pending?.flowEvent === run) await drive(row);
   }
-  async function flowAuthority(workspace: string, file: string, source?: string, event?: string) {
+  async function flowAuthority(workspace: string, file: string, source?: string, event?: string, actor?: string) {
     const id = ruleOfFlow(file);
     if (!id) return;
     const row = await repo.forwardingRule(workspace, id);
     if (!source || !event || !row || row.removed || row.flow !== file || row.rule.state !== "active" ||
         row.rule.source.conversation !== source || row.pending?.flowEvent !== event || !await creator(row))
       throw new WorkspaceError("forbidden", "This rule no longer authorizes this flow message.");
+    const active = await flows?.()?.active(workspace, file);
+    if (!active || active.actor !== actor) throw new WorkspaceError("forbidden", "The Flow is off or is now running as another account.");
     const message = await repo.message(workspace, row.pending.message);
     if (!message || message.removedAt || message.conversation !== source || (message.editEvent ?? message.eventId) !== row.pending.sourceRevision)
       throw new WorkspaceError("forbidden", "The source message changed after the rule selected it.");

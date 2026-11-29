@@ -356,7 +356,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         conversation: "Published quotes", audience: { who: "rules" } });
       const converted = await ok<RuleReceipt>("chat.forwardrule.create", { conversation: convertedSource.id, recipient: { kind: "target", id: convertedTarget.id }, operation: "original-quote-rule" }, bob);
       const convert = { rule: converted.rule.id, expectedVersion: 1 };
-      const sendQuote = (text: string) => ok("chat.message.send", { conversation: convertedSource.id, text }, grace);
+      const sendQuote = (text: string) => ok<{ id: string }>("chat.message.send", { conversation: convertedSource.id, text }, grace);
       const quotes = () => stand.posts.filter(post => JSON.stringify(post.body).includes("handover-quote")).map(post => JSON.stringify(post.body));
       async function whileReleasing(change: () => Promise<void>) {
         let entered!: () => void, release!: () => void;
@@ -402,7 +402,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
       });
       await performRuleWork();
       assert.equal(quotes().length, 3, "no bytes leave after an administrator pauses the converted rule during the final credential read");
-      await ok("chat.forwardrule.remove", { rule: converted.rule.id, expectedVersion: 3 });
+      await ok("chat.forwardrule.resume", { rule: converted.rule.id, expectedVersion: 3 }, bob);
+      const withdrawn = await sendQuote("handover-quote withdrawn|Q-483|private 9200");
+      await whileReleasing(async () => {
+        await ok("chat.message.remove", { conversation: convertedSource.id, message: withdrawn.id }, grace);
+      });
+      await performRuleWork();
+      const blocked = (await ok<{ rules: { version: number; rule: { state: string } }[] }>("chat.forwardrule.list", { conversation: convertedSource.id }, bob)).rules[0];
+      assert.equal(blocked.rule.state, "stopped", "the independently failed transport receipt stops this rule");
+      assert.equal(quotes().length, 3, "removing the source while an accepted Flow prepares its credential prevents disclosure");
+      await ok("chat.forwardrule.resume", { rule: converted.rule.id, expectedVersion: blocked.version }, bob);
+      await sendQuote("handover-quote renewed|Q-484|private 6800");
+      await performRuleWork();
+      assert.equal(quotes().length, 4);
+      assert.match(quotes()[3], /renewed \/ Q-484/);
+      assert.doesNotMatch(quotes()[3], /6800|private/);
+      await ok("chat.forwardrule.remove", { rule: converted.rule.id, expectedVersion: blocked.version + 1 });
       await ok(ops.remove.id, { id: convertedTarget.id });
       // Sending checks the chosen targets again: those the caller may not use are left out.
       const context = (actor: string, role: "member" | "guest") => ({ workspace: "default", role, actor: { id: actor, name: actor, kind: "person" as const }, scopes: ["read" as const], channel: "http" as const, requestId: "check" });

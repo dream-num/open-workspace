@@ -23,9 +23,13 @@ export function forwardingFlows(flows: DocumentFlows, documents: Documents, regi
           { send: { call: `${chatFlowSend}:1@default`, with: { recipients: [input.recipient], text: "${ $context.forward.destinations[0].text }" } } },
         ],
       };
-      const allowed = await registry.check("automation.flow.create", { definition, name: input.name }, context);
-      if (allowed.refusal) throw new WorkspaceError("forbidden", allowed.refusal.message);
+      if (input.enabledRevision === undefined) {
+        const allowed = await registry.check("automation.flow.create", { definition, name: input.name }, context);
+        if (allowed.refusal) throw new WorkspaceError("forbidden", allowed.refusal.message);
+      }
       if (!await documents.entry(context.workspace, input.flow)) {
+        // Completing a committed activation uses only its already-created file, never a second creation under a background actor.
+        if (input.enabledRevision !== undefined) throw new WorkspaceError("not_found", "The staged flow is unavailable.");
         try { await flows.create(definition, input.name, context, input.flow); }
         catch (error) { if (!isWorkspaceError(error) || error.code !== "conflict") throw error; }
       }
@@ -44,8 +48,9 @@ export function forwardingFlows(flows: DocumentFlows, documents: Documents, regi
       }
       return "ready";
     },
-    async active(workspace, file) {
-      const flow = await repository.documentFlow(workspace, file, "share");
+    async active(workspace, file, inRuleTransaction) {
+      const read = () => repository.documentFlow(workspace, file, "share");
+      const flow = await (inRuleTransaction && repository.withTransactionReads ? repository.withTransactionReads(read) : read());
       if (flow?.enabled && flow.activeRevision && flow.enabledBy && flow.enabledBy.kind !== "service")
         return { revision: flow.activeRevision, actor: flow.enabledBy.id };
     },

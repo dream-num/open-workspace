@@ -115,6 +115,8 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     const recipient = before.rule.recipients[0];
     let resumed: Awaited<ReturnType<typeof place>> | undefined;
     if (action === "resume") {
+      if (before.flow && !await handover?.flows()?.active(context.workspace, before.flow))
+        throw new WorkspaceError("precondition_failed", "Open the linked Flow and turn it on before resuming this rule.");
       const room = await manager(repo, context, source);
       const author = before.rule.createdBy;
       const role = (await chat.rolesOf(context.workspace, [author])).get(author);
@@ -126,6 +128,8 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     const row = await repo.atomically(context.workspace, async store => {
       const current = await store.forwardingRule(context.workspace, id);
       if (!current || current.removed) throw absent();
+      if (action === "resume" && current.flow && !await handover?.flows()?.active(context.workspace, current.flow, true))
+        throw new WorkspaceError("conflict", "The linked Flow is off.");
       if (needsManager) {
         const room = await manager(store, context, source);
         if (resumed && current.rule.createdBy !== context.actor.id) {
@@ -193,7 +197,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       if (live.flow === flow) return { flow };
       if (live.version !== version || live.candidate?.id !== flow) throw stale();
       if (enabledRevision !== undefined) {
-        const active = await port.active(context.workspace, flow);
+        const active = await port.active(context.workspace, flow, true);
         if (active?.revision !== enabledRevision || active.actor !== context.actor.id) throw stale();
       }
       live.flow = flow;
@@ -224,5 +228,21 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       if (!isWorkspaceError(error) || !["not_found", "forbidden", "conflict"].includes(error.code)) throw error;
     }
   }
-  return { list, preview, create, update, customize, enabled };
+  async function disabled(workspace: string, file: string, user: string) {
+    const id = ruleOfFlow(file), port = handover?.flows();
+    if (!id || !port) return;
+    await repo.atomically(workspace, async store => {
+      const row = await store.forwardingRule(workspace, id);
+      if (!row || row.removed || row.flow !== file || row.rule.state !== "active" || await port.active(workspace, file, true)) return;
+      row.rule.state = "paused";
+      row.rule.changedAt = now();
+      row.rule.paused = { by: user, at: row.rule.changedAt };
+      row.version++;
+      row.awaitingFlowEnable = true;
+      delete row.pending;
+      await store.putForwardingRule(row);
+      await changed({ workspace, actor: { kind: "system", id: "automation", name: "Flows" }, scopes: [], channel: "automation", requestId: file }, row);
+    });
+  }
+  return { list, preview, create, update, customize, enabled, disabled };
 }

@@ -250,6 +250,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await drain();
       const state = await call<{ rules: { flow?: string }[] }>("chat.forwardrule.list", { conversation: parallel.id });
       assert.equal(state.rules[0].flow, stage.flow);
+      await call("automation.flow.turnoff", { id: stage.flow });
+      await drain();
+      const paused = await call<{ rules: { rule: { state: string }; version: number }[] }>("chat.forwardrule.list", { conversation: parallel.id });
+      assert.equal(paused.rules[0].rule.state, "paused");
+      await call("chat.message.send", { conversation: parallel.id, text: "Private while the editable flow is off" }, member);
+      await call("automation.flow.turnon", { id: stage.flow, revision: file.draftRevision });
+      await drain();
       await call("chat.message.send", { conversation: parallel.id, text: "Approved in the manager's session" }, member);
       await drain();
       assert.deepEqual((await inbox()).slice(-2), ["Legacy while awaiting human activation", "Approved in the manager's session"]);

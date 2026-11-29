@@ -271,7 +271,7 @@ export function createCalls(options: CallsOptions): Calls {
     return { use, setting, list, ...(own.notice ? { notice: own.notice } : {}) };
   }
 
-  function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number): Availability | undefined {
+  function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number, durable = false): Availability | undefined {
     const { declaration } = use;
     if (setting && !setting.enabled) return { state: "not_enabled", reason: `${declaration.label} is turned off for your organization. An administrator can turn it on in ${ON_A_PAGE}.` };
     if (!found) {
@@ -280,7 +280,7 @@ export function createCalls(options: CallsOptions): Calls {
         reason: `No model that can serve ${declaration.label} is chosen for it. An administrator chooses one in ${ON_A_PAGE}.`,
       };
     }
-    if (!options.runsQueues) return { state: "unavailable", reason: "This server does not run the queues (WORKSPACE_WORKER is off), and models are called from them." };
+    if (!options.runsQueues && !durable) return { state: "unavailable", reason: "This server does not run the queues (WORKSPACE_WORKER is off), and models are called from them." };
     return undefined;
   }
 
@@ -290,12 +290,12 @@ export function createCalls(options: CallsOptions): Calls {
    * less those the organization's policy keeps the data from. Throws the refusal a call gets when there is none, or
    * the budget is used up, with which of the reasons it is as its `detail.state`.
    */
-  async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = [], how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean } = {}) {
+  async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = [], how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean; durable?: boolean } = {}) {
     const { use, setting, list, notice } = await resolve(id, context, needs);
     // The feature's switch first (A6, decision 0054), then the use's own, then the policy for every model it could try (A2).
     const off = await options.feature?.(use, context.workspace);
     if (off) throw new WorkspaceError("not_enabled", off, { detail: { state: "off" } });
-    const refused = unavailable(use, setting, list.length);
+    const refused = unavailable(use, setting, list.length, how.durable);
     if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
     const notices = notice ? [notice] : [];
     if (!options.policy) {
@@ -810,9 +810,9 @@ export function createCalls(options: CallsOptions): Calls {
       if (use.declaration.kind !== "translation") throw new WorkspaceError("invalid_input", `${input.use} is not a translation use.`);
       return translateBatches(input, batch => call("translate", batch.use, context, batch) as Promise<string[]>);
     },
-    async available(id, context) {
+    async available(id, context, execution) {
       try {
-        const { notices } = await admitted(id, context, [], { asking: true });
+        const { notices } = await admitted(id, context, [], { asking: true, durable: execution === "durable-task" });
         return notices.length ? { state: "ready", reason: notices.join(" ") } : { state: "ready" };
       } catch (error) {
         if (error instanceof WorkspaceError && (error.code === "not_enabled" || error.code === "not_configured" || error.code === "unsupported")) return { state: error.code, reason: error.message };

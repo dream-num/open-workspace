@@ -48,7 +48,7 @@ export const transcription: ServerModule = {
         description: "Request a private timestamped transcript of a finished recording you can derive from. Its verified microphone tracks go to the organization's configured speech model. Repeating a request for the same recording revision returns the existing transcript.",
         input: object({ recording: id }), output: object({ transcript: id }) },
       retainResult: false,
-      availability: context => models.available(speechUse, context),
+      availability: context => models.available(speechUse, context, "durable-task"),
       run: ({ recording }, context) => service.create(context, recording),
     };
     const get: Capability<{ transcript: string; revision?: number }> = {

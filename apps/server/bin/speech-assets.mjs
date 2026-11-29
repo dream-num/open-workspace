@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
 
@@ -39,6 +39,17 @@ export async function installSpeechAssets(stage, assets, manifest) {
   await mkdir(directory, { mode: 0o700 });
   await execute("tar", ["-xjf", archive, "-C", directory, "--strip-components", "1",
     ...["-encoder.int8.onnx", "-decoder.int8.onnx", "-tokens.txt"].map(suffix => model + "/" + variant + suffix)]);
+  const segmentation = "sherpa-onnx-pyannote-segmentation-3-0";
+  const segmentArchive = segmentation + ".tar.bz2", embedding = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx";
+  if (entries.includes(segmentArchive) !== entries.includes(embedding)) throw new Error("Supply both optional speaker models to install diarization.");
+  if (entries.includes(embedding)) {
+    await check(segmentArchive, "sha256", "hex", "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488");
+    await execute("tar", ["-xjf", archive, "-C", directory, "--strip-components", "1", segmentation + "/model.onnx", segmentation + "/LICENSE"]);
+    await rename(join(directory, "model.onnx"), join(directory, "speaker-segmentation.onnx"));
+    await rename(join(directory, "LICENSE"), join(directory, "speaker-segmentation-LICENSE"));
+    await check(embedding, "sha256", "hex", "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498");
+    await copyFile(archive, join(directory, "speaker-embedding.onnx"));
+  }
   await rm(archive);
   const files = [];
   for (const dir of ["node_modules", "model"]) {

@@ -123,6 +123,8 @@ The desktop reader lets an editor choose **Correct passage**, change the literal
 
 **Find in transcript** searches the revision on screen. A reader can select the time beside a result to hear the original microphone. At 1440 × 900 the panel measured 960 px on SQLite and PostgreSQL. In production desktop Chrome, searching for `resume` found the corrected word `résumé`. Returning to the original revision cleared the search, and the same query yielded no passages. Searching for the original words found their unchanged time. [Recording reader browser scenario](../../tests/meeting-transcript.spec.ts)
 
+The transcript shows **Estimated voice** with a microphone-local number when a speech provider distinguishes voices. **Confirmed speaker** names a member only after an editor chooses one. The existing desktop transcript scenario covers this distinction on both databases; its attachment records the reader at 1440 × 900. An authenticated Google comparison of estimated voices on one shared microphone is still outstanding.
+
 ### Cited meeting minutes
 
 A signed-in person opens a recording, generates its transcript and then chooses **Generate meeting minutes**. At 1440 × 900, production Chrome measured the minutes region at 960 px on SQLite and PostgreSQL. Its topic, decision, disagreement and proposed-action entries include time buttons. Choosing a time plays the cited microphone track at the original passage. The browser scenario reopens the draft and checks that generating it made one text model call. Its desktop capture is attached by [the browser test](../../tests/meeting-minutes.spec.ts).

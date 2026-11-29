@@ -212,6 +212,7 @@ export default {
   "meet.transcript.title": "转写文字",
   "meet.transcript.destination": "贵组织的语音模型将处理此录音中的麦克风音轨。",
   "meet.transcript.generate": "生成转写文字",
+  "meet.transcript.estimatedVoice": "推测为声音 {voice}",
   "meet.transcript.endpoint": "麦克风 {endpoint}",
   "meet.transcript.silence": "未识别到语音。",
   "meet.transcript.state.queued": "等待转写",

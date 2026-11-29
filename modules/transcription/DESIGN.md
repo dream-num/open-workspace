@@ -15,3 +15,5 @@ A finished recognition is the original readable revision. The editor supplies th
 The product contracts are in [Calls, Meet and meeting records](../../docs/requirements-rtc-meet.md).
 
 `transcription.transcript.search` searches the words of an exact ready revision through the normal authorized reader. Each result retains its source microphone, time interval and attribution. A continuation belongs to the same workspace, transcript, revision and normalized query. Pages contain 20 passages by default and at most 50. Long scans yield to other requests and recheck access before returning. Private passages are tokenized per request.
+
+The recording model adapter numbers distinct provider speaker labels in order of first appearance within each microphone. It accepts a label only on the matching normalized time interval and words. The API and the page carry the anonymous estimate beside the device. Correcting or clearing a confirmed workspace member preserves the estimate and the original source.

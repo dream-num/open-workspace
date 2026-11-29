@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { access, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import sherpa from "sherpa-onnx-node";
+import { labelPassages, speakerChanges, speakerTurns } from "./diarization.ts";
 
 const rate = 16_000;
 export const model = "sherpa-whisper-tiny.en";
@@ -12,7 +13,7 @@ export async function installedWhisper(directory: string): Promise<WhisperVarian
   return files.includes("tiny.en-encoder.int8.onnx") ? "tiny.en" : "tiny";
 }
 
-export interface SpeechSegment { start: number; end: number; text: string; language?: string }
+export interface SpeechSegment { start: number; end: number; text: string; language?: string; speaker?: string }
 export interface Recognition { text: string; language: string; duration: number; segments: SpeechSegment[] }
 export type Recognize = (file: File, signal: AbortSignal, language?: string) => Promise<Recognition>;
 
@@ -42,7 +43,7 @@ async function samplesOf(file: File, ffmpeg: string, signal: AbortSignal) {
   return Float32Array.from({ length: pcm.length / 2 }, (_, i) => pcm.readInt16LE(i * 2) / 32768);
 }
 
-export async function whisper(directory: string, ffmpeg: string, variant: WhisperVariant = "tiny.en"): Promise<Recognize> {
+export async function whisper(directory: string, ffmpeg: string, variant: WhisperVariant = "tiny.en", speakerEntry?: URL): Promise<Recognize> {
   const encoder = join(directory, variant + "-encoder.int8.onnx");
   const decoder = join(directory, variant + "-decoder.int8.onnx");
   const tokens = join(directory, variant + "-tokens.txt");
@@ -53,6 +54,9 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
   });
   return async (file, signal, hint) => {
     const samples = await samplesOf(file, ffmpeg, signal);
+    const turns = speakerEntry ? await speakerTurns(speakerEntry, directory, samples, signal) : [];
+    const changes = speakerChanges(turns).map(seconds => Math.round(seconds * rate));
+    let nextChange = 0;
     const segments: SpeechSegment[] = [];
     const texts: string[] = [];
     const languages = new Set<string>();
@@ -68,6 +72,8 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
           if (energy < quietest) { quietest = energy; end = i + 160; }
         }
       }
+      while (nextChange < changes.length && changes[nextChange] <= at) nextChange++;
+      if (nextChange < changes.length) end = Math.min(end, changes[nextChange]);
       // The model may anchor its first word at the beginning of a digitally silent lead-in.
       let begin = at, last = end;
       while (begin < last && Math.abs(samples[begin]) <= 1 / 32768) begin++;
@@ -98,6 +104,7 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
         }
       }
     }
+    if (turns.length) labelPassages(segments, turns);
     return { text: texts.join(" "), language: languages.size > 1 ? "mul" : [...languages][0] ?? "und", duration: samples.length / rate, segments };
   };
 }

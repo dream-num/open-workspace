@@ -79,17 +79,24 @@ export function bufferedSpeech(engine: SpeechEngine, request: SpeechRequest): Sp
 const trimmed = (address: string) => address.replace(/\/+$/, "");
 const languageOf = (tag: string | undefined) => tag?.split("-")[0].toLowerCase();
 
-/** Compatible providers can attach a language to each passage. Keep it only on the matching SDK segment. */
+/** Attach provider metadata only to its exact SDK passage. Anonymous voice numbers are local to this microphone. */
 function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>) {
   const response = answer.responses.at(-1);
   const body = response && "body" in response ? response.body : undefined;
   const native = body && typeof body === "object" && "segments" in body && Array.isArray(body.segments) ? body.segments : [];
+  const voices = new Map<string, number>();
   return answer.segments.map((part, i) => {
     const { startSecond: start, endSecond: end, text } = part;
     const raw = native[i];
-    const language = raw?.start === start && raw?.end === end && raw?.text === text && typeof raw.language === "string"
-      ? canonicalize(raw.language) : undefined;
-    return { start, end, text, ...(language && { language }) };
+    if (raw?.start !== start || raw?.end !== end || raw?.text !== text) return { start, end, text };
+    const language = typeof raw.language === "string" ? canonicalize(raw.language) : undefined;
+    const label = typeof raw.speaker === "string" ? raw.speaker.trim() : "";
+    let speaker: number | undefined;
+    if (label && label.length <= 256 && label.toLowerCase() !== "unknown") {
+      speaker = voices.get(label) ?? voices.size + 1;
+      voices.set(label, speaker);
+    }
+    return { start, end, text, ...(language && { language }), ...(speaker && { speaker }) };
   });
 }
 

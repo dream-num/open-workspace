@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, fork } from "node:child_process";
 import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
-import { model, whisper, type Recognize } from "./recognizer.ts";
+import { labelPassages, speakerChanges } from "./diarization.ts";
+import { model, whisper, type Recognize, type SpeechSegment } from "./recognizer.ts";
 import { serveSpeech } from "./server.ts";
 
 async function setup(t: TestContext, recognize: Recognize, installedModel = model) {
@@ -113,4 +115,52 @@ test("a conventional AAC MP4 can seek back after its final sample table without 
   const result = await response.json();
   assert.match(result.text, /lovely child/i);
   assert.ok(result.duration > 60 && result.segments.some((part: { start: number }) => part.start > 45));
+});
+
+
+test("an estimated voice needs a majority interval and no competing speaker", () => {
+  assert.deepEqual(speakerChanges([{ start: 0, end: 3, speaker: 0 }, { start: 2, end: 2.5, speaker: 1 }, { start: 2.8, end: 4, speaker: 2 }, { start: 5, end: 7, speaker: 0 }]), [4.5]);
+  const passages: SpeechSegment[] = [[0, 2], [2, 3], [3, 4], [5, 6]].map(([start, end]) => ({ start, end, text: "Words." }));
+  labelPassages(passages, [
+    { start: 0.1, end: 2, speaker: 4 }, { start: 2, end: 3, speaker: 4 }, { start: 2.7, end: 2.9, speaker: 2 },
+    { start: 3, end: 3.5, speaker: 1 },
+  ]);
+  assert.deepEqual(passages.map(passage => passage.speaker), ["speaker_4", undefined, undefined, undefined]);
+});
+
+const fourSpeakers = process.env.WORKSPACE_SPEECH_DIARIZATION_SAMPLE;
+test("the public four-speaker Mandarin recording returns anonymous estimates and uncertain passages", { skip: !fourSpeakers || !multilingual }, async t => {
+  const recognize = await whisper(multilingual!, process.env.WORKSPACE_FFMPEG || "ffmpeg", "tiny", new URL("./main.ts", import.meta.url));
+  const service = await setup(t, recognize, "sherpa-whisper-tiny");
+  const response = await service.transcribe(new Blob([await readFile(fourSpeakers!)], { type: "audio/wav" }), "zh");
+  assert.equal(response.status, 200);
+  const { segments } = await response.json() as { segments: { start: number; end: number; speaker: string }[] };
+  const labels = new Set(segments.map(part => part.speaker));
+  assert.ok(labels.delete("unknown"), "the model must leave the ambiguous passages unattributed");
+  assert.equal(labels.size, 4);
+  assert.ok([...labels].every(label => /^speaker_\d+$/.test(label)));
+  assert.ok(segments.every(part => part.end > part.start && part.start >= 0 && part.end <= 57));
+});
+
+test("disconnecting or force-stopping the service stops an occupied native speaker worker", { timeout: 20_000 }, async t => {
+  for (const abrupt of [false, true]) {
+    const directory = await mkdtemp(join(tmpdir(), "ows-speaker-lifetime-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const service = fork(new URL("./fixtures/held-speaker.ts", import.meta.url), [directory], { execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    const ended = once(service, "exit");
+    t.after(() => { if (service.exitCode === null && service.signalCode === null) service.kill("SIGKILL"); });
+    const deadline = Date.now() + 7000;
+    let pid = 0;
+    while (!pid && Date.now() < deadline) {
+      pid = Number(await readFile(join(directory, "pid"), "utf8").catch(() => ""));
+      if (!pid) await wait(20);
+    }
+    assert.ok(pid > 0, "the isolated native speaker call actually began");
+    const alive = () => { try { process.kill(pid, 0); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; throw error; } };
+    if (abrupt) service.kill("SIGKILL"); else service.disconnect();
+    await ended;
+    const stopping = Date.now() + 3000;
+    while (alive() && Date.now() < stopping) await wait(20);
+    assert.equal(alive(), false, "the synchronous inference must end even when its owner was killed");
+  }
 });

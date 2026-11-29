@@ -11,7 +11,7 @@ import { fileRef } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CallExits } from "@open-workspace/server-core/call-exits";
-import type { ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
+import type { ArtifactPermissions, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
 import type { Calls, OriginEvents, OriginSchedule } from "@open-workspace/server-core/calls";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Documents } from "@open-workspace/server-core/documents";
@@ -116,6 +116,21 @@ export function createRecordings(options: RecordingServiceOptions) {
   const filing = documents && authorization ? driveFiling({ documents, authorization, memberships: options.memberships, now, log,
     schedule: async (workspace, origin, at) => options.schedule?.(workspace, origin, at), ...(options.calendar ? { calendar: options.calendar } : {}) }) : undefined;
   let cached: { key: string; client: RecorderClient } | undefined;
+  let parkTranscription: ((context: ExecutionContext, recording: string) => Promise<void>) | undefined;
+  const transcriptionSetting = (workspace: string) => configuration.value<(typeof transcriptionAfter)[number]>("recording.transcription", placesOf(workspace));
+  const automatic: NonNullable<RecordingSpeechSource["automatic"]> = {
+    onStart(park) { parkTranscription = park; },
+    waitsForFiling: Boolean(filing),
+    async revision(context, id) {
+      const row = await repository.get(context.workspace, id);
+      if (!row || row.deletedAt !== undefined || row.transcription !== "follows" || context.actor.kind !== "person" || row.startedBy.id !== context.actor.id) return;
+      if (filing && row.drive?.owner !== context.actor.id) return;
+      const setting = await transcriptionSetting(context.workspace);
+      if (!setting || setting === "off" || !(row.state === "ready" || (row.state === "partial" && setting === "ready-or-partial"))) return;
+      const schedule = await options.schedule?.(context.workspace, row.origin, row.startedAt ?? row.requestedAt);
+      if (schedule?.organizer === context.actor.id) return row.revision;
+    },
+  };
 
   /** The recorder this deployment has, or nothing: recording is then `not_configured` and calls go on (RTC-059). */
   async function recorder(): Promise<RecorderClient | undefined> {
@@ -204,12 +219,27 @@ export function createRecordings(options: RecordingServiceOptions) {
         operationId: input.operationId ?? context.idempotencyKey ?? randomUUID(), requestedAt: at, revision: 1, updatedAt: at,
         tracks: [], marks: [], objects: [], gaps: [],
       };
-      const added = await repository.atomically(async (store) => {
+      let park: typeof parkTranscription;
+      if (parkTranscription && context.actor.kind === "person" && schedule?.organizer === context.actor.id) {
+        const setting = await transcriptionSetting(context.workspace);
+        if (setting && setting !== "off") park = parkTranscription;
+      }
+      let optionalRefusal: unknown;
+      const add = (prepare?: typeof parkTranscription) => repository.atomically(async (store) => {
         const kept = await store.add(record);
         if (kept.id === record.id) {
+          if (prepare) {
+            try { await prepare(context, record.id); }
+            catch (error) { optionalRefusal = error; throw error; }
+          }
           await events.publish(context, "recording.call.changed", { call: record.call, recording: record.id, state: record.state }, { subject: record.call });
         }
         return kept;
+      });
+      const added = await add(park).catch(error => {
+        // Optional work can be refused, for example at the queue limit. Its transaction rolled back; capture still starts.
+        if (error !== optionalRefusal || !isWorkspaceError(error) || !["rate_limited", "forbidden", "not_enabled", "not_configured"].includes(error.code)) throw error;
+        return add();
       });
       follow(added.workspace, added.id);
     }
@@ -511,7 +541,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     const valid = tracks.flatMap((track) => track.segments.filter((segment) => segment.state === "valid"));
     const state: RecordingState = failure || !kept.length ? "failed" : complete ? "ready" : "partial";
     const reason = failure ?? (state === "failed" ? "No valid media was recorded." : state === "partial" ? "Some of the recording could not be kept; its gaps are marked." : recording.reason);
-    const after = await configuration.value<(typeof transcriptionAfter)[number]>("recording.transcription", placesOf(recording.workspace)) ?? "off";
+    const after = await transcriptionSetting(recording.workspace) ?? "off";
     const transcription: RecordingView["transcription"] = state === "failed" ? undefined : after === "off" ? "not_configured"
       : state === "ready" || after === "ready-or-partial" ? "follows" : "not_for_partial";
     for (;;) {
@@ -723,6 +753,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   return {
     status, start, stop, get, list, object, export: exportOf, share, delete: deleteOne, finalize, sweep, recover, retain, follow,
     /** Follows the recordings of a call whose media may have changed, at once. */
+    automatic,
     async changed(workspace: string, call: string) {
       const current = await repository.current(workspace, call);
       if (current) await follow(workspace, current.id);

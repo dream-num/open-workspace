@@ -72,6 +72,7 @@ export const CHAT_PRIVATE_INBOX = token<ChatPrivateInbox>("chat.private-inbox", 
 
 export interface ChatTargets {
   /** Verify the exact installed private channel and, for a received post, its named speaker. */
+  pairedParent?(workspace: string, address: PrivateChannelAddress, rule: string, native: string): Promise<string | undefined>;
   privateChannel?(context: ExecutionContext, target: string, route: string, authorize: () => Promise<void>, speaker?: string, installationRevision?: number):
     Promise<(PrivateChannelAddress & { name?: string }) | undefined>;
   /** A webhook can impose a smaller text or encoded byte limit than native Chat. */

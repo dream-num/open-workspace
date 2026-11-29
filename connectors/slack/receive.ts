@@ -67,7 +67,7 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
   } };
 }
 
-/** Ordinary private-channel text is separate from bot mentions, replies, edits and file events. */
+/** Ordinary private-channel text is separate from bot mentions, edits and file events. */
 export function readSlackPrivateMessage(delivery: PlatformDelivery, botUserId?: string): PlatformPrivateMessage | undefined {
   const body = envelope(delivery);
   if (!botUserId || body?.type !== "event_callback" || body.is_ext_shared_channel !== false || !id(body.event_id)) return;
@@ -77,11 +77,11 @@ export function readSlackPrivateMessage(delivery: PlatformDelivery, botUserId?: 
   if (["subtype", "edited", "bot_id", "app_id", "hidden", "files", "attachments"].some(key => key in event)) return;
   if (event.user_team !== undefined && event.user_team !== team || event.team !== undefined && event.team !== team) return;
   if (!id(event.user) || !/^[UW][A-Z0-9]+$/.test(event.user) || event.user === botUserId || !id(event.channel) || !/^[CG][A-Z0-9]+$/.test(event.channel)) return;
-  if (typeof event.text !== "string" || !event.text.trim() || !id(event.ts)) return;
+  if (typeof event.text !== "string" || !event.text.trim() || !id(event.ts) || !/^\d{1,12}\.\d{6}$/.test(event.ts)) return;
   const time = sentAt(event.ts);
   if (time === undefined) return;
   const thread = event.thread_ts;
-  if (thread !== undefined && (typeof thread !== "string" || !/^\d+\.\d{6}$/.test(thread) || sentAt(thread)! > time)) return;
+  if (thread !== undefined && (typeof thread !== "string" || !/^\d{1,12}\.\d{6}$/.test(thread) || BigInt(thread.replace(".", "")) > BigInt(event.ts.replace(".", "")))) return;
   return { installation: team, conversation: event.channel, message: event.ts, ...(thread && thread !== event.ts && { thread }),
     speaker: { platform: "slack", workspace: team, user: event.user }, text: event.text, sentAt: time };
 }

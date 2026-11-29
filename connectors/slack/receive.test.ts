@@ -83,8 +83,10 @@ test("only original same-team private text qualifies for an opted-in channel (BR
   assert.deepEqual(connector.privateMessage?.(delivered()), { installation: "TLOCAL", conversation: "CPRIVATE", message: "100.000234",
     speaker: { platform: "slack", workspace: "TLOCAL", user: "UADA" }, text: "A signed message", sentAt: 100000 });
   assert.equal(connector.read(delivered()).kind, "ignored");
+  assert.equal(connector.privateMessage?.(delivered({ thread_ts: "99.111111" }))?.thread, "99.111111");
+  assert.equal(connector.privateMessage?.(delivered({ thread_ts: "100.000234" }))?.thread, undefined);
   for (const changed of [{ channel_type: "channel" }, { channel_type: "im" }, { channel_type: "mpim" }, { user: "UBOT" },
-    { user_team: "TOTHER" }, { thread_ts: "99.111111" }, { bot_id: "B001" }, { subtype: "message_changed" }, { subtype: "message_deleted" },
+    { user_team: "TOTHER" }, { thread_ts: "100.000235" }, { thread_ts: "invalid" }, { subtype: "thread_broadcast" }, { bot_id: "B001" }, { subtype: "message_changed" }, { subtype: "message_deleted" },
     { files: [{}] }, { type: "app_mention" }]) assert.equal(connector.privateMessage?.(delivered(changed)), undefined);
   for (const shared of [undefined, true]) assert.equal(connector.privateMessage?.(delivered({}, { is_ext_shared_channel: shared })), undefined);
 });

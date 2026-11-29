@@ -19,6 +19,7 @@ const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL("../../apps/cli/src/main.ts", import.meta.url));
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test", team = "recovery@openworkspace.test";
+const absent = "nobody@openworkspace.test";
 const subject = "Signed packing list", text = "The packing slip is attached.", signature = "Case office";
 const base64 = Buffer.from([0, 13, 255, 4, 200, 9, 17]).toString("base64");
 
@@ -72,6 +73,19 @@ async function verifyCopies(t: TestContext, site: Site, viewer: Who, sender: Who
   assert.equal(file.name, "list.bin");
   assert.equal((await ok(site, viewer, "mail.attachment.get", { mailbox: team, message, attachment: file.blobId })).content, base64);
   assert.equal((await site.capability("mail.message.send", { mailbox: team, to: [alice], subject: "Read only", text: "blocked" }, viewer)).status, 403);
+  let messageId = "";
+  await t.waitFor(async () => {
+    const sent = await ok(site, sender, "mail.message.search", { mailbox: alice, folder: "sent", subject });
+    assert.equal(sent.messages.length, 1);
+    const receipt = await ok(site, sender, "mail.delivery.get", { mailbox: alice, message: sent.messages[0].id });
+    assert.equal(receipt.available, true);
+    assert.equal(receipt.user, "sender");
+    assert.deepEqual(Object.fromEntries(receipt.recipients.map((row: { recipient: string; status: string }) => [row.recipient, row.status])),
+      { [bob]: "delivered", [team]: "delivered", [absent]: "bounced" });
+    assert.ok(receipt.messageId);
+    messageId = receipt.messageId;
+  }, { timeout: 20_000, interval: 150 });
+  return messageId;
 }
 
 async function seedCopies(phase: TestContext, site: Site, origin: string, password: string) {
@@ -84,12 +98,13 @@ async function seedCopies(phase: TestContext, site: Site, origin: string, passwo
   await ok(site, admin, "mail.shared.member.set", { mailbox: team, user: "viewer", read: true, sendAs: false, manage: false });
   const before = await ok(site, sender, "mail.signature.get", { mailbox: alice });
   await ok(site, sender, "mail.signature.update", { mailbox: alice, expectedState: before.state, text: signature });
-  await ok(site, sender, "mail.message.send", { mailbox: alice, to: [team, bob], subject, text,
+  const sent = await ok(site, sender, "mail.message.send", { mailbox: alice, to: [team, bob, absent], subject, text,
     attachments: [{ name: "list.bin", type: "application/octet-stream", content: base64 }] });
   const read = await recipientInbox(origin, bob, password);
   await phase.waitFor(async () => assert.equal((await read()).filter(message => message.subject === subject).length, 1), { timeout: 10_000 });
-  await verifyCopies(phase, site, viewer, sender);
-  return { viewer, read };
+  const messageId = await verifyCopies(phase, site, viewer, sender);
+  assert.equal(messageId, sent.messageId);
+  return { viewer, read, messageId };
 }
 
 async function installTestMail(source: string) {
@@ -194,10 +209,11 @@ test("restore a connected PostgreSQL mail server and its PostgreSQL workspace ap
   const provider = await postgresMail(root, seed, local, originalMail, restoredMail);
   const key = join(root, "offline.key"), set = join(root, "workspace-backup");
   await writeFile(key, randomBytes(32).toString("base64"), { mode: 0o600 });
+  let originalMessageId = "";
   await t.test("deliver the original message to the company and its read-only shared mailbox", async phase => {
     const mail = await provider.start(phase, provider.original);
     const site = await accountsServer(phase, { ...original, ...mail });
-    await seedCopies(phase, site, mail.WORKSPACE_MAIL_STALWART_URL, local.passwords.bob);
+    originalMessageId = (await seedCopies(phase, site, mail.WORKSPACE_MAIL_STALWART_URL, local.passwords.bob)).messageId;
   });
 
   // With both source services stopped, the two snapshots describe the same point in time.
@@ -210,7 +226,7 @@ test("restore a connected PostgreSQL mail server and its PostgreSQL workspace ap
     const mail = await provider.start(phase, provider.recovered);
     const site = await accountsServer(phase, { ...restored, ...mail });
     await ok(site, await session(site, "admin"), "workspace.restore.release", { id: report.id });
-    await verifyCopies(phase, site, await session(site, "viewer"), await session(site, "sender"));
+    assert.equal(await verifyCopies(phase, site, await session(site, "viewer"), await session(site, "sender")), originalMessageId);
     const read = await recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, bob, local.passwords.bob);
     assert.equal((await read()).filter(message => message.subject === subject).length, 1);
     await assert.rejects(recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, bob, randomBytes(24).toString("hex")), { actual: 401 });

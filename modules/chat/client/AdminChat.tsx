@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { AdminForwardRules } from "./ForwardRules";
 import { ForwardPolicy } from "./ForwardPolicy";
 import "./chat.css";
 
@@ -40,7 +41,8 @@ export default function AdminChat() {
       <dt>{t("chat.adminHolds")}</dt><dd>{t("chat.adminCounts", { conversations: overview.conversations, messages: overview.messages })}</dd>
       <dt>{t("chat.adminBackup")}</dt><dd>{overview.lastBackup ? formatWhen(overview.lastBackup, locale) : t("chat.adminNoBackup")}</dd>
     </dl>}
-    <ForwardPolicy/>
+    <ForwardPolicy conversations={conversations ?? []}/>
+    <AdminForwardRules/>
     <h2>{t("chat.adminConversations")}</h2>
     {conversations && !conversations.length && <p className="ad-message">{t("chat.adminNone")}</p>}
     {conversations && conversations.length > 0 && <table className="ad-table" aria-label={t("chat.adminConversations")}>

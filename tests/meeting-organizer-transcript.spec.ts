@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { configureSpeech } from "../apps/api/src/transcription.testing.ts";
+import { configureMinutes } from "../apps/api/src/minutes.testing.ts";
 import type { RecordingView } from "../platform/core/src/call-artifacts.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
 import { made, watchCapture } from "./support/meet-capture.ts";
@@ -9,9 +9,9 @@ test.skip(process.env.WORKSPACE_TEST_EXPECT_MEDIA !== "ready" || process.env.WOR
   "Needs a running media service and recorder to capture the browser microphone.");
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 
-test("RTC-040: only the organizer opens the automatic transcript when different co-hosts start and stop recording", async ({ page: organizer, browser }, info) => {
+test("RTC-040 and RTC-048: a co-host admission starts recording and only the organizer receives the cited Smart Doc", async ({ page: organizer, browser }, info) => {
   test.setTimeout(180_000);
-  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models", "embedded", {
+  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models,minutes,office", "embedded", {
     WORKSPACE_RECORDING_ALLOWED: "true", WORKSPACE_RECORDING_TRANSCRIPTION: "ready",
   });
   const speech = await startModelStub();
@@ -32,7 +32,8 @@ test("RTC-040: only the organizer opens the automatic transcript when different 
     await expect.poll(async () => (await session(organizer))?.user?.name).toBe("Ada Lovelace");
     await expect.poll(async () => (await session(organizer))?.workspace?.id).toBe("default");
     const owner = (await session(organizer)).user.id;
-    await configureSpeech(asOrganizer, speech);
+    await configureMinutes(asOrganizer, speech);
+    for (const key of ["recording.autoStart", "minutes.automatic"]) await asOrganizer("admin.setting.change", { key, value: true, expectedVersion: 0 });
     const cohosts: string[] = [];
     for (const [member, name, email] of [[starter, "Bob Partner", "bob@example.test"], [stopper, "Grace Partner", "grace@example.test"]] as const) {
       const { body } = await asOrganizer("organization.invitation.create", { email, link: true });
@@ -57,7 +58,7 @@ test("RTC-040: only the organizer opens the automatic transcript when different 
     };
     await asOrganizer("meet.meeting.update", { meeting: meeting.id, cohosts });
     await watchCapture(organizer, server.origin);
-    for (const participant of [organizer, starter, stopper]) {
+    for (const participant of [starter, organizer, stopper]) {
       await participant.goto("about:blank");
       await participant.goto(server.origin + "/#/meet/" + meeting.code);
       await participant.getByRole("button", { name: "Join now" }).click();
@@ -65,11 +66,15 @@ test("RTC-040: only the organizer opens the automatic transcript when different 
     }
     await organizer.getByRole("button", { name: "Turn on microphone", exact: true }).click();
     await expect.poll(async () => (await made(organizer)).map(track => track.source)).toContain("microphone");
-    await starter.locator(".mc-bar-end").getByRole("button", { name: "Recording", exact: true }).click();
-    await starter.getByRole("button", { name: "Start recording", exact: true }).click();
-    await starter.getByRole("dialog").getByRole("button", { name: "Start", exact: true }).click();
     await expect(stopper.locator(".mr-pill")).toBeVisible();
     await expect.poll(async () => (await recordings(starter))[0]?.tracks.some(track => track.source === "microphone" && track.state === "receiving"), { timeout: 30_000 }).toBe(true);
+    const track = (await recordings(starter))[0].tracks.find(track => track.source === "microphone")!;
+    const citation = track.id + ":0";
+    const item = { kind: "topic", text: "A short meeting.", segments: [citation], due: null };
+    const script = await organizer.request.post(`http://127.0.0.1:${speech.port}/stub/script`, {
+      data: { model: "gpt-4.1", responses: [{ text: JSON.stringify({ items: [item] }) }] },
+    });
+    expect(script.ok()).toBe(true);
     // Leave the microphone running long enough for FFmpeg to receive and mux real Opus packets.
     await organizer.waitForTimeout(4_000);
     await stopper.locator(".mc-bar-end").getByRole("button", { name: "Recording", exact: true }).click();
@@ -92,12 +97,23 @@ test("RTC-040: only the organizer opens the automatic transcript when different 
     await organizer.goto(file);
     const panel = organizer.getByRole("region", { name: "Transcript" });
     await expect(panel.getByText("A short meeting.", { exact: true })).toBeVisible({ timeout: 30_000 });
+    const findDoc = async () => {
+      const { summary } = (await asOrganizer("minutes.summary.find", { transcript })).body;
+      if (!summary) return;
+      return (await asOrganizer("minutes.summary.get", { summary })).body.documentRef?.id as string | undefined;
+    };
+    await expect.poll(findDoc, { timeout: 60_000 }).toBeTruthy();
+    const document = (await findDoc())!;
+    const content = await asOrganizer("office.doc.read", { id: document });
+    expect(String(content.body)).toContain(citation);
+    expect(String(content.body)).toContain(item.text);
     const calls = await (await organizer.request.get(`http://127.0.0.1:${speech.port}/stub/requests`)).json() as { path: string; digest?: string }[];
     expect(calls.filter(call => call.path === "/v1/audio/transcriptions").map(call => call.digest)).toEqual([audio!.sha256]);
     const screenshot = info.outputPath("organizer-private-transcript.png");
     await panel.screenshot({ path: screenshot });
     await info.attach("organizer-private-transcript", { path: screenshot, contentType: "image/png" });
     for (const member of [starter, stopper]) {
+      expect([403, 404]).toContain((await call(member, "office.doc.read", { id: document })).status());
       expect((await recordings(member))[0]?.you.read).toBe(true);
       await member.goto("about:blank");
       await member.goto(file);

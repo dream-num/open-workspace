@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } from "./bin/mail.mjs";
+import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest, waitForOwnedMail } from "./mail.testing.mjs";
 
 /*
  * `open-workspace add mail --test` (E1, MAIL-011, MAT-01) end to end on this machine, with the JMAP stand-in of
@@ -128,6 +128,16 @@ test("mail readiness requires a domain list and detects a process exit during a 
   await started.promise;
   child.stdin.end();
   await assert.rejects(waiting, /Stalwart stopped before JMAP was ready \(0\)/);
+});
+
+test("readiness identifies a missing owned listener and HTTP refusal without exposing the response", async (t) => {
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
+  t.after(() => child.kill());
+  const connection = { port: 1, user: "test", secret: "private-test-value" };
+  await assert.rejects(waitForOwnedMail(child, connection, () => assert.fail("a foreign listener must never be asked"), 750),
+    /^Stalwart did not answer the authenticated JMAP readiness check within 0\.75 seconds \(\d+ probes, waiting for the process to own its loopback listener\)\.$/);
+  await assert.rejects(waitForMailTest(child, connection, async () => new Response(connection.secret, { status: 401 }), 300),
+    { message: /^Stalwart did not answer the authenticated JMAP readiness check within 0\.3 seconds \(\d+ probes, HTTP 401\)\.$/ });
 });
 
 test("mail readiness closes a stalled response, retries, and aborts a pending body on child exit", { timeout: 12_000 }, async (t) => {

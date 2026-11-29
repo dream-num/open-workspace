@@ -14,7 +14,7 @@ import { deferredMail } from "./deferred-mail.ts";
 import { qualifyWritingAuthority } from "../../apps/api/src/testing-mail-writing.ts";
 import { qualifySharedMailbox } from "../../apps/api/src/testing-mail-shared.ts";
 import { qualifyVacation } from "../../apps/api/src/testing-mail-vacation.ts";
-import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/bin/mail.mjs";
+import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/mail.testing.mjs";
 import { stalwartClient } from "../../modules/mail/server/providers/stalwart.ts";
 
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test";

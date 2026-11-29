@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { recipientInbox } from "../../apps/api/src/testing-mail-inbox.ts";
 import { accountsServer, PAGE } from "../../apps/api/src/testing.ts";
-import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/bin/mail.mjs";
+import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/mail.testing.mjs";
 import { stalwartClient } from "../../modules/mail/server/providers/stalwart.ts";
 import { checkMailDatabase, copyMailDatabase, isolateOriginals, postgresMail } from "./postgres-mail-native.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";

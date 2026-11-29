@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { emptyDovecotMailbox } from "@open-workspace/mail-server/testing/dovecot";
-import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } from "../../apps/server/bin/mail.mjs";
+import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } from "../../apps/server/mail.testing.mjs";
 import { qualifyMigration } from "../../apps/api/src/testing-mail-import.ts";
 import { createImportWorker } from "./server.ts";
 import { copyMailbox } from "./copy.ts";

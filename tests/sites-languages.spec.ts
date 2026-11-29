@@ -66,7 +66,7 @@ test("an editor declares a Site's languages, and a visitor reads it in English o
   await expect(rows.nth(1).getByRole("cell").nth(2)).toHaveAttribute("data-value", "2026-11-24");
 });
 
-test("GAT-23: a visitor's RTL Site isolates bound text and downloads the original values", async ({ page, request }) => {
+test("GAT-23: a visitor's RTL Site isolates bound text and downloads the original values", async ({ page, request }, info) => {
   const tag = Date.now().toString(36);
   const names = ["PO-42 (مراجعة)", "گزارش (PO-43)"];
   const sheet = await capability<{ id: string }>(request, "office.document.create", {
@@ -120,6 +120,7 @@ test("GAT-23: a visitor's RTL Site isolates bound text and downloads the origina
     const number = rows.nth(1).getByRole("cell").nth(1);
     await expect(number).toHaveText(shownAmount);
     await expect(number).toHaveAttribute("data-value", "1234.5");
+    if (locale === "ar-SA") await info.attach("Arabic bound records", { body: await frame.getByRole("table").screenshot(), contentType: "image/png" });
     const download = page.waitForEvent("download");
     await frame.getByRole("button", { name: "CSV" }).click();
     const saved = await (await download).path();

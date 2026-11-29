@@ -86,8 +86,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
       try {
         const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
         const source = task.sourceRead;
-        const results = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry] : []) : [];
-        const reads = results.map(entry => entry.toolCallId);
+        const reads = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry.toolCallId] : []) : [];
         const needsSource = source && !reads.length;
         if (needsSource && requestedSource) throw new Error("The selected content could not be read. Select it again and retry.");
         const draft = source?.replyDraft;

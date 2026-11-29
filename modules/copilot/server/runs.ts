@@ -858,6 +858,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       await store.putSession({ ...session, updatedAt: record.endedAt! });
       await events?.publish(live.base, "copilot.run.ended", { run: record.id, session: record.session, state: record.state }, { subject: record.session });
     }).catch(() => save(live));
+    live.bounded?.summary?.clear();
     live.ended = true;
     const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
     emit(live, { type: "run.finished", state: live.record.state, ...(proposal ? { identityProposal: proposal } : {}), ...(live.record.error ? { error: live.record.error } : {}) });

@@ -38,9 +38,11 @@ export function selectedMailSummary() {
       // Ordinary tool events are persisted in run history. Keep private bodies in this run's memory.
       return { text: "Read the selected mail conversation.", isError: false };
     },
+    clear() { read = undefined; },
     parts(available: number) {
       if (!read) throw new WorkspaceError("forbidden", "The selected conversation was not read.");
       const { thread, limit } = read;
+      read = undefined;
       const fail = () => new WorkspaceError("invalid_input", "This conversation is too long to summarize in full with the remaining model calls. Open a shorter conversation to use this action.");
       if (available < 1) throw fail();
       if (thread.messages.reduce((sum, row) => sum + row.text.length + row.from.length, thread.subject.length) <= limit) {

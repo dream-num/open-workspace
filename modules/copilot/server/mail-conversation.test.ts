@@ -22,7 +22,9 @@ test("a long body keeps its identity, exact characters and final update across c
   const summary = selectedMailSummary();
   summary.capture(input, 140);
   assert.throws(() => summary.parts(1), /too long to summarize in full/);
+  summary.capture(input, 140);
   const chunks = summary.parts(50).parts;
+  assert.throws(() => summary.parts(50), /was not read/);
   assert.ok(chunks.length > 2 && chunks.every(chunk => chunk.length <= 140));
   const rows = chunks.flatMap(chunk => JSON.parse(chunk).messages);
   assert.equal(rows.filter(row => row.message === 1).map(row => row.text).join(""), text);
@@ -38,5 +40,6 @@ test("an exact one-part input stays whole while an extra code unit needs a secon
   assert.deepEqual(summary.parts(1).parts, [JSON.stringify(source(text))]);
   summary.capture(source(text + "y"), limit);
   assert.throws(() => summary.parts(1), /too long/);
+  summary.capture(source(text + "y"), limit);
   assert.equal(summary.parts(2).parts.flatMap(part => JSON.parse(part).messages).map(item => item.text).join(""), text + "y");
 });

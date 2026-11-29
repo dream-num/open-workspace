@@ -59,7 +59,7 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
       };
       async function display() {
         const found = await privateChannel!(context, target.id, route, authorize, {
-          speaker: message.speaker.user, installationRevision: binding.installationRevision, text: message.text,
+          speaker: message.speaker.user, installationRevision: binding.installationRevision, text: message.text, textLimit: MESSAGE_LIMIT,
         });
         if (!found?.name || found.text === undefined || found.installation !== address.installation || found.conversation !== address.conversation)
           throw new WorkspaceError("forbidden", "The incoming channel or its author is no longer authorized.");

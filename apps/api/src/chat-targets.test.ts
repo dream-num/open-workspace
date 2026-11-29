@@ -364,6 +364,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await incoming("late-before-consent", earlier, "Authored under old consent"), 200);
     await flush();
     assert.ok(!(await history()).messages.some((item: { text: string }) => ["Withdrawn", "Authored under old consent", "Ambiguous profile consent"].includes(item.text)));
+    const full = "x".repeat(4096 - "<@U0ADA>".length);
+    assert.equal(await incoming("fits-before-name-expansion", stamp(), full + "<@U0ADA>", testSecret, pastRoot), 200);
+    await flush();
+    assert.ok((await replies(root.id)).some(item => item.text === full + "@\u2026"), "name expansion preserves all the original prose at the Chat size limit");
     assert.equal(await incoming("peer-removed", stamp(), "Before final delivery <@U0ADA>.", testSecret, pastRoot), 200);
     const peerReads = stand.removePeerBeforeMatrixPost();
     await flush();

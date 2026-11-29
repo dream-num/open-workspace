@@ -621,10 +621,17 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!current?.has(speaker) || !await sameChannel()) return;
       await authorize();
       if (!references.length) return { ...address, name, text };
+      const hidden = "@\u2026";
+      // Reserve the whole source prose and one neutral label per reference before expanding any names.
+      let remaining = post.textLimit - text.length + references.reduce((space, ref) => space + ref.end - ref.start - hidden.length, 0);
       let rendered = "", start = 0;
       for (const ref of references) {
         const mentioned = current.has(ref.user) ? names.get(ref.user) : undefined;
-        rendered += text.slice(start, ref.start) + "@" + (mentioned ?? "\u2026");
+        const named = mentioned ? "@" + mentioned : hidden;
+        const extra = named.length - hidden.length;
+        const label = extra <= remaining ? named : hidden;
+        remaining -= label.length - hidden.length;
+        rendered += text.slice(start, ref.start) + label;
         start = ref.end;
       }
       return { ...address, name, text: rendered + text.slice(start) };

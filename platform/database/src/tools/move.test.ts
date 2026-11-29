@@ -525,7 +525,24 @@ test("a move goes only into an empty database, and leaves it as it was when it i
   const { directory } = await seeded();
   const url = await targetDatabase();
   await moveToPostgres({ directory, url });
-  await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data \(in files\)/);
+  await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data/);
+});
+
+test("a move preserves unrecognized source data and a customized destination organization", async t => {
+  const { directory } = await seeded();
+  const source = openDatabase(directory, workspaceMigrations);
+  try {
+    source.exec("CREATE TABLE operator_extension (annotation TEXT); INSERT INTO operator_extension VALUES ('keep me')");
+    await assert.rejects(moveToPostgres({ directory, url: "postgres://127.0.0.1:1/unopened" }), /unsupported table \(operator_extension\)/);
+    assert.equal(source.prepare("SELECT annotation FROM operator_extension").get()?.annotation, "keep me");
+    source.exec("DELETE FROM operator_extension");
+  } finally { source.close(); }
+  const url = await targetDatabase();
+  const target = await openPostgres(url, workspaceMigrations);
+  t.after(() => target.close());
+  await target.pool.query("UPDATE workspaces SET name = 'Existing workspace' WHERE id = 'default'");
+  await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data \(in workspaces\)/);
+  assert.equal((await target.pool.query("SELECT name FROM workspaces WHERE id = 'default'")).rows[0].name, "Existing workspace");
 });
 
 const nativeTransfer = typeof Reflect.get(postgresSDK, "transferSQLiteCollaboration") === "function";

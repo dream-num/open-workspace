@@ -41,6 +41,13 @@ export async function moveToPostgres(options: { directory: string; url: string; 
     if (applied.join() !== expected.join()) {
       throw new MoveRefused("The SQLite database is not at this release's schema. Start the server of this release on it once, stop it, and move again.");
     }
+    const knownTables = new Set([...workspaceTables, "schema_migrations", "knowledge_fts"]);
+    const inventory = source.prepare("SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'view' AND name NOT GLOB 'sqlite_*'").all() as { name: string; type: string }[];
+    for (const { name, type } of inventory) {
+      // The external-content search index and its FTS shadows are rebuilt from knowledge_passages on PostgreSQL.
+      if (knownTables.has(name) || (type === "shadow" && name.startsWith("knowledge_fts_"))) continue;
+      if (source.prepare(`SELECT 1 FROM ${quote(name)} LIMIT 1`).get()) throw new MoveRefused(`The SQLite database contains data in an unsupported table (${name}).`);
+    }
     const plan = inspectNativeMove(options.directory);
     if (plan.state === "refused") throw new MoveRefused(plan.reason);
 
@@ -51,14 +58,17 @@ export async function moveToPostgres(options: { directory: string; url: string; 
       try {
         const tables: MoveReport["tables"] = [];
         await client.query("BEGIN");
-        await client.query(`LOCK TABLE ${workspaceTables.map(quote).join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
+        const inventory = await client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> 'schema_migrations' ORDER BY tablename");
+        const names = inventory.rows.map(row => row.tablename);
+        await client.query(`LOCK TABLE ${names.map(quote).join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
         // The schema's steps make the first organization in every new database, and the one moved in takes its place.
-        for (const table of workspaceTables.filter((name) => name !== "workspaces")) {
+        for (const table of names.filter((name) => name !== "workspaces")) {
           const { rows } = await client.query<{ any: boolean }>(`SELECT EXISTS (SELECT 1 FROM ${quote(table)}) AS any`);
           if (rows[0].any) throw new MoveRefused(`The PostgreSQL database already holds workspace data (in ${table}). Move into an empty database.`);
         }
-        const seeded = (await client.query<{ id: string }>("SELECT id FROM workspaces")).rows.map((row) => row.id);
-        if (seeded.some((id) => id !== "default")) throw new MoveRefused("The PostgreSQL database already holds workspace data (in workspaces). Move into an empty database.");
+        const seed = { id: "default", name: "My organization", join_policy: "anyone", created_by: "system", group_members: "organization" };
+        const customized = await client.query("SELECT 1 FROM workspaces WHERE to_jsonb(workspaces) - 'created_at' <> $1::jsonb LIMIT 1", [seed]);
+        if (customized.rowCount) throw new MoveRefused("The PostgreSQL database already holds workspace data (in workspaces). Move into an empty database.");
         if (plan.state === "transfer") {
           native = await prepareNativeMove(options.directory, target, options.objects);
           await native.run(client);

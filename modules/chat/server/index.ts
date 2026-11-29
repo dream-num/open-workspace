@@ -1,3 +1,4 @@
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
 import { flowMessages } from "./flow-messages.ts";
 import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
@@ -52,7 +53,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [{ ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [{ ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -137,8 +138,8 @@ export const chat: ServerModule = {
       notifications && roles && readMembership ? {
         notify: notifications.notify.bind(notifications),
         roles: (workspace, users) => readMembership(() => roles(workspace, users)),
-      } : undefined, flowPort);
-    const flowMessage = flowMessages({ chat: service, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), forward, targets: () => services.find(CHAT_TARGETS) });
+      } : undefined, flowPort, services.find(TASKS));
+    const flowMessage = flowMessages({ chat: service, handover: deliveries, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), forward, targets: () => services.find(CHAT_TARGETS) });
     services.provide(CHAT_FORWARD_DISPATCH, {
       allowFlow: flowMessage.allowFlow,
       resolve: (context, target, review) => review.rule ? deliveries.resolve(context, target, review) : forward.resolveDispatch(context, target, review),
@@ -155,6 +156,14 @@ export const chat: ServerModule = {
       async handle(event) {
         const { flow, id } = event.data as { flow: string; id: string };
         if (await isOn(event.workspace)) await deliveries.flowEnded(event.workspace, flow, id);
+      },
+    });
+    events?.subscribe({ name: "chat.forwardFlowTargetEnded", types: ["workspace.task.completed", "workspace.task.failed", "workspace.task.cancelled"],
+      wants: event => (event.data as { kind: string }).kind === "identity.platform.target.send" && /^[a-f0-9]{64}$/.test(event.correlationid),
+      async handle(event) {
+        const source = await events.get(event.correlationid);
+        if (source?.module !== "chat" || source.workspace !== event.workspace || source.type !== "chat.forwardrule.message" || !await isOn(event.workspace)) return;
+        await deliveries.flowEnded(source.workspace, (source.data as { flow: string }).flow, source.id);
       },
     });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });

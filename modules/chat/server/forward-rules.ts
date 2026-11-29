@@ -15,8 +15,10 @@ const absent = () => new WorkspaceError("not_found", "That forwarding rule is un
 const stale = () => new WorkspaceError("conflict", "That rule changed. Read its current settings again.");
 const denied = () => new WorkspaceError("forbidden", "Only a current manager of this space may enable forwarding.");
 const outside = (recipient: RuleRecipient) => recipient.kind === "target" || recipient.kind === "outsidePerson";
+export const forwardRuleVersion = (row: Pick<StoredForwardRule, "version" | "flow">) => row.version + (row.flow ? 1 : 0);
+export const ruleOfFlow = (file: string) => /^chat-rule-([a-f0-9]{64})-[a-f0-9-]{36}$/.exec(file)?.[1];
 const publicView = ({ rule, version, sourceName, destinations, flow }: StoredForwardRule): ForwardRuleView => ({
-  rule, version: version + (flow ? 1 : 0), sourceName, destinations, ...(flow && { flow }),
+  rule, version: forwardRuleVersion({ version, flow }), sourceName, destinations, ...(flow && { flow }),
 });
 
 export const forwardStopReasons: Record<RuleStopReason, string> = {

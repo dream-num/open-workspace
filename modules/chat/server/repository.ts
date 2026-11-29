@@ -121,7 +121,7 @@ export interface StoredForwardRule extends ForwardRuleView {
   candidate?: { id: string; manager: string; version: number };
   /** The previous sender drains every pre-handover position, including any outstanding transport receipt. */
   flowAfter?: number;
-  pending?: { message: string; position: number; task?: string; flowEvent?: string };
+  pending?: { message: string; position: number; task?: string; flowEvent?: string; sourceRevision?: string; targets?: string[] };
 }
 export interface ChatRepository {
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;

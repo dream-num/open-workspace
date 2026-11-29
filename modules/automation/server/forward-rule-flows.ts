@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { chatFlowSend } from "@open-workspace/core/recipient";
 import { flowDslVersion, type FlowDocument } from "@open-workspace/automation-contracts";
 import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -17,8 +19,8 @@ export function forwardingFlows(flows: DocumentFlows, documents: Documents, regi
         document: { dsl: flowDslVersion, namespace: context.workspace, name: "forward-message", version: "1.0.0", title: input.name },
         schedule: { on: { one: { with: { type: "chat.forwardrule.message", data: { conversation: input.conversation, rule: input.rule, flow: input.flow } } } } },
         do: [
-          { read: { call: "chat.forward.preview:1@default", with: { conversation: input.conversation, message: "${ $workflow.input[0].data.message }", recipients: [{ recipient: input.recipient }] }, export: { as: "${ $context + {forward: .} }" } } },
-          { send: { call: "chat.flowmessage.send:1@default", with: { recipients: [input.recipient], text: "${ $context.forward.destinations[0].text }" } } },
+          { forward: { call: "chat.forwardrule.preview:1@default", with: { conversation: input.conversation, message: "${ $workflow.input[0].data.message }", recipient: input.recipient, example: "Example" }, export: { as: "${ $context + {forward: .} }" } } },
+          { send: { call: `${chatFlowSend}:1@default`, with: { recipients: [input.recipient], text: "${ $context.forward.destinations[0].text }" } } },
         ],
       };
       const allowed = await registry.check("automation.flow.create", { definition, name: input.name }, context);
@@ -30,6 +32,8 @@ export function forwardingFlows(flows: DocumentFlows, documents: Documents, regi
       const { flow, file } = await flows.editable(context, input.flow);
       if (flow.owner.id !== context.actor.id) throw new WorkspaceError("forbidden", "The staged flow belongs to another manager.");
       const view = await flows.view(context, flow, file);
+      if (!isDeepStrictEqual(view.definition, definition) || view.enabled && (!input.enabled || view.activeRevision !== view.draftRevision || view.enabledBy?.id !== context.actor.id))
+        throw new WorkspaceError("conflict", "The staged flow was edited before taking over this rule.");
       if (input.enabled && !view.enabled) {
         const { idempotencyKey: _parent, ...caller } = context;
         await registry.execute("automation.flow.turnon", { id: input.flow, revision: view.draftRevision }, caller);
@@ -42,8 +46,8 @@ export function forwardingFlows(flows: DocumentFlows, documents: Documents, regi
       let run = await repository.documentRun(workspace, id);
       if (!run) { await runner.starting(event, false, flow); run = await repository.documentRun(workspace, id); }
       if (run && run.flow !== flow) throw new WorkspaceError("conflict", "That notification belongs to a different flow.");
-      if (!run || run.state === "done" || run.state === "suppressed") return "done";
-      if (run.state === "failed" || run.state === "cancelled") return "failed";
+      if (!run || run.state === "done") return "done";
+      if (run.state === "failed" || run.state === "cancelled" || run.state === "suppressed") return "failed";
       return "waiting";
     },
   };

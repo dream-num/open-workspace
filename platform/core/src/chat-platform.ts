@@ -113,16 +113,16 @@ export interface PlatformCredentialRequest {
 /** The bearer for later requests and the seconds it stays valid, counted from the platform's answer. */
 export type PlatformBearer = { bearer: string; expiresIn: number } | PlatformFailure;
 
-export interface PlatformPrivateMessage {
+export type PlatformPrivateMessage = {
   /** The original provider message at the root of this reply. */
   thread?: string;
   installation: string;
   conversation: string;
   message: string;
-  speaker: PlatformSpeaker;
   text: string;
   sentAt: number;
-}
+} & ({ change?: undefined; speaker: PlatformSpeaker } | { change: "edit"; sequence: number; speaker: PlatformSpeaker }
+  | { change: "remove"; sequence: number });
 
 export interface PlatformManifestOptions {
   /** Explicit administrator consent for receiving private-channel posts in individually paired rooms. */

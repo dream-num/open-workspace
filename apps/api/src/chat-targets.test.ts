@@ -267,12 +267,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(stand.slackPosts.length, 0, "a reply to an unpaired historical root stays inside the workspace");
     const rawWords = "Ask <@U0ADA> and <@U0ADA|Spoofed>. Copy <@UNSEEN> and <@UWRONGTEAM>.";
     const words = "Ask @Robin Lane and @Robin Lane. Copy @\u2026 and @\u2026.";
-    const incoming = async (delivery: string, ts: string, text = rawWords, secret = testSecret, thread?: string) => {
+    const webhook = async (delivery: string, event: object, secret = testSecret) => {
       const body = JSON.stringify({ type: "event_callback", event_id: delivery, team_id: "T0UNIVER", is_ext_shared_channel: false,
-        event: { type: "message", channel_type: "group", channel: "G0BOARD01", user: "UOUTSIDE", ts, text, ...(thread && { thread_ts: thread }) } });
+        event: { type: "message", channel_type: "group", channel: "G0BOARD01", ...event } });
       const sig = signed(body, String(Math.floor(Date.now() / 1000)), secret);
       return (await ws.call("POST", new URL(made.requestUrl).pathname, body, { "content-type": "application/json", ...sig.headers as Headers })).status;
     };
+    const incoming = (delivery: string, ts: string, text = rawWords, secret = testSecret, thread?: string) =>
+      webhook(delivery, { user: "UOUTSIDE", ts, text, ...(thread && { thread_ts: thread }) }, secret);
+    const revise = (delivery: string, ts: string, at: string, text?: string) => webhook(delivery, text === undefined
+      ? { subtype: "message_deleted", deleted_ts: ts, event_ts: at }
+      : { subtype: "message_changed", message: { type: "message", ts, user: "UOUTSIDE", edited: { user: "UOUTSIDE", ts: at }, text } });
     const stamp = () => (Date.now() / 1000).toFixed(6);
     const ts = stamp();
     assert.equal(await incoming("rule-consent-boundary", (rule.rule.createdAt / 1000).toFixed(6), "Ambiguous rule consent"), 200);
@@ -365,6 +370,30 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await flush();
     assert.equal((await replies(root.id)).length, 1);
     assert.equal(stand.slackPosts.length, 1, "neither incoming post echoed to Slack");
+    const revisionTime = Math.floor(Date.now() / 1000) + 3;
+    const firstEdit = revisionTime + ".000001", secondEdit = revisionTime + ".000002", removed = revisionTime + ".000003";
+    const childId = (await replies(root.id))[0].id;
+    const detail = (message: string) => mcp("chat.message.get", { conversation: room.id, message });
+    await revise("edit-child", childTs, secondEdit, "Updated <@U0ADA>");
+    await flush();
+    assert.equal((await detail(childId)).text, "Updated @Robin Lane");
+    await revise("earlier-edit-child", childTs, firstEdit, "Stale text");
+    await revise("retry-edit-child", childTs, secondEdit, "Updated <@U0ADA>");
+    await flush();
+    assert.deepEqual((await replies(root.id)).map(item => item.text), ["Updated @Robin Lane"]);
+    const lateOriginal = revisionTime + ".000000";
+    await revise("early-edit", lateOriginal, firstEdit, "Edited before arrival");
+    await flush();
+    await incoming("late-original", lateOriginal, "Original before edit", testSecret, pastRoot);
+    await flush();
+    assert.ok((await replies(root.id)).some(item => item.text === "Edited before arrival"));
+    await revise("remove-child", childTs, removed);
+    await flush();
+    await revise("edit-after-remove", childTs, revisionTime + ".000004", "Never restored");
+    await flush();
+    assert.equal((await detail(childId)).text, "");
+    assert.ok((await detail(childId)).removed);
+    assert.equal(stand.slackPosts.length, 1, "revisions never send the incoming text back");
     stand.loseNextPostAnswer();
     await call("chat.message.send", { conversation: room.id, thread: root.id, text: "Native reply to Slack root" }, reader);
     await flush();
@@ -381,6 +410,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     while (stand.receiptLookups.length < 5 && Date.now() < recoveryDeadline) { await new Promise(resolve => setTimeout(resolve, 100)); await flush(); }
     assert.deepEqual(stand.receiptLookups.slice(2), ["conversations.history", "conversations.history", "conversations.history"]);
     assert.equal(stand.slackPosts.length, 3, "a retry reads back the posted root without posting a second time");
+    await revise("delete-native-through-slack", posted.ts, revisionTime + ".000005");
+    await flush();
+    assert.equal((await detail(nativeRoot.id)).text, "Parent from native Chat");
     const replyTs = Math.floor(Date.now() / 1000 + 1) + ".000020";
     await incoming("reply-to-accepted-native-root", replyTs, "Slack reply to native root", testSecret, posted.ts);
     await flush();

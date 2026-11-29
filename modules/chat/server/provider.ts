@@ -74,7 +74,7 @@ export interface ChatProvider {
   setRoom(workspace: string, room: string, details: { name?: string; description?: string }): Promise<void>;
   /** Sends a message as its sender. The same `transaction` sends it once, however often it is asked. */
   send(workspace: string, room: string, sender: string, message: ProviderMessage, transaction: string, authorize?: () => Promise<void>): Promise<Extract<ProviderEvent, { type: "message" }>>;
-  edit(workspace: string, room: string, sender: string, target: string, message: ProviderMessage, transaction: string): Promise<{ eventId: string; at: number }>;
+  edit(workspace: string, room: string, sender: string, target: string, message: ProviderMessage, transaction: string, authorize?: () => Promise<void>): Promise<{ eventId: string; at: number }>;
   react(workspace: string, room: string, user: string, target: string, emoji: string, transaction: string): Promise<{ eventId: string; at: number }>;
   /** Finish a pending edit transaction during retention: an existing edit wins, otherwise an empty replacement does. */
   settleEdit(workspace: string, room: string, sender: string, target: string, transaction: string): Promise<string>;
@@ -93,7 +93,7 @@ export interface ChatProvider {
    */
   transcript(workspace: string, room: string, target: string, transcript: { id: string; text: string; language?: string }, transaction: string): Promise<{ eventId: string; at: number }>;
   /** Removes an event for everyone: a message, an edit or a reaction. The workspace decided who may. */
-  redact(workspace: string, room: string, target: string, reason?: string): Promise<void>;
+  redact(workspace: string, room: string, target: string, reason?: string, authorize?: () => Promise<void>): Promise<void>;
   /** The messages of these events, as the room's administrator reads them; one the provider cannot give is left out. */
   read(workspace: string, room: string, eventIds: string[]): Promise<Map<string, ProviderEvent>>;
   /** Events whose text matches, newest first, in these rooms, and where to go on. The workspace decides what of it a person sees. */

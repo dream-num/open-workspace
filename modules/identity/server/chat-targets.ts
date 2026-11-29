@@ -295,9 +295,9 @@ export function chatTargets(chat: ChatTargetServices) {
       let text = input.text;
       if (typeof id !== "string" || typeof text !== "string" || !isUse(use)) throw new WorkspaceError("invalid_input", "A send to a chat target is queued through CHAT_TARGETS.send, with what it is for.");
       const review = use.review, delivery = use.delivery;
-      type PairReceipt = { ids: PlatformMessagePair; root: boolean };
+      type PairReceipt = { ids: PlatformMessagePair };
       async function finish(result: TargetSent, pair?: PairReceipt) {
-        if (result.sent && pair) await recordPrivatePair(repository, events, context, pair.ids, pair.root);
+        if (result.sent && pair) await recordPrivatePair(repository, events, context, pair.ids);
         if (review?.rule && delivery && typeof id === "string") await chat.forward?.()?.finished?.(context, id, review, result);
         if (review && delivery && chat.audit) {
           await chat.audit.add({ id: `chat-forward-result:${delivery}`, workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel,
@@ -419,7 +419,7 @@ export function chatTargets(chat: ChatTargetServices) {
       if (result.sent && pair && review?.rule) {
         if (!result.remote || !/^\d{1,12}\.\d{6}$/.test(result.remote)) return finish(failure("unknown"));
         accepted = { ids: { installation: pair.installation, conversation: pair.conversation, rule: review.rule.id,
-          outside: result.remote, native: review.message }, root: !pair.root };
+          outside: result.remote, native: review.message } };
       }
       if (delivery) await saveCheckpoint({ delivery, result: receipt, ...(accepted && { pair: accepted }) });
       return finish(receipt, accepted);
@@ -626,7 +626,7 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       if (!await sameChannel()) return;
       const address = { installation: connection.id, conversation };
-      if (!post) { await authorize(); return address; }
+      if (post?.speaker === undefined) { await authorize(); return address; }
       const { speaker, text } = post;
       const people = connector.privateSpeaker, roster = connector.members;
       if (!roster) return;

@@ -67,19 +67,19 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await info.attach("Paired private channel", { path: screenshot, contentType: "image/png" });
     await rules.getByRole("button", { name: "Close" }).click();
     const parent = (Date.now() / 1000).toFixed(6);
-    async function deliver(event: string, ts: string, text: string, thread?: string) {
+    async function deliver(event: string, message: object) {
       const at = String(Math.floor(Date.now() / 1000));
       const body = JSON.stringify({ type: "event_callback", team_id: "TBR9TEAM", event_id: event, is_ext_shared_channel: false, event: {
-        type: "message", channel_type: "group", channel: "GBR9BOARD", ts, user: "UBR9VISITOR", text, ...(thread && { thread_ts: thread }) } });
+        type: "message", channel_type: "group", channel: "GBR9BOARD", ...message } });
       const signature = "v0=" + createHmac("sha256", secret).update("v0:" + at + ":" + body).digest("hex");
       const response = await page.request.post(origin + new URL(made.requestUrl).pathname, { data: body,
         headers: { "content-type": "application/json", "x-slack-request-timestamp": at, "x-slack-signature": signature } });
       expect(response.status()).toBe(200);
     }
     const child = (Date.now() / 1000 + 0.001).toFixed(6);
-    await deliver("EvBR9Reply", child, "Please use the east entrance.", parent);
+    await deliver("EvBR9Reply", { ts: child, user: "UBR9VISITOR", text: "Please use the east entrance.", thread_ts: parent });
     const shown = "The private shipment arrives on Friday. Ask @Robin Lane.";
-    await deliver("EvBR9", parent, "The private shipment arrives on Friday. Ask <@UBR9PEER>.");
+    await deliver("EvBR9", { ts: parent, user: "UBR9VISITOR", text: "The private shipment arrives on Friday. Ask <@UBR9PEER>." });
     const post = page.getByRole("log", { name: "Messages", exact: true }).getByRole("article").filter({ hasText: "The private shipment arrives on Friday." });
     await expect(post.getByText("Alex Stone (Slack)", { exact: true })).toBeVisible();
     await expect(post.getByRole("link", { name: /Alex Stone/ })).toHaveCount(0);
@@ -101,9 +101,18 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await draft.fill("We will meet you there.");
     await draft.press("Enter");
     await expect(thread.getByText("We will meet you there.", { exact: true })).toBeVisible();
+    const when = () => (Date.now() / 1000).toFixed(6);
+    await deliver("EvBR9Edit", { subtype: "message_changed", message: { type: "message", ts: child, thread_ts: parent,
+      user: "UBR9VISITOR", text: "Please use the west entrance.", edited: { user: "UBR9VISITOR", ts: when() } } });
+    await expect(thread.getByText("Please use the west entrance.", { exact: true })).toBeVisible();
+    await expect(thread.getByText("Please use the east entrance.", { exact: true })).toHaveCount(0);
+    await deliver("EvBR9Remove", { subtype: "message_deleted", deleted_ts: child, event_ts: when() });
+    await expect(thread.getByText("Message removed", { exact: true })).toBeVisible();
+    await expect(thread.getByText("Please use the west entrance.", { exact: true })).toHaveCount(0);
+    await expect(thread.getByText("We will meet you there.", { exact: true })).toBeVisible();
     await info.attach("Paired private thread", { body: await thread.screenshot(), contentType: "image/png" });
     await thread.getByRole("link", { name: "Close thread" }).click();
-    await expect(post.getByRole("link", { name: /2 replies/ })).toBeVisible();
+    await expect(post.getByRole("link", { name: /1 reply/ })).toBeVisible();
     await post.hover();
     await post.getByRole("button", { name: "More options" }).click();
     await post.getByRole("button", { name: "Forward", exact: true }).click();

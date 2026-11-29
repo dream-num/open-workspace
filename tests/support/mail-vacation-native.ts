@@ -86,16 +86,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "workspace-vacation-"));
   let child: Awaited<ReturnType<typeof startMailTest>>;
+  async function stopMail() {
+    if (child && child.exitCode === null && !child.signalCode) {
+      const stopped = once(child, "exit"); child.kill("SIGTERM"); await stopped;
+    }
+    child = undefined;
+  }
   try {
     const asset = STALWART.assets[process.platform + "-" + process.arch];
     const local = await addMailTest({ data: scratch, log() {}, loadClient: async () => ({ stalwartClient }),
       fetch: async (input: Parameters<typeof fetch>[0], options?: RequestInit) => String(input) === releaseUrl(STALWART.version, asset.file)
         ? new Response(await readFile(archive!)) : fetch(input, options) });
-    child = await startMailTest(scratch, {});
-    assert.ok(child);
+    async function startMail() {
+      child = await startMailTest(scratch, {});
+      assert.ok(child);
+      await waitForMailTest(child, local);
+    }
+    await startMail();
     const url = "http://127.0.0.1:" + local.port;
     const client = stalwartClient({ url, user: "admin", secret: local.secret });
-    await waitForMailTest(child, local);
     assert.ok((await client.domains()).some(domain => domain.name === "openworkspace.test"));
     async function readSigned(subject: string, text: string) {
         await t.waitFor(async () => { assert.ok((await client.list(alice, 30)).some(item => item.subject === subject)); }, { timeout: 15_000 });
@@ -106,6 +115,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
         assert.equal(mail?.text.replace(/\r\n/g, "\n").trimEnd(), text);
     }
     const temporary = await deferredMail(t, url, local.secret);
+    // A full settings reload also waits for DNS initialization. Start the persisted SMTP route through normal readiness.
+    await stopMail();
+    await startMail();
     const web = process.env.WORKSPACE_TEST_MAIL_WEB_ROOT ? await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT, readSigned) : undefined;
     await t.test("MAT-02, MAT-03: members use the native shared mailbox and trace delivery outcomes", subtest => qualifySharedMailbox(subtest, engine, url, local.secret, temporary.address, web));
     assert.ok(temporary.attempts() >= 1, "the native queue tried the loopback receiving server");
@@ -166,9 +178,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
     const active = await method("SieveScript/get", { ids: null, properties: ["name", "isActive"] });
     assert.deepEqual(active.list.filter((row: { isActive: boolean }) => row.isActive).map((row: { name: string }) => row.name), ["my-personal-filter"]);
   } finally {
-    if (child && child.exitCode === null && !child.signalCode) {
-      const stopped = once(child, "exit"); child.kill("SIGTERM"); await stopped;
-    }
+    await stopMail();
     await rm(scratch, { recursive: true, force: true });
   }
 });

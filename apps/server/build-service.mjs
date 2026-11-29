@@ -27,10 +27,14 @@ export async function buildService(kind, output, standalone = false) {
   await build({
     root: service, configFile: false, envFile: false, publicDir: false,
     resolve: { alias },
-    ssr: standalone ? { noExternal: true } : { external: Object.keys(dependencies) },
+    ...(standalone && { ssr: { noExternal: true } }),
     build: {
       ssr: join(service, "main.ts"), target: "node24", outDir, emptyOutDir: true,
-      rollupOptions: { output: { entryFileNames: entry, ...(standalone && { format: "es", inlineDynamicImports: true }), banner: "#!/usr/bin/env node" } },
+      rollupOptions: {
+        // Optional native modules are supplied to the installed wrapper; the build host may not have them.
+        external: standalone ? [] : Object.keys(dependencies),
+        output: { entryFileNames: entry, ...(standalone && { format: "es", inlineDynamicImports: true }), banner: "#!/usr/bin/env node" },
+      },
     },
   });
   if (standalone || kind === "llm") {

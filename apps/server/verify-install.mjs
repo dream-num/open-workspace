@@ -185,6 +185,14 @@ try {
       messages: [{ role: "user", content: "Write exactly this color word: purple." }] });
     assert.ok(answer.ok);
     assert.match((await answer.json()).choices[0].message.content, /purple/i);
+    const request = await model("chat/completions", { model: "qwen2.5-0.5b-instruct", temperature: 0, max_tokens: 100,
+      messages: [{ role: "user", content: "Call the lookup_weekday function to look up the weekday for date 2026-01-09. Use the tool." }],
+      tools: [{ type: "function", function: { name: "lookup_weekday", description: "Lookup the weekday of a date; always use this tool to look up dates.",
+        parameters: { type: "object", properties: { date: { type: "string", minLength: 1, maxLength: 16 } }, required: ["date"], additionalProperties: false } } }] });
+    assert.equal(request.status, 200);
+    const [proposal] = (await request.json()).choices[0].message.tool_calls;
+    assert.equal(proposal.function.name, "lookup_weekday");
+    assert.match(JSON.parse(proposal.function.arguments).date, /^.{1,16}$/u);
   }
   if (checkChat) {
     assert.equal((await fetch(chatAddress + "/_matrix/client/versions")).status, 200);

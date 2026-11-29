@@ -58,10 +58,14 @@ function literal(value: unknown) {
 // Native grammar construction happens before inference. Bound its work and refuse unsupported constraints.
 export function schema(value: unknown, toolProposal = false): GbnfJsonSchema<{}> {
   if (JSON.stringify(value ?? null).length > 16384) return invalid("The model schema is too large.");
+  // Tool arguments are proposals. The caller's original schema remains authoritative when the tool runs.
+  const grammar = toolProposal ? structuredClone(value) : value;
   let nodes = 0, repetitions = 0;
+  const inverted = (min: unknown, max: unknown) => typeof min === "number" && typeof max === "number" && min > max;
   function check(raw: unknown, depth: number) {
     if (++nodes > 96 || depth > 10) return invalid("The model schema is too complex.");
     const item = record(raw);
+    if (inverted(item.minLength, item.maxLength) || inverted(item.minItems, item.maxItems)) return invalid("Invalid length bounds.");
     for (const [key, content] of Object.entries(item)) {
       switch (key) {
         case "$schema": case "title": case "description":
@@ -87,13 +91,16 @@ export function schema(value: unknown, toolProposal = false): GbnfJsonSchema<{}>
         case "const":
           if (!literal(content)) return invalid("Unsupported literal.");
           break;
-        case "minLength": case "maxLength":
-          if (item.type !== "string" || typeof content !== "number" || !Number.isSafeInteger(content) || content < 0) return invalid("Invalid string length.");
-          if (typeof item.minLength === "number" && typeof item.maxLength === "number" && item.minLength > item.maxLength) return invalid("Invalid string length.");
-          // Bound native grammar expansion across all constrained strings in the request schema.
-          repetitions += content;
-          if (repetitions > 256) return invalid("The string length constraints are too complex.");
+        case "minLength": case "maxLength": case "minItems": case "maxItems": {
+          const array = key === "minItems" || key === "maxItems";
+          if (item.type !== (array ? "array" : "string") || typeof content !== "number" || !Number.isSafeInteger(content) || content < 0) return invalid("Invalid length bound.");
+          // Leave large bounds and array repetitions to the tool caller. Nested native repetitions can multiply.
+          if (repetitions + content > 256 || array) {
+            if (!toolProposal) return invalid("The length constraints are too complex.");
+            delete item[key];
+          } else repetitions += content;
           break;
+        }
         case "minimum": case "maximum": case "exclusiveMinimum": case "exclusiveMaximum":
           // llama.cpp can suggest a number; the workspace enforces its capability bounds before execution.
           if (!toolProposal || typeof content !== "number" || !Number.isFinite(content)) return invalid("Unsupported numeric model constraint.");
@@ -107,8 +114,8 @@ export function schema(value: unknown, toolProposal = false): GbnfJsonSchema<{}>
     }
     if (!("type" in item || "enum" in item || "const" in item || "oneOf" in item)) return invalid("Expected a model schema type.");
   }
-  check(value, 0);
-  return value as GbnfJsonSchema<{}>;
+  check(grammar, 0);
+  return grammar as GbnfJsonSchema<{}>;
 }
 
 export function functions(value: unknown): ChatModelFunctions | undefined {

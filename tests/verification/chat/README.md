@@ -95,7 +95,7 @@ The scratch directory holds generated keys, session state and build output. Keep
 
 ## Summarize the current conversation with a private model
 
-Build the desktop client with `WORKSPACE_FEATURES=chat,mail,models,copilot pnpm build`. Use the [private inference service](../../../services/llm/README.md) with the pinned models installed locally. Set `WORKSPACE_LLM_DIRECTORY` to their directory and run `pnpm exec playwright test --config=tests/verification/chat/private-summary.config.ts`. Repeat with `WORKSPACE_TEST_DATABASE_URL` pointing at a disposable PostgreSQL instance. The default uses SQLite.
+Build the desktop client with `WORKSPACE_FEATURES=chat,mail,models,copilot pnpm build`. Use the [private inference service](../../../services/llm/README.md) with the pinned models installed locally. Set `WORKSPACE_LLM_DIRECTORY` to their directory and run `pnpm exec playwright test --config=tests/verification/chat/private-summary.config.ts`. Repeat with `WORKSPACE_DATABASE=postgres` and `WORKSPACE_DATABASE_URL` pointing at a PostgreSQL instance where the fixture may create a disposable database. The default uses SQLite. The receipt records the store that served the workspace.
 
 The check starts its own loopback model service, Matrix protocol fixture and workspace. In desktop Chrome, an invited member chooses to approve reads. Synthetic delivery details reach the model only after approval, the final visible summary includes the revised date and destination, and a marker in a different private room never reaches the model. The receipt and panel capture stay in the local Playwright output.
 

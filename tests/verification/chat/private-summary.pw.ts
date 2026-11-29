@@ -108,7 +108,8 @@ test("an invited member summarizes the current Chat room with private Qwen after
     await expect(draft).toHaveValue("My unfinished note");
     expect(await messages()).toEqual(before);
     const receipt = info.outputPath("summary.json");
-    await writeFile(receipt, JSON.stringify({ answer: completed.answer, bounds: await panel.boundingBox(), trace }), { mode: 0o600 });
+    const store = site.databaseUrl ? "postgres" : "sqlite";
+    await writeFile(receipt, JSON.stringify({ store, answer: completed.answer, bounds: await panel.boundingBox(), trace }), { mode: 0o600 });
     await info.attach("private-chat-summary", { path: receipt, contentType: "application/json" });
     await info.attach("private-chat-panel", { body: await panel.screenshot(), contentType: "image/png" });
   } finally {

@@ -59,12 +59,22 @@ function literal(value: unknown) {
 export function schema(value: unknown, toolProposal = false): GbnfJsonSchema<{}> {
   if (JSON.stringify(value ?? null).length > 16384) return invalid("The model schema is too large.");
   // Tool arguments are proposals. The caller's original schema remains authoritative when the tool runs.
-  const grammar = toolProposal ? structuredClone(value) : value;
+  const grammar = structuredClone(value);
   let nodes = 0, repetitions = 0;
   const inverted = (min: unknown, max: unknown) => typeof min === "number" && typeof max === "number" && min > max;
   function check(raw: unknown, depth: number) {
     if (++nodes > 96 || depth > 10) return invalid("The model schema is too complex.");
     const item = record(raw);
+    if ("anyOf" in item) {
+      const choices = item.anyOf;
+      if (!Array.isArray(choices) || choices.length !== 2 || "oneOf" in item) return invalid("Expected a nullable model schema.");
+      const alternatives = choices.map(record);
+      const plainTypes = alternatives.every(choice => typeof choice.type === "string" && !("oneOf" in choice || "anyOf" in choice));
+      if (!plainTypes || alternatives.filter(choice => choice.type === "null").length !== 1) return invalid("Expected a nullable model schema.");
+      // A typed value and null cannot overlap, so the native union accepts exactly the same values.
+      item.oneOf = choices;
+      delete item.anyOf;
+    }
     if (inverted(item.minLength, item.maxLength) || inverted(item.minItems, item.maxItems)) return invalid("Invalid length bounds.");
     for (const [key, content] of Object.entries(item)) {
       switch (key) {
@@ -95,7 +105,8 @@ export function schema(value: unknown, toolProposal = false): GbnfJsonSchema<{}>
           const array = key === "minItems" || key === "maxItems";
           if (item.type !== (array ? "array" : "string") || typeof content !== "number" || !Number.isSafeInteger(content) || content < 0) return invalid("Invalid length bound.");
           // Leave large bounds and array repetitions to the tool caller. Nested native repetitions can multiply.
-          if (repetitions + content > 256 || array) {
+          const nonemptyStrings = key === "minItems" && content === 1 && item.items && record(item.items).type === "string";
+          if (repetitions + content > 256 || (array && !nonemptyStrings)) {
             if (!toolProposal) return invalid("The length constraints are too complex.");
             delete item[key];
           } else repetitions += content;

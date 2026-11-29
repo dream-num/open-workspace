@@ -60,6 +60,7 @@ export interface DocumentOptions {
   serviceAccounts?: ServiceAccounts;
   /** The longest a run waits at one step, in days (F3). */
   waitDays?(workspace: string): Promise<number>;
+  chatStarter?: NonNullable<VerifyOptions["starter"]>;
   /** Flows that start on a table (F4): their checks, and what the table holds when one is turned on. */
   tables?: Pick<Tables, "verify" | "baseline">;
   /** Flows that start on their owner's agent's judgment (WA4): their checks, and their watch armed and disarmed. */
@@ -156,13 +157,12 @@ export function documentCapabilities(options: DocumentOptions) {
   async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
     const waitDays = await options.waitDays?.(context.workspace);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), ...(options.tables || options.judgments ? { starter: async (asking: ExecutionContext, checked: FlowDocument) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? []] } : {}) });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? []] });
   }
 
-  async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
+  async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext, id: string = randomUUID()): Promise<FlowView> {
     const title = (name ?? definition.document?.title ?? "").trim() || "Untitled flow";
     const document = normalized(definition, context.workspace, title);
-    const id = randomUUID();
     const file = await documents().create(callerOf(context), { id, kind: FLOW_KIND, name: title, parentId: null }, { snapshot: document, preview: summaryOf(document) });
     const revision = contentRevision(file);
     const flow: DocumentFlow = { id, workspace: context.workspace, name: title, owner: { id: context.actor.id, name: context.actor.name }, createdAt: file.createdAt, enabled: false };

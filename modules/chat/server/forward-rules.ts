@@ -1,6 +1,7 @@
+import type { ForwardRuleFlows } from "@open-workspace/server-core/forward-rule-flows";
 import { forwardRuleChanged } from "@open-workspace/chat-contracts";
-import { createHash } from "node:crypto";
-import type { ForwardRuleView } from "@open-workspace/chat-contracts";
+import { createHash, randomUUID } from "node:crypto";
+import type { ForwardPreview, ForwardRuleView } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -14,14 +15,19 @@ const absent = () => new WorkspaceError("not_found", "That forwarding rule is un
 const stale = () => new WorkspaceError("conflict", "That rule changed. Read its current settings again.");
 const denied = () => new WorkspaceError("forbidden", "Only a current manager of this space may enable forwarding.");
 const outside = (recipient: RuleRecipient) => recipient.kind === "target" || recipient.kind === "outsidePerson";
-const publicView = ({ rule, version, sourceName, destinations }: StoredForwardRule): ForwardRuleView => ({ rule, version, sourceName, destinations });
+export const forwardRuleVersion = (row: Pick<StoredForwardRule, "version" | "flow">) => row.version + (row.flow ? 1 : 0);
+export const ruleOfFlow = (file: string) => /^chat-rule-([a-f0-9]{64})-[a-f0-9-]{36}$/.exec(file)?.[1];
+const publicView = ({ rule, version, sourceName, destinations, flow }: StoredForwardRule): ForwardRuleView => ({
+  rule, version: forwardRuleVersion({ version, flow }), sourceName, destinations, ...(flow && { flow }),
+});
 
 export const forwardStopReasons: Record<RuleStopReason, string> = {
   encrypted: "This conversation is encrypted.", guests: "The organization does not allow forwarding from a conversation with guests.",
   policy: "The current source, membership or destination policy does not permit forwarding.", targetRemoved: "The destination is no longer available to this rule.",
   connectionOff: "The destination connection is turned off.", other: "The destination did not confirm delivery. Review it before resuming this rule.",
 };
-export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForwarding>, events?: Pick<Events, "publish">, now = Date.now) {
+export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForwarding>, events?: Pick<Events, "publish">, now = Date.now,
+  handover?: { flows(): ForwardRuleFlows | undefined; member(workspace: string, user: string): Promise<boolean> }) {
   const repo = chat.repository;
   async function manager(store: ChatRepository, context: ExecutionContext, conversation: string) {
     const entry = await store.conversationMembership(context.workspace, conversation, context.actor.id);
@@ -39,8 +45,8 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     return dest;
   }
   async function changed(context: ExecutionContext, row: StoredForwardRule) {
-    await events?.publish(context, forwardRuleChanged, { conversation: row.rule.source.conversation, rule: row.rule.id, version: row.version,
-      state: row.removed ? "removed" : row.rule.state }, { id: `chat-forwardrule:${row.rule.id}:${row.version}`, subject: row.rule.source.conversation });
+    await events?.publish(context, forwardRuleChanged, { conversation: row.rule.source.conversation, rule: row.rule.id, version: publicView(row).version,
+      state: row.removed ? "removed" : row.rule.state }, { id: `chat-forwardrule:${row.rule.id}:${publicView(row).version}`, subject: row.rule.source.conversation });
   }
   async function list(context: ExecutionContext, source?: string, after = "", limit = 50) {
     if (source) await chat.within(context, source);
@@ -60,6 +66,17 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       return { ...view, destinations };
     }));
     return { rules, ...(rows.length > limit && { next: shown.at(-1)!.rule.id }) };
+  }
+  async function preview(context: ExecutionContext, conversation: string, recipient: RuleRecipient, example: string, message?: string): Promise<ForwardPreview> {
+    const room = await manager(repo, context, conversation);
+    const destination = await place(context, conversation, recipient, Boolean(room.encrypted));
+    if (message) {
+      const plan = await forward.plan(context, { conversation, message, recipients: [{ recipient }] }, false, "rule");
+      return { preview: plan.preview, destinations: plan.destinations.map(entry => entry.shown) };
+    }
+    const fits = forward.textFits(destination, example);
+    return { preview: createHash("sha256").update(JSON.stringify([conversation, destination.key, example])).digest("hex"),
+      destinations: [{ recipient, name: destination.name, text: fits ? example : "", files: [], ...(!fits && { refusal: "textLimit" as const }) }] };
   }
   async function create(context: ExecutionContext, conversation: string, recipient: RuleRecipient, operation: string) {
     const original = await manager(repo, context, conversation);
@@ -98,6 +115,8 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     const recipient = before.rule.recipients[0];
     let resumed: Awaited<ReturnType<typeof place>> | undefined;
     if (action === "resume") {
+      if (before.flow && !await handover?.flows()?.active(context.workspace, before.flow))
+        throw new WorkspaceError("precondition_failed", "Open the linked Flow and turn it on before resuming this rule.");
       const room = await manager(repo, context, source);
       const author = before.rule.createdBy;
       const role = (await chat.rolesOf(context.workspace, [author])).get(author);
@@ -109,6 +128,8 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     const row = await repo.atomically(context.workspace, async store => {
       const current = await store.forwardingRule(context.workspace, id);
       if (!current || current.removed) throw absent();
+      if (action === "resume" && current.flow && !await handover?.flows()?.active(context.workspace, current.flow, true))
+        throw new WorkspaceError("conflict", "The linked Flow is off.");
       if (needsManager) {
         const room = await manager(store, context, source);
         if (resumed && current.rule.createdBy !== context.actor.id) {
@@ -117,8 +138,9 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
         }
         if (resumed && room.encrypted && outside(recipient)) throw new WorkspaceError("forbidden", forwardStopReasons.encrypted);
       }
-      if (current.version !== version || (action === "resume" && current.rule.state === "active") || (action === "pause" && current.rule.state === "paused")) throw stale();
+      if (publicView(current).version !== version || (action === "resume" && current.rule.state === "active") || (action === "pause" && current.rule.state === "paused")) throw stale();
       const at = now();
+      delete current.awaitingFlowEnable;
       current.version += 1;
       current.rule.changedAt = at;
       delete current.rule.paused;
@@ -139,5 +161,88 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     });
     return action === "remove" ? { rule: id } : publicView(row);
   }
-  return { list, create, update };
+  async function customize(context: ExecutionContext, id: string, version: number, enabledRevision?: number) {
+    const port = handover?.flows();
+    if (!port || !handover) throw new WorkspaceError("not_configured", "This workspace needs Flows and Drive to customize a forwarding rule.");
+    const read = async (store: ChatRepository) => {
+      const row = await store.forwardingRule(context.workspace, id);
+      if (!row || row.removed) throw absent();
+      await manager(store, context, row.rule.source.conversation);
+      if (!await handover.member(context.workspace, context.actor.id)) throw denied();
+      return row;
+    };
+    const staged = await repo.atomically(context.workspace, async store => {
+      const row = await read(store);
+      if (row.flow) return row;
+      if (row.version !== version) throw stale();
+      const prior = row.candidate;
+      if (prior && prior.version === version && prior.manager !== context.actor.id) {
+        const member = await store.member(context.workspace, row.rule.source.conversation, prior.manager);
+        if (member?.state === "active" && member.role === "manager" && await handover.member(context.workspace, prior.manager))
+          throw new WorkspaceError("conflict", "Another manager is preparing the flow for this rule.");
+      }
+      if (!prior || prior.version !== version || prior.manager !== context.actor.id) {
+        row.candidate = { id: `chat-rule-${id}-${randomUUID()}`, manager: context.actor.id, version };
+        await store.putForwardingRule(row);
+      }
+      return row;
+    });
+    if (staged.flow) return { flow: staged.flow };
+    const flow = staged.candidate!.id;
+    const prepared = await port.prepare(context, { rule: id, flow, conversation: staged.rule.source.conversation, recipient: staged.rule.recipients[0],
+      name: `${staged.sourceName} → ${staged.destinations[0].name}`, enabled: staged.rule.state === "active", enabledRevision });
+    if (prepared === "needsActivation") return { flow, needsActivation: true };
+    return repo.atomically(context.workspace, async store => {
+      const live = await read(store);
+      if (live.flow === flow) return { flow };
+      if (live.version !== version || live.candidate?.id !== flow) throw stale();
+      if (enabledRevision !== undefined) {
+        const active = await port.active(context.workspace, flow, true);
+        if (active?.revision !== enabledRevision || active.actor !== context.actor.id) throw stale();
+      }
+      live.flow = flow;
+      if (live.rule.state !== "active") live.awaitingFlowEnable = true;
+      live.flowAfter = await store.nextPosition(context.workspace);
+      delete live.candidate;
+      // Pending native or remote deliveries keep their signed version; readers see the handover as a new public revision.
+      await store.putForwardingRule(live);
+      await changed(context, live);
+      return { flow };
+    });
+  }
+  async function enabled(workspace: string, file: string, revision: number, user: string) {
+    const id = ruleOfFlow(file);
+    const port = handover?.flows();
+    if (!id || !port || !handover) return;
+    const row = await repo.forwardingRule(workspace, id);
+    if (!row || row.removed || !(row.candidate?.id === file && row.candidate.manager === user || row.awaitingFlowEnable && row.flow === file)) return;
+    const active = await port.active(workspace, file);
+    if (active?.revision !== revision || active.actor !== user) return;
+    const role = (await chat.rolesOf(workspace, [user])).get(user);
+    if (!role || role === "guest") return;
+    const actor: ExecutionContext = { workspace, actor: { id: user, name: user, kind: "person" }, role, scopes: ["read", "write"], channel: "automation", requestId: file };
+    try {
+      if (row.flow) await update(actor, id, forwardRuleVersion(row), "resume");
+      else await customize(actor, id, row.version, revision);
+    } catch (error) {
+      if (!isWorkspaceError(error) || !["not_found", "forbidden", "conflict"].includes(error.code)) throw error;
+    }
+  }
+  async function disabled(workspace: string, file: string, user: string) {
+    const id = ruleOfFlow(file), port = handover?.flows();
+    if (!id || !port) return;
+    await repo.atomically(workspace, async store => {
+      const row = await store.forwardingRule(workspace, id);
+      if (!row || row.removed || row.flow !== file || row.rule.state !== "active" || await port.active(workspace, file, true)) return;
+      row.rule.state = "paused";
+      row.rule.changedAt = now();
+      row.rule.paused = { by: user, at: row.rule.changedAt };
+      row.version++;
+      row.awaitingFlowEnable = true;
+      delete row.pending;
+      await store.putForwardingRule(row);
+      await changed({ workspace, actor: { kind: "system", id: "automation", name: "Flows" }, scopes: [], channel: "automation", requestId: file }, row);
+    });
+  }
+  return { list, preview, create, update, customize, enabled, disabled };
 }

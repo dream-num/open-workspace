@@ -1,3 +1,6 @@
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
+import { flowMessages } from "./flow-messages.ts";
 import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
 import { ruleStoppedMessages } from "./forward-rule-notices.ts";
 import { chatForwardRules } from "./forward-rules.ts";
@@ -50,7 +53,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [BLOB_STORAGE, CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [{ ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -79,7 +82,8 @@ export const chat: ServerModule = {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("chat", new URL("../skills/", import.meta.url));
     const repository = services.get(CHAT_REPOSITORY);
-    const settings = chatSettingsOf(services.get(CONFIGURATION));
+    const configuration = services.get(CONFIGURATION);
+    const settings = chatSettingsOf(configuration);
     const events = services.find(EVENTS);
     const provider = matrixProvider((workspace) => settings.matrix(workspace));
     // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
@@ -117,26 +121,61 @@ export const chat: ServerModule = {
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
     const blobs = services.find(BLOB_STORAGE)?.area("blobs");
     const forward = chatForwarding({ editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), copyAllowed: settings.copyAllowed, chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
-    const rules = chatForwardRules(service, forward, events);
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", ruleStoppedMessages);
     const memberships = services.find(MEMBERSHIPS);
     const roles = memberships?.roles?.bind(memberships);
     const readMembership = memberships?.withTransactionReads?.bind(memberships);
+    const flowPort = () => services.find(FORWARD_RULE_FLOWS);
+    const rules = chatForwardRules(service, forward, events, Date.now, {
+      flows: flowPort,
+      async member(workspace, user) {
+        if (!readMembership || !roles) return false;
+        const current = await readMembership(() => roles(workspace, [user]));
+        return Boolean(current?.has(user) && current.get(user) !== "guest");
+      },
+    });
     const deliveries = forwardRuleDeliveries(service, forward, provider, () => services.find(CHAT_TARGETS), events, Date.now,
       notifications && roles && readMembership ? {
         notify: notifications.notify.bind(notifications),
         roles: (workspace, users) => readMembership(() => roles(workspace, users)),
-      } : undefined);
+      } : undefined, flowPort, services.find(TASKS));
+    const flowMessage = flowMessages({ chat: service, handover: deliveries, isOn: async workspace => {
+      const off = await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? [];
+      return !off.includes("chat") && !off.includes("automation");
+    }, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), forward, targets: () => services.find(CHAT_TARGETS) });
     services.provide(CHAT_FORWARD_DISPATCH, {
+      allowFlow: flowMessage.allowFlow,
       resolve: (context, target, review) => review.rule ? deliveries.resolve(context, target, review) : forward.resolveDispatch(context, target, review),
       finished: deliveries.finished,
     });
-    events?.subscribe({ name: "chat.forwardRules", types: ["chat.message.created", "chat.forwardrule.progressed", "chat.conversation.changed", "chat.member.added", "chat.member.changed", "chat.member.removed"],
+    events?.subscribe({ name: "chat.forwardRules", types: ["chat.message.created", "chat.forwardrule.message", "chat.forwardrule.changed", "chat.forwardrule.progressed", "chat.conversation.changed", "chat.member.added", "chat.member.changed", "chat.member.removed"],
       async handle(event) {
         if (!await isOn(event.workspace)) return;
         const { conversation, rule } = event.data as { conversation: string; rule?: string };
         await deliveries.changed(event.workspace, conversation, rule);
+      },
+    });
+    events?.subscribe({ name: "chat.forwardFlowState", types: ["automation.flow.enabled", "automation.flow.disabled"],
+      wants: event => Boolean(event.subject?.startsWith("chat-rule-")),
+      async handle(event) {
+        if (!await isOn(event.workspace)) return;
+        if (event.type === "automation.flow.disabled") await rules.disabled(event.workspace, event.subject!, event.actorid);
+        else if (event.actorkind === "person") await rules.enabled(event.workspace, event.subject!, (event.data as { revision: number }).revision, event.actorid);
+      },
+    });
+    events?.subscribe({ name: "chat.forwardFlowCompleted", types: ["automation.run.completed", "automation.run.failed", "automation.run.cancelled"],
+      async handle(event) {
+        const { flow, id } = event.data as { flow: string; id: string };
+        if (await isOn(event.workspace)) await deliveries.flowEnded(event.workspace, flow, id);
+      },
+    });
+    events?.subscribe({ name: "chat.forwardFlowTargetEnded", types: ["workspace.task.completed", "workspace.task.failed", "workspace.task.cancelled"],
+      wants: event => (event.data as { kind: string }).kind === "identity.platform.target.send" && /^[a-f0-9]{64}$/.test(event.correlationid),
+      async handle(event) {
+        const source = await events.get(event.correlationid);
+        if (source?.module !== "chat" || source.workspace !== event.workspace || source.type !== "chat.forwardrule.message" || !await isOn(event.workspace)) return;
+        await deliveries.flowEnded(source.workspace, (source.data as { flow: string }).flow, source.id);
       },
     });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
@@ -166,7 +205,7 @@ export const chat: ServerModule = {
       retention.unref();
     }
     return {
-      capabilities: chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }),
+      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

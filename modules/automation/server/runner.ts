@@ -142,6 +142,8 @@ export interface RunnerOptions {
   registry: CapabilityRegistry;
   blocked(workspace: string): Promise<readonly string[]>;
   limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
+  /** Recheck the selected Chat and its message as the account that enabled the flow. */
+  acceptsChat?(context: ExecutionContext, definition: FlowDocument, event: EventEnvelope): Promise<boolean>;
   /** The steps the engine runs itself, by their capability's id. */
   steps?: Readonly<Record<string, EngineStep>>;
   /**
@@ -352,6 +354,10 @@ export function startRunner(options: RunnerOptions) {
       const legacy = await repository.flow(run.workspace, run.flow);
       const inherited = legacy?.createdAt === run.revision && await repository.isFileBacked(run.workspace, run.flow);
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
+      // A manual or sample input may resemble an event. Only the actual recorded event carries source authority.
+      const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
+      const trigger = run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined;
+      const flowStep = { file: run.flow, ...(trigger && { event: { type: trigger.type, subject: trigger.subject } }) };
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
@@ -646,7 +652,7 @@ export function startRunner(options: RunnerOptions) {
           if ((await options.blocked(run.workspace)).includes(definition.module)) throw new WorkspaceError("forbidden", `The organization keeps ${definition.module} from flows.`);
           // An organization's steps are asked as its service account, with a guest's standing (decision 0056).
           const acting: ExecutionContext = run.actor.kind === "service" ? { ...runContext(run), role: "guest" } : context;
-          const step: ExecutionContext = { ...acting, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
+          const step: ExecutionContext = { ...acting, channel: "automation", flowStep, correlationId: run.correlationId, causationId: run.event ?? run.id };
           // A run a person's own agent started was decided when it started, by the agent's rule on running the flow
           // (WSA-011, section 13 of the agent permissions, item 3); its steps are the flow's, as in a run the person
           // started, and are not asked about one by one: the rule that asks first has its answer in that decision,
@@ -746,9 +752,13 @@ export function startRunner(options: RunnerOptions) {
   });
 
   /** Hands an event to the flows kept as files it starts, as their owners (EVT-06: loops and pace are stopped). */
-  async function starting(event: EventEnvelope, migratedOnly = false) {
+  async function starting(event: EventEnvelope, migratedOnly = false, ruleFlow?: string) {
+    // The ordered Chat cursor alone offers a converted rule's event to its specific, persisted Flow.
+    if (event.type === "chat.forwardrule.message" && (!ruleFlow || (event.data as { flow?: string }).flow !== ruleFlow)) return;
     if ((await options.blocked(event.workspace)).includes(event.type.split(".")[0])) return;
-    for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
+    const candidates = ruleFlow ? [await repository.documentFlow(event.workspace, ruleFlow)] : await repository.startingDocuments(event.workspace, event.type);
+    for (const flow of candidates) {
+      if (!flow?.enabled) continue;
       if (flow.activeRevision === undefined || !flow.enabledBy) continue;
       const migrated = await repository.isFileBacked(flow.workspace, flow.id);
       if (migratedOnly && !migrated) continue;
@@ -759,13 +769,22 @@ export function startRunner(options: RunnerOptions) {
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
       if (startsOnAgent(revision.definition)) continue;
+      if (event.type === "chat.message.created" || event.type === "chat.forwardrule.message") {
+        if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;
+        const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
+        if (!await options.acceptsChat?.(reader, revision.definition, event)) continue;
+        if (flow.enabledBy.kind === "service" && await options.standing?.(flow.workspace, flow.enabledBy)) continue;
+      }
       const limits = await options.limits(flow.workspace);
       const at = now();
       const run: DocumentRun = {
-        id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
+        id: ruleFlow ? event.id : randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
         correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
       };
       await repository.atomically(async (store) => {
+        const active = await store.documentFlow(flow.workspace, flow.id, "share");
+        if (!active?.enabled || active.activeRevision !== run.revision || !active.enabledBy ||
+            active.enabledBy.id !== run.actor.id || (active.enabledBy.kind ?? "person") !== (run.actor.kind ?? "person")) return;
         let reason: string | undefined;
         if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";
         else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";

@@ -207,7 +207,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
         </div>
       </div>
       <aside className="fl-side" aria-label={t(`flows.editor.side.${side}`)}>
-        {side === "step" && <StepPanel definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable}
+        {side === "step" && <StepPanel file={id} definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable}
           onChange={change} onRemove={(pointer) => { change(removeTask(definition, pointer)); setSelected(STARTER); }} onMove={shift} onPlace={move}/>}
         {side === "step" && selected === STARTER && startsOnAgent(definition) && <Judgments id={id} locale={locale}/>}
         {side === "checks" && <Checks findings={findings} nodes={all} onPick={(pointer) => { setSelected(pointer); setSide("step"); }}/>}
@@ -326,7 +326,7 @@ function AddStep({ functions, onClose, onChoose }: {
         const app = appOfModule(module);
         return <section key={module} aria-label={module}>
           <h3>{app ? app.name : module}</h3>
-          {others.filter((fn) => fn.id.startsWith(`${module}.`)).map((fn) => option(fn, stepTitle(fn.name)))}
+          {others.filter((fn) => fn.id.startsWith(`${module}.`)).map((fn) => option(fn, stepName(fn.name, t)))}
         </section>;
       })}
     </div>

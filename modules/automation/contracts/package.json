@@ -8,6 +8,7 @@
     ".": "./index.ts",
     "./agents": "./agents.ts",
     "./ai": "./ai.ts",
+    "./chat": "./chat.ts",
     "./connections": "./connections.ts",
     "./connectors": "./connectors.ts",
     "./durable": "./durable.ts",

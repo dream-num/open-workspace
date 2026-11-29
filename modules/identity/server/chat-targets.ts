@@ -311,15 +311,21 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!await usable(row)) return finish(failure(row.tested?.why === "removed" ? "removed" : "connection_off"));
       let files: ChatForwardFile[] | undefined;
       if (delivery) {
-        if (!review) return finish(failure("not_allowed"));
-        const verified = await chat.forward?.()?.resolve(context, id, review);
-        if (!verified) return finish(failure("not_allowed"));
-        text = verified.text;
-        files = verified.files;
+        if (use.flow) {
+          if (use.purpose !== "flow" || !await chat.forward?.()?.allowFlow?.(context, id, use, text)) return finish(failure("not_allowed"));
+        } else {
+          if (!review) return finish(failure("not_allowed"));
+          const verified = await chat.forward?.()?.resolve(context, id, review);
+          if (!verified) return finish(failure("not_allowed"));
+          text = verified.text;
+          files = verified.files;
+        }
         await saveCheckpoint({ delivery });
       }
       // Check a standing rule after credential preparation, including bearer exchange and each step of an app send.
-      const authorize = review?.rule ? async () => {
+      const authorize = use.flow ? async () => {
+        if (!await chat.forward?.()?.allowFlow?.(context, id, use, text!)) throw new WorkspaceError("forbidden", "The flow or its destination no longer permits this delivery.");
+      } : review?.rule ? async () => {
         const current = await chat.forward?.()?.resolve(context, id, review);
         if (!current || current.text !== text) throw new WorkspaceError("forbidden", "The forwarding rule no longer permits this delivery.");
       } : undefined;
@@ -468,7 +474,8 @@ export function chatTargets(chat: ChatTargetServices) {
    * narrows anything yet.
    */
   async function mayUse(context: ExecutionContext, row: StoredTarget, use: ChatTargetUse, groups: () => Promise<string[]>) {
-    if (row.audience.who === "rules" && use.purpose !== "rule") return false;
+    const standing = use.purpose === "flow" && use.ruleFlowTarget?.target === row.id ? use.ruleFlowTarget : undefined;
+    if (row.audience.who === "rules" && use.purpose !== "rule" && !standing) return false;
     let member = groups;
     if (context.actor.kind === "system") {
       if (use.purpose !== "rule" || !use.rule || context.actor.id !== ruleActorId(use.rule.id)) return false;
@@ -477,6 +484,12 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!role || role === "guest") return false;
       member = () => chat.memberships?.groupsOf(context.workspace, creator) ?? Promise.resolve([]);
     } else if (context.role === "guest") return false;
+    else if (standing && row.audience.who === "rules") {
+      const creator = standing.creator;
+      const role = (await chat.memberships?.roles?.(context.workspace, [creator]))?.get(creator);
+      if (!role || role === "guest") return false;
+      member = () => chat.memberships?.groupsOf(context.workspace, creator) ?? Promise.resolve([]);
+    }
     if (row.audience.who === "everyone" || (row.audience.who === "rules" && !row.audience.groups?.length)) return true;
     const mine = await member();
     return Boolean(row.audience.groups?.some(group => mine.includes(group)));
@@ -487,6 +500,7 @@ export function chatTargets(chat: ChatTargetServices) {
   }
   /** What sends: a person for a forward or a flow, and a rule's own actor for a rule (BRG-006). */
   const mayQueue = (context: ExecutionContext, use: ChatTargetUse) => context.role !== "guest"
+    && (!use.ruleFlowTarget || (use.purpose === "flow" && Boolean(use.flow?.event && use.delivery)))
     && (use.purpose === "rule" ? context.actor.kind === "system" && use.rule !== undefined && context.actor.id === ruleActorId(use.rule.id) : context.actor.kind !== "system");
 
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
@@ -533,8 +547,8 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       const queued: QueuedSend[] = [];
       for (const found of await allowed(context, ids, use)) {
-        const payload: QueuedText = { id: found.id, text: use.delivery ? "" : text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}), ...(use.delivery ? { delivery: use.delivery, review: use.review } : {}) } };
-        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context, use.delivery ? { idempotencyKey: `forward:${use.delivery}` } : {})).id });
+        const payload: QueuedText = { id: found.id, text: use.review ? "" : text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}), ...(use.delivery ? { delivery: use.delivery, ...(use.review && { review: use.review }), ...(use.flow && { flow: use.flow }), ...(use.ruleFlowTarget && { ruleFlowTarget: use.ruleFlowTarget }) } : {}) } };
+        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context, use.delivery ? { idempotencyKey: `${use.flow ? "flow-message" : "forward"}:${use.delivery}` } : {})).id });
       }
       return queued;
     },

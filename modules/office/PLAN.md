@@ -74,7 +74,7 @@ A PDF opens in the SDK’s page overview on a phone. Tapping a page opens its ed
 
 1. PDF page overview, editing and printing on a phone (done: `tests/mobile.spec.ts`)
 2. Sheets' version history on a phone (done: `client/phone.test.ts`, `tests/mobile.spec.ts`)
-3. Notes, pivot charts, slicers, references, the table of contents, structured fields, Smart tables' comments, ink, LaTeX on a whiteboard and the other products' version history: on the Univer release that brings their mobile parts. Checked against 1.6.0 and 1.6.1 on 2026-11-25: none has one. `client/phone.test.ts` fails on the upgrade that brings one.
+3. Notes, pivot charts, slicers, references, the table of contents, structured fields, Smart tables' comments, ink, LaTeX on a whiteboard and the other products' version history: on the Univer release that brings their mobile parts. The 12 feature packages also lack a mobile export in [Univer 1.6.2](https://github.com/dream-num/open-workspace/issues/64#issuecomment-7239349560). The editor's More actions and desktop Help explain the limits for its file kind. `client/phone.test.ts` fails on the upgrade that brings one.
 
 ## G6: Office and exchange in every locale (in progress)
 

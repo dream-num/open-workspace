@@ -57,6 +57,15 @@ export const slackConversations: ChatConversations = {
   name: "Slack",
   files: slackFiles,
   privateSpeaker: {
+    personReferences(text) {
+      // An optional legacy label belongs to the message author. Only the checked profile supplies a display name.
+      const references: { user: string; start: number; end: number }[] = [];
+      const tokens = /```[\s\S]*?(?:```|$)|`[^`\r\n]*`|<@([UW][A-Z0-9]+)(?:\|[^<>\r\n]*)?>/g;
+      for (const match of text.matchAll(tokens)) {
+        if (match[1]) references.push({ user: match[1], start: match.index, end: match.index + match[0].length });
+      }
+      return references;
+    },
     get: user => get("users.info", { user }),
     read(response, user, team) {
       const result = responseData(response);

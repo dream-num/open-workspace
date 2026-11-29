@@ -560,7 +560,7 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!await repository.installation(workspace, address.installation)) return;
       return repository.pairByNative(address.installation, address.conversation, rule, native);
     },
-    async privateChannel(context, id, route, authorizeSource, speaker, installationRevision) {
+    async privateChannel(context, id, route, authorizeSource, post) {
       async function selection() {
         if (context.actor.kind !== "person" || context.role === "guest") return;
         const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
@@ -569,7 +569,7 @@ export function chatTargets(chat: ChatTargetServices) {
         if (!target || target.platform !== "slack" || target.connection !== "app" || !target.installation || !target.conversation ||
             routeOf(target) !== route || !await mayUse({ ...context, role }, target, { purpose: "rule" }, groupsOf(context))) return;
         const connection = await repository.installation(context.workspace, target.installation);
-        if (!connection?.privateChannelMessages || installationRevision !== undefined && connection.updatedAt !== installationRevision || connection.state !== "active" || connection.platform !== target.platform) return;
+        if (!connection?.privateChannelMessages || post && connection.updatedAt !== post.installationRevision || connection.state !== "active" || connection.platform !== target.platform) return;
         return { connection, conversation: target.conversation };
       }
       const chosen = await selection();
@@ -588,25 +588,46 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       if (!await sameChannel()) return;
       const address = { installation: connection.id, conversation };
-      if (!speaker) { await authorize(); return address; }
-      const people = connector.privateSpeaker;
-      const author = await sender.ask(connection, people.get(speaker), response => people.read(response, speaker, connection.installation), authorize);
-      if ("failed" in author || "kind" in author || !connector.members) return;
-      const roster = connector.members;
-      const seen = new Set<string>();
-      let cursor: string | undefined;
-      do {
-        const page = await sender.ask(connection, roster.list(conversation, cursor), roster.read, authorize);
-        if ("kind" in page || "failed" in page) return;
-        if (page.members.includes(speaker)) {
-          if (!await sameChannel()) return;
-          await authorize();
-          return { ...address, name: author.name };
-        }
-        cursor = page.next;
-        if (!cursor || cursor.length > 2000 || seen.has(cursor)) return;
-        seen.add(cursor);
-      } while (cursor);
+      if (!post) { await authorize(); return address; }
+      const { speaker, text } = post;
+      const people = connector.privateSpeaker, roster = connector.members;
+      if (!roster) return;
+      const references = people.personReferences?.(text) ?? [];
+      const requested = new Set([speaker, ...references.map(ref => ref.user)]);
+      const visiblePeople = async () => {
+        const visible = new Set<string>(), visited = new Set<string>();
+        let cursor: string | undefined;
+        do {
+          const page = await sender.ask(connection, roster.list(conversation, cursor), roster.read, authorize);
+          if ("kind" in page || "failed" in page) return;
+          for (const user of page.members) if (requested.has(user)) visible.add(user);
+          if (!page.next || visible.size === requested.size) return visible;
+          if (page.next.length > 2000 || visited.has(page.next)) return;
+          visited.add(page.next);
+          cursor = page.next;
+        } while (cursor);
+      };
+      const visible = await visiblePeople();
+      if (!visible?.has(speaker)) return;
+      const names = new Map<string, string>();
+      for (const user of visible) {
+        const profile = await sender.ask(connection, people.get(user), response => people.read(response, user, connection.installation), authorize);
+        if (!("failed" in profile) && !("kind" in profile)) names.set(user, profile.name);
+      }
+      const name = names.get(speaker);
+      if (!name) return;
+      // Membership may change during profile lookup. Recheck before putting a name in the message.
+      const current = await visiblePeople();
+      if (!current?.has(speaker) || !await sameChannel()) return;
+      await authorize();
+      if (!references.length) return { ...address, name, text };
+      let rendered = "", start = 0;
+      for (const ref of references) {
+        const mentioned = current.has(ref.user) ? names.get(ref.user) : undefined;
+        rendered += text.slice(start, ref.start) + "@" + (mentioned ?? "\u2026");
+        start = ref.end;
+      }
+      return { ...address, name, text: rendered + text.slice(start) };
     },
     async ruleMembers(context, id, route, after, authorizeSource) {
       async function select() {

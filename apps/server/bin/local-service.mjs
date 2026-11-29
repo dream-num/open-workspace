@@ -98,12 +98,16 @@ export async function installLocalService({ data, role, archive, version, worker
 }
 
 /** Only the settings needed by this service reach its child. Workspace store credentials stay in the parent. */
+export function localServiceSecret(file, role) {
+  return createHmac("sha256", file.privateKey).update("Open Workspace local " + role + " RPC").digest("base64url");
+}
+
 export async function startLocalService({ data, role, version, membership, heartbeatMs, env }) {
   const dir = join(data, "services", role);
   const release = join(dir, "releases", version);
   const { file } = membership;
   const port = Number(file.address.split(":")[1]);
-  const secret = createHmac("sha256", file.privateKey).update("Open Workspace local " + role + " RPC").digest("base64url");
+  const secret = localServiceSecret(file, role);
   const prefix = localServices[role].prefix;
   const allowed = role === "llm" ? undefined : role === "speech" ? /^WORKSPACE_FFMPEG$/ : role === "media" ? /^WORKSPACE_RTC_(?:WORKERS|LISTEN_IP|ANNOUNCED_ADDRESS|PORTS|EXIT_ADDRESSES|CONSUMERS_PER_WORKER|SINGLE_ROUTER_RECEIVERS)$/ :
     /^WORKSPACE_(?:RECORDING_(?:PORTS|SEGMENT_SECONDS|SESSIONS|TRACKS)|FFMPEG|FFPROBE)$/;

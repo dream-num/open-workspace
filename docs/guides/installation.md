@@ -46,6 +46,21 @@ The running LAN listener renews the 90-day certificate during the last third of 
 
 For an installed system service, initialize HTTPS for its data directory **as the service account**, then set `WORKSPACE_SERVICE_LAN_HTTPS=true` in the service's private environment file. The deployment JSON file also accepts `workspace.service.lanHttps` as a boolean. The environment takes precedence. Restart the service. It advertises the enrolled origin and keeps its plain backend on loopback. A staged service upgrade keeps the same environment file. It checks on startup and twice daily, and watches for a manually renewed certificate. If renewal fails, the listener keeps its working certificate and reports the failure. Restore the issuer key and its permissions before the current certificate expires. To turn the LAN listener off, set the value to `false` and restart. Browser enrollment uses only the public root above.
 
+### Allow LAN traffic through Linux firewalld
+
+First start the installation with `--lan-https`. On a host already managed by firewalld, check the address and ports from the local installation. Use the HTTPS port chosen for this installation. The native Linux packages keep their data in `/var/lib/open-workspace`.
+
+```sh
+sudo open-workspace firewall show --data /var/lib/open-workspace --port 3443
+sudo open-workspace firewall watch --data /var/lib/open-workspace --port 3443
+```
+
+`show` lists ready listeners without changing the OS. Run `watch` from a trusted installation as the host administrator, or supervise this same command from a local service. The enrolled private interface must already belong to its own non-default zone without source bindings. Inspect the zone with `firewall-cmd --get-active-zones`. The monitor leaves the operator’s zone assignments and permanent policy alone.
+
+The HTTPS check uses the installation’s own root and reads readiness at the enrolled IPv4 address. The monitor also admits UDP from that interface’s subnet to the local media worker’s verified LAN address and configured media port range. Its control interface stays on loopback. The monitor checks the services and zone roughly every ten seconds, withdraws its own rules when media is revoked or the zone becomes shared, and releases all its rules when stopped. After an abrupt exit, firewalld expires each outstanding lease within sixty seconds. Existing OS policy continues to apply.
+
+The firewall portion of NIT-03 passed with a privately packed CLI, the enrolled native mediasoup 3.32.2 worker and firewalld 2.4.4 on Fedora 44 ARM64. A separate network namespace reached the HTTPS health endpoint and an independent UDP socket within the declared media range. Sharing the zone withdrew both rules. Revoking the media node retained HTTPS and removed UDP access. Normal shutdown and a killed monitor both released their rules and preserved an unrelated rule. To repeat on a disposable Linux guest, run `sudo env WORKSPACE_TEST_FIREWALL_GUEST=1 node apps/server/native/linux/verify-firewall.mjs /path/to/open-workspace /path/to/media.tgz /path/to/mediasoup-worker`.
+
 ## Choosing the database
 
 **SQLite**, the default, needs nothing installed: the workspace's data is `workspace.sqlite` in the data directory, and the SDK's is `collaboration.sqlite` beside it. It suits one server on one machine, a NAS or a small team. Writes take turns, so a large organization writing all day is better served by PostgreSQL.

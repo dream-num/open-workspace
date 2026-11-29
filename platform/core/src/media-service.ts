@@ -111,7 +111,10 @@ export interface MediaNode {
  * The media ports as browsers are told of them. `addresses`: the announced addresses, or the address bound when none
  * is announced. `ports`: one per worker through a WebRtcServer, or a range with a port per transport.
  */
-export interface MediaNodeNetwork { addresses: string[]; protocols: ("udp" | "tcp")[]; ports: { first: number; last: number }; webRtcServer: boolean }
+export interface MediaNodeNetwork {
+  /** Local socket binding, distinct from the ICE address announced to clients. */
+  listenIp?: string;
+  addresses: string[]; protocols: ("udp" | "tcp")[]; ports: { first: number; last: number }; webRtcServer: boolean }
 export interface MediaRoom { roomHandle: string; nodeId: string; bootId: string; epoch: number; routerRtpCapabilities: MediaRtpCapabilities }
 export interface MediaTransport { transportHandle: string; iceParameters: MediaIceParameters; iceCandidates: MediaIceCandidate[]; dtlsParameters: MediaDtlsParameters }
 export interface MediaConsumer { consumerHandle: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters; paused: true }

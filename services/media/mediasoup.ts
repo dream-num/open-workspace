@@ -105,7 +105,7 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
   const ports = Array.isArray(options.ports) ? { first: options.ports[0], last: options.ports[1] } : { first: options.ports, last: options.ports + pool.length - 1 };
   return {
     name: "mediasoup", version: mediasoup.version, workers: pool.length, available: index => !pool[index].worker.closed,
-    network: { addresses, protocols: ["udp", "tcp"], ports, webRtcServer: !Array.isArray(options.ports) },
+    network: { listenIp: options.listenIp, addresses, protocols: ["udp", "tcp"], ports, webRtcServer: !Array.isArray(options.ports) },
     async createRoom(index, lost, reservePipe = () => () => {}) {
       const entry = pool[index];
       if (!entry || entry.worker.closed) throw new Error("That media worker is gone.");

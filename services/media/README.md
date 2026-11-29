@@ -46,6 +46,8 @@ WORKSPACE_RTC_MEDIA_URL=http://127.0.0.1:3030 WORKSPACE_RTC_MEDIA_SECRET=… WOR
 
 All tracks in a call are published to its first router. Additional receivers are assigned to the least loaded eligible worker. Multiple listeners on the same worker share one loopback forwarding path for each track they request. That path counts against the publishing worker’s consumer budget, including while it is being created, and closes when its last listener leaves. Losing any worker used by a call invalidates its media epoch. Configure enough CPU and measure the actual set of published tracks and subscriptions before raising room capacity.
 
+The signed `node.describe` answer reports the actual socket bind IP separately from the announced ICE addresses. A local firewall monitor can verify the serving interface and UDP range before admitting traffic.
+
 The control endpoint belongs on a private network: nothing but the workspace should reach it, and the secret is what holds when something else does. The media ports must be open to the people in calls, UDP first and TCP as the fallback. TURN, for networks that allow neither, is the deployment's own and is not part of this service: the workspace gives devices its addresses with short-lived credentials (`WORKSPACE_RTC_TURN_URLS`, `WORKSPACE_RTC_TURN_SECRET`, coturn's `use-auth-secret` with the same `static-auth-secret`), and Admin › Apps › Calls probes it.
 
 In a container, from the repository root: `docker build -f services/media/Dockerfile -t open-workspace-media .`, then run it with the secret and the announced address, the control port on the private network and `44000-44003` published for UDP and TCP, or with host networking.

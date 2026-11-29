@@ -46,16 +46,21 @@ $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($finish))
 $action = New-ScheduledTaskAction -Execute $ps -Argument ("-NoProfile -NonInteractive -EncodedCommand " + $encoded)
 $triggers = @((New-ScheduledTaskTrigger -Once -At $end.LocalDateTime),(New-ScheduledTaskTrigger -AtStartup))
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName $task -Description $owner -Action $action -Trigger $triggers -User 'SYSTEM' -RunLevel Highest -Settings $settings | Out-Null
 try {
   foreach ($e in $entries) {
     $argsRule = @{
       Name = $name+'-'+$e.protocol; DisplayName = 'Open Workspace LAN '+$e.protocol; Description = $owner;
-      PolicyStore = 'PersistentStore'; Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Profile = @('Private','Domain');
+      PolicyStore = 'PersistentStore'; Direction = 'Inbound'; Action = 'Allow'; Enabled = 'False'; Profile = @('Private','Domain');
       LocalAddress = $e.ip; LocalPort = $e.ports; RemoteAddress = $e.subnet; InterfaceAlias = $e.name; Protocol = $e.protocol;
       EdgeTraversalPolicy = 'Block'
     }
     New-NetFirewallRule @argsRule | Out-Null
+  }
+  # Reserve deletion only after staging disabled rules. A late enable cannot recreate a deleted rule.
+  Register-ScheduledTask -TaskName $task -Description $owner -Action $action -Trigger $triggers -User 'SYSTEM' -RunLevel Highest -Settings $settings | Out-Null
+  foreach ($e in $entries) {
+    if ([DateTimeOffset]::UtcNow -ge $end) { throw 'The firewall lease expired before activation.' }
+    Enable-NetFirewallRule -PolicyStore PersistentStore -Name ($name+'-'+$e.protocol) -ErrorAction Stop | Out-Null
   }
 } catch {
   & ([ScriptBlock]::Create($remove))

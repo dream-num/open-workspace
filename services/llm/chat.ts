@@ -51,6 +51,10 @@ export function history(messages: unknown): ChatHistoryItem[] {
   return [...conversation, { type: "model", response: [] }];
 }
 
+function literal(value: unknown) {
+  return value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value));
+}
+
 // Native grammar construction happens before inference. Bound its work and refuse unsupported constraints.
 export function schema(value: unknown): GbnfJsonSchema<{}> {
   if (JSON.stringify(value ?? null).length > 16384) return invalid("The model schema is too large.");
@@ -64,7 +68,7 @@ export function schema(value: unknown): GbnfJsonSchema<{}> {
           if (typeof content !== "string") return invalid("Invalid schema annotation.");
           break;
         case "type":
-          if (!["object", "array", "string", "integer", "number", "boolean", "null"].includes(String(content))) return invalid("Unsupported model schema type.");
+          if (typeof content !== "string" || !["object", "array", "string", "integer", "number", "boolean", "null"].includes(content)) return invalid("Unsupported model schema type.");
           break;
         case "properties":
           for (const child of Object.values(record(content))) check(child, depth + 1);
@@ -78,10 +82,10 @@ export function schema(value: unknown): GbnfJsonSchema<{}> {
           break;
         case "items": check(content, depth + 1); break;
         case "enum":
-          if (!Array.isArray(content) || !content.length || content.length > 64 || content.some(v => v !== null && !["string", "number", "boolean"].includes(typeof v))) return invalid("Unsupported enumeration.");
+          if (!Array.isArray(content) || !content.length || content.length > 64 || !content.every(literal)) return invalid("Unsupported enumeration.");
           break;
         case "const":
-          if (content !== null && !["string", "number", "boolean"].includes(typeof content)) return invalid("Unsupported literal.");
+          if (!literal(content)) return invalid("Unsupported literal.");
           break;
         case "oneOf":
           if (!Array.isArray(content) || !content.length) return invalid("Invalid alternatives.");

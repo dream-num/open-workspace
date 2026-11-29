@@ -17,7 +17,7 @@ async function readBody(request: IncomingMessage) {
   catch { throw new InvalidInput("Expected a JSON object."); }
 }
 
-export function serveModels(key: string, models: LocalModels) {
+export function serveModels(key: string, models: LocalModels, timeoutMs = 120_000) {
   if (Buffer.byteLength(key) < 32) throw new Error("Set a model service secret of at least 32 bytes.");
   const expected = digest("Bearer " + key);
   let busy = false;
@@ -29,11 +29,12 @@ export function serveModels(key: string, models: LocalModels) {
     if (request.method === "GET" && path === "/v1/models") return json(200, { object: "list", data: models.ids.map(id => ({ id, object: "model", owned_by: "workspace" })) });
     if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings"].includes(path ?? "")) return error(404, "Unknown model operation.");
     if (busy) { response.setHeader("retry-after", "1"); return error(429, "The private model is busy."); }
-    request.setTimeout(120_000, () => request.destroy());
     busy = true;
     const stop = new AbortController();
     response.once("close", () => stop.abort());
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(120000)]);
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]);
+    const stopReading = () => { if (!request.complete) request.destroy(); };
+    signal.addEventListener("abort", stopReading, { once: true });
     try {
       const body = await readBody(request);
       if (path === "/v1/embeddings") return json(200, await models.embed(body, signal));
@@ -58,6 +59,9 @@ export function serveModels(key: string, models: LocalModels) {
       const message = cause instanceof InvalidInput ? cause.message : status === 413 ? "Request body exceeds 1 MiB." : "Model inference could not finish.";
       if (response.headersSent) response.end("data: " + JSON.stringify({ error: { message } }) + "\n\n");
       else error(status, message);
-    } finally { busy = false; }
+    } finally {
+      signal.removeEventListener("abort", stopReading);
+      busy = false;
+    }
   });
 }

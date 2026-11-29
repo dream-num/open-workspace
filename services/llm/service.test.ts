@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { request as httpRequest } from "node:http";
 import { test, type TestContext } from "node:test";
 import type { AddressInfo } from "node:net";
 import { functions, history, schema } from "./chat.ts";
 import type { LocalModels } from "./runtime.ts";
 import { serveModels } from "./server.ts";
 
-async function listen(t: TestContext, models: LocalModels) {
-  const key = randomBytes(32).toString("base64url"), server = serveModels(key, models);
+async function listen(t: TestContext, models: LocalModels, timeoutMs?: number) {
+  const key = randomBytes(32).toString("base64url"), server = serveModels(key, models, timeoutMs);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
@@ -23,18 +24,20 @@ test("model inputs keep tool results attached to the preceding call and bound na
   const [model] = history([call, { role: "tool", tool_call_id: "previous", content: "Friday" }]);
   assert.deepEqual(model, { type: "model", response: [{ type: "functionCall", name: "weekday", params: { day: 4 }, result: "Friday" }] });
   assert.throws(() => functions([{ type: "function", function: { name: "a", parameters: { type: "object", properties: { id: { $ref: "#" } } } } }]), /constraint/);
+  assert.throws(() => schema({ type: ["object"] }), /type/);
+  assert.throws(() => schema(JSON.parse('{"enum":[1e999]}')), /enumeration/);
   assert.throws(() => schema({ oneOf: Array.from({ length: 200 }, () => ({ type: "integer" })) }), /complex/);
 });
 
 test("the service protects even its model list and releases its only inference slot after cancellation", async t => {
   const entered = Promise.withResolvers<void>(), exited = Promise.withResolvers<void>();
   const models: LocalModels = {
-    ids: ["test"], async close() {}, async embed() { throw Error("Unexpected embeddings request"); },
+    ids: ["qwen2.5-0.5b-instruct"], async close() {}, async embed() { throw Error("Unexpected embeddings request"); },
     async chat(_body, signal) { entered.resolve(); await once(signal, "abort"); exited.resolve(); throw Error("Stopped"); },
   };
   const { url, headers } = await listen(t, models);
   assert.equal((await fetch(url + "/models")).status, 401);
-  assert.equal((await (await fetch(url + "/models", { headers })).json()).data[0].id, "test");
+  assert.equal((await (await fetch(url + "/models", { headers })).json()).data[0].id, "qwen2.5-0.5b-instruct");
   const abort = new AbortController();
   const call = (body: string, signal?: AbortSignal) => fetch(url + "/chat/completions", { method: "POST", headers, body, signal });
   const pending = call("{}", abort.signal).catch(() => undefined);
@@ -44,6 +47,18 @@ test("the service protects even its model list and releases its only inference s
   await Promise.all([exited.promise, pending]);
   assert.equal((await call("[]")).status, 400);
   assert.equal((await call("x".repeat(1024 * 1024 + 1))).status, 413);
+});
+
+test("a request still sending its body at the absolute deadline releases the inference slot", { timeout: 5000 }, async t => {
+  const unreachable = async (): Promise<never> => { throw Error("Inference must not start"); };
+  const { url, headers } = await listen(t, { ids: [], async close() {}, chat: unreachable, embed: unreachable }, 100);
+  const partial = httpRequest(url + "/chat/completions", { method: "POST", headers });
+  const stopped = once(partial, "error");
+  partial.write("{");
+  const active = setInterval(() => partial.write(" "), 10);
+  try { await stopped; } finally { clearInterval(active); partial.destroy(); }
+  const next = await fetch(url + "/chat/completions", { method: "POST", headers, body: "[]" });
+  assert.equal(next.status, 400);
 });
 
 test("installed CPU models summarize, stream, call a tool and embed with a fresh context per request", {

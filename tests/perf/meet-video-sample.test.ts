@@ -11,6 +11,12 @@ test("camera timing uses the browser clock and counts only comparable native RTP
   const late = videoDelta({ ...zero, series: null }, received);
   assert.deepEqual(late, { openingReported: false, closingReported: true, continuous: false, sampleMs: 5003,
     frames: null, packets: null, bytes: null });
+  for (const field of ["frames", "packets", "bytes"] as const) {
+    const incomplete = { ...zero, [field]: undefined };
+    assert.equal(videoDelta(incomplete, received).openingReported, false);
+    assert.equal(videoDelta(incomplete, received).frames, null);
+    assert.equal(videoDelta(zero, { ...received, [field]: undefined }).closingReported, false);
+  }
   for (const end of [{ ...received, series: null }, { ...received, series: 2 }, { ...received, frames: 1 }]) {
     const delta = videoDelta({ ...zero, frames: 5 }, end);
     assert.equal(delta.continuous, false);

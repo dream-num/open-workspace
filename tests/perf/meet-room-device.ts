@@ -1,4 +1,5 @@
 import { Device, type types } from "mediasoup-client";
+import { hasVideoCounters } from "./meet-video-sample.ts";
 import { videoConstraints } from "../../modules/meet/client/call/devices.ts";
 import type { SignalingMethod, SignalingPayloads } from "@open-workspace/core/call-signaling";
 
@@ -59,9 +60,9 @@ async function videoSample(track: types.Producer | types.Consumer, direction: "o
     videoSeries.set(track, series);
   }
   return { sampledAt: performance.now(), series: row ? series!.generation : null,
-    packets: Number((direction === "inbound" ? row?.packetsReceived : row?.packetsSent) ?? 0),
-    bytes: Number((direction === "inbound" ? row?.bytesReceived : row?.bytesSent) ?? 0),
-    frames: Number((direction === "inbound" ? row?.framesDecoded : row?.framesEncoded) ?? 0),
+    packets: direction === "inbound" ? row?.packetsReceived : row?.packetsSent,
+    bytes: direction === "inbound" ? row?.bytesReceived : row?.bytesSent,
+    frames: direction === "inbound" ? row?.framesDecoded : row?.framesEncoded,
     width: Number(row?.frameWidth ?? 0), height: Number(row?.frameHeight ?? 0),
     codec: row?.codecId ? stats.get(row.codecId)?.mimeType : undefined };
 }
@@ -74,7 +75,7 @@ export async function waitForCameraReports() {
   const deadline = performance.now() + 5_000;
   while (waiting.size) {
     await Promise.all([...waiting].map(async ([track, direction]) => {
-      if ((await videoSample(track, direction)).series !== null) waiting.delete(track);
+      if (hasVideoCounters(await videoSample(track, direction))) waiting.delete(track);
     }));
     if (!waiting.size || performance.now() >= deadline) return;
     await new Promise(resolve => setTimeout(resolve, 100));

@@ -4,8 +4,11 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
+import type { LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
+import { signaturePage } from "./support/signature-page";
+import { vacationPage } from "./support/vacation-page";
 import { compressRtf, writeMsg } from "../modules/mail/server/msg-fixture.ts";
-import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * Mail in Admin (E1; MAIL-010, MAT-01): with no mail server connected, the deployment's administrator finds Mail under
@@ -108,6 +111,9 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     // The administrator makes support@ in Admin › Apps › Mail, lets Ada read and send, and Grace only read.
     await visit(hedy, "#/admin/p/mail.settings");
     await expect(hedy.getByRole("region", { name: "Status" })).toContainText("Local test running");
+    const imports = hedy.getByRole("region", { name: "Bring mail in" });
+    await expect(imports.getByLabel("Target mailbox")).toBeVisible();
+    await expect(imports.getByRole("button", { name: "Test both mailboxes" })).toBeDisabled();
     const people = hedy.getByRole("table", { name: "People's mailboxes" });
     await expect(people.getByRole("row", { name: /Ada Lovelace/ })).toContainText(ALICE);
     const sharedRegion = hedy.getByRole("region", { name: "Shared mailboxes" });
@@ -702,5 +708,44 @@ test("MAIL-007, MAIL-025: a person signs in to an IMAP server by OAuth, opens a 
     await setting(hedy, "mail.microsoft.sharedMailboxes", []).catch(() => undefined);
     await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
     await closeAccounts(accounts);
+  }
+});
+
+test("MAT-16 and MAT-17: a member schedules a vacation reply and sends an editable signature", async ({ browser }) => {
+  const accounts = await prepareAccounts(browser, "Ada Lovelace");
+  const [owner, ada] = accounts;
+  let addedBinding: string | undefined;
+  let restorePreferences: (() => Promise<void>) | undefined;
+  try {
+    await setting(owner, "mail.stalwart.mode", "test");
+    await setting(owner, "mail.stalwart.url", await startStandIn());
+    await setting(owner, "mail.stalwart.secret", SECRET);
+    const members = await call<{ userId: string; name: string }[]>(owner, "organization.member.list");
+    const user = members.find(member => member.name === "Ada Lovelace")!.userId;
+    const overview = await call<{ bindings: { user: string; address: string }[] }>(owner, "mail.admin.overview.get");
+    if (!overview.bindings.some(binding => binding.user === user && binding.address === ALICE)) {
+      await call(owner, "mail.admin.binding.set", { user, address: ALICE, bound: true });
+      addedBinding = user;
+    }
+    const before = (await call<LocalizationPreferencesView>(ada, "localization.preferences.get")).preferences;
+    const saved = (await call<LocalizationPreferencesView>(ada, "localization.preferences.update", { changes: {
+      timeZone: { value: "America/New_York", expectedVersion: before.timeZone.version },
+      followDevice: { value: false, expectedVersion: before.followDevice.version },
+    } })).preferences;
+    restorePreferences = async () => {
+      for (const field of ["timeZone", "followDevice"] as const) {
+        const value = before[field].own, expectedVersion = saved[field].version;
+        if (value !== undefined) await call(ada, "localization.preferences.update", { changes: { [field]: { value, expectedVersion } } });
+        else await call(ada, "localization.preferences.reset", { expectedVersions: { [field]: expectedVersion } });
+      }
+    };
+    await vacationPage(ada, PAGE, ALICE);
+    await signaturePage(ada, PAGE, ALICE, BOB);
+  } finally {
+    try { await restorePreferences?.(); } finally {
+      if (addedBinding) await call(owner, "mail.admin.binding.set", { user: addedBinding, address: ALICE, bound: false }).catch(() => undefined);
+      await setting(owner, "mail.stalwart.mode", "off").catch(() => undefined);
+      await closeAccounts(accounts);
+    }
   }
 });

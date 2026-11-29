@@ -1,5 +1,5 @@
 import { Ajv } from "ajv";
-import { FLOW_SCHEDULE_METADATA, flowDslVersion, flowFunctionName, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
+import { FLOW_PERSONAL_EVENT_METADATA, FLOW_SCHEDULE_METADATA, flowDslVersion, flowFunctionName, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import {
   aiSteps, aiUses, draftOperations, flowPlanSchema, type FlowDiscover, type FlowDraft, type FlowPlan, type FlowPlanPath, type FlowPlanStep, type FlowTemplate,
 } from "@open-workspace/automation-contracts/ai";
@@ -96,6 +96,7 @@ export function buildPlan(plan: FlowPlan, catalog: PlanCatalog, namespace: strin
   const definition: FlowDocument = { ...head };
   const { starter } = plan;
   if (starter.kind === "event") {
+    if (starter.onlyRunnerEvents) definition.document.metadata = { ...definition.document.metadata, [FLOW_PERSONAL_EVENT_METADATA]: true };
     if (!catalog.events.has(starter.event)) problems.push(`${starter.event} is not an event of the list: use only the types given, or a manual starter.`);
     else definition.schedule = { on: { one: { with: { type: starter.event, ...(starter.where && Object.keys(starter.where).length ? { data: starter.where } : {}) } } } };
   } else if (starter.kind === "schedule") {
@@ -291,6 +292,32 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
       name: "Tell a conversation when a spreadsheet is made",
       starter: { kind: "event", event: "files.file.created", where: { kind: "sheet" } },
       steps: [{ kind: "step", name: "tell", function: "chat.message.send", input: { text: "${ \"A new spreadsheet was made: \\($workflow.input[0].data.name)\" }" } }],
+    },
+  },
+  {
+    id: "meeting-minutes", category: "ai", name: "Draft minutes when my meeting transcript is ready",
+    description: "Use the organization's selected model to draft private minutes from each new transcript you requested, with citations to that revision.",
+    steps: ["Your meeting transcript is ready", "Draft private minutes from its finished revision"],
+    plan: {
+      name: "Draft minutes when my meeting transcript is ready",
+      starter: { kind: "event", event: "transcription.transcript.ready", onlyRunnerEvents: true },
+      steps: [{ kind: "step", name: "draftMinutes", function: "minutes.summary.generate",
+        input: { transcript: "${ $workflow.input[0].data.transcript }", expectedRevision: "${ $workflow.input[0].data.revision }" } }],
+    },
+  },
+  {
+    id: "meeting-notes-doc", category: "files", name: "Keep a private Doc of my meeting minutes",
+    description: "When your minutes finish, save their cited text in your Drive and send yourself one notification with a link to the Doc.",
+    steps: ["Your private minutes are ready", "Create a personal Doc for that revision", "Notify yourself when the Doc is available"],
+    plan: {
+      name: "Keep a private Doc of my meeting minutes",
+      starter: { kind: "event", event: "minutes.summary.ready", onlyRunnerEvents: true },
+      steps: [
+        { kind: "step", name: "createNotes", function: "office.minutes.create",
+          input: { summary: "${ $workflow.input[0].data.summary }", expectedRevision: "${ $workflow.input[0].data.revision }" } },
+        { kind: "step", name: "tellMe", function: "minutes.summary.notify",
+          input: { summary: "${ $workflow.input[0].data.summary }", expectedRevision: "${ $workflow.input[0].data.revision }", document: "${ $context.createNotes.file }" } },
+      ],
     },
   },
 ];

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { firewalldLeases, lanInterface, listenerRules } from "./bin/lan-firewall.mjs";
 import { pfLeases } from "./bin/firewall-pf.mjs";
-import { nativeLeases } from "./bin/firewall-leases.mjs";
+import { selectFirewall } from "./bin/firewall-host.mjs";
+import { nativeCommand, nativeLeases } from "./bin/firewall-leases.mjs";
 import { localServiceSecret } from "./bin/local-service.mjs";
 
 const ip = "192.168.64.23";
@@ -147,4 +148,45 @@ test("changed ports release the old lease before admitting their replacement", a
   await leases.sync([tcp]);
   await leases.clear();
   assert.deepEqual(log, ["add 1", "add 2", "remove 1", "remove 2", "add 3", "remove 3"]);
+});
+
+test("Windows withdrawal reconciles a timed-out process once using the same owned lease", async () => {
+  const calls: { op: string; id: string }[] = [];
+  let mode = "recover";
+  const leases = await selectFirewall("windows", { platform: "win32", systemRoot: "C:\\Windows", async run(_path: string, _args: string[], options: {input: string}) {
+    const request = JSON.parse(options.input);
+    calls.push(request);
+    const removals = calls.filter(call => call.op === "remove").length;
+    if (mode === "timeout" || (request.op === "remove" && removals === 1)) return { status: "SIGTERM", timedOut: true };
+    if (mode === "denied") return { status: 5 };
+    return { status: 0 };
+  } });
+  const tcp = { ...lan, protocol: "tcp", ports: "18443" };
+  await leases.sync([tcp]);
+  await leases.clear();
+  assert.deepEqual(calls.map(call => [call.op, call.id]), [["add", calls[0].id], ["remove", calls[0].id], ["remove", calls[0].id]]);
+  await leases.sync([tcp]);
+  mode = "timeout";
+  await assert.rejects(leases.clear(), /remove failed \(native command timed out\)/);
+  assert.equal(calls.length, 6);
+  mode = "denied";
+  await assert.rejects(leases.clear(), /remove failed \(native status 5\)/);
+  assert.equal(calls.length, 7);
+  mode = "recover";
+  await leases.clear();
+  mode = "denied";
+  await assert.rejects(leases.sync([tcp]), /add failed \(native status 5\)/);
+  assert.equal(calls.length, 9);
+  mode = "timeout";
+  await assert.rejects(leases.sync([tcp]), /add failed \(native command timed out\)/);
+  assert.equal(calls.length, 10);
+});
+
+test("the native command distinguishes its own timeout from an ordinary nonzero exit", async () => {
+  const expired = await nativeCommand(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { timeout: 50 });
+  assert.ok(expired.timedOut);
+  assert.notEqual(expired.status, 0);
+  const refused = await nativeCommand(process.execPath, ["-e", "process.exit(3)"]);
+  assert.equal(refused.status, 3);
+  assert.equal(refused.timedOut, false);
 });

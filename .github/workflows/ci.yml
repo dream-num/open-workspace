@@ -465,6 +465,18 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Reserve swap for the editor image build
+        run: |
+          # The private Linux runner has 7.6 GiB of RAM. Vite and BuildKit briefly need more together.
+          missing_kib=$((8 * 1024 * 1024 - $(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)))
+          if (( missing_kib > 0 )); then
+            swapfile="$RUNNER_TEMP/editor-build.swap"
+            sudo install -m 600 /dev/null "$swapfile"
+            sudo fallocate -l "${missing_kib}KiB" "$swapfile"
+            sudo mkswap "$swapfile"
+            sudo swapon "$swapfile"
+          fi
+          free -h
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:

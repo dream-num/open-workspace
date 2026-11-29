@@ -222,6 +222,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     // Defined in the core, where the client core's recipient picker reads it from (BRG-011). It answers where Chat has
     // no message server too: outside targets do not need one, and Chat's own places are then left out.
     { definition: recipientCapabilities.search, run: (input: Input, context: ExecutionContext) => deps.recipients(context, input as RecipientSearchInput) },
+    query({ ...forwardingRules.preview, description: "Preview a space manager’s proposed forwarding rule for one actual readable message, including its linked files, or for supplied example text when no message is selected. It never creates or activates a rule.",
+      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }] },
+      (input, context) => deps.rules.preview(context, String(input.conversation), input.recipient as RuleRecipient, String(input.example), input.message as string | undefined)),
     query({ ...forwardingRules.list, description: "Lists this conversation's automatic forwarding rules for its current members, with fixed destinations, direction and any reason forwarding stopped.",
       acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }] },
       (input, context) => deps.rules.list(context, String(input.conversation), input.after as string | undefined, input.limit as number | undefined)),
@@ -233,6 +236,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       description: "As a current space manager, enable standing one-way forwarding of future messages to a fixed recipient from chat.recipient.search. A fresh operation ID creates a new rule.",
       acts: [{ act: "share", resource: CONVERSATION, target: "conversation", reaches: ["people", "outside"] }] },
       (input, context) => deps.rules.create(context, String(input.conversation), input.recipient as RuleRecipient, String(input.operation))),
+    command({ ...forwardingRules.customize, effect: "external", openWorld: true, idempotent: true,
+      description: "Open this space's forwarding rule as its own editable Flow. The previous sender finishes its accepted messages. Reopening returns the same file under its existing Drive permissions.",
+      acts: [{ act: "edit", resource: "chat.forwardrule", target: "rule" }, { act: "create", resource: "automation.flow" }] },
+      (input, context) => deps.rules.customize(context, String(input.rule), Number(input.expectedVersion))),
     ...(["pause", "resume", "remove"] as const).map(action => command({ ...forwardingRules[action], idempotent: false, openWorld: action === "resume",
       description: { pause: "Pause a conversation's automatic forwarding as its manager or an organization administrator.",
         resume: "Recheck and resume a space's one-way forwarding as a current manager. Messages posted during the pause stay private.",

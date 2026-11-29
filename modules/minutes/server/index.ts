@@ -5,6 +5,7 @@ import { minutesDocumentCommand, summarySchema } from "@open-workspace/core/call
 import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TRANSCRIPT_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -19,7 +20,7 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS], provides: [MEETING_MINUTES_SOURCE],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS], provides: [MEETING_MINUTES_SOURCE],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
     aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes from a transcript when a person requests them.", uses: [use], runs: "asked" }],
     events: ["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
@@ -35,6 +36,35 @@ export const minutes: ServerModule = {
       return draft;
     } });
     const native = services.find(MINUTES_DOCUMENTS);
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("minutes", { "en-US": { "minutes.notify.ready": "Your meeting minutes are ready" }, "zh-CN": { "minutes.notify.ready": "你的会议纪要已准备好" } });
+    const notify: Capability<{ summary: string; expectedRevision: number; document?: string }> = {
+      definition: { ...common, id: "minutes.summary.notify", kind: "command", effect: "external", openWorld: true, requires: { scopes: ["read", "write"] },
+        acts: [{ act: "notify", resource: "minutes.summary", target: "summary", reaches: ["people"] }, { act: "read", resource: "drive.file", target: "document", when: "document" }],
+        description: "Notify yourself once about your finished private minutes. The optional document must be the personal Doc created from this exact revision. No meeting text is sent.",
+        input: object({ summary: id, expectedRevision: { type: "integer", minimum: 1 }, document: id }, ["summary", "expectedRevision"]), output: object({ summary: id }) },
+      availability: () => notifications ? { state: "ready" } : { state: "not_configured", reason: "Install Notifications to receive a meeting-minutes notification." },
+      retainResult: false,
+      async run({ summary, expectedRevision, document }, context) {
+        if (!notifications) throw new WorkspaceError("not_configured", "Notifications is not installed.");
+        return services.get(MEETING_SUMMARIES).editAtomically(async store => {
+          const row = await store.get(context.workspace, summary);
+          if (!row || row.owner !== context.actor.id) throw new WorkspaceError("not_found", "These minutes are not available.");
+          const checked = await service.get(context, summary);
+          if (checked.state !== "ready" || checked.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the finished minutes before requesting a notification.");
+          if (document) {
+            const link = await native?.find(callerOf(context), { summary, expectedRevision });
+            if (link?.file !== document) throw new WorkspaceError("not_found", "The personal document for these minutes is unavailable.");
+            const { refusal } = await registry.check("office.doc.read", { id: document }, context);
+            if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+          }
+          await notifications.notify(context, { recipients: [row.owner], includeActor: true, app: "minutes", category: "minutes",
+            key: `minutes:${summary}:${expectedRevision}:ready`, title: { id: "minutes.notify.ready" }, resource: { type: "minutes.summary", id: summary },
+            ...(document && { link: `/#/file/${encodeURIComponent(document)}` }) });
+          return { summary };
+        });
+      },
+    };
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind, queue: "minutes", description: "Draft private, cited meeting minutes from an authorized transcript revision.", run: ({ summary }: { summary: string }, run) => service.process(summary, run) });
     const generate: Capability<{ transcript: string; expectedRevision?: number }> = {
@@ -95,6 +125,6 @@ export const minutes: ServerModule = {
         return { canGenerate: !allowed.refusal };
       },
     };
-    return { capabilities: [generate, get, find, edit, exportText], status: () => ({ citations: true }) };
+    return { capabilities: [generate, get, find, edit, exportText, notify], status: () => ({ citations: true }) };
   },
 };

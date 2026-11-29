@@ -119,7 +119,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
     "flowsfixture_todo_create", "flowsfixture_todo_list",
     // Chat without a message server offers the tool that says so (AT-20) and the search for where to send (BR1).
-    "chat_recipient_search", "chat_status_get",
+    "chat_recipient_search", "chat_status_get", "chat_flowmessage_preview",
     // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_attachment_get",
@@ -164,7 +164,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
     // Starting one is listed once a recorder is configured, which this workspace has not.
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
-    "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "models_voice_get", "models_voice_set", "models_speech_get",
+    "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "models_voice_get", "models_voice_set", "models_speech_get",
     // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
     "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",

@@ -130,3 +130,12 @@ BR9 still owns durable identity for genuine messages received through a paired o
 - [ ] Complete chosen-group eligibility once the [space association](https://github.com/dream-num/open-workspace/issues/506#issuecomment-7249405867) is settled.
 
 BAT-05 covers the published HTTP/MCP, two database adapters, actual provider-boundary revocation, and a three-account desktop scenario in [the Chat recipient suite](../../tests/chat-recipients.spec.ts).
+
+
+## BR8 message previews and delivery
+
+- [x] Preview a manager's standing rule with supplied text or a real readable source message, including its actual file links and the destination's access.
+- [x] For a flow, resolve the selected text and destinations independently of the rest of the input. Prove personal and shared behavior under both adapters, including replacing a queued destination before its credential can be used.
+- [x] Exercise the production flow editor and space settings, then confirm native messages through the ordinary timeline. The [desktop test](../../tests/flows-chat-message.spec.ts) exercises both before-save previews.
+
+- [x] Open the same forwarding rule as an editable Flow, drain any accepted W14 send, and preserve both the current source manager and the original recipient’s standing audience. A later quote sends the selected name and number. Both adapters exercise a source withdrawn during the last credential read, the stopped receipt and a successful subsequent resume.

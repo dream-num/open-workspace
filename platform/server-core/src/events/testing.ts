@@ -14,6 +14,25 @@ const event = (id: string, change: Partial<EventEnvelope> = {}): EventEnvelope =
 });
 
 export function outboxContract(name: string, make: () => OutboxRepository | Promise<OutboxRepository>) {
+  test(`${name}: events before and after consent have distinct positions even at the same instant`, async () => {
+    const store = await make();
+    for (const id of ["before", "consent", "after"]) await store.add(event(id), 10);
+    const position = async (id: string) => {
+      const value = await store.position("default", id);
+      assert.ok(value);
+      return BigInt(value);
+    };
+    const consent = await position("consent");
+    assert.ok(await position("before") < consent);
+    assert.ok(await position("after") > consent);
+    assert.equal(await store.position("other", "after"), undefined);
+    await store.dispatched(["before", "consent", "after"], 11);
+    await store.purge(12);
+    assert.equal(await store.position("default", "consent"), undefined);
+    await store.add(event("later"), 10);
+    assert.ok(await position("later") > consent);
+  });
+
   test(`${name}: events are kept as published, handed on once, in order, and listed by organization`, async () => {
     const store = await make();
     await store.add(event("e1"), 1);

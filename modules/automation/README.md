@@ -16,6 +16,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 - The flow definition and its schema; flows as a resource type
 - The engine: starters, steps, conditions, AI steps, runs and their history
+- A Chat message starter can choose a conversation, sender, text and app mention. Both the source and the message are read again as the flow’s account before an event can start a run. For a linked Slack, Feishu or Lark app conversation, people can choose their own verified mentions and an optional phrase. The run receives a receipt reference; Identity reads the signed text only to check the filter.
 - Workspace Script and its isolated runtime, when that exists
 - The flows that watch a table, and what each has seen of it ([DESIGN.md](DESIGN.md#tables))
 - Which flows are offered to other agents, and the step that sends a message to an outside agent ([DESIGN.md](DESIGN.md#agents-over-a2a))
@@ -24,6 +25,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - Connectors to outside MCP servers and the connections through them, a person's own and the organization's, with the tools read from each server and whether they are allowed; Settings › Connections and Admin › Connections › Outside services and agents ([DESIGN.md](DESIGN.md#connections-for-people-and-agents))
 - Outside connections for flows: the services administrators authorize, the steps that call through them and wait for their callbacks, and the approvals before calling out ([DESIGN.md](DESIGN.md#outside-connections))
 - The Flows app: the launcher entry and the panel beside Copilot's in every app, Discover, My flows and Activity, the flowchart editor and the checks before turning on ([decision 0034](../../docs/decisions/0034-flows.md))
+
+The **Send message** step previews the selected text for every destination before the author applies it. It accepts a fixed recipient or a member ID from flow data. Me belongs to an individually owned, unshared flow. Programs inspect the same result with `chat.flowmessage.preview` and run the action through `automation.flow.run`. See [the measured editor](../../docs/ui/flows.md#preview-a-chat-message).
 
 ## Offers to others
 
@@ -70,3 +73,5 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - What a model answers is data of the shape its step declares, checked before anything reads it, and never an instruction; an AI step is given no tools
 - A flow drafted from words is built by the server from what its person may use, and is a proposal until that person saves it and turns it on
 - A person's agent decides when a flow runs only when something the flow watches changed, and never turns a flow on
+
+A Chat manager can [customize a standing forwarding rule](../../docs/ui/chat.md#automatic-forwarding) in the regular Flow editor. Chat owns the ordered source position. Automation activates the verified revision and returns its durable run outcome. An outside delivery also needs its real provider receipt before Chat advances.

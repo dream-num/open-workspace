@@ -1,3 +1,4 @@
+import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -66,7 +67,7 @@ export function startEngine(options: { repository: AutomationRepository; events:
       const flow = await repository.flow(context.workspace, input.flow);
       if (!flow?.enabled) return { skipped: "The flow was switched off or deleted before it ran." };
       const event = await events.get(input.event);
-      if (!event) return { skipped: "The event is no longer kept." };
+      if (!event || personalMentionEvent(event.type)) return { skipped: "The event is no longer kept." };
       const outputs: unknown[] = [];
       for (const [index, step] of flow.steps.entries()) {
         const blocked = await options.blocked(context.workspace);
@@ -82,10 +83,11 @@ export function startEngine(options: { repository: AutomationRepository; events:
   events.subscribe({
     name: "automation.flows", types: ["*"],
     // Only an event some flow starts on is handed to the engine.
-    wants: async (event) => (await repository.starting(event.workspace, event.type)).some((flow) => matches(flow, event)),
+    wants: async (event) => !personalMentionEvent(event.type) && (await repository.starting(event.workspace, event.type)).some((flow) => matches(flow, event)),
     async handle(event) {
       // A delivery queued before upgrade still names this subscriber. The document run's (flow, event) key
       // handles a redelivery from either subscription, including runs already recorded by W7.
+      if (personalMentionEvent(event.type)) return;
       await options.migrated?.(event);
       for (const flow of await repository.starting(event.workspace, event.type)) {
         if (!matches(flow, event)) continue;
@@ -108,6 +110,7 @@ export function startEngine(options: { repository: AutomationRepository; events:
 
   /** Checks a flow against the registry before it is kept: its starter is a declared event, its steps capabilities automation may call. */
   function checked(flow: Flow) {
+    if (personalMentionEvent(flow.starter.event)) throw new WorkspaceError("invalid_input", "Choose a linked app conversation in a document Flow.");
     if (!events.definitions().some((definition) => definition.type === flow.starter.event)) {
       throw new WorkspaceError("invalid_input", `${flow.starter.event} is not an event of this workspace. workspace.module.list names the events each module publishes.`);
     }

@@ -1,3 +1,5 @@
+import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { Ajv, type ValidateFunction } from "ajv";
 import { flowDslVersion, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
@@ -150,7 +152,7 @@ export function agentStarterFindings(definition: FlowDocument, events: EventDefi
     const at = Array.isArray((schedule?.on as { any?: unknown } | undefined)?.any) ? `/schedule/on/any/${index}/with` : "/schedule/on/one/with";
     const type = filter.type;
     if (typeof type !== "string") { error("agent_watch_event", "A watched change names no event.", "Choose the event the agent looks at.", at); continue; }
-    if (!events.some((event) => event.type === type)) error("starter_unknown", `${type} is not an event of this workspace.`, "Choose another event: the list shows every event the installed modules publish.", at);
+    if (personalMentionEvent(type) || !events.some((event) => event.type === type)) error("starter_unknown", `${type} is not an event of this workspace.`, "Choose another event: the list shows every event the installed modules publish.", at);
     else if (blocked.has(type.split(".")[0])) error("starter_blocked", `Your organization keeps ${type.split(".")[0]} from flows.`, "Choose another event, or ask an administrator.", at);
   }
   return findings;
@@ -234,7 +236,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     } else if (typeof type !== "string") {
       error("schedule_event", "The starter names no event.", "Choose the event that starts the flow.", "/schedule");
     } else {
-      const declared = options.events().find((event) => event.type === type);
+      const declared = options.events().find((event) => event.type === type && type !== chatPlatformEvents.mention.type);
       if (!declared) error("starter_unknown", `${type} is not an event of this workspace.`, "Choose another starter: the list shows every event the installed modules publish.", "/schedule");
       else if (blocked.has(type.split(".")[0])) error("starter_blocked", `Your organization keeps ${type.split(".")[0]} from flows.`, "Choose another starter, or ask an administrator.", "/schedule");
       eventData = declared?.data as Record<string, unknown> | undefined;
@@ -334,6 +336,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
       if (!node.event) error("listen_event", `${node.name} does not say which event it waits for.`, "Choose the event to wait for.", `${node.pointer}/listen/to/one/with/type`);
       else if (!declared) error("listen_unknown", `${node.event} is not an event of this workspace.`, "Choose an event an installed module publishes.", `${node.pointer}/listen/to/one/with/type`);
       else if (blocked.has(node.event.split(".")[0])) error("listen_blocked", `Your organization keeps ${node.event.split(".")[0]} from flows.`, "Choose another event, or ask an administrator.", `${node.pointer}/listen/to/one/with/type`);
+      if (personalMentionEvent(filter?.type)) error("listen_private", "A linked mention requires its named personal starter.", "Select a linked app conversation as the starter.", node.pointer);
       const other = Object.keys((node.task as { listen?: { to?: object } }).listen?.to ?? {}).filter((key) => key !== "one");
       if (other.length) error("listen_shape", `${node.name} waits for ${other.join(", ")}; a flow waits for one event at a time.`, "Wait for one event with listen.to.one.", `${node.pointer}/listen/to`);
       if (filter && Object.values(filter).some(holdsExpression)) error("listen_filter", `${node.name}'s filter holds an expression.`, "Filter on fixed values, as a starter does.", `${node.pointer}/listen/to/one/with`);
@@ -400,7 +403,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     if (findings.filter((finding) => finding.severity === "error").length === before) checks.push(options.registry.check(entry.id, sampled(input, entry.input as Record<string, unknown>, variables), { ...context, channel: "automation" }).then(({ refusal, findings: found }) => {
       // A rule that asks an app first before an act of this effect does not ask the flow: its steps run as its owner
       // and are the flow's (requirements for agents' permissions, section 13). The warning below says what it does.
-      const detail = refusal && typeof refusal.detail === "object" ? refusal.detail as { resolution?: string; act?: unknown; scopes?: unknown } : undefined;
+      const detail = refusal && typeof refusal.detail === "object" ? refusal.detail as { resolution?: string; act?: unknown; scopes?: unknown; fields?: unknown } : undefined;
       const asksTheApp = context.delegation !== undefined && refusal?.code === "forbidden" && detail?.resolution === "approve_yourself" && detail.act === undefined
         && detail.scopes === undefined && (entry.effect === "external" || entry.effect === "destructive");
       if (refusal && !asksTheApp) {
@@ -409,6 +412,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
           : refusal.code === "invalid_input" ? "Check the step's inputs." : "Ask an administrator, or remove the step.";
         // Values that come only at run time were stood in for: what the schema says of them is a warning.
         if (refusal.code === "invalid_input" && holdsExpression(input)) warning("input_check", refusal.message, fix, `${pointer}/with`);
+        else if (refusal.code === "not_found" && futureTargets(input, entry.acts, detail?.fields)) warning("runtime_target", "The resource ID comes from the run.", "The step will check access to the actual resource before running.", `${pointer}/with`);
         else error(`step_${refusal.code}`, refusal.message, fix, `${pointer}/with`);
       }
       for (const finding of found) error(finding.code, finding.message, finding.fix, `${pointer}/with${finding.path ?? ""}`);
@@ -428,6 +432,18 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
   if (options.starter) findings.push(...await options.starter(context, definition));
   findings.sort((left, right) => (left.severity === right.severity ? 0 : left.severity === "error" ? -1 : 1));
   return { findings, functions };
+}
+
+/** A checked operation can identify exactly which lookup failed, even when it also creates a resource. */
+function futureTargets(input: Record<string, unknown>, acts: CatalogEntry["acts"], fields: unknown) {
+  if (!acts?.length) return false;
+  const declared = acts.map(act => act.target);
+  const targets = fields === undefined ? declared : Array.isArray(fields) ? fields : [];
+  return targets.length > 0 && targets.every(field => {
+    if (typeof field !== "string" || !declared.includes(field)) return false;
+    const source = input[field];
+    return typeof source === "string" && safeReferences(source).length > 0;
+  });
 }
 
 function safeReferences(source: string) {

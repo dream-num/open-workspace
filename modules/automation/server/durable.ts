@@ -1,3 +1,4 @@
+import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { randomUUID } from "node:crypto";
 import { decisionOperations, decisionSteps, durableEvents, type FlowDecision } from "@open-workspace/automation-contracts/durable";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
@@ -78,6 +79,7 @@ export function startDurable(options: DurableOptions) {
 
   /** The pending waits an event ends: of its type, made before it happened, whose filter takes it. */
   async function waitingFor(event: EventEnvelope) {
+    if (personalMentionEvent(event.type)) return [];
     const at = Date.parse(event.time);
     return (await repository.waits(event.workspace, { kind: "event", state: "pending", eventType: event.type, limit: 200 }))
       .filter((wait) => (!Number.isFinite(at) || at >= wait.createdAt - 1000) && matchesFilter({ type: event.type, ...wait.filter }, event));

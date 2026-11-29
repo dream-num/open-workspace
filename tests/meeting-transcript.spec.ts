@@ -103,6 +103,20 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await find("meeting");
     await expect(panel.getByText("A short meeting.")).toBeVisible();
     expect(await requests()).toHaveLength(1);
+
+    const partial = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    const saved = await db.recordings.get(principal.workspace.id, partial.id);
+    expect(saved).toBeDefined();
+    const lost = { ...saved!.tracks[0], id: "lost-camera", source: "camera" as const, kind: "video" as const,
+      object: undefined, segments: [], state: "failed" as const };
+    expect(await db.recordings.atomically(store => store.put({ ...saved!, state: "partial", tracks: [...saved!.tracks, lost], revision: saved!.revision + 1 }, saved!.revision))).toBe(true);
+    await page.goto("about:blank");
+    await page.goto(server.origin + "/#/file/" + partial.id);
+    await expect(page.getByText("Part of this recording was lost.", { exact: false })).toBeVisible();
+    await panel.getByRole("button", { name: "Generate transcript" }).click();
+    await expect(panel.getByText("A short meeting.", { exact: true })).toBeVisible();
+    expect(await requests()).toHaveLength(2);
+
     const bounds = await panel.boundingBox();
     expect(bounds?.width).toBe(960);
     const screenshot = test.info().outputPath("recording-transcript-desktop.png");

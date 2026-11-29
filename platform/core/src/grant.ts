@@ -139,6 +139,7 @@ const resourceKindFlags = {
   "todos.todo": true, // A to-do, including its assignee, steps and planned time.
   "contacts.list": true, // A list in the caller's address book.
   "contacts.contact": true, // An address book contact that may be looked up, edited or exported.
+  "chat.target": true, // A fixed outside chat destination an administrator made available for posting.
   "chat.forwardrule": true, // A fixed rule that forwards future messages of one Chat conversation.
   "chat.conversation": true, // A Chat room or direct conversation, its timeline and membership.
   "chat.thread": true, // A reply thread rooted at a particular Chat message.

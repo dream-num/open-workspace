@@ -122,7 +122,8 @@ export const chat: ServerModule = {
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
     const blobs = services.find(BLOB_STORAGE)?.area("blobs");
     const forward = chatForwarding({ editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), copyAllowed: settings.copyAllowed, chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
-    services.provide(CHAT_PRIVATE_INBOX, privateChannelInbox(service, forward, provider, isOn));
+    const privateInbox = privateChannelInbox(service, forward, provider, isOn);
+    services.provide(CHAT_PRIVATE_INBOX, privateInbox);
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", ruleStoppedMessages);
     const memberships = services.find(MEMBERSHIPS);
@@ -136,7 +137,7 @@ export const chat: ServerModule = {
         const current = await readMembership(() => roles(workspace, [user]));
         return Boolean(current?.has(user) && current.get(user) !== "guest");
       },
-    });
+    }, privateInbox.consentSince);
     const deliveries = forwardRuleDeliveries(service, forward, provider, () => services.find(CHAT_TARGETS), events, Date.now,
       notifications && roles && readMembership ? {
         notify: notifications.notify.bind(notifications),

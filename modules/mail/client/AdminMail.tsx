@@ -17,7 +17,40 @@ import { deliveryDetail } from "./delivery";
  * mailboxes the instance holds, and makes shared mailboxes with their members' rights (MAIL-010, MAIL-024).
  */
 
-interface Member { userId: string; name: string; email?: string }
+interface Member { userId: string; name: string; email?: string; state?: string }
+
+function RetainMailbox({ overview, members, onChange }: { overview: MailOverview; members: Member[]; onChange: () => void }) {
+  const t = useT();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pending, setPending] = useState(false);
+  const bindings = (overview.bindings ?? []).filter(row => !row.retained);
+  const active = new Set(members.filter(person => person.state === "active").map(person => person.userId));
+  const id = (row: typeof bindings[number]) => JSON.stringify([row.user, row.address]);
+  const options = (rows: typeof bindings) => rows.map(row => <option key={id(row)} value={id(row)}>{row.name} ({row.address})</option>);
+  const former = bindings.find(row => !active.has(row.user) && id(row) === from);
+  const next = bindings.find(row => active.has(row.user) && id(row) === to);
+  async function retain() {
+    if (!former || !next || pending) return;
+    setPending(true); setNotice("");
+    try {
+      await callCapability("mail.admin.mailbox.retain", { former: former.user, successor: next.user, address: former.address, via: next.address });
+      setFrom(""); setTo(""); setNotice(t("mail.admin.retainedDone")); onChange();
+    } catch (error) { setNotice(errorText(error)); }
+    finally { setPending(false); }
+  }
+  return <details><summary>{t("mail.admin.retain")}</summary>
+    <p className="ad-value">{t("mail.admin.retainHelp")}</p>
+    <form className="ad-filters ad-audit-filters" onSubmit={event => { event.preventDefault(); void retain(); }}>
+      <label className="ad-field">{t("mail.admin.formerMailbox")}<select className="ad-input" required value={from} onChange={event => setFrom(event.target.value)}>
+        <option value="">{t("mail.admin.choosePerson")}</option>{options(bindings.filter(row => !active.has(row.user)))}</select></label>
+      <label className="ad-field">{t("mail.admin.successorMailbox")}<select className="ad-input" required value={to} onChange={event => setTo(event.target.value)}>
+        <option value="">{t("mail.admin.choosePerson")}</option>{options(bindings.filter(row => active.has(row.user)))}</select></label>
+      <button type="submit" className="ad-button" disabled={pending || !former || !next}>{t("mail.admin.retain")}</button>
+    </form>{notice && <p role="status">{notice}</p>}
+  </details>;
+}
 
 /** People's mailboxes: who has which mailbox on the instance, given and taken away here (MAIL-010). */
 function PeopleMailboxes({ overview, members, onChange }: { overview: MailOverview; members: Member[]; onChange: () => void }) {
@@ -33,7 +66,7 @@ function PeopleMailboxes({ overview, members, onChange }: { overview: MailOvervi
     {overview.bindings?.length ? <table className="ad-table" aria-label={t("mail.admin.people")}>
       <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.mailbox")}</th><th/></tr></thead>
       <tbody>{overview.bindings.map((binding) => <tr key={`${binding.user} ${binding.address}`}>
-        <td>{binding.name}</td><td>{binding.address}</td>
+        <td>{binding.name}</td><td>{binding.address}{binding.retained && ` · ${t("mail.web.retained")}`}</td>
         <td><button type="button" className="ad-link" onClick={() => void bind({ user: binding.user, address: binding.address, bound: false })}>{t("mail.admin.takeAway")}</button></td>
       </tr>)}</tbody>
     </table> : <div className="ad-value">{t("mail.admin.none")}</div>}
@@ -48,6 +81,7 @@ function PeopleMailboxes({ overview, members, onChange }: { overview: MailOvervi
       <datalist id="mail-admin-addresses">{overview.testMailboxes.map((mailbox) => <option key={mailbox.address} value={mailbox.address}/>)}</datalist>
       <button type="submit" className="ad-button">{t("mail.admin.give")}</button>
     </form>
+    <RetainMailbox overview={overview} members={members} onChange={onChange}/>
     {error && <p className="ad-error" role="alert">{error}</p>}
   </>;
 }

@@ -92,3 +92,19 @@ Where the organization's residency policy limits where mail is kept, declare whe
 - `setting:mail.stalwart.mode` to `off` disconnects the instance; its mail stays on it.
 - Take a provider out of `setting:mail.connect.providers`: nobody connects there any more. Mailboxes already connected are ended per person with `capability:mail.admin.account.end`, which forgets their sealed credentials; their mail stays at its provider. Ask first.
 - `capability:mail.admin.binding.set` with `bound` false takes a mailbox away from a person. `capability:mail.shared.remove` removes a shared mailbox from the workspace: its members lose it at once, and its mail stays on the mail server for its administrators. Ask first.
+
+## Retain a departing member's original Stalwart account
+
+1. Identify the two personal mailbox bindings. Suspend the departing member in this organization. This ends that member's access here. A person who belongs to another organization can still use it.
+2. Have the Stalwart operator keep the original User account. Deny its Authenticate and Email Send permissions explicitly in its merged permissions. Grant the successor only Read Items on every mailbox folder, including the Inbox and custom folders. Check the account's receiving policy separately. See [Managing accounts](https://stalw.art/docs/auth/accounts/manage/) and [Shared mailboxes](https://stalw.art/docs/email/mailboxes/sharing/).
+3. In Admin › Apps › Mail › People's mailboxes select **Retain a mailbox**, the old personal mailbox and the successor's own mailbox. Programs use `capability:mail.admin.mailbox.retain` with the former and successor member IDs, original address and successor's address (`via`). Open Web Mail's avatar menu as the successor. Reading and downloading use the successor's native folder grants. The retained mailbox's address, account ID and contents stay on its server.
+4. The administrator sees the action in the audit log. The operation records the original address, two members and provider account ID in the event. Repeat the same selection to verify it. An organization administrator can take away the local binding; the Stalwart operator must separately remove the native folder grants to take away direct access.
+
+### Credentials and existing connections
+
+| Where the credential is used | What the operator checks |
+| --- | --- |
+| Workspace session or program credential | Verify the original person cannot access this organization after suspension. Other memberships and the identity provider's sessions are governed separately. |
+| Stalwart primary password and application credentials | Confirm the provider denies new authentication for the original account. Revoke its issued app passwords, API keys and OAuth grants in their respective provider controls when present. Explicit denial of new authentication alone does not certify revocation of every token or closure of active connections. |
+| Already open IMAP, SMTP or push connection | Follow the provider's supported administrative drain procedure. Stalwart 1.2.0 provides no per-account drain verified by this step. Record the operator's evidence before calling a complete handover. This operation never restarts a mail service. |
+| External IMAP, Gmail, Microsoft 365 or federated identity | Remove workspace-held credentials with `capability:mail.admin.account.end` and request provider-side revocation from the issuing administrator. Retained mailbox access here covers an existing Stalwart account only. |

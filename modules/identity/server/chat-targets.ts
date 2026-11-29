@@ -592,8 +592,25 @@ export function chatTargets(chat: ChatTargetServices) {
 
   const routeOf = (row: StoredTarget) => digest(JSON.stringify([row.platform, row.connection, row.installation, row.conversation, row.addressKey]));
 
+  async function privateSelection(context: ExecutionContext, id: string, route: string, expectedRevision?: number) {
+    if (context.actor.kind !== "person" || context.role === "guest") return;
+    const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
+    if (!role || role === "guest") return;
+    const target = await targets.get(context.workspace, id);
+    if (!target || target.platform !== "slack" || target.connection !== "app" || !target.installation || !target.conversation ||
+        routeOf(target) !== route || !await mayUse({ ...context, role }, target, { purpose: "rule" }, groupsOf(context))) return;
+    const connection = await repository.installation(context.workspace, target.installation);
+    if (!connection?.privateChannelMessages || expectedRevision !== undefined && connection.updatedAt !== expectedRevision || connection.state !== "active" || connection.platform !== target.platform) return;
+    return { connection, conversation: target.conversation };
+  }
+
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
   const port: ChatTargets = {
+    async privateChannelGrant(context, id, route) {
+      const selected = await privateSelection(context, id, route);
+      if (selected?.connection.privateChannelSince === undefined) return;
+      return { installation: selected.connection.id, conversation: selected.conversation, since: selected.connection.privateChannelSince };
+    },
     async pairedParent(workspace, address, rule, native) {
       if (!await repository.installation(workspace, address.installation)) return;
       return repository.pairByNative(address.installation, address.conversation, rule, native);
@@ -628,17 +645,7 @@ export function chatTargets(chat: ChatTargetServices) {
           onBehalfOf: context.actor.id, recipients: [`outside:${id}`], ending: "sent" } }, { ifAbsent: true });
     },
     async privateChannel(context, id, route, authorizeSource, post) {
-      async function selection() {
-        if (context.actor.kind !== "person" || context.role === "guest") return;
-        const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
-        if (!role || role === "guest") return;
-        const target = await targets.get(context.workspace, id);
-        if (!target || target.platform !== "slack" || target.connection !== "app" || !target.installation || !target.conversation ||
-            routeOf(target) !== route || !await mayUse({ ...context, role }, target, { purpose: "rule" }, groupsOf(context))) return;
-        const connection = await repository.installation(context.workspace, target.installation);
-        if (!connection?.privateChannelMessages || post && connection.updatedAt !== post.installationRevision || connection.state !== "active" || connection.platform !== target.platform) return;
-        return { connection, conversation: target.conversation };
-      }
+      const selection = () => privateSelection(context, id, route, post?.installationRevision);
       const chosen = await selection();
       const connector = platforms.get("slack")?.conversations;
       if (!chosen || !connector?.privateSpeaker) return;

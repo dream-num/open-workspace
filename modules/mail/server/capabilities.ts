@@ -812,7 +812,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
             imapServers: { type: "array", items: { type: "string" } },
             accounts: { type: "array", items: { type: "object", properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, provider: { type: "string" }, state: { type: "string" } } } },
           } },
-          bindings: { type: "array", description: "Who has which mailbox on the instance.", items: { type: "object", required: ["user", "name", "address"], properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" } } } },
+          bindings: { type: "array", description: "Who has which mailbox on the instance.", items: { type: "object", required: ["user", "name", "address"], properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, retained: { type: "boolean" } } } },
         },
       },
     }, (_input, context) => mail.overview(context)),
@@ -857,6 +857,19 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: { ...address, description: "The shared mailbox's address." } } },
       output: { type: "object", required: ["address", "removed"], properties: { address: { type: "string" }, removed: { type: "boolean" } } },
     }, (input, context) => mail.sharedRemove(context, input as never)),
+    administrative({
+      id: "mail.admin.mailbox.retain", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "manage_access", resource: "mail.binding", target: "address", reaches: ["people", "outside"] }],
+      description: "For organization administrators. Give an active successor read-only access to a suspended leaver's original Stalwart mailbox. First deny the original user's authentication and sending and grant the successor Read Items on every folder in Stalwart. The operator handles existing protocol sessions and the receiving policy separately. Publishes mail.mailbox.retained.",
+      input: { type: "object", additionalProperties: false, required: ["former", "successor", "address", "via"], properties: {
+        former: { type: "string", minLength: 1, maxLength: 128 }, successor: { type: "string", minLength: 1, maxLength: 128 }, address,
+        via: { ...address, description: "The active successor's own Stalwart mailbox." },
+      } },
+      output: { type: "object", required: ["former", "successor", "address", "via", "account", "readOnly", "sessionDrain"], properties: {
+        former: { type: "string" }, successor: { type: "string" }, address, via: address, account: { type: "string" },
+        readOnly: { type: "boolean" }, sessionDrain: { type: "string", enum: ["operator"] },
+      } },
+    }, (input, context) => mail.retain(context, input as never)),
     administrative({
       id: "mail.admin.binding.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "manage_access", resource: "mail.binding", reaches: ["people", "outside"] }],

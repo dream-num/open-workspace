@@ -24,7 +24,7 @@ export interface SheetRanges {
 export interface EventPage { events: { id: string; time: string; subject?: string; data: Record<string, unknown> }[]; more: boolean; cursor?: string }
 
 interface ChatParticipant { id: string; name: string }
-interface ChatRoom { id: string; name: string; people: ChatParticipant[]; memberCount: number; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
+interface ChatRoom { kind: string; id: string; name: string; people: ChatParticipant[]; memberCount: number; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
 
 export const api = {
   mentionSources: () => callCapability<OwnMentionSource[]>(ownMentionCapabilities.list.id),
@@ -34,6 +34,19 @@ export const api = {
     if (room.people.length >= room.memberCount) return room;
     const people = await callCapability<ChatParticipant[]>("chat.member.list", { conversation });
     return { ...room, people };
+  },
+  async pairedSlackChannels(conversation: string) {
+    const channels: ChatParticipant[] = [];
+    let after: string | undefined;
+    do {
+      const page: { rules: { rule: { id: string }; destinations: { name: string }[] }[]; next?: string } =
+        await callCapability("chat.forwardrule.list", { conversation, incomingOnly: true, limit: 100, after });
+      for (const { rule, destinations } of page.rules) {
+        if (destinations[0]) channels.push({ id: "rule:" + rule.id, name: destinations[0].name });
+      }
+      after = page.next;
+    } while (after);
+    return { conversation, channels };
   },
   flows: (starter?: "manual" | "event") => callCapability<FlowView[]>("automation.flow.list", { format: "document", ...(starter ? { starter } : {}) }),
   flow: (id: string) => callCapability<FlowView>("automation.flow.get", { id }),

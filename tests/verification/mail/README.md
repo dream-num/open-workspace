@@ -32,3 +32,7 @@ Measured on November 30, 2026, on an Apple M3 Pro with 36 GB of memory running m
 | --- | --- | --- | --- |
 | SQLite | 594.5, 455.7, 428.6 | 94.7, 65.9, 66.6 | 82.0, 73.5, 81.0 |
 | PostgreSQL | 468.7, 354.2, 480.2 | 80.9, 99.3, 78.9 | 78.8, 78.9, 82.9 |
+
+## Retained mailbox on a private mail server
+
+Set `WORKSPACE_TEST_STALWART=1` and optionally `WORKSPACE_TEST_STALWART_ARCHIVE` to a locally cached official archive. Run `pnpm build` and `pnpm exec playwright test --config=tests/verification/mail/retained.config.ts`. Repeat with `WORKSPACE_DATABASE=postgres` and a private test database connection as described in [the database testing guide](../../../platform/database/README.md). The test provisions its own users and server and runs one desktop worker. It checks the native account ID, folder rights, original message and attachment bytes, audit entry, and read-only controls. The result attaches screenshots of the administrator's form and successor's mailbox menu. This qualification runs on demand.

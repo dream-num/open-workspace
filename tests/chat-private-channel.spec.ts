@@ -19,7 +19,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
   const gateway = await startGateway({ tls: { bundle: Buffer.from(cert.certificate + keys.privateKey) },
     routes: async () => { const node = { node: "local", name: "local", address }; return { api: [node], collab: [node] }; } });
   const origin = "https://127.0.0.1:" + await gateway.listen(0, "127.0.0.1");
-  const server = await freshServer(CORE + ",slack,chat", "embedded", { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin,
+  const server = await freshServer(CORE + ",files,drive,automation,slack,chat", "embedded", { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin,
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key }).catch(async error => { await gateway.close(0); await matrix.close(); throw error; });
   address = new URL(server.origin).host;
   await gateway.reload();
@@ -66,6 +66,38 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await rules.screenshot({ path: screenshot });
     await info.attach("Paired private channel", { path: screenshot, contentType: "image/png" });
     await rules.getByRole("button", { name: "Close" }).click();
+    const inbox = await call("chat.conversation.self", {});
+    const flow = await call("automation.flow.create", { definition: {
+      document: { dsl: "1.0.0", name: "board-deliveries", namespace: "default", version: "1.0.0", metadata: { chatMessage: { mention: "native-review-app" } } },
+      schedule: { on: { one: { with: { type: "chat.message.created", data: { conversation: room.id } } } } },
+      do: [{ notify: { call: "chat.message.send:2@default", with: { conversation: inbox.id, text: "A shipment was announced." } } }],
+    } });
+    await page.goto(origin + "/#/flows/f/" + flow.id);
+    await page.locator(".fl-starter .fl-card").click();
+    const mentionFilter = page.getByLabel("Mentions this app", { exact: true });
+    await expect(mentionFilter).toBeEnabled();
+    await expect(mentionFilter).toHaveValue("native-review-app");
+    const sender = page.getByLabel("Sent by", { exact: true });
+    const channel = sender.getByRole("option", { name: /Slack.*review-board/ });
+    await expect(channel).toHaveCount(1);
+    const pair = (await call("chat.forwardrule.list", { conversation: room.id, incomingOnly: true })).rules[0];
+    await sender.selectOption("rule:" + pair.rule.id);
+    await expect(mentionFilter).toBeDisabled();
+    await expect(mentionFilter).toHaveValue("");
+    await expect(mentionFilter).toHaveAccessibleDescription("Slack mentions arrive as plain text. Use Message contains to match words.");
+    await page.getByLabel("Message contains").fill("shipment");
+    await expect.poll(async () => {
+      const draft = await call("automation.flow.get", { id: flow.id });
+      return [draft.definition.schedule.on.one.with.data.sender, draft.definition.document.metadata?.chatMessage?.contains, draft.definition.document.metadata?.chatMessage?.mention];
+    }).toEqual(["rule:" + pair.rule.id, "shipment", undefined]);
+    const capture = info.outputPath("paired-slack-flow.png");
+    await sender.locator("..").screenshot({ path: capture });
+    await info.attach("Selected Slack channel", { path: capture, contentType: "image/png" });
+    const geometry = await sender.boundingBox();
+    await info.attach("Paired source control", { body: JSON.stringify({ viewport: page.viewportSize(), sender: geometry }), contentType: "application/json" });
+    const { draftRevision } = await call("automation.flow.get", { id: flow.id });
+    await call("automation.flow.turnon", { id: flow.id, revision: draftRevision });
+    await page.goto(origin + "/#/chat/c/" + room.id);
     const parent = (Date.now() / 1000).toFixed(6);
     async function deliver(event: string, message: object) {
       const at = String(Math.floor(Date.now() / 1000));
@@ -84,6 +116,8 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await expect(post.getByText("Alex Stone (Slack)", { exact: true })).toBeVisible();
     await expect(post.getByRole("link", { name: /Alex Stone/ })).toHaveCount(0);
     await expect(post.getByText(shown, { exact: true })).toBeVisible();
+    await expect.poll(async () => (await call("chat.message.list", { conversation: inbox.id })).messages
+      .filter((entry: { text: string }) => entry.text === "A shipment was announced.").length).toBe(1);
     await expect(post.getByRole("link", { name: /Robin Lane/ })).toHaveCount(0);
     const author = post.getByText("Alex Stone (Slack)", { exact: true });
     const label = await author.boundingBox();

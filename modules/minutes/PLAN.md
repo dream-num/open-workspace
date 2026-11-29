@@ -8,3 +8,5 @@
 RAT-36 covers installation with and without this feature. See the [requirements and acceptance scenarios](../../docs/requirements-rtc-meet.md).
 
 Organization-controlled meeting minutes use the organizer’s retained grant for the model and private Smart Doc. The recording, speech and minutes queues can complete in separate worker processes.
+
+The in-call request uses the existing recording, transcript and minutes operations. The native desktop qualification covers a co-host starting recording, the organizer requesting notes and leaving, and a second co-host stopping recording.

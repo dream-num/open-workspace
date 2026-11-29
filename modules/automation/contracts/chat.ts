@@ -12,9 +12,10 @@ export interface ChatMessageFilter {
 export function chatStarter(definition: FlowDocument) {
   const on = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with : undefined;
   if (on?.type !== chatMessageCreated && on?.type !== "chat.forwardrule.message") return undefined;
-  const data = on.data as { conversation?: unknown } | undefined;
+  const data = on.data as { conversation?: unknown; sender?: unknown } | undefined;
+  const slackPair = on.type === chatMessageCreated && typeof data?.sender === "string" ? /^rule:([a-f0-9]{64})$/.exec(data.sender)?.[1] : undefined;
   const settings = definition.document.metadata?.chatMessage;
-  return { conversation: typeof data?.conversation === "string" ? data.conversation : undefined, settings };
+  return { conversation: typeof data?.conversation === "string" ? data.conversation : undefined, slackPair, settings };
 }
 
 export function validChatFilter(value: unknown): value is ChatMessageFilter {

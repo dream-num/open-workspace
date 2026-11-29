@@ -123,7 +123,7 @@ for (const engine of engines) {
     const enabled = await call(ops.update.id, { id, privateChannelMessages: true });
     assert.equal(enabled.status, 200);
     assert.deepEqual(enabled.body.manifest.settings.event_subscriptions.bot_events, ["app_mention", "message.groups"]);
-    assert.equal((await mcp(ops.update.id, { id, privateChannelMessages: false })).privateChannelMessages, undefined);
+    assert.equal((await call(ops.update.id, { id, privateChannelMessages: false })).body.privateChannelMessages, undefined);
     const configured = await call(ops.update.id, { id, credentials: { botToken: fakeToken } });
     assert.equal(configured.body.botUserId, botUserId);
     assert.equal(configured.body.state, "pending");
@@ -148,6 +148,7 @@ for (const engine of engines) {
     assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
     const made = await mcp(ops.create.id, input);
     const key = made.installation.id;
+    assert.equal((await mcp(ops.update.id, { id: key, privateChannelMessages: true })).privateChannelMessages, true);
     assert.equal((await mcp(ops.update.id, { id: key, credentials: { signingSecret: rotated, botToken: fakeToken } })).state, "active");
     assert.equal((await mcp(ops.list.id))[0].id, key);
     const refused = await ws.mcp("tools/call", { name: toolName(ops.remove.id), arguments: { id: key } }, agent.headers);

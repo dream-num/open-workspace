@@ -3,6 +3,7 @@ import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mail
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
+import { MAILBOX_RESOURCE, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -29,6 +30,7 @@ const abilities: JsonSchema = {
   items: { type: "object", required: ["ability", "available"], properties: { ability: { type: "string", enum: [...mailAbilities] }, available: { type: "boolean" }, reason: { type: "string" } } },
 };
 const statusProperties: Record<string, JsonSchema> = {
+  writing: { type: "object", required: ["state"], properties: { state: { type: "string" }, reason: { type: "string" } } },
   selfHosted: { type: "boolean", description: "Whether this deployment offers self-hosted mail at all." },
   mode: { type: "string", enum: [...mailModes], description: "off; test, the local test on the workspace's machine; or connected, an instance of the organization's own." },
   configured: { type: "boolean" }, ready: { type: "boolean", description: "Whether the instance answers now." },
@@ -417,7 +419,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         description: "Says whether Mail works in the caller's organization: whether the deployment offers self-hosted mail, its mode (off, the local test, or a connected instance), whether the instance answers now, what the provider can do, and what to do when it does not.",
         input: empty, output: { type: "object", required: ["selfHosted", "mode", "configured", "ready", "abilities"], properties: statusProperties },
       },
-      run: (_input: Input, context: ExecutionContext) => mail.status(context),
+      run: async (_input: Input, context: ExecutionContext) => ({ ...await mail.status(context), writing: await mail.writingAvailable(context) }),
     },
     {
       definition: {
@@ -598,6 +600,23 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       run: (input: Input, context: ExecutionContext) => mail.forward(context, input as never),
     },
     // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.draft.suggest",
+        acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox" }, { act: "spend", resource: "models.use", reaches: ["outside"] }],
+        description: "Proposes plain-text email wording from the writer's instructions alone for a mailbox they may send as. It does not read messages, change a draft or send mail. Review the answer before applying it.",
+        input: { type: "object", required: ["mailbox", "prompt"], additionalProperties: false, properties: {
+          mailbox: mailboxField, prompt: { type: "string", minLength: 1, maxLength: MAIL_WRITING_PROMPT_LIMIT, description: "The instructions to send to the organization's writing model." },
+        } },
+        output: { type: "object", required: ["text", "notices"], properties: { text: { type: "string" }, notices: { type: "array", items: { type: "string" } } } },
+      },
+      availability: mail.writingAvailable,
+      resources: (input, context) => ({ targets: [
+        { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+        { workspace: context.workspace, type: "models.use", id: MAIL_WRITING_USE },
+      ], uses: [] }),
+      run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => mail.suggestDraft(context, String(input.mailbox), String(input.prompt), signal),
+    },
     {
       definition: {
         ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, id: "mail.draft.save",

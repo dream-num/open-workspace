@@ -59,7 +59,7 @@ function sample(schema) {
   return "stub";
 }
 
-export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription } = {}) {
+export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription, onChat } = {}) {
   const scripts = new Map();
   const requests = [];
   const server = createServer(async (request, response) => {
@@ -139,6 +139,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
 
       const asked = [...(body.messages ?? [])].reverse().find((message) => message.role === "user");
       const prompt = textOf(asked?.content);
+      await onChat?.(prompt);
       const schema = body.response_format?.json_schema?.schema;
       const tool = body.tools?.[0]?.function;
       const answered = (body.messages ?? []).some((message) => message.role === "tool");

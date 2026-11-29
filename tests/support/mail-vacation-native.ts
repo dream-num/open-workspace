@@ -8,7 +8,10 @@ import { test } from "node:test";
 import type { Page } from "@playwright/test";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { accountsServer, kindGrant } from "../../apps/api/src/testing.ts";
+import { recipientInbox } from "../../apps/api/src/testing-mail-inbox.ts";
+import { connectedListeners, qualifyConnectedImap } from "./connected-imap-native.ts";
 import { deferredMail } from "./deferred-mail.ts";
+import { qualifyWritingAuthority } from "../../apps/api/src/testing-mail-writing.ts";
 import { qualifySharedMailbox } from "../../apps/api/src/testing-mail-shared.ts";
 import { qualifyVacation } from "../../apps/api/src/testing-mail-vacation.ts";
 import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/bin/mail.mjs";
@@ -34,7 +37,7 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
     } finally { await browser.close(); }
   }
   return {
-    root, port: address.port,
+    root, port: address.port, signedInPage,
     loseReply(origin: string, cookie: string, input: object) {
       return signedInPage(origin, cookie, async page => {
         const path = "/workspace-api/capabilities/mail.message.send";
@@ -83,7 +86,7 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
 }
 
 // The node runner starts a fresh loopback-only native instance for each database and reads Alice's actual Inbox.
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared mailbox rights, personal vacation replies and signatures work on native Stalwart (MAT-02, MAT-16, MAT-17)", {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared mailbox rights, connected IMAP and SMTP, vacation replies and signatures work on native Stalwart (MAT-02, MAT-08, MAT-16, MAT-17)", {
   skip: !archive || engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "workspace-vacation-"));
@@ -116,11 +119,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
         assert.equal(mail?.from, bob);
         assert.equal(mail?.text.replace(/\r\n/g, "\n").trimEnd(), text);
     }
+    const endpoints = await connectedListeners(scratch, url, local.secret, local.passwords.bob);
     const temporary = await deferredMail(t, url, local.secret);
     // A full settings reload also waits for DNS initialization. Start the persisted SMTP route through normal readiness.
     await stopMail();
     await startMail();
     const web = process.env.WORKSPACE_TEST_MAIL_WEB_ROOT ? await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT, readSigned) : undefined;
+    const connectedRoot = process.env.WORKSPACE_TEST_IMAP_WEB_ROOT;
+    const connectedWeb = connectedRoot ? await webFixture(connectedRoot, readSigned) : undefined;
+    const receive = await recipientInbox(url, alice, local.passwords.alice);
+    await t.test("MAT-08: connect privately over native IMAP and SMTP and read the independent recipient", subtest => qualifyConnectedImap(subtest, engine, endpoints, client, receive, connectedWeb));
+    await t.test("writing rechecks a native shared mailbox and the original program grant", subtest => qualifyWritingAuthority(subtest, engine, url, local.secret));
     await t.test("MAT-02, MAT-03: members use the native shared mailbox and trace delivery outcomes", subtest => qualifySharedMailbox(subtest, engine, url, local.secret, temporary.address, web));
     assert.ok(temporary.attempts() >= 1, "the native queue tried the loopback receiving server");
     await qualifyVacation(t, engine, { url, secret: local.secret,

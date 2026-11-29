@@ -169,6 +169,9 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   assert.match(full.body.message, /meeting is full/i);
   progress.phase = "measuring";
   const sample = async () => (await Promise.all(pages.map(page => page.evaluate(() => meetingFixture.sample())))).flat();
+  const pathsAt = async boundary => (await Promise.all(pages.slice(1).map(page => page.evaluate(
+    ([ip, point]) => meetingFixture.mediaPaths(ip, point), [listenIp, boundary])))).flat();
+  const initialPaths = new Map((controls.length ? await pathsAt("before") : []).map(path => [path.person, path]));
   const before = new Map((await sample()).map(row => [row.person, row]));
   const sourceBefore = await pages[0].evaluate(() => meetingFixture.publisherSample());
   const firstWorkers = workers(), measured = performance.now();
@@ -177,12 +180,14 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const after = await sample(), elapsed = performance.now() - measured, endWorkers = workers();
   const sourceAfter = await pages[0].evaluate(() => meetingFixture.publisherSample());
   // Read ICE after the measured window. A failed receiver must still produce evidence and leave the room.
-  const paths = (await Promise.all(pages.slice(1).map(page => page.evaluate(ip => meetingFixture.mediaPaths(ip), listenIp)))).flat();
+  const paths = await pathsAt(controls.length ? "after" : undefined);
   const pathByPerson = new Map(paths.map(path => [path.person, path]));
   const receipts = after.map(row => {
-    const initial = before.get(row.person), path = pathByPerson.get(row.person);
+    const initial = before.get(row.person), path = pathByPerson.get(row.person), opening = initialPaths.get(row.person);
     return { person: row.person, browser: hostOf(row.person), page: groupOf(row.person),
       offeredPortIndex: ports.indexOf(receiverPorts.get(row.person)), selectedPortIndex: ports.indexOf(path?.port),
+      ...(controls.length && { openingPairState: opening?.pairState, openingConnection: opening?.connection,
+        openingMatched: opening?.protocol === "udp" && opening.matchesAddress && opening.port === receiverPorts.get(row.person), samePair: path?.samePair }),
       connectionBefore: initial.connection, connectionAfter: row.connection, pairState: path?.pairState ?? "unavailable",
       protocol: path?.protocol ?? "unavailable", matchesMediaAddress: path?.matchesAddress ?? false,
       packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones };
@@ -210,7 +215,9 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   assert.equal(progress.closedBeforeMeasure, 0, "every admitted person stays connected throughout the sample");
   if (controls.length) {
     assert.equal(pathByPerson.size, people - 1);
-    assert.ok(receipts.every(row => row.pairState === "succeeded" && row.protocol === "udp" && row.matchesMediaAddress && row.selectedPortIndex === row.offeredPortIndex),
+    assert.ok(receipts.every(row => row.openingPairState === "succeeded" && row.openingConnection === "connected" && row.openingMatched && row.samePair
+      && row.connectionBefore === "connected" && row.connectionAfter === "connected" && row.pairState === "succeeded" && row.protocol === "udp"
+      && row.matchesMediaAddress && row.selectedPortIndex === row.offeredPortIndex),
       "Every receiver must use its assigned native worker on the private media interface over a connected UDP candidate pair");
   }
   assert.ok(sourceAfter.bytes > sourceBefore.bytes && sourceAfter.packets > sourceBefore.packets, "the publishing browser sent new RTP during the final window");

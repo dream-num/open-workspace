@@ -15,6 +15,9 @@ import { HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-
 import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { Miniature } from "@open-workspace/client-core/Miniature";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -276,6 +279,17 @@ export function Drive({ route, files }: AppPageProps) {
   // What the person may do here, as the server said for each file: inside a folder, adding needs its editors' access.
   const mayAdd = !here || can(here, "canCreateChild");
   const principal = session?.principal;
+  const selected = selection.length === 1 ? picked[0] : undefined;
+  const selectedDocument = !trash && selected && (selected.kind === "doc" || selected.kind === "smartdoc") ? selected.id : undefined;
+  const workspace = principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  useEffect(() => {
+    if (!selectedDocument) return;
+    const resource = { workspace, type: FILE_RESOURCE, id: selectedDocument };
+    return provideSurface(() => ({
+      moduleId: "drive", surfaceId: "drive:selection", providerId: providerId("drive", "document"), resources: [resource],
+      contentRefs: [{ resource, ...capability("office.doc.read", { id: selectedDocument }, "the selected document") }],
+    }), "editor");
+  }, [selectedDocument, workspace]);
   const mayCreateDrive = session === null ? !sharingHere()
     : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));

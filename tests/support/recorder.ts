@@ -80,6 +80,9 @@ const methods: Record<string, (request: Record<string, unknown>) => unknown> = {
     return view(sessions.get(id)!);
   },
   "track.add": (request) => {
+    if (typeof request.operationId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request.operationId)) {
+      throw new Refusal("invalid_request", "The recorder requires a 1–64 character operation identifier.");
+    }
     const session = sessionOf(request.recordingId);
     if (session.state !== "open") throw new Refusal("conflict", "This session stopped.");
     const id = String(request.trackId);

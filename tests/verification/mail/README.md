@@ -12,3 +12,7 @@ WORKSPACE_DATABASE=postgres pnpm exec playwright test --config=tests/verificatio
 ```
 
 Each run saves the rendered panel and the two synthetic summary receipts in the chosen output directory. The observer checks known fixture phrases, completion status and token counts. It does not record source messages or model requests.
+
+## Retained mailbox on a private mail server
+
+Set `WORKSPACE_TEST_STALWART=1` and optionally `WORKSPACE_TEST_STALWART_ARCHIVE` to a locally cached official archive. Run `pnpm build` and `pnpm exec playwright test --config=tests/verification/mail/retained.config.ts`. Repeat with `WORKSPACE_DATABASE=postgres` and a private test database connection as described in [the database testing guide](../../../platform/database/README.md). The test provisions its own users and server and runs one desktop worker. It checks the native account ID, folder rights, original message and attachment bytes, audit entry, and read-only controls. The result attaches screenshots of the administrator's form and successor's mailbox menu. This qualification runs on demand.

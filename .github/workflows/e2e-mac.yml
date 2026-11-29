@@ -1,64 +1,108 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
+name: Check a provider-assigned encrypted path between two ephemeral peers
 on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+  push:
+    branches: [wp/private-meet-hosted-owned-endpoints]
+permissions:
+  actions: read
+  contents: read
 jobs:
-  e2e:
-    name: On-demand Mac browser tests
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
+  peer:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [one, two]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
     env:
-      CI: "1"
+      ROLE: ${{ matrix.role }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - name: Check if the provider assigned a reachable address to this VM
+        id: endpoint
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
-        uses: actions/upload-artifact@v4
+          set -eu
+          umask 077
+          path=$(mktemp -d "$RUNNER_TEMP/meet-owned-interface.XXXXXX")
+          echo "PROBE_DIR=$path" >> "$GITHUB_ENV"
+          mkdir "$path/offer"
+          # Microsoft's documented single NIC public-address field. Do not read other instance data.
+          curl --silent --fail --connect-timeout 2 --max-time 3 --noproxy '*' -H 'Metadata:true' 'http://169.254.169.254/metadata/instance/network/interface/0/ipv4/ipAddress/0/publicIpAddress?api-version=2025-04-07&format=text' > "$path/public-v4" || true
+          python3 - "$path" <<'PY'
+          import ipaddress,json,os,pathlib,secrets,shutil,subprocess,sys
+          d=pathlib.Path(sys.argv[1]); own=[]
+          for interface in json.loads(subprocess.check_output(['ip','-j','address','show'])):
+           for address in interface.get('addr_info',[]):
+            ip=ipaddress.ip_address(address['local'])
+            if address.get('scope')=='global' and ip.is_global and not ip.is_multicast:own.append(str(ip))
+          try:
+           ip=ipaddress.IPv4Address((d/'public-v4').read_text().strip())
+           if ip.is_global and not ip.is_multicast:own.append(str(ip))
+          except ValueError: pass
+          own=sorted(set(own))
+          offer={'role':os.environ['ROLE'],'run':os.environ['GITHUB_RUN_ID'],'addresses':own}
+          print('Provider supplied dedicated endpoint families:',','.join(sorted({str(ipaddress.ip_address(v).version) for v in own})) or 'none')
+          if own:
+           if not shutil.which('wg'):
+            print('No preinstalled WireGuard binary')
+           else:
+            key=subprocess.check_output(['wg','genkey']);(d/'key').write_bytes(key)
+            offer.update(public=subprocess.check_output(['wg','pubkey'],input=key,text=False).decode().strip(),port=40000+secrets.randbelow(20000))
+          (d/'offer/offer.json').write_text(json.dumps(offer))
+          PY
+          echo "directory=$path/offer" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          name: probe-${{ matrix.role }}
+          path: ${{ steps.endpoint.outputs.directory }}
+          retention-days: 1
+      - name: Test an authenticated tunnel only if both jobs own a routed endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import base64,io,ipaddress,json,os,pathlib,socket,subprocess,time,zipfile
+          d=pathlib.Path(os.environ['PROBE_DIR']); own=json.loads((d/'offer/offer.json').read_text())
+          if not own['addresses']:raise SystemExit('No dedicated address was assigned to this job. Opened no service or remote connection.')
+          if 'public' not in own:raise SystemExit('The job image needs the operating system WireGuard tool.')
+          other='one' if own['role']=='two' else 'two';run=own['run'];repo=os.environ['GITHUB_REPOSITORY'];h='header = "Authorization: Bearer '+os.environ['GH_TOKEN']+'"\n'
+          def get(url):
+           r=subprocess.run(['curl','-fsSL','--max-time','7','--config','-','--url',url],input=h.encode(),capture_output=True);return r.stdout if r.returncode==0 else None
+          deadline=time.monotonic()+80
+          while time.monotonic()<deadline:
+           raw=get(f'https://api.github.com/repos/{repo}/actions/runs/{run}/artifacts');rows=json.loads(raw)['artifacts'] if raw else []
+           item=next((r for r in rows if r['name']=='probe-'+other and not r['expired']),None)
+           if item:
+            raw=get(f'https://api.github.com/repos/{repo}/actions/artifacts/{int(item["id"])}/zip')
+            if raw:
+             with zipfile.ZipFile(io.BytesIO(raw)) as z:assert z.getinfo('offer.json').file_size<1800;peer=json.loads(z.read('offer.json'))
+             break
+           time.sleep(1)
+          else:raise SystemExit('Other job did not finish declaring its endpoint.')
+          assert peer['role']==other and peer['run']==run
+          if 'public' not in peer or not peer['addresses']:raise SystemExit('The other job has no dedicated endpoint or tool.')
+          endpoints=[ipaddress.ip_address(a) for a in peer['addresses']]
+          verified=[x for x in endpoints if x.is_global and not x.is_multicast and str(x) not in own['addresses'] and any(x.version==ipaddress.ip_address(m).version for m in own['addresses'])]
+          if not verified:raise SystemExit('No two distinct compatible provider-assigned endpoints.')
+          assert type(peer['port']) is int and 1024<=peer['port']<=65535 and len(base64.b64decode(peer['public'],validate=True))==32
+          raw=verified[0]; endpoint=f'[{raw}]:{peer["port"]}' if raw.version==6 else f'{raw}:{peer["port"]}'
+          thisOverlay='10.231.192.1' if own['role']=='one' else '10.231.192.2'
+          thatOverlay='10.231.192.2' if own['role']=='one' else '10.231.192.1'
+          def cmd(*args):subprocess.run(['sudo',*args],stdout=subprocess.DEVNULL,check=True,timeout=6)
+          interface='owsmeet-test';cmd('ip','link','add',interface,'type','wireguard')
+          try:
+           cmd('wg','set',interface,'private-key',str(d/'key'),'listen-port',str(own['port']),'peer',peer['public'],'allowed-ips',thatOverlay+'/32','endpoint',endpoint,'persistent-keepalive','2')
+           cmd('ip','address','add',thisOverlay+'/30','dev',interface);cmd('ip','link','set','up','dev',interface)
+           end=time.monotonic()+30
+           while time.monotonic()<end:
+            if subprocess.run(['ping','-I',interface,'-c','1','-W','1',thatOverlay],capture_output=True).returncode==0:
+             result=subprocess.check_output(['sudo','wg','show',interface,'latest-handshakes'],text=True).split()
+             if len(result)==2 and int(result[1])>0:print('Authenticated WireGuard UDP and private ICMP response succeeded.');time.sleep(3);break
+            time.sleep(1)
+           else:raise SystemExit('The provider-assigned endpoints did not complete an authenticated UDP handshake.')
+          finally:cmd('ip','link','delete',interface)
+          PY
+      - if: always()
+        run: test -z "${PROBE_DIR:-}" || rm -f "$PROBE_DIR/key"

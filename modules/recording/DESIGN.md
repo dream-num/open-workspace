@@ -10,6 +10,8 @@ The product contracts are in [Calls, Meet and meeting records](../../docs/requir
 
 Each artifact module registers its authoritative resource placement, source and revision with `ARTIFACT_PERMISSIONS`. W5 reads current grants. Sharing checks both the artifact and its source. R5 to R7 register the scheduler’s task authorities and current region policy before their services can process a delegated job. Their checks retain the service, task, requesting person, parent call, resource revision and model in the audit.
 
+Recording enrolls an automatic transcript in the same transaction that accepts the recording, when the meeting identifies its starter as the organizer and the organization has opted in. A person using a program keeps the grant that admitted the recording. A full optional queue leaves the recording available to start. The terminal event wakes that person's saved task. With Drive installed, the filing event identifies the authoritative revision. A duplicate notification cannot release a later provider or approval wait. Model configuration and current permission can still prevent transcription after a recording reports `follows`.
+
 ## R5: recording and playback
 
 What records a call, keeps it, and lets whoever may play it (RTC-027, RTC-035, RTC-037 to RTC-042, RTC-048, RTC-062). Contracts: [`recorder-service.ts`](../../platform/core/src/recorder-service.ts), what the workspace and a recorder say to each other, the exits of [`media-service.ts`](../../platform/core/src/media-service.ts), a recording's view in [`call-artifacts.ts`](../../platform/core/src/call-artifacts.ts), and the port [`call-exits.ts`](../../platform/server-core/src/call-exits.ts) by which rtc lends a call's tracks.

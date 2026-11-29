@@ -1,3 +1,4 @@
+import { privateParentKey } from "@open-workspace/identity-server/chat-platform-repository";
 import type { StoredChatDelivery, StoredConnection, StoredInstallation } from "@open-workspace/identity-server/chat-platform-repository";
 
 interface InstallationRow {
@@ -26,7 +27,8 @@ export const installationValues = (r: StoredInstallation) => [r.id, r.workspace,
   JSON.stringify(r.credentials), r.state, r.createdBy, r.createdAt, r.updatedAt, r.appName, r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.tenant ?? null, r.privateChannelSince ?? null];
 export const updateValues = (r: StoredInstallation) => [r.installation, r.botUserId ?? null, JSON.stringify(r.credentials), r.state, r.updatedAt,
   r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.tenant ?? null, r.privateChannelSince ?? null, r.workspace, r.id];
-export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state, r.privateMessage ? JSON.stringify(r.privateMessage) : null];
+export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state, r.privateMessage ? JSON.stringify(r.privateMessage) : null,
+  r.privateMessage?.message.thread ? privateParentKey(r.privateMessage.rule, r.privateMessage.message.conversation, r.privateMessage.message.thread) : null];
 
 /** A signature that covers its time and not the body (DingTalk's) is taken once per installation, by its hash. */
 export function signatureStatements(slot: (index: number) => string) {
@@ -57,3 +59,15 @@ export const setConnectionStatement = (mark: (index: number) => string) =>
   `UPDATE chat_platform_connections SET state = ${mark(1)}, reason = ${mark(2)}, since = ${mark(3)}, resume = ${mark(4)}, notes = ${mark(5)}, updated_at = ${mark(6)} WHERE installation_id = ${mark(7)} AND holder = ${mark(8)} AND fence = ${mark(9)}`;
 export const setConnectionValues = (r: StoredConnection) => [r.state, r.reason ?? null, r.since, r.resume ?? null, r.notes?.length ? JSON.stringify(r.notes) : null, r.updatedAt, r.installationId, r.holder, r.fence];
 export type { ConnectionRow, DeliveryRow, InstallationRow };
+
+export function messagePairStatements(slot: (index: number) => string) {
+  const where = `installation_id = ${slot(1)} AND conversation = ${slot(2)} AND rule_id = ${slot(3)}`;
+  return {
+    outside: `SELECT native_message FROM chat_platform_message_pairs WHERE ${where} AND outside_message = ${slot(4)}`,
+    native: `SELECT outside_message FROM chat_platform_message_pairs WHERE ${where} AND native_message = ${slot(4)}`,
+    add: `INSERT INTO chat_platform_message_pairs(installation_id, conversation, rule_id, outside_message, native_message)
+      VALUES (${[1, 2, 3, 4, 5].map(slot).join(", ")}) ON CONFLICT DO NOTHING`,
+    replies: `SELECT delivery_id FROM chat_platform_deliveries WHERE installation_id = ${slot(1)} AND private_parent = ${slot(2)}
+      AND delivery_id > ${slot(3)} ORDER BY delivery_id LIMIT 100`,
+  };
+}

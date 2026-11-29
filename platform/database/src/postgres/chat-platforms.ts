@@ -1,11 +1,12 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, signatureStatements,
+import { messagePairStatements, connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, signatureStatements,
   updateValues, type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformRepository {
   const sql = linkStatements(index => "$" + index);
+  const pairs = messagePairStatements(index => "$" + index);
   const signatures = signatureStatements(index => "$" + index);
   return repositoryOf<ChatPlatformRepository>(database, {
     async createLink(on, org, speaker, account, now) {
@@ -63,8 +64,20 @@ export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformR
     async setConnection(on, row) {
       return (await on.query(setConnectionStatement(index => "$" + index), setConnectionValues(row))).rowCount === 1;
     },
+    async pairByOutside(on, id, channel, rule, outside) {
+      return (await on.query<{ native_message: string }>(pairs.outside, [id, channel, rule, outside])).rows[0]?.native_message;
+    },
+    async pairByNative(on, id, channel, rule, native) {
+      return (await on.query<{ outside_message: string }>(pairs.native, [id, channel, rule, native])).rows[0]?.outside_message;
+    },
+    async addPair(on, pair) {
+      return (await on.query(pairs.add, [pair.installation, pair.conversation, pair.rule, pair.outside, pair.native])).rowCount === 1;
+    },
+    async privateReplies(on, id, parent, after) {
+      return (await on.query<{ delivery_id: string }>(pairs.replies, [id, parent, after])).rows.map(row => row.delivery_id);
+    },
     async claim(on, row) {
-      return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state, private_message) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;
+      return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state, private_message, private_parent) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;
     },
     async takeSignature(on, installation, hash, at) {
       return (await on.query(signatures.take, [installation, hash, at])).rowCount === 1;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -129,6 +129,10 @@ async function prepareModels() {
   modelAddress = "http://127.0.0.1:" + modelPort;
   // A failed offline selection leaves the host unenrolled and can be retried.
   await assert.rejects(addModels(data), error => /supported GGUF model/.test(error.stderr));
+  const corrupted = await mkdtemp(join(data, "invalid-model-"));
+  await writeFile(join(corrupted, "qwen2.5-0.5b-instruct-q4_k_m.gguf"), "invalid model");
+  await assert.rejects(addModels(corrupted), error => /Incorrect model file size/.test(error.stderr));
+  assert.deepEqual(await readdir(join(data, "services", "llm", "releases")), []);
   await assert.rejects(stat(join(data, "services", "llm", "cluster", "node.json")), { code: "ENOENT" });
   for (let attempt = 0; attempt < 2; attempt++) assert.match((await addModels(assets)).stdout, /installed and enrolled/);
 }

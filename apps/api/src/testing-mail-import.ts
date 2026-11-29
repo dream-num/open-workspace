@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
@@ -19,17 +20,20 @@ function latch() {
 }
 
 interface TeamMailbox {
-  owner: string; source: string; target: string; password: string;
+  owner: string; source: string; target: string; password: string; port: number;
   addLater(): Promise<void>; verify(copied: number): Promise<void>;
+  burst?: { seed(count: number): Promise<void>; count(): Promise<number> };
+  load?: { seed(prefix: string, count: number): Promise<void>; count(): Promise<number> };
 }
 
 /** Exercise the normal queue, capability registry, access checks and sealed source on an actual native mail server. */
 export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
-  search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>;
+  search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>; measureSearch?: boolean;
     browser?(options: { origin: string; cookie: string; revoke(): Promise<void> }): Promise<void> };
-  teamMailboxes(): Promise<TeamMailbox[]>;
+  restartWorker?: { crash(): Promise<void>; start(): Promise<void> };
+  teamProvider: "Dovecot" | "Stalwart"; teamMailboxes(): Promise<TeamMailbox[]>;
   personalBrowser?(options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }): Promise<void>;
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(count?: number): Promise<void>; allowSourceLogin(allowed: boolean): Promise<void>;
 }) {
@@ -122,6 +126,7 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.deepEqual(await ok("mail.import.list", {}, other), []);
   assert.equal((await capability("mail.import.get", { id }, other)).status, 404);
   await options.beforeCopy();
+  const copyStartedAt = performance.now();
   const launched = await tool("mail_import_run", { id, revision: created.revision });
   assert.ok(!launched.isError, launched.content[0]?.text);
   const queued: MailImportView = JSON.parse(launched.content[0].text);
@@ -154,16 +159,40 @@ export async function qualifyMigration(t: TestContext, options: {
     async function indexed(mailbox: string, wanted: string) {
       const deadline = Date.now() + 20_000;
       for (;;) {
+        const start = performance.now();
         const answer = await ok<Page>("mail.message.search", { mailbox, ...query }, recipient);
+        const elapsed = performance.now() - start;
+        if (options.search.measureSearch && mailbox === target) assert.ok(elapsed < 2000, "MAIL-096 requires a search in under two seconds");
         if (answer.messages.length) {
           assert.deepEqual(answer.messages.map(row => [row.subject, row.from, row.receivedAt, row.hasAttachment]), [[wanted, sender, at, true]]);
-          break;
+          return elapsed;
         }
         assert.ok(Date.now() < deadline, "Stalwart did not index " + wanted);
         await wait(100);
       }
     }
-    await indexed(target, privateSubject);
+    const byHttp = await indexed(target, privateSubject);
+    if (options.search.measureSearch) {
+      const findable = performance.now() - copyStartedAt;
+      assert.ok(findable < 10 * 60_000, "The imported email must be searchable within ten minutes of the copy.");
+      const allStarted = performance.now();
+      const all = await ok<Page & { total: number }>("mail.message.search", {
+        mailbox: target, folder: "all", body: "searchhistory", limit: 1,
+      }, recipient);
+      const allElapsed = performance.now() - allStarted;
+      assert.equal(all.total, 100_000, "All historical messages must be visible in the recipient's full-text search");
+      assert.equal(all.messages.length, 1);
+      assert.match(all.messages[0].subject, /^Project \d+ update \d+$/);
+      assert.ok(allElapsed < 2_000, "The broad full-text query must also answer within two seconds");
+      const start = performance.now();
+      const found = await tool("mail_message_search", { mailbox: target, ...query }, recipient);
+      const byMcp = performance.now() - start;
+      assert.ok(!found.isError, found.content[0]?.text);
+      assert.ok(byMcp < 2_000, "MAIL-096 requires an MCP search in under two seconds");
+      assert.deepEqual((JSON.parse(found.content[0].text) as Page).messages.map(row => row.subject), [privateSubject]);
+      t.diagnostic(engine + ": search in the populated native mailbox took " + Math.round(byHttp) + " ms over HTTP and " +
+        Math.round(byMcp) + " ms over MCP; 100,000 full-text matches in " + Math.round(allElapsed) + " ms; imported mail found " + Math.round(findable) + " ms after the copy request");
+    }
     await indexed(shared, sharedSubject);
     for (const condition of [{ from: "missing@example.test" }, { after: at + 30_000 }, { before: at - 30_000 }, { hasAttachment: false }]) {
       assert.deepEqual((await ok<Page>("mail.message.search", { mailbox: target, ...query, ...condition }, recipient)).messages, []);
@@ -371,12 +400,12 @@ export async function qualifyMigration(t: TestContext, options: {
     await options.checkPersonal();
     if (options.personalBrowser && origin) await options.personalBrowser({ origin, cookie: recipient.cookie, allowImport });
   });
-  await t.test("two member mappings keep separate target mail and independent incremental copies", async () => {
+  await t.test("two " + options.teamProvider + " members keep separate target mail and independent incremental copies", async () => {
     const people = await options.teamMailboxes();
     assert.equal(people.length, 2);
     const enrollments: { id: string; person: TeamMailbox }[] = [];
     for (const person of people) {
-      const id = randomUUID(), pair = { id, sourceOwner: person.owner, source: person.source, target: person.target, sourceServer: serverInput };
+      const id = randomUUID(), pair = { id, sourceOwner: person.owner, source: person.source, target: person.target, sourceServer: { ...serverInput, port: person.port } };
       const created = await ok<MailImportView>("mail.import.create", pair);
       assert.equal(created.state, "awaiting_source");
       const connected = await call("POST", mailImportPrivateSourceRoute, { id, revision: created.revision, login: person.source,
@@ -395,7 +424,7 @@ export async function qualifyMigration(t: TestContext, options: {
       .map(row => [row.id, row.source, row.target]).sort(), expected.sort());
     // An enrollment ID cannot be reassigned to the other member's destination.
     const swapped = await capability("mail.import.create", { id: first.id, sourceOwner: first.person.owner, source: first.person.source,
-      target: second.person.target, sourceServer: serverInput }, admin);
+      target: second.person.target, sourceServer: { ...serverInput, port: first.person.port } }, admin);
     assert.equal(swapped.status, 409);
 
     async function copy(id: string, expectedCopies: number) {
@@ -424,8 +453,6 @@ export async function qualifyMigration(t: TestContext, options: {
     assert.equal((await terminal(first.id)).state, "ended");
     await copy(second.id, 1);
     const secondComplete = await copy(second.id, 0);
-    await ok("mail.import.end", { id: second.id, revision: secondComplete.revision });
-    assert.equal((await terminal(second.id)).state, "ended");
     for (const { person: mailbox } of enrollments) {
       await mailbox.verify(2);
       await ok("mail.admin.binding.set", { user: mailbox.owner, address: mailbox.target, bound: true });
@@ -448,6 +475,81 @@ export async function qualifyMigration(t: TestContext, options: {
       assert.equal((await capability("mail.message.search", otherMailbox, actor)).status, 403);
       assert.ok((await tool("mail_message_search", otherMailbox, actor)).isError);
     }
+    let revision = secondComplete.revision;
+    if (second.person.load) {
+      const { load } = second.person, batch = 256;
+      await load.seed("bulk-", batch);
+      const started = performance.now();
+      const full = await copy(second.id, batch);
+      const rate = batch * 1000 / (performance.now() - started);
+      t.diagnostic(engine + ": " + rate.toFixed(1) + " messages/s from MCP admission through published completion");
+      assert.ok(rate >= 20, "MAIL-095 requires at least 20 messages/s");
+      assert.equal(await load.count(), batch + 2);
+
+      await load.seed("after-", batch);
+      const requested = await ok<MailImportView>("mail.import.run", { id: second.id, revision: full.revision });
+      const deadline = Date.now() + 20_000;
+      while (await load.count() <= batch + 2) {
+        assert.ok(Date.now() < deadline, "The actual target did not receive the first new message.");
+        await wait(20);
+      }
+      const stopping = performance.now();
+      await ok("mail.import.stop", { id: second.id, revision: requested.revision });
+      const stopped = await terminal(second.id);
+      const elapsed = performance.now() - stopping;
+      assert.equal(stopped.state, "stopped");
+      assert.ok(elapsed < 10_000, "MAIL-095 requires stopping within ten seconds");
+      const retained = await load.count();
+      assert.ok(retained > batch + 2 && retained < batch * 2 + 2);
+      t.diagnostic(engine + ": stopped in " + Math.round(elapsed) + " ms with " + (retained - batch - 2) + "/" + batch + " new messages committed");
+      const resumed = await copy(second.id, batch * 2 + 2 - retained);
+      await second.person.verify(batch * 2 + 2);
+      revision = resumed.revision;
+    }
+    if (options.restartWorker) {
+      const worker = options.restartWorker, burst = second.person.burst;
+      assert.ok(burst, "The native restart qualification needs a real source and target");
+      const initial = await burst.count(), additional = 64;
+      await burst.seed(additional);
+      const launch = await tool("mail_import_run", { id: second.id, revision });
+      assert.ok(!launch.isError, launch.content[0]?.text);
+      const until = performance.now() + 20_000;
+      while (await burst.count() === initial) {
+        assert.ok(performance.now() < until, "The real target must receive a new message before the worker is killed");
+        await wait(10);
+      }
+      await worker.crash();
+      const partial = await burst.count();
+      assert.ok(partial > initial && partial < initial + additional, "The process must stop after a partial native delivery");
+      const enrollment = await database.mail.importRecord("default", second.id);
+      assert.ok(enrollment);
+      const jobDirectory = join(directory, enrollment.archive);
+      const abandoned = (await readdir(jobDirectory)).filter(name => name.startsWith(".mail-export-"));
+      assert.ok(abandoned.length, "The hard process exit must leave its in-use export snapshot behind");
+      await worker.start();
+      const restarted = await readdir(jobDirectory);
+      assert.ok(abandoned.every(name => !restarted.includes(name)), "Restart must discard the interrupted export snapshot");
+      assert.ok(restarted.includes("account.sqlite") && restarted.includes("receipts.sqlite"), "Keep the IMAP checkpoint and delivery receipts");
+      let recovered = await terminal(second.id);
+      if (recovered.state === "stopped") {
+        assert.equal(recovered.reason, "interrupted");
+        await ok("mail.import.run", { id: second.id, revision: recovered.revision });
+        recovered = await terminal(second.id);
+      }
+      assert.equal(recovered.state, "complete");
+      assert.deepEqual(recovered.failures, []);
+      assert.equal(recovered.folders.reduce((sum, folder) => sum + folder.source, 0), initial + additional);
+      for (const folder of recovered.folders) {
+        assert.equal(folder.copied + folder.skipped + folder.failed, folder.source);
+        assert.equal(folder.target, folder.source);
+      }
+      assert.equal(await burst.count(), initial + additional);
+      await second.person.verify(initial + additional);
+      t.diagnostic(engine + ": replaced the native worker process with " + (partial - initial) + "/" + additional + " new messages delivered");
+      revision = (await copy(second.id, 0)).revision;
+    }
+    await ok("mail.import.end", { id: second.id, revision });
+    assert.equal((await terminal(second.id)).state, "ended");
   });
   if (options.browser && origin) {
     await options.browser({ origin, cookie: admin.cookie });

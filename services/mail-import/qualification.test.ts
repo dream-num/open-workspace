@@ -11,14 +11,21 @@ import { connect as secureConnect } from "node:tls";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
+import { emptyDovecotMailbox } from "@open-workspace/mail-server/testing/dovecot";
 import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } from "../../apps/server/bin/mail.mjs";
 import { qualifyMigration } from "../../apps/api/src/testing-mail-import.ts";
 import { createImportWorker } from "./server.ts";
 import { copyMailbox } from "./copy.ts";
+import { startImportProcess } from "./testing-import-process.ts";
+import { populateSearchHistory } from "./testing-search-history.ts";
 
 const execute = promisify(execFile);
 const archivePath = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
 const vandelayPath = process.env.WORKSPACE_TEST_VANDELAY_ARCHIVE;
+const dovecotFile = process.env.WORKSPACE_TEST_DOVECOT_FIXTURE;
+const measureRate = process.env.WORKSPACE_TEST_MAIL_IMPORT_RATE === "1";
+const restartWorker = process.env.WORKSPACE_TEST_MAIL_IMPORT_RESTART === "1";
+const measureSearch = process.env.WORKSPACE_TEST_MAIL_SEARCH_SCALE === "1";
 const domain = "openworkspace.test";
 const alice = `alice@${domain}`, bob = `bob@${domain}`;
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -46,8 +53,14 @@ function message(id: string, sender = alice, recipient = `Bob <${bob}>`, body = 
 }
 
 test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
-  skip: !archivePath || !vandelayPath ? "set the Stalwart and Vandelay archive paths for this machine" : false, timeout: 120_000,
+  skip: !dovecotFile && !measureRate && !measureSearch && !restartWorker && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false,
+  timeout: measureSearch ? 30 * 60_000 : 120_000,
 }, async (t) => {
+  if (measureRate) assert.ok(dovecotFile, "MAIL-095 requires the separate Dovecot fixture.");
+  if (dovecotFile || measureSearch || restartWorker) assert.ok(archivePath && vandelayPath && process.env.WORKSPACE_TEST_DATABASE_URL,
+    "Native migration qualification requires both archives and the test PostgreSQL URL.");
+  const dovecot: { port: number; passwords: Record<string, string> } | undefined =
+    dovecotFile ? JSON.parse(await readFile(dovecotFile, "utf8")) : undefined;
   const platform = `${process.platform}-${process.arch}`;
   assert.ok(platform === "darwin-arm64" || platform === "linux-x64", "Run the pinned native qualification on macOS ARM64 or Linux x86-64.");
   const native = platform === "darwin-arm64"
@@ -135,11 +148,24 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
       const parent = boxes.list.find((row: { name: string }) => row.name === "Migration");
       if (!parent) return [];
       const names = new Map<string,string>(boxes.list.filter((row: { parentId: string }) => row.parentId === parent.id).map((row: { id: string; name: string }) => [row.id, row.name]));
-      const { query } = await jmap(login, [["Email/query", { accountId, filter: { operator: "OR", conditions: [...names.keys()].map((inMailbox) => ({ inMailbox })) } }, "query"]]);
-      const { messages } = await jmap(login, [["Email/get", { accountId, ids: query.ids,
-        properties: ["id", "blobId", "mailboxIds", "keywords", "receivedAt", "messageId", "hasAttachment"] }, "messages"]]);
+      const limit = source.capabilities["urn:ietf:params:jmap:core"].maxObjectsInGet;
+      assert.ok(Number.isInteger(limit) && limit > 0);
+      const filter = { operator: "OR", conditions: [...names.keys()].map(inMailbox => ({ inMailbox })) };
+      const messages = [];
+      for (let position = 0; ; ) {
+        const { page } = await jmap(login, [["Email/query", { accountId, filter, position, limit, calculateTotal: true }, "page"]]);
+        if (page.ids.length) {
+          const { found } = await jmap(login, [["Email/get", { accountId, ids: page.ids,
+            properties: ["id", "blobId", "mailboxIds", "keywords", "receivedAt", "messageId", "hasAttachment"] }, "found"]]);
+          assert.equal(found.list.length, page.ids.length);
+          messages.push(...found.list);
+        }
+        position += page.ids.length;
+        if (position === page.total) break;
+        assert.ok(page.ids.length && position < page.total);
+      }
       const output = [];
-      for (const email of messages.list as { id: string; blobId: string; mailboxIds: Record<string,boolean>; keywords: Record<string,boolean>; receivedAt: string; messageId: string[]; hasAttachment: boolean }[]) {
+      for (const email of messages as { id: string; blobId: string; mailboxIds: Record<string,boolean>; keywords: Record<string,boolean>; receivedAt: string; messageId: string[]; hasAttachment: boolean }[]) {
         const raw = await fetch(`${base}/jmap/download/${accountId}/${email.blobId}/mail.eml`, { headers: headers(login) });
         assert.equal(raw.status, 200);
         output.push({ id: email.id, message: email.messageId[0], hash: hash(new Uint8Array(await raw.arrayBuffer())), arrival: email.receivedAt,
@@ -162,30 +188,56 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         assert.ok(account);
         return { address, password, account };
       }
-      const people = [];
-      // Both sources will have a first message with the same Message-ID in an identically named folder.
-      for (const owner of ["ada", "grace"]) {
-        const from = await mailbox(engine + "-old-" + owner), to = await mailbox(engine + "-new-" + owner);
+      async function source(name: string) {
+        if (dovecot) {
+          const address = name + "@legacy.example.test";
+          return emptyDovecotMailbox(dovecot.port, address, dovecot.passwords[address]);
+        }
+        const from = await mailbox(name);
         const { boxes } = await jmap(from.address, [["Mailbox/set", { accountId: from.account, create: {
           parent: { name: "Migration" }, archive: { name: "Archive", parentId: "#parent" },
         } }, "boxes"]]);
         const folder = boxes.created.archive.id;
-        const expected: string[] = [];
+        return { ...from, port, append: (bytes: Buffer, read: boolean) => seed("", [folder], read, bytes, from.address, from.account),
+          snapshot: () => snapshot(from.address, from.account) };
+      }
+      const people = [];
+      // Both sources will have a first message with the same Message-ID in an identically named folder.
+      for (const owner of ["ada", "grace"]) {
+        const from = await source(engine + "-old-" + owner), to = await mailbox(engine + "-new-" + owner);
+        const expected: { hash: string; flags: string[] }[] = [];
         async function add(id: string) {
           const bytes = message(id, from.address, to.address, owner + " private " + id);
-          await seed(id, [folder], true, bytes, from.address, from.account);
-          expected.push(hash(bytes));
+          const read = expected.length === 0;
+          await from.append(bytes, read);
+          expected.push({ hash: hash(bytes), flags: read ? ["$answered", "$seen"] : ["$flagged"] });
         }
         await add("shared-message-id");
-        people.push({ owner, source: from.address, target: to.address, password: from.password,
+        async function countTarget() {
+          const { found } = await jmap(to.address, [["Email/query", { accountId: to.account, calculateTotal: true, limit: 1 }, "found"]]);
+          assert.equal(typeof found.total, "number");
+          return found.total;
+        }
+        const load = measureRate && "appendBatch" in from ? {
+          async seed(prefix: string, count: number) {
+            const messages = Array.from({ length: count }, (_, index) => message(prefix + index, from.address, to.address));
+            await from.appendBatch(messages, false);
+            expected.push(...messages.map(bytes => ({ hash: hash(bytes), flags: ["$flagged"] })));
+          },
+          count: countTarget,
+        } : undefined;
+        people.push({ owner, source: from.address, target: to.address, password: from.password, port: from.port, load,
+          ...(restartWorker && { burst: { count: countTarget, async seed(n: number) {
+            for (let i = 0; i < n; i++) await add("restart-" + i);
+          } } }),
           addLater: () => add("late-" + owner),
           async verify(copied: number) {
-            const originals = await snapshot(from.address, from.account), received = await snapshot(to.address, to.account);
-            assert.deepEqual(originals.map(row => row.hash).sort(), [...expected].sort());
-            assert.deepEqual(received.map(row => row.hash).sort(), expected.slice(0, copied).sort());
+            const originals = await from.snapshot(), received = await snapshot(to.address, to.account);
+            assert.deepEqual(originals.map(row => row.hash).sort(), expected.map(row => row.hash).sort());
+            assert.deepEqual(received.map(row => row.hash).sort(), expected.slice(0, copied).map(row => row.hash).sort());
             for (const row of [...originals, ...received]) {
               assert.deepEqual(row.folders, ["Archive"]);
-              assert.deepEqual(row.flags, ["$answered", "$seen"]);
+              assert.deepEqual(row.flags, expected.find(item => item.hash === row.hash)?.flags);
               assert.equal(row.arrival, arrival);
             }
           } });
@@ -396,6 +448,17 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         assert.ok((await snapshot(bob, targetId)).some(row => row.hash === hash(message("oauth-batch"))));
       } finally { await new Promise<void>(resolve => bridge.close(() => resolve())); }
     });
+    if (measureSearch) {
+      const upload = await fetch(target.uploadUrl.replace("{accountId}", targetId), { method: "POST",
+        headers: { ...headers(bob), "content-type": "application/octet-stream" }, body: Buffer.from("synthetic attachment") });
+      assert.ok(upload.ok);
+      const { blobId } = await upload.json();
+      await populateSearchHistory({
+        accountId: targetId, address: bob, domain, directory, blobId, arrival,
+        maxObjectsInSet: target.capabilities["urn:ietf:params:jmap:core"].maxObjectsInSet,
+        call: async (method, args) => (await jmap(bob, [[method, args, "answer"]])).answer,
+      });
+    }
     for (const engine of ["sqlite", "postgres"] as const) {
       await t.test(engine + ": the public HTTP and MCP task copies into real Stalwart and erases only its private archive", {
         skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL,
@@ -404,14 +467,20 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         const sender = `archive-${engine}@${domain}`, shared = `support-${engine}@${domain}`;
         const privateBytes = message(marker, sender);
         const workerDirectory = join(directory, "native-worker-" + engine), token = randomUUID();
-        const worker = await createImportWorker({ directory: workerDirectory, token, binary });
-        worker.server.listen(0, "127.0.0.1");
-        await once(worker.server, "listening");
-        sub.after(() => worker.close());
-        const socket = worker.server.address();
-        assert.ok(socket && typeof socket === "object");
-        await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl: "http://127.0.0.1:" + socket.port, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
-          serverSecret: connection.secret, teamMailboxes: () => teamMailboxes(engine),
+        const native = restartWorker ? await startImportProcess({ directory: workerDirectory, token, binary, port: await unusedPort() }) : undefined;
+        async function embeddedWorker() {
+          const worker = await createImportWorker({ directory: workerDirectory, token, binary });
+          worker.server.listen(0, "127.0.0.1");
+          await once(worker.server, "listening");
+          sub.after(() => worker.close());
+          const socket = worker.server.address();
+          assert.ok(socket && typeof socket === "object");
+          return "http://127.0.0.1:" + socket.port;
+        }
+        if (native) sub.after(() => native.close());
+        const workerUrl = native?.url ?? await embeddedWorker();
+        await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl, restartWorker: native, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
+          serverSecret: connection.secret, teamMailboxes: () => teamMailboxes(engine), teamProvider: dovecot ? "Dovecot" : "Stalwart",
           ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && { webRoot: process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT, webPort: await unusedPort(),
             personalBrowser: async (options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }) =>
               (await import("../../tests/support/personal-mail-import-browser.ts")).personalMigrationPage({
@@ -420,7 +489,7 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
             browser: async (options: { origin: string; cookie: string }) => (await import("../../tests/support/mail-import-browser.ts")).migrationPage({
               ...options, source: alice, target: bob, engine, imapPort: port, privatePassword: connection.passwords.alice, screenshots: process.env.WORKSPACE_TEST_MAIL_IMPORT_SCREENSHOTS,
             }) }),
-          search: { sender, shared, privateSubject: "Migration " + marker, sharedSubject: "Migration " + sharedMarker, arrival,
+          search: { sender, shared, privateSubject: "Migration " + marker, sharedSubject: "Migration " + sharedMarker, arrival, measureSearch,
             ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && {
               browser: async (options: { origin: string; cookie: string; revoke(): Promise<void> }) =>
                 (await import("../../tests/support/imported-mail-search.ts")).importedMailSearch({ ...options, mailbox: bob, shared, sender,

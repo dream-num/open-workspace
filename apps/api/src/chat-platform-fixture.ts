@@ -52,6 +52,7 @@ export const fixtureWebhooks = {
 };
 
 export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedOutsideTransport {
+  const privatePosts = new Set<string>();
   return incoming => {
     // Only the synthetic Discord installation can reach these read-only fixture endpoints.
     if (incoming.headers.authorization === "Bot " + botToken && incoming.url.startsWith("https://discord.com/api/v10/")) {
@@ -77,7 +78,17 @@ export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedO
         body = { ok: true, members: ["UBR9VISITOR", "UBR9PEER"] };
       if (url.origin === "https://slack.com" && url.pathname === "/api/chat.postMessage" && incoming.method === "POST") {
         const sent = JSON.parse(incoming.body);
-        if (sent.channel === "GBR9BOARD" && /^\d+\.\d{6}$/.test(sent.thread_ts)) body = { ok: true, ts: (Date.now() / 1000).toFixed(6) };
+        if (sent.channel === "GBR9BOARD" && /^\d+\.\d{6}$/.test(sent.thread_ts)) {
+          const ts = (Date.now() / 1000).toFixed(6);
+          privatePosts.add(ts); body = { ok: true, ts };
+        }
+      }
+      if (url.origin === "https://slack.com" && ["/api/chat.update", "/api/chat.delete"].includes(url.pathname) && incoming.method === "POST") {
+        const { channel, ts } = JSON.parse(incoming.body);
+        if (channel === "GBR9BOARD" && privatePosts.has(ts)) {
+          if (url.pathname === "/api/chat.delete") privatePosts.delete(ts);
+          body = { ok: true, channel, ts };
+        }
       }
       if (url.origin === "https://slack.com" && url.pathname === "/api/users.info" && ["UBR9VISITOR", "UBR9PEER"].includes(url.searchParams.get("user") ?? "")) {
         const user = url.searchParams.get("user");

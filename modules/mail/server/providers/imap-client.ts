@@ -6,7 +6,7 @@ import type { MailSecurity } from "@open-workspace/mail-contracts";
  * The few IMAP4rev1 commands Mail uses (RFC 3501; LIST's special-use marks, RFC 6154), over node:net and node:tls
  * with no library (E3): signing in with a password for applications or with an OAuth token (AUTHENTICATE OAUTHBEARER,
  * RFC 7628, or XOAUTH2, Google's and Microsoft's), listing and selecting folders, searching,
- * fetching messages whole or their start, setting \Seen and appending a sent message. One command at a time; no IDLE,
+ * fetching messages whole or their start, setting \Seen and appending a sent message. One command at a time; optional IDLE,
  * no CONDSTORE, no compression. Responses are read with their literals, so a message's bytes come as they are.
  */
 
@@ -197,6 +197,10 @@ export class ImapSession {
    * untagged responses. A NO or BAD throws with what the server said.
    */
   async run(...parts: (string | Buffer)[]): Promise<Response[]> {
+    return (await this.#command(parts)).untagged;
+  }
+
+  async #command(parts: (string | Buffer)[]): Promise<{ untagged: Response[]; status: string }> {
     const tag = `w${++this.#tag}`;
     const untagged: Response[] = [];
     let pending = `${tag} `;
@@ -217,10 +221,32 @@ export class ImapSession {
       const answer = await this.#next();
       if (!answer.line.startsWith(`${tag} `)) { untagged.push(answer); continue; }
       const status = answer.line.slice(tag.length + 1);
-      if (/^OK/i.test(status)) return untagged;
+      if (/^OK/i.test(status)) return { untagged, status };
       const error = new Error(status.replace(/^(NO|BAD)\s*/i, ""));
       (error as Error & { status?: string }).status = status.slice(0, 3).trim().toUpperCase();
       throw error;
+    }
+  }
+
+  async idle(signal: AbortSignal, listening: () => void, changed: () => void) {
+    signal.throwIfAborted();
+    const stop = () => this.destroy();
+    signal.addEventListener("abort", stop, { once: true });
+    const tag = `w${++this.#tag}`;
+    try {
+      this.#socket.write(`${tag} IDLE\r\n`);
+      for (;;) {
+        const { line } = await this.#next();
+        if (line.startsWith("+")) {
+          // Renew even on a busy socket before the 29-minute RFC 2177 limit.
+          this.#socket.setTimeout(0);
+          listening();
+        } else if (/^\* \d+ EXISTS\b/i.test(line)) changed();
+        else if (line.startsWith(`${tag} `) || /^\* BYE\b/i.test(line)) return;
+      }
+    } finally {
+      signal.removeEventListener("abort", stop);
+      this.destroy();
     }
   }
 
@@ -284,6 +310,17 @@ export class ImapSession {
     return found;
   }
 
+  async counts(folder: string): Promise<{ total: number; unread: number }> {
+    for (const response of await this.run("STATUS ", astring(folder), " (MESSAGES UNSEEN)")) {
+      const values = tokens(response);
+      if (values[0] !== "*" || String(values[1]).toUpperCase() !== "STATUS" || !Array.isArray(values[3])) continue;
+      const items = values[3].map(value => String(value).toUpperCase());
+      const total = items.indexOf("MESSAGES"), unread = items.indexOf("UNSEEN");
+      if (total >= 0 && unread >= 0 && /^\d+$/.test(items[total + 1]) && /^\d+$/.test(items[unread + 1])) return { total: Number(items[total + 1]), unread: Number(items[unread + 1]) };
+    }
+    throw new ServerUnreachable("The IMAP server did not report the folder counts.");
+  }
+
   /** Selects a folder and answers its UIDVALIDITY. */
   async select(folder: string): Promise<string> {
     const responses = await this.run("SELECT ", astring(folder));
@@ -320,8 +357,14 @@ export class ImapSession {
     if (uids.length) await this.run(`UID STORE ${uids.join(",")} ${add ? "+" : "-"}FLAGS.SILENT (${flag})`);
   }
 
-  async append(folder: string, flags: string, message: Buffer) {
-    await this.run("APPEND ", astring(folder), ` (${flags}) `, message);
+  async append(folder: string, flags: string, message: Buffer, replace?: number): Promise<{ validity: string; uid: number } | undefined> {
+    const command = replace === undefined ? "APPEND " : `UID REPLACE ${replace} `;
+    const { status, untagged } = await this.#command([command, astring(folder), ` (${flags}) `, message]);
+    // UIDPLUS returns APPENDUID on completion. REPLACE may send it in an untagged OK (RFC 8508).
+    for (const line of [status, ...untagged.map(answer => answer.line)]) {
+      const assigned = /\[APPENDUID (\d+) (\d+)\]/i.exec(line);
+      if (assigned) return { validity: assigned[1], uid: Number(assigned[2]) };
+    }
   }
 
   async logout() {

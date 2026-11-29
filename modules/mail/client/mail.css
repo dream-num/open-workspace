@@ -126,6 +126,10 @@
 .ml-writing label, .ml-writing textarea { display: block; }
 .ml-writing textarea { box-sizing: border-box; width: 100%; min-height: 64px; margin: 8px 0; padding: 8px; font: inherit; }
 .ml-writing-proposal { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ml-correction { appearance: none; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; white-space: pre-wrap; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.ml-correction[aria-pressed="true"] { color: #0b57d0; text-decoration-style: solid; }
+.ml-correction:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
 .ml-send { min-width: 72px; height: 36px; padding: 0 20px; border: 0; border-radius: 18px; background: #0b57d0; color: #fff; font: 500 14px/20px var(--ow-font-family-display); cursor: pointer; }
 .ml-send:disabled { opacity: .6; cursor: default; }
 

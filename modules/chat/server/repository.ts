@@ -202,6 +202,8 @@ export interface ChatRepository {
    * own messages are not unread.
    */
   unread(workspace: string, user: string): Promise<UnreadCounts[]>;
+  /** A Home row's unread timeline messages and followed thread replies in their original order. */
+  unreadMessages(workspace: string, user: string, conversation: string, from: number, limit: number): Promise<StoredMessage[]>;
   threadUnread(workspace: string, user: string, conversation: string, roots: string[], from: number): Promise<ThreadUnread[]>;
   reads(workspace: string, user: string, conversation: string): Promise<ReadPosition[]>;
   /** Moves a read position forward. Answers whether it moved. */

@@ -627,6 +627,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       definition: {
         ...writingQuery, id: "mail.draft.proofread",
         description: "Suggests corrections to the complete plain-text body supplied by its writer for a mailbox they may send as. Review the result before editing the draft. No message is fetched, saved or sent.",
+        output: { ...writingQuery.output, required: [...writingQuery.output.required, "changes"], properties: { ...writingQuery.output.properties,
+          changes: { type: "array", description: "Non-overlapping word edits in the original body, ordered by their half-open UTF-16 offsets.", items: {
+            type: "object", required: ["start", "end", "replacement"], properties: { start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 0 }, replacement: { type: "string" } },
+          } },
+        } },
         input: { type: "object", required: ["mailbox", "body"], additionalProperties: false, properties: {
           mailbox: mailboxField, body: { type: "string", minLength: 1, maxLength: MAIL_PROOFREAD_BODY_LIMIT, description: "The complete current body to proofread, without separate headers or attachments." },
         } },
@@ -758,9 +763,9 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       definition: {
         ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["read"] }, id: "mail.mailbox.watch",
         acts: [{ act: "follow", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
-        description: "Keeps the inbox of one of the caller's mailboxes watched for new mail for the next five minutes: the workspace looks at it now and every few seconds, and publishes mail.message.arrived for new messages, which the live channel brings to an open Web Mail and subscriptions to programs. Call it again before it ends to go on watching. Answers until when, in milliseconds since 1970, and how many seconds apart it looks.",
+        description: "Keeps the inbox of one of the caller's mailboxes watched for new mail for the next five minutes: the workspace listens for JMAP state events or IMAP IDLE when offered or checks periodically, and publishes mail.message.arrived for new messages, which the live channel brings to an open Web Mail and subscriptions to programs. Call it again before it ends to go on watching. Answers until when, in milliseconds since 1970, and the fallback polling interval.",
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: mailboxField } },
-        output: { type: "object", required: ["mailbox", "until", "every"], properties: { mailbox: { type: "string" }, until: { type: "integer" }, every: { type: "integer", description: "Seconds between two looks." } } },
+        output: { type: "object", required: ["mailbox", "until", "every"], properties: { mailbox: { type: "string" }, until: { type: "integer" }, every: { type: "integer", description: "Seconds between fallback polls." } } },
       },
       run: (input: Input, context: ExecutionContext) => mail.watch(context, input as never),
     },

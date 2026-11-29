@@ -9,7 +9,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ImapSecret } from "./providers/imap-client.ts";
-import type { MailBindingRecord, MailRepository } from "./repository.ts";
+import type { ImapFeatures, MailBindingRecord, MailRepository } from "./repository.ts";
 import type { MailRegions } from "./residency.ts";
 import { hostAllowed, isLoopback, type MailApplication, type MailSettings, type ServiceAccountKey } from "./settings.ts";
 
@@ -85,7 +85,7 @@ export interface AccountsDeps {
   /** The workspace's own address, which Google and Microsoft send people back to. */
   origin: () => string;
   /** Checks a mailbox on an IMAP and SMTP server with its password or token: throws SignInRefused, OAuthUnsupported or ServerUnreachable. */
-  checkImap?: (server: { imap: MailServerAddress; smtp: MailServerAddress; user: string }, secret: ImapSecret) => Promise<void>;
+  checkImap?: (server: { imap: MailServerAddress; smtp: MailServerAddress; user: string }, secret: ImapSecret) => Promise<ImapFeatures>;
   /** Whether a person's Microsoft 365 mailbox may open another one Microsoft 365 shares with them (MAIL-025). */
   probeShared?: (workspace: string, access: MailboxAccess) => Promise<{ name?: string }>;
   fetch?: typeof fetch;
@@ -387,7 +387,7 @@ export function createAccounts(deps: AccountsDeps) {
   async function checked(server: NonNullable<MailBindingRecord["server"]>, secret: ImapSecret, what: "password" | "sign-in") {
     if (!deps.checkImap) throw new WorkspaceError("not_configured", "This server cannot reach IMAP servers.");
     try {
-      await deps.checkImap(server, secret);
+      return await deps.checkImap(server, secret);
     } catch (error) {
       const name = (error as Error).name;
       if (name === "OAuthUnsupported") throw new WorkspaceError("precondition_failed", `${(error as Error).message} Give the password made for applications instead.`, { hintCapabilities: ["mail.account.imap.add"] });
@@ -511,11 +511,11 @@ export function createAccounts(deps: AccountsDeps) {
       const token = answer.answer.access_token!;
       const grant = { access: token, ...(answer.answer.refresh_token ? { refresh: answer.answer.refresh_token } : {}), ...(answer.answer.expires_in ? { expiresAt: now() + answer.answer.expires_in * 1000 } : {}) };
       if (pending) {
-        await checked(pending.server, { token }, "sign-in");
+        const features = await checked(pending.server, { token }, "sign-in");
         const before = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === pending.address);
         const account = await keep(context, {
           workspace: context.workspace, user: context.actor.id, address: pending.address, provider: "imap", state: "active", createdAt: now(), secret: await seal(grant), kind: "personal",
-          server: pending.server, name: pending.name || before?.name || context.actor.name || pending.address,
+          server: { ...pending.server, features }, name: pending.name || before?.name || context.actor.name || pending.address,
         });
         await audited(context, "mail.account.finish", pending.address);
         return { account };
@@ -546,11 +546,11 @@ export function createAccounts(deps: AccountsDeps) {
       await allowed(context, "imap");
       if (!input.password) throw new WorkspaceError("invalid_input", "Give the password made for applications.");
       const { address, server } = await imapServers(context, input, "a password");
-      await checked(server, input.password, "password");
+      const features = await checked(server, input.password, "password");
       const before = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === address);
       const secret = await seal({ password: input.password });
       const account = await keep(context, {
-        workspace: context.workspace, user: context.actor.id, address, provider: "imap", state: "active", createdAt: now(), secret, kind: "personal", server,
+        workspace: context.workspace, user: context.actor.id, address, provider: "imap", state: "active", createdAt: now(), secret, kind: "personal", server: { ...server, features },
         name: input.name?.trim() || before?.name || context.actor.name || address,
       });
       return { account };

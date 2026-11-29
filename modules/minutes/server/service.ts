@@ -14,6 +14,7 @@ import { summaryMarkdown } from "./markdown.ts";
 import type { MeetingSummaryRecord, MeetingSummaryRepository } from "./repository.ts";
 
 export const use = "minutes.summary", kind = "minutes.summary.process";
+export const queuedRevision = 1;
 const ref = (workspace: string, id: string) => ({ workspace, id, type: "minutes.summary" });
 const transcriptRef = (workspace: string, id: string) => ({ workspace, id, type: "transcription.transcript" });
 const missing = () => new WorkspaceError("not_found", "These minutes are unavailable.");
@@ -91,7 +92,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
   async function authorizeGeneration(context: ExecutionContext, id: string) {
     await permissions.artifact(context, transcriptRef(context.workspace, id), "minutes.generate");
   }
-  async function generate(context: ExecutionContext, id: string, expectedRevision?: number) {
+  async function generate(context: ExecutionContext, id: string, expectedRevision?: number, automatic = false) {
     const resource = transcriptRef(context.workspace, id);
     await authorizeGeneration(context, id);
     const { transcript, call } = await reader.read(context, id);
@@ -99,14 +100,14 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     if (expectedRevision !== undefined && transcript.revision !== expectedRevision) throw changed();
     const summary = randomUUID();
     const row: MeetingSummaryRecord = { workspace: context.workspace, owner: context.actor.id, call, task: summary, id: summary, sourceRevision: transcript.revision,
-      transcriptRef: resource, state: "queued", revision: 1, structuredResult: [] };
+      transcriptRef: resource, state: "queued", revision: queuedRevision, structuredResult: [] };
     return store.atomically(async repository => {
       if (!await repository.add(row)) {
         const existing = await repository.forSource(context.workspace, context.actor.id, id, transcript.revision);
         if (!existing) throw changed();
         return { summary: existing.id };
       }
-      await tasks.enqueue(kind, { summary }, context, { id: summary, priority: "batch" });
+      await tasks.enqueue(kind, { summary, ...(automatic && { automatic: true }) }, context, { id: summary, priority: "batch" });
       await publish(context, row);
       return { summary };
     });
@@ -151,7 +152,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     if (summary.state !== "ready") throw new WorkspaceError("conflict", "Wait until these minutes are ready.");
     return { markdown: summaryMarkdown(summary), revision: summary.revision };
   }
-  async function process(id: string, run: TaskRun) {
+  async function process(id: string, run: TaskRun, eligible?: (context: ExecutionContext, transcript: string, revision: number) => Promise<void>) {
     const { context, task, signal } = run;
     const row = await store.get(context.workspace, id);
     if (!row || row.task !== task.id || task.kind !== kind || row.owner !== context.actor.id) throw missing();
@@ -162,6 +163,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       signal.throwIfAborted();
       const retained = await tasks.ownedTask(task.id, context, "write");
       if (retained?.state !== "running" || retained.kind !== kind) throw new WorkspaceError("forbidden", "The minutes task no longer has this delegation.");
+      await eligible?.(context, resource.id, sourceRevision);
       await permissions.job(service, resource, "minutes.generate");
       const source = await reader.read(context, resource.id);
       const { transcript } = source;

@@ -73,9 +73,12 @@ export const CHAT_PRIVATE_INBOX = token<ChatPrivateInbox>("chat.private-inbox", 
 export interface ChatTargets {
   /** Exact previously accepted root, including a thread that continues after the same rule resumes. */
   pairedParent?(workspace: string, address: PrivateChannelAddress, rule: string, native: string): Promise<string | undefined>;
+  /** Update only the accepted private copy of a specific native message, under the rule's current authority. */
+  revisePrivate?(context: ExecutionContext, target: string, route: string, address: PrivateChannelAddress,
+    revision: { rule: string; native: string; event: string; at: number; text?: string }, authorize: () => Promise<void>): Promise<void>;
   /** Verify the exact installed private channel and, for a received post, its named speaker. */
   privateChannel?(context: ExecutionContext, target: string, route: string, authorize: () => Promise<void>,
-    post?: { speaker: string; installationRevision: number; text: string; textLimit: number }):
+    post?: { installationRevision: number; speaker?: never } | { installationRevision: number; speaker: string; text: string; textLimit: number }):
     Promise<(PrivateChannelAddress & { name?: string; text?: string }) | undefined>;
   /** A webhook can impose a smaller text or encoded byte limit than native Chat. */
   /** Read one page for a stored standing rule after the caller and its exact source are authorized. */

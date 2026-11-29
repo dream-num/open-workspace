@@ -38,7 +38,7 @@ export const transcription: ServerModule = {
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     const source = services.get(RECORDING_SPEECH_SOURCE), events = services.get(EVENTS);
     const service = meetingTranscripts(services.get(TRANSCRIPTS), source, permissions, models, tasks, events, services.find(REGION_POLICY));
-    services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.read });
+    services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.read, automatic: service.automatic });
     tasks.defineQueue({ name: "transcription", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1,
       breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind: processKind, queue: "transcription", waitForService: true, description: "Transcribe the authorized recording one microphone at a time.",
@@ -46,9 +46,24 @@ export const transcription: ServerModule = {
     const automatic = source.automatic;
     if (automatic) {
       const waiting = "The recording to finish.";
+      const completed = "The organizer's transcript to finish.";
+      const continuation = "transcription.organizer.follow";
+      const continuationId = (workspace: string, transcript: string) => `transcript-follow:${encodeURIComponent(workspace)}:${transcript}`;
+      tasks.define({ kind: continuation, queue: "transcription", description: "Hand the finished automatic transcript to the organizer's selected services.",
+        run: ({ transcript }: { transcript: string }, { context }) => service.notifyOrganizer(context, transcript) });
+      events.subscribe({ name: "transcription.finishedOrganizerTranscript", types: ["workspace.task.completed", "workspace.task.failed", "workspace.task.cancelled"],
+        wants: async event => (event.data as { kind?: string }).kind === processKind && !!event.subject && !!await tasks.get(continuationId(event.workspace, event.subject)),
+        async handle(event) { if (event.subject) await tasks.wake(continuationId(event.workspace, event.subject), completed); } });
       tasks.define({ kind: followKind, queue: "transcription", description: "Request the finished recording transcript as its original organizer.",
         async run({ recording }: { recording: string }, { context, signal }) {
-          if (await automatic.revision(context, recording) !== undefined) return registry.execute("transcription.transcript.create", { recording }, context, signal);
+          if (await automatic.revision(context, recording) === undefined) return;
+          const result = await registry.execute("transcription.transcript.create", { recording }, context, signal) as { transcript: string };
+          // A simultaneous manual request can own the speech job. Retain the original organizer's grant for follow-up work.
+          const id = continuationId(context.workspace, result.transcript);
+          await tasks.enqueue(continuation, result, context, { id, idempotencyKey: id, waitingFor: completed });
+          const state = (await tasks.get(result.transcript))?.state;
+          if (state === "done" || state === "failed" || state === "cancelled") await tasks.wake(id, completed);
+          return result;
         } });
       automatic.onStart(async (context, recording) => {
         await tasks.enqueue(followKind, { recording }, context, { id: followId(context.workspace, recording), waitingFor: waiting });

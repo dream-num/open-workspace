@@ -8,6 +8,8 @@ import { token } from "@open-workspace/server-core/module";
  * with its provider; nothing here holds a subject, a body or a file.
  */
 
+export type ImapFeatures = Record<"drafts" | "push" | "archive" | "trash", boolean>;
+
 /** A person's own mailbox at a provider, as an administrator gave it to them (MAIL-007, MAIL-010). */
 export interface MailBindingRecord {
   workspace: string;
@@ -27,7 +29,7 @@ export interface MailBindingRecord {
   via?: string;
   name?: string;
   /** `auth` is `oauth` for servers signed in to with a token (E3's second part); a password for applications otherwise. */
-  server?: { imap: MailServerAddress; smtp: MailServerAddress; user: string; auth?: "password" | "oauth" };
+  server?: { imap: MailServerAddress; smtp: MailServerAddress; user: string; auth?: "password" | "oauth"; features?: ImapFeatures };
   reason?: string;
 }
 

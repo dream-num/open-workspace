@@ -147,10 +147,13 @@ function outlookDeliver(message, from) {
 
 // --- IMAP mailboxes -------------------------------------------------------------------------------------------------
 const imap = new Map(); // address -> { INBOX: [...], Sent: [...], Drafts: [...] } each { uid, flags, date, raw }
-const imapBox = (address) => { if (!imap.has(address)) imap.set(address, { folders: { INBOX: [], Sent: [], Drafts: [] }, next: 1 }); return imap.get(address); };
+let idleEnabled = true;
+const idleClients = new Set();
+const imapBox = (address) => { if (!imap.has(address)) imap.set(address, { folders: { INBOX: [], Sent: [], Drafts: [], Archive: [], Trash: [] }, next: 1 }); return imap.get(address); };
 function imapPut(address, folder, raw, flags = []) {
   const box = imapBox(address);
   box.folders[folder].push({ uid: box.next++, flags: [...flags], date: new Date(), raw });
+  for (const client of idleClients) if (client.user === address && client.folder === folder) client.write(`* ${box.folders[folder].length} EXISTS`);
 }
 function deliverRaw(recipient, raw, from) {
   if (recipient.endsWith("@gmail.test")) gmailPut(recipient, raw, ["INBOX", "UNREAD"]);
@@ -453,6 +456,7 @@ const http = createServer(async (request, response) => {
       return json(response, 200, { delegated: body.status ?? null });
     }
     if (path.startsWith("/v1.0/")) return await graphApi(request, response, path, url);
+    if (path === "/control/imap-idle" && request.method === "POST") { const body = JSON.parse(await readBody(request)); idleEnabled = body.enabled; return json(response, 200, { listening: idleClients.size }); }
     if (path === "/control/next" && request.method === "POST") { const body = JSON.parse(await readBody(request)); next[body.provider] = body.address; return json(response, 200, next); }
     if (path === "/control/revoke" && request.method === "POST") { const body = JSON.parse(await readBody(request)); revoked.add(`${body.provider} ${body.address}`); return json(response, 200, { revoked: true }); }
     if (path === "/control/deliver" && request.method === "POST") {
@@ -532,7 +536,8 @@ function fetchItems(message, items) {
 
 const imapServer = createTcp((socket) => {
   let user;
-  let folder;
+  let folder, idle;
+  socket.on("close", () => idleClients.delete(idle));
   let buffer = Buffer.alloc(0);
   let pending; // { line, literals, need }
   const write = (text) => socket.write(`${text}\r\n`);
@@ -559,7 +564,7 @@ const imapServer = createTcp((socket) => {
     const list = args(restText, literals);
     const box = user && imapBox(user);
     switch (command) {
-      case "CAPABILITY": write("* CAPABILITY IMAP4rev1 SPECIAL-USE AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2"); return write(`${tag} OK CAPABILITY done`);
+      case "CAPABILITY": write(`* CAPABILITY IMAP4rev1 SPECIAL-USE UIDPLUS MOVE${idleEnabled ? " IDLE" : ""} AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2`); return write(`${tag} OK CAPABILITY done`);
       case "AUTHENTICATE": {
         const mechanism = String(list[0]).toUpperCase();
         if (!["OAUTHBEARER", "XOAUTH2"].includes(mechanism)) return write(`${tag} NO [CANNOT] Unsupported mechanism`);
@@ -577,8 +582,31 @@ const imapServer = createTcp((socket) => {
     }
     if (!user) return write(`${tag} BAD Sign in first`);
     switch (command) {
+      case "IDLE":
+        if (!idleEnabled) return write(`${tag} BAD no IDLE`);
+        idle = { tag, user, folder, write }; idleClients.add(idle);
+        return write("+ idling");
+      case "STATUS": {
+        const messages = box.folders[String(list[0])];
+        if (!messages) return write(`${tag} NO no folder`);
+        write(`* STATUS "${list[0]}" (MESSAGES ${messages.length} UNSEEN ${messages.filter(m => !m.flags.includes("\\Seen")).length})`);
+        return write(`${tag} OK status`);
+      }
+      case "MOVE": {
+        const uids = String(list[0]).split(",").map(Number), target = String(list[1]);
+        if (!uid || !box.folders[target]) return write(`${tag} NO invalid move`);
+        for (const message of box.folders[folder].filter(entry => uids.includes(entry.uid))) imapPut(user, target, message.raw, message.flags);
+        box.folders[folder] = box.folders[folder].filter(entry => !uids.includes(entry.uid));
+        return write(`${tag} OK MOVE completed`);
+      }
+      case "EXPUNGE": {
+        if (!uid) return write(`${tag} BAD expected UID`);
+        box.folders[folder] = box.folders[folder].filter(message => message.uid !== Number(list[0]) || !message.flags.includes("\\Deleted"));
+        return write(`${tag} OK expunged`);
+      }
       case "LIST":
         write('* LIST (\\HasNoChildren) "/" "INBOX"'); write('* LIST (\\HasNoChildren \\Sent) "/" "Sent"'); write('* LIST (\\HasNoChildren \\Drafts) "/" "Drafts"');
+        write('* LIST (\\Archive) "/" "Archive"'); write('* LIST (\\Trash) "/" "Trash"');
         return write(`${tag} OK LIST completed`);
       case "SELECT": case "EXAMINE": {
         const name = String(list[0]);
@@ -642,6 +670,7 @@ const imapServer = createTcp((socket) => {
       if (end < 0) return;
       const piece = buffer.subarray(0, end).toString("utf8");
       buffer = buffer.subarray(end + 2);
+      if (idle && piece === "DONE") { idleClients.delete(idle); write(`${idle.tag} OK idle done`); idle = undefined; continue; }
       if (authenticating && !pending) { authenticate(piece); continue; }
       pending ??= { line: "", literals: [] };
       const literal = /\{(\d+)\}$/.exec(piece);

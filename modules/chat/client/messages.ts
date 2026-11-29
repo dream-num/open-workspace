@@ -1,5 +1,6 @@
 // Chat's messages in English, their source (ICU MessageFormat).
 export default {
+  "chat.askUnread": "Ask about unread messages in {name}",
   "chat.rules.outsidePolicy": "Messages leaving the workspace",
   "chat.rules.eligibleSources": "Source conversations",
   "chat.rules.scope.all": "All conversations",

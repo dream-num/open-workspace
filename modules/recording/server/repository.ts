@@ -89,8 +89,8 @@ export type RecordingCursor = Pick<RecordingRecord, "updatedAt" | "workspace" | 
 
 export interface RecordingRepository {
   get(workspace: string, id: string): Promise<RecordingRecord | undefined>;
-  /** Adds a recording, unless its call has one in progress: that one is answered instead. */
-  add(recording: RecordingRecord): Promise<RecordingRecord>;
+  /** Adds a recording, unless a recording is in progress, or oncePerCall finds any earlier recording including deleted ones. */
+  add(recording: RecordingRecord, oncePerCall?: boolean): Promise<RecordingRecord>;
   /** Replaces a recording read at `expected`. Answers `false`, changing nothing, when it is not at that revision any more. */
   put(recording: RecordingRecord, expected: number): Promise<boolean>;
   /** The call's recording in progress, if it has one. */
@@ -118,8 +118,8 @@ export function memoryRecordings(): RecordingRepository {
   const repository: RecordingRepository = {
     atomically: (change) => change(repository),
     async get(workspace, id) { return copy(rows.get(key(workspace, id))); },
-    async add(recording) {
-      const current = all().find((row) => row.workspace === recording.workspace && row.call === recording.call && inProgress.includes(row.state));
+    async add(recording, oncePerCall) {
+      const current = all().find((row) => row.workspace === recording.workspace && row.call === recording.call && (oncePerCall || inProgress.includes(row.state)));
       if (current) return copy(current)!;
       rows.set(key(recording.workspace, recording.id), structuredClone(recording));
       return structuredClone(recording);

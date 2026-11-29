@@ -90,3 +90,22 @@ test("only original same-team private text qualifies for an opted-in channel (BR
     { files: [{}] }, { type: "app_mention" }]) assert.equal(connector.privateMessage?.(delivered(changed)), undefined);
   for (const shared of [undefined, true]) assert.equal(connector.privateMessage?.(delivered({}, { is_ext_shared_channel: shared })), undefined);
 });
+
+
+test("signed private revisions identify the original and preserve Slack's microsecond ordering (BRG-052)", () => {
+  const connector = slackConnector("UBOT");
+  const read = (event: object) => connector.privateMessage?.({ headers: {}, rawBody: JSON.stringify({
+    type: "event_callback", event_id: "EvEdit", team_id: "TLOCAL", is_ext_shared_channel: false,
+    event: { type: "message", channel: "GPRIVATE", ...event },
+  }) });
+  const original = { type: "message", user: "UADA", text: "Revised", ts: "100.000005", thread_ts: "99.000001", edited: { user: "UADA", ts: "101.123459" } };
+  const event = { hidden: true, subtype: "message_changed", message: original, ts: "101.123461" };
+  assert.deepEqual(read(event), { installation: "TLOCAL", conversation: "GPRIVATE", message: original.ts, thread: original.thread_ts,
+    change: "edit", sequence: 101123459, sentAt: 101123, speaker: { platform: "slack", workspace: "TLOCAL", user: "UADA" }, text: "Revised" });
+  for (const message of [{ ...original, edited: { ...original.edited, user: "UOTHER" } }, { ...original, bot_id: "BOT" },
+    { ...original, team: "TOTHER" }, { ...original, edited: { user: "UADA", ts: original.ts } }]) assert.equal(read({ ...event, message }), undefined);
+  const deleted = { hidden: true, subtype: "message_deleted", deleted_ts: original.ts, event_ts: "101.123460" };
+  assert.deepEqual(read(deleted), { installation: "TLOCAL", conversation: "GPRIVATE", message: original.ts,
+    change: "remove", sequence: 101123460, sentAt: 101123, text: "" });
+  for (const patch of [{ channel_type: "channel" }, { event_ts: original.ts }, { deleted_ts: "oops" }]) assert.equal(read({ ...deleted, ...patch }), undefined);
+});

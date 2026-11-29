@@ -114,7 +114,9 @@ export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" |
     assert.equal((await site.capability(feature, { mailbox: shared, body: "Hello", bcc: [alice] }, grace)).status, 400);
     const result = await site.mcp("tools/call", { name: "mail_draft_proofread", arguments: input(shared, "Check this body.") }, grace);
     assert.equal(result.body.result.isError, undefined, JSON.stringify(result.body));
-    assert.equal(JSON.parse(result.body.result.content[0].text).text, "stub");
+    const { text, changes } = JSON.parse(result.body.result.content[0].text);
+    assert.equal(text, "stub");
+    assert.deepEqual(changes, [{ start: 0, end: "Check this body.".length, replacement: "stub" }]);
     await membership(false);
     const refused = await site.mcp("tools/call", { name: "mail_draft_proofread", arguments: input(shared, "Withdrawn.") }, grace);
     assert.equal(refused.body.result.isError, true);

@@ -4,9 +4,9 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Events } from "@open-workspace/server-core/events";
 import { privateParentKey, type ChatPlatformRepository, type PlatformMessagePair } from "./chat-platform-repository.ts";
 
-/** Wake only retained deliveries addressed to this root in this installation and rule. */
+/** Wake retained replies and revisions waiting on this message in this installation and rule. */
 export async function recordPrivatePair(store: ChatPlatformRepository, events: Events, context: ExecutionContext,
-  pair: PlatformMessagePair, root: boolean) {
+  pair: PlatformMessagePair) {
   await store.atomically(async tx => {
     const { installation, conversation, rule, outside, native } = pair;
     if (!await tx.installation(context.workspace, installation)) return;
@@ -15,7 +15,6 @@ export async function recordPrivatePair(store: ChatPlatformRepository, events: E
         throw new WorkspaceError("conflict", "The paired message already belongs to another thread.");
       return;
     }
-    if (!root) return;
     const parent = privateParentKey(rule, conversation, outside);
     let after = "";
     for (;;) {

@@ -16,6 +16,8 @@ export const MAIL_WRITING_USE = "mail.compose";
 export const MAIL_WRITING_PROMPT_LIMIT = 4000;
 /** Proofread the complete supplied body within the same input budget as the writing prompt. */
 export const MAIL_PROOFREAD_BODY_LIMIT = MAIL_WRITING_PROMPT_LIMIT;
+/** A correction to the supplied draft, with half-open UTF-16 offsets for plain-text editing. */
+export interface MailCorrection { start: number; end: number; replacement: string }
 export type MailWritingInput = { mailbox: string; prompt: string } | { mailbox: string; body: string };
 
 /** The demonstration domain of the local test (MAIL-011). `.test` is reserved and never reaches the internet (RFC 2606). */
@@ -516,6 +518,8 @@ export interface MailProvider {
   removeShared(workspace: string, address: string): Promise<void>;
   /** Whether the provider holds a person's mailbox at this address, for binding it to someone. */
   hasMailbox(workspace: string, address: string): Promise<boolean>;
+  /** Resolves when push stops. An absent implementation or a connection loss falls back to inbox polling. */
+  watchInbox?(workspace: string, mailbox: MailboxAccess, signal: AbortSignal, listening: () => void, changed: () => void): Promise<void | "unsupported">;
   /**
    * E2: each folder and label with how many messages it holds and how many are unread, where it declares `counts`;
    * the labels alone, without counts, where it declares `labels` and not `counts`.

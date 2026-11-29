@@ -4,6 +4,8 @@ import { callerOf, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documen
 import { minutesDocumentCommand, summarySchema } from "@open-workspace/core/call-artifacts";
 import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TRANSCRIPT_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { automaticMinutes, requestKind } from "./automatic.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -20,16 +22,26 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS], provides: [MEETING_MINUTES_SOURCE],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS], provides: [MEETING_MINUTES_SOURCE],
+    configuration: [{ key: "minutes.automatic", type: "boolean", version: 1, effect: "live", scopes: ["organization"], default: false,
+      label: "Automatically take meeting notes", description: "When an organizer's automatic meeting transcript finishes, generate cited minutes and save them as a private Smart Doc when Office is installed. Requires automatic transcription and a configured minutes model." }],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
-    aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes from a transcript when a person requests them.", uses: [use], runs: "asked" }],
+    aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes on request or when the organization enables notes for a meeting organizer’s automatic transcript.", uses: [use], runs: "itself" }],
     events: ["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
       resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) })) },
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
-    const service = meetingMinutes(services.get(MEETING_SUMMARIES), services.get(MEETING_TRANSCRIPT_SOURCE), permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS));
-    services.provide(MEETING_MINUTES_SOURCE, { async read(context, { summary, expectedRevision }) {
+    tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
+    const reader = services.get(MEETING_TRANSCRIPT_SOURCE);
+    const eligible = automaticMinutes(reader, services.get(CONFIGURATION), tasks, services.get(EVENTS), registry);
+    const service = meetingMinutes(services.get(MEETING_SUMMARIES), reader, permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS));
+    services.provide(MEETING_MINUTES_SOURCE, { async read(context, { summary, expectedRevision }, automatic) {
+      if (automatic) {
+        const row = await services.get(MEETING_SUMMARIES).get(context.workspace, summary);
+        if (!row || row.owner !== context.actor.id) throw new WorkspaceError("not_found", "These minutes are unavailable.");
+        await eligible(context, row.transcriptRef.id, row.sourceRevision);
+      }
       const draft = await service.exportText(context, summary);
       if (draft.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before creating a document.");
       return draft.markdown;
@@ -64,15 +76,17 @@ export const minutes: ServerModule = {
         });
       },
     };
-    tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
-    tasks.define({ kind, queue: "minutes", description: "Draft private, cited meeting minutes from an authorized transcript revision.", run: ({ summary }: { summary: string }, run) => service.process(summary, run) });
+    tasks.define({ kind, queue: "minutes", description: "Draft private, cited meeting minutes from an authorized transcript revision.", run: ({ summary, automatic }: { summary: string; automatic?: boolean }, run) => service.process(summary, run, automatic ? eligible : undefined) });
     const generate: Capability<{ transcript: string; expectedRevision?: number }> = {
       definition: { ...common, id: "minutes.summary.generate", requires: { scopes: ["write"] }, kind: "command", effect: "write", openWorld: true,
         acts: [{ act: "create", resource: "transcription.transcript", target: "transcript", reaches: ["outside"] }],
         description: "Generate private meeting minutes from a finished transcript you may derive from; the workspace's model receives its passages and IDs, without audio. Topic, decision, disagreement and action drafts cite the source revision and times. Repeating a request returns the same minutes.",
         input: object({ transcript: id, expectedRevision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id }) },
       retainResult: false, availability: ctx => models.available(use, ctx),
-      check: async ({ transcript }, ctx) => { await service.authorizeGeneration(ctx, transcript); return []; }, run: ({ transcript, expectedRevision }, ctx) => service.generate(ctx, transcript, expectedRevision),
+      check: async ({ transcript }, ctx) => { await service.authorizeGeneration(ctx, transcript); return []; }, async run({ transcript, expectedRevision }, ctx) {
+        const parent = ctx.taskId && await tasks.ownedTask(ctx.taskId, ctx, "write");
+        return service.generate(ctx, transcript, expectedRevision, !!parent && parent.kind === requestKind && parent.state === "running");
+      },
     };
     const get: Capability<{ summary: string }> = {
       definition: { ...read, id: "minutes.summary.get", acts: [{ act: "read", resource: "minutes.summary", target: "summary" }],

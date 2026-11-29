@@ -127,10 +127,62 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
         !await allowsThreadParent(row, message)) return;
     return { text: entry.shown.text, pair: { ...row.incoming, ...(message.thread && { root: message.thread }) } };
   }
+  /** Apply the current native state to this rule's accepted remote post. A replay addresses the same timestamp. */
+  async function revise(row: StoredForwardRule, native: string) {
+    const ref = row.rule.recipients[0], source = row.rule.source.conversation;
+    if (!row.incoming || !row.routingVersion || ref.kind !== "target" || row.flow || row.removed || row.rule.state !== "active") return;
+    const remote = targets();
+    if (!remote?.revisePrivate || !await remote.pairedParent?.(row.workspace, row.incoming, row.rule.id, native)) return;
+    async function current() {
+      const live = await repo.forwardingRule(row.workspace, row.rule.id);
+      if (!live || live.version !== row.version || live.removed || live.rule.state !== "active") return;
+      const message = await repo.message(row.workspace, native);
+      const at = message?.removedAt ?? message?.editedAt;
+      if (!message || message.conversation !== source || message.app || message.notice || !at || at <= live.activeSince) return;
+      const allowed = await admission(live);
+      if (!allowed.actor) return;
+      // The manager may send only from the history visible to them. A deletion carries no earlier text.
+      if (message.removedAt) {
+        await chat.message(allowed.actor, { conversation: source, message: native });
+        return { actor: allowed.actor, at, key: "removed" };
+      }
+      if (!message.editEvent || !await allowsThreadParent(live, message)) return;
+      const [destination] = (await plan(live, allowed.actor, native)).destinations;
+      if (destination.shown.refusal || destination.place.target?.id !== ref.id) return;
+      return { actor: allowed.actor, at, key: message.editEvent, text: destination.shown.text };
+    }
+    try {
+      const entry = await current();
+      if (!entry) return;
+      const confirm = async () => {
+        const fresh = await current();
+        if (!fresh) throw new WorkspaceError("forbidden", "The native revision is no longer authorized.");
+        if (fresh.key !== entry.key || fresh.text !== entry.text) throw new WorkspaceError("conflict", "A newer native revision is available.");
+      };
+      await remote.revisePrivate(entry.actor, ref.id, row.routingVersion, row.incoming, { rule: row.rule.id, native, event: entry.key, at: entry.at, text: entry.text }, confirm);
+      // Concurrent deliveries can finish in the opposite order. Replay latest state after a changed in-flight write.
+      await confirm();
+    } catch (error) {
+      if (!isWorkspaceError(error) || !["not_found", "forbidden", "precondition_failed"].includes(error.code)) throw error;
+    }
+  }
+  async function revised(workspace: string, conversation: string, native: string) {
+    let after = "";
+    for (;;) {
+      const rules = await repo.forwardingRules(workspace, conversation, after, 50);
+      for (const row of rules) await revise(row, native);
+      if (rules.length < 50) return;
+      after = rules.at(-1)!.rule.id;
+    }
+  }
   async function finished(context: ExecutionContext, target: string, review: ChatForwardReview, result: { sent: true } | { sent: false; why: string }) {
     const row = await verified(context, target, review);
     if (!row) return;
-    if (result.sent) await progress(row, review.rule!.position);
+    if (result.sent) {
+      // The edit event may have arrived while the original send still had no remote receipt.
+      if (row.incoming) await revise(row, review.message);
+      await progress(row, review.rule!.position);
+    }
     else await stop(row, result.why === "removed" ? "targetRemoved" : result.why === "connection_off" ? "connectionOff" : result.why === "not_allowed" ? "policy" : "other");
   }
   async function send(row: StoredForwardRule, message: StoredMessage, actor: ExecutionContext) {
@@ -295,5 +347,5 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       if (!ids.includes(task)) { ids.push(task); await store.putForwardingRule(row); }
     });
   }
-  return { changed, flowEnded, flowAuthority, trackTarget, resolve, finished };
+  return { changed, revised, flowEnded, flowAuthority, trackTarget, resolve, finished };
 }

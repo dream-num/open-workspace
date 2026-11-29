@@ -14,6 +14,7 @@ import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
+import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { TimeNote } from "./TimeNote";
 
@@ -65,6 +66,7 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   const name = main?.name ?? main?.ref.id ?? "";
   const text = !resolved ? t("copilot.sight.none")
     : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) ? t("copilot.sight.driveDocument", { name }) : t("copilot.sight.page"))
+    : resolved.providerId === providerId("chat", "unread") && resolved.sight === "content" ? t("copilot.sight.unreadChat")
     : resolved.providerId === providerId("chat", "conversation") && resolved.sight === "content" ? t("copilot.sight.chat")
     : resolved.providerId === providerId("mail", "thread") && resolved.sight === "content" ? t("copilot.sight.mail")
     : resolved.sight === "content" ? (selection ? t("copilot.sight.selection", { name, range: selection }) : t("copilot.sight.content", { name }))
@@ -186,6 +188,8 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
 function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   if (resolved?.providerId === providerId("drive", "document")) return driveDocument(resolved) ? ["summarizeDriveDocument"] : ["whatCanYouDo"];
   if (documentPassage(resolved)) return resolved?.resources[0]?.may.edit ? ["summarizePassage", "suggestRewrite", "proofreadPassage"] : ["summarizePassage"];
+  if (resolved?.providerId === providerId("chat", "unread") && resolved.contentRefs.some(ref => ref.capability === capability("chat.message.list") && ref.input.unreadOnly === true))
+    return ["summarizeUnreadChat"];
   if (resolved?.providerId === providerId("chat", "conversation") && resolved.contentRefs.some(ref => ref.capability === capability("chat.message.list"))) {
     const view = resolved.viewState as { canDraftReply?: boolean } | undefined;
     return view?.canDraftReply ? ["summarizeChat", "draftChatReply"] : ["summarizeChat"];
@@ -211,6 +215,10 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   const conversation = useConversation();
   const available = useAvailability();
   const active = useActiveContext(!setupStore);
+  const [sources, setSources] = useState<{ generation: number; ids: string[] }>();
+  const documents = sources?.generation === active.generation ? sources.ids : [];
+  const editor = active.resolved;
+  const currentDoc = editor && (editor.providerId === providerId("office", "doc") || editor.providerId === providerId("office", "smartdoc")) ? editor.resources[0]?.ref.id : undefined;
   const [draft, setDraft] = useState("");
   // Whether the draft holds words the person said and kept to review: sent after editing, it is still a spoken prompt.
   const [dictated, setDictated] = useState(false);
@@ -239,7 +247,12 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
     setTidying(false);
     setDraft("");
     setDictated(false);
-    void say(text, input, action, action ? active.generation : undefined);
+    if (!action && !going && currentDoc && documents.length) {
+      void say(text, input, "referenceDocuments", active.generation, documents);
+      setSources(undefined);
+    } else {
+      void say(text, input, action, action ? active.generation : undefined);
+    }
     field.current?.focus();
     return true;
   };
@@ -306,7 +319,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   };
   // Names likely to be said, for engines that take hints: what is open (VOI-009).
   const hints = (active.resolved?.resources ?? []).flatMap((entry) => entry.name ? [entry.name.slice(0, VOICE_LIMITS.hintLength)] : []).slice(0, VOICE_LIMITS.hints);
-  const chatShortcuts = active.resolved?.providerId === "chat.conversation" ? suggestionsFor(active.resolved).filter(key => key === "summarizeChat" || key === "draftChatReply") : [];
+  const chatShortcuts = active.resolved?.moduleId === "chat" ? suggestionsFor(active.resolved).filter(key => surfaceAction(key)?.field === "chatAction") : [];
   const first = who?.principal?.user.name.split(" ")[0];
   return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>
     <ContextChip {...active}/>
@@ -322,7 +335,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
       </div>}
       {conversation.turns.map((turn) => <TurnView key={turn.run.id} turn={turn} store={store} target={Boolean(turn.run.target && !open.has(turn.run.target.resource.id))}/>)}
       {conversation.turns.length > 0 && !blocked && !going && !setupStore && chatShortcuts.length > 0 && <div className="cp-suggestions">
-        {chatShortcuts.map(key => <button key={key} type="button" className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", key)}>{t(`copilot.suggest.${key}`)}</button>)}
+        {chatShortcuts.map(key => <button key={key} type="button" className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", surfaceAction(key)?.action)}>{t(`copilot.suggest.${key}`)}</button>)}
       </div>}
       <div ref={end}/>
     </div>
@@ -334,6 +347,8 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
       <p className="cp-tidy-said" role="status">{t("copilot.tidy.proposal")} <q>{proposal.said}</q></p>
       <button type="button" className="cp-tidy-undo" onClick={undoTidy}>{t("copilot.tidy.undo")}</button>
     </div>}
+    {currentDoc && !blocked && !going && <DocumentSources key={currentDoc} current={currentDoc} selected={documents}
+      onChange={ids => setSources({ generation: active.generation, ids })}/>}
     <SkillMenu mention={mention} onPick={write}/>
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>

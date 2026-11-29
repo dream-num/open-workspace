@@ -10,6 +10,8 @@ Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery 
 | Requirements | [RTC-001 and RTC-060](../../docs/requirements-rtc-meet.md) |
 | Today | A person can request a private draft from a finished transcript, read the resulting points and play the supporting speech. A deadline quotation and any suggested date stay separate from the confirmed action owner and due date. Authorized editors can choose a current organization member, set or clear a calendar deadline, correct a point, retain its citations and download the draft as Markdown. With Drive and Office installed they can also create a personal Univer Smart Doc for that revision, with cited summary points and next steps. Repeating the request preserves the same file and its edits. After proofreading, opening an older transcript recovers its own minutes and Doc. The organization enables a structured text model for this use. In Flows, each person can turn on private minutes for their own completed transcripts and, separately, save a cited Doc and receive a single link in their notifications. |
 
+An organization can enable **Automatically take meeting notes**. After the original organizer's automatic transcript is complete, the workspace rechecks its source revision and the organizer's access, drafts cited notes with the configured model and creates a private Smart Doc when Office and Drive are available. Editing or deleting that document keeps the user's changes on retries. A missing model leaves the recording and transcript available.
+
 Selecting Meeting minutes installs Transcription and AI models. Minutes refer to the transcript as evidence.
 
 ## Verify private model minutes

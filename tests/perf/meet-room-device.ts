@@ -10,9 +10,9 @@ const audio = new AudioContext();
 interface CameraReceiver { consumer: types.Consumer; element: HTMLVideoElement; playbackFailed: boolean }
 interface Published { audio: string; camera?: string; port: number }
 const issuedCandidates = new WeakMap<types.Transport, types.IceCandidate[]>();
-const listeners = new Map<number, { consumer: types.Consumer; transport: types.Transport; analyser: AnalyserNode; element: HTMLMediaElement; camera?: CameraReceiver }>();
+const listeners = new Map<number, { consumer: types.Consumer; transport: types.Transport; analyser: AnalyserNode; element: HTMLMediaElement; camera?: CameraReceiver; secondCamera?: CameraReceiver }>();
 const owned: types.Transport[] = [];
-let sender: { transport: types.Transport; producer: types.Producer; camera?: types.Producer } | undefined;
+let sender: { person: number; transport: types.Transport; producer: types.Producer; camera?: types.Producer } | undefined;
 
 // Each page uses one browser and one router capability set; the Device only probes codec support.
 // Every signed-in endpoint still creates its own native WebRTC transport, DTLS connection and decoder.
@@ -39,17 +39,17 @@ async function connect(person: number, capabilities: types.RtpCapabilities, dire
   return { transport, port: options.iceCandidates[0].port };
 }
 
-export async function publish(capabilities: types.RtpCapabilities, includeCamera: boolean, route: RouteProfile): Promise<Published> {
+export async function publish(person: number, capabilities: types.RtpCapabilities, includeCamera: boolean, route: RouteProfile): Promise<Published> {
   // The injected WAV loops on Chrome's native capture device independently of renderer/Web Audio scheduling.
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     video: includeCamera && videoConstraints() });
-  const { transport, port } = await connect(0, capabilities, "send", route);
+  const { transport, port } = await connect(person, capabilities, "send", route);
   transport.on("produce", ({ kind, rtpParameters }, done, failed) => {
-    signal(0, "producer.create", { transport: transport.id, source: kind === "video" ? "camera" : "microphone", rtpParameters }).then(({ producer }) => done({ id: producer }), failed);
+    signal(person, "producer.create", { transport: transport.id, source: kind === "video" ? "camera" : "microphone", rtpParameters }).then(({ producer }) => done({ id: producer }), failed);
   });
   const producer = await transport.produce({ track: stream.getAudioTracks()[0] });
   const camera = includeCamera ? await transport.produce({ track: stream.getVideoTracks()[0] }) : undefined;
-  sender = { transport, producer, camera };
+  sender = { person, transport, producer, camera };
   return { audio: producer.id, port, ...(camera && { camera: camera.id }) };
 }
 
@@ -75,7 +75,10 @@ async function videoSample(track: types.Producer | types.Consumer, direction: "o
 export async function waitForCameraReports() {
   const waiting = new Map<types.Consumer | types.Producer, "inbound" | "outbound">();
   if (sender?.camera) waiting.set(sender.camera, "outbound");
-  for (const { camera } of listeners.values()) if (camera) waiting.set(camera.consumer, "inbound");
+  for (const { camera, secondCamera } of listeners.values()) {
+    if (camera) waiting.set(camera.consumer, "inbound");
+    if (secondCamera) waiting.set(secondCamera.consumer, "inbound");
+  }
   const deadline = performance.now() + 5_000;
   while (waiting.size) {
     await Promise.all([...waiting].map(async ([track, direction]) => {
@@ -99,7 +102,7 @@ export async function publisherSample() {
       capture: { width: capture?.width, height: capture?.height, frameRate: capture?.frameRate } } }) };
 }
 
-export async function listen(person: number, capabilities: types.RtpCapabilities, published: Published, route: RouteProfile) {
+export async function listen(person: number, capabilities: types.RtpCapabilities, published: Published, route: RouteProfile, extraCamera?: string) {
   await audio.resume();
   const { transport, port } = await connect(person, capabilities, "recv", route);
   async function receive(producer: string) {
@@ -108,16 +111,18 @@ export async function listen(person: number, capabilities: types.RtpCapabilities
   }
   const consumer = await receive(published.audio);
   const stream = new MediaStream([consumer.track]);
-  let camera: CameraReceiver | undefined;
-  if (published.camera) {
-    const video = document.createElement("video");
-    video.playsInline = true;
-    video.muted = true;
-    video.style.width = "12vw";
-    document.body.append(video);
-    camera = { consumer: await receive(published.camera), element: video, playbackFailed: false };
-    stream.addTrack(camera.consumer.track);
+  async function tile(id: string): Promise<CameraReceiver> {
+    const element = document.createElement("video");
+    element.playsInline = true;
+    element.muted = true;
+    element.style.width = "12vw";
+    document.body.append(element);
+    return { consumer: await receive(id), element, playbackFailed: false };
   }
+  const camera = published.camera ? await tile(published.camera) : undefined;
+  const secondCamera = extraCamera ? await tile(extraCamera) : undefined;
+  if (camera) stream.addTrack(camera.consumer.track);
+  if (secondCamera) secondCamera.element.srcObject = new MediaStream([secondCamera.consumer.track]);
   const element = camera?.element ?? document.createElement("audio");
   element.srcObject = stream;
   element.volume = 0;
@@ -125,20 +130,20 @@ export async function listen(person: number, capabilities: types.RtpCapabilities
   const analyser = audio.createAnalyser();
   analyser.fftSize = 2048;
   audio.createMediaStreamSource(stream).connect(analyser);
-  listeners.set(person, { consumer, transport, analyser, element, camera });
+  listeners.set(person, { consumer, transport, analyser, element, camera, secondCamera });
   await signal(person, "consumer.resume", { consumer: consumer.id });
-  if (camera) {
-    await signal(person, "consumer.resume", { consumer: camera.consumer.id });
-    const tile = camera;
+  for (const tile of [camera, secondCamera]) {
+    if (!tile) continue;
+    await signal(person, "consumer.resume", { consumer: tile.consumer.id });
     // One stalled decoder must not prevent the other people joining or their measurements being retained.
-    void element.play().catch(() => { tile.playbackFailed = true; });
+    void tile.element.play().catch(() => { tile.playbackFailed = true; });
   }
   return port;
 }
 
 export async function sample(only?: number) {
   const group = [...listeners].filter(([person]) => only === undefined || person === only);
-  return Promise.all(group.map(async ([person, { consumer, transport, analyser, camera }]) => {
+  return Promise.all(group.map(async ([person, { consumer, transport, analyser, camera, secondCamera }]) => {
     const report = await consumer.getStats();
     const inbound = [...report.values()].find(row => row.type === "inbound-rtp" && row.kind === "audio");
     const levels = new Float32Array(analyser.frequencyBinCount);
@@ -148,21 +153,23 @@ export async function sample(only?: number) {
       return Math.max(-120, ...levels.slice(bin - 1, bin + 2));
     };
     const background = db(730);
+    const observed = async (tile: CameraReceiver) => ({ ...await videoSample(tile.consumer, "inbound"),
+      source: tile.consumer.producerId, playing: !tile.playbackFailed && !tile.element.paused && tile.element.videoWidth > 0 });
     return { person, connection: transport.connectionState, packets: Number(inbound?.packetsReceived ?? 0), bytes: Number(inbound?.bytesReceived ?? 0),
-      ...(camera && { camera: { ...await videoSample(camera.consumer, "inbound"), playing: !camera.playbackFailed && !camera.element.paused && camera.element.videoWidth > 0 } }),
+      ...(camera && { camera: await observed(camera) }), ...(secondCamera && { secondCamera: await observed(secondCamera) }),
       twoTones: db(440) > -60 && db(990) > -60 && Math.min(db(440), db(990)) > background + 10 };
   }));
 }
 
-const measuredPairs = new Map<number, string>();
+const measuredPairs = new WeakMap<types.Transport, string>();
 
 /** Keep candidate IDs and addresses inside each browser. Consent checks can temporarily report the selected pair as in progress. */
 export async function mediaPaths(expectedAddress: string, boundary?: "before" | "after") {
   const deadline = performance.now() + 8_000;
-  const transports = [...listeners].map(([person, entry]) => ({ person, transport: entry.transport }));
-  if (sender) transports.push({ person: 0, transport: sender.transport });
-  return Promise.all(transports.map(async ({ person, transport }) => {
-    let initialPair = measuredPairs.get(person);
+  const transports = [...listeners].map(([person, entry]) => ({ person, direction: "recv", transport: entry.transport }));
+  if (sender) transports.push({ person: sender.person, direction: "send", transport: sender.transport });
+  return Promise.all(transports.map(async ({ person, direction, transport }) => {
+    let initialPair = measuredPairs.get(transport);
     for (;;) {
       const stats = await transport.getStats();
       const selected = [...stats.values()].find(row => row.type === "transport" && row.selectedCandidatePairId);
@@ -170,9 +177,9 @@ export async function mediaPaths(expectedAddress: string, boundary?: "before" | 
       const remote = pair && stats.get(pair.remoteCandidateId);
       if (boundary === "before" && !initialPair && pair) {
         initialPair = pair.id;
-        measuredPairs.set(person, pair.id);
+        measuredPairs.set(transport, pair.id);
       }
-      const path = { person, pairState: pair?.state ?? "unavailable", protocol: remote?.protocol ?? "unavailable",
+      const path = { person, direction, pairState: pair?.state ?? "unavailable", protocol: remote?.protocol ?? "unavailable",
         matchesAddress: Boolean(remote && remote.address === expectedAddress), matchesOffer: selectedOffer(issuedCandidates.get(transport) ?? [], remote, expectedAddress), port: remote?.port,
         samePair: Boolean(pair && initialPair === pair.id), connection: transport.connectionState };
       if (!boundary || performance.now() >= deadline || (initialPair && pair && !path.samePair)

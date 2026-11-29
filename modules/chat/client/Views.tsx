@@ -1,9 +1,13 @@
-import { chatRoute, type ChatMessage, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
+import { CONVERSATION, chatRoute, type ChatMessage, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
+import { useSession } from "@open-workspace/client-core/account";
+import { appById, turnedOff } from "@open-workspace/client-core/apps";
+import { useOpenPanel, togglePanel } from "@open-workspace/client-core/panels";
+import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
-import { MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
+import { Assistant, MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState, type FormEvent } from "react";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
@@ -15,14 +19,14 @@ import { AuthorName, Avatar, External } from "./Message";
  * thread have badges of their own; a conversation with guests is marked External (CHAT-063).
  */
 
-export function ConversationRow({ view, me }: { view: ConversationView; me: string }) {
+export function ConversationRow({ view, me, onUnread }: { view: ConversationView; me: string; onUnread?(): void }) {
   const t = useT();
   const locale = useLocale();
   const name = nameOf(view, me, t);
   const unread = view.unread > 0 || view.threadUnread > 0;
   const other = view.kind === "direct" ? view.people.find((person) => person.id !== me) : undefined;
   const { last } = view;
-  return <li>
+  return <li className={onUnread ? "ch-row-with-summary" : undefined}>
     <a className={`ch-row ${unread ? "unread" : ""}`} href={`#${chatRoute({ conversation: view.id })}`}>
       {view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={other ?? view.people[0]} size={40}/>}
       <span className="ch-row-text">
@@ -39,12 +43,33 @@ export function ConversationRow({ view, me }: { view: ConversationView; me: stri
         </span>
       </span>
     </a>
+    {onUnread && <button type="button" className="ch-icon-button ch-row-summary" aria-label={t("chat.askUnread", { name })} title={t("chat.askUnread", { name })}
+      onClick={onUnread}><Assistant size={20}/></button>}
   </li>;
 }
 
 export function HomeList({ conversations, me, title, starred }: { conversations: ConversationView[] | undefined; me: string; title: string; starred?: boolean }) {
   const t = useT();
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const session = useSession();
+  const workspace = session?.principal?.workspace?.id;
+  const panel = useOpenPanel();
+  const assistant = appById("copilot");
+  const offered = !starred && assistant?.sidePanel && assistant.state !== "planned" && !turnedOff(assistant, session?.servicesOff);
+  const [selected, setSelected] = useState<string>();
+  const eligible = (view: ConversationView) => !view.encrypted && (view.unread > 0 || view.threadUnread > 0);
+  const source = offered && conversations?.find(view => view.id === selected && eligible(view))?.id;
+  useEffect(() => {
+    if (!source || !workspace || panel !== "copilot") return;
+    const resource = { workspace, type: CONVERSATION, id: source };
+    return provideSurface(() => ({ moduleId: "chat", surfaceId: "chat:home", providerId: "chat.unread", resources: [resource],
+      contentRefs: [{ resource, ...capability("chat.message.list", { conversation: source, unreadOnly: true, forAssistant: true }, "the selected conversation's unread messages") }] }), "editor");
+  }, [panel, source, workspace]);
+  useEffect(() => { if (panel !== "copilot") setSelected(undefined); }, [panel]);
+  function askUnread(id: string) {
+    setSelected(id);
+    if (panel !== "copilot") togglePanel("copilot");
+  }
   const shown = (conversations ?? []).filter((view) => (!starred || view.starred) && (!unreadOnly || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0));
   return <section className="ch-panel ch-list" aria-label={title}>
     <header className="ch-list-head">
@@ -54,7 +79,7 @@ export function HomeList({ conversations, me, title, starred }: { conversations:
     </header>
     {!conversations ? <p role="status">{t("chat.loading")}</p>
       : !shown.length ? <p className="ch-empty">{starred ? t("chat.noStarred") : unreadOnly ? t("chat.allRead") : t("chat.noConversations")}</p>
-      : <ul className="ch-rows" aria-label={title}>{shown.map((view) => <ConversationRow key={view.id} view={view} me={me}/>)}</ul>}
+      : <ul className="ch-rows" aria-label={title}>{shown.map((view) => <ConversationRow key={view.id} view={view} me={me} onUnread={offered && eligible(view) ? () => askUnread(view.id) : undefined}/>)}</ul>}
   </section>;
 }
 

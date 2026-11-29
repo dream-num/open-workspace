@@ -4,7 +4,7 @@ import {
   createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools,
   type Api, type AssistantMessage, type JsonObject, type Message as PiMessage, type Model, type TextContent, type ToolCall as PiToolCall, type Usage,
 } from "@earendil-works/pi-ai";
-import type { Message, MessagePart, ModelService, ToolDefinition } from "@open-workspace/server-core/models";
+import type { GenerateResult, Message, MessagePart, ModelService, ToolDefinition } from "@open-workspace/server-core/models";
 import { completeSummaryText, writeConversationSummary } from "./conversation-summary.ts";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "../agent.ts";
 
@@ -89,7 +89,8 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
         const source = task.sourceRead;
         const reads = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry.toolCallId] : []) : [];
-        const needsSource = source && !reads.length;
+        const documents = source?.documents;
+        const needsSource = source && reads.length < (documents?.length ?? 1);
         if (needsSource && requestedSource) throw new Error("The selected content could not be read. Select it again and retry.");
         const draft = source?.replyDraft;
         if (requestedDraft) throw new Error("The reply draft could not be saved.");
@@ -97,7 +98,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const requestedProposal = source?.proofreading ? "docProofreading" : source?.proposal;
         const proposal = reads.length ? requestedProposal : undefined;
         const conversationSummary = source?.summarizeConversation && reads.length > 0;
-        const offered = needsSource ? tools.filter(tool => tool.name === source.name) : tools;
+        const offered = needsSource ? tools.filter(tool => tool.name === source.name) : documents ? [] : tools;
         let messages = modelMessages(transcript.messages);
         if (proposal === "chatReply") messages.push({ role: "user", content: "In the text field write only my reply to the last message. Respond to the sender in my own words using details of what they said." });
         if (proposal === "slideTitle") {
@@ -132,13 +133,21 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         if (conversationSummary && budget < 1) throw new Error("The model call limit was reached before the conversation could be summarized.");
         // One part is answered directly. A longer thread reserves its last available call for the combined answer.
         const material = conversationSummary ? source.summarizeConversation!(Math.max(1, budget - 1)) : undefined;
-        modelCalls += material && material.parts.length > 1 ? material.parts.length + 1 : 1;
-        const answer = material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material, source?.quoteChatMessages) : await models.generate({
-          ...request,
-          ...(offered.length && !proposal && !conversationSummary && { tools: offered }),
-          ...(proposal && { output: proposal === "slideTitle" ? slideTitle : replyBody }),
-          ...(!needsSource && !compose && !proposal && !conversationSummary && { onText: add }),
-        }, task.context);
+        let answer: GenerateResult;
+        if (source && documents && needsSource) {
+          await source.authorize([]);
+          requestedSource = true;
+          const toolCalls = documents.map(input => ({ id: randomUUID(), name: source.name, input }));
+          answer = { text: "", toolCalls, finish: "tool-calls", usage: {} };
+        } else {
+          modelCalls += material && material.parts.length > 1 ? material.parts.length + 1 : 1;
+          answer = material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material, source?.quoteChatMessages) : await models.generate({
+            ...request,
+            ...(offered.length && !proposal && !conversationSummary && { tools: offered }),
+            ...(proposal && { output: proposal === "slideTitle" ? slideTitle : replyBody }),
+            ...(!needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: add }),
+          }, task.context);
+        }
         if (proposal && answer.finish !== "stop") throw new Error("The model did not complete the proposed wording.");
         if (conversationSummary) {
           const text = completeSummaryText(answer);
@@ -165,6 +174,10 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           requireReplyBody(body);
           await source.authorize(reads);
           add(body.text);
+        } else if (source && documents && !needsSource) {
+          if (answer.finish !== "stop" || answer.toolCalls.length || !answer.text.trim()) throw new Error("The model did not answer from the selected documents.");
+          await source.authorize(reads);
+          add(answer.text);
         } else if (!needsSource && !compose && !text && answer.text) add(answer.text);
         let calls = answer.toolCalls;
         if (compose) {
@@ -182,7 +195,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           if (proposed && (("mailbox" in body && body.mailbox !== draft.input.mailbox) || ("reply" in body && body.reply !== draft.input.reply))) throw new Error("The proposed reply belongs to a different conversation.");
           requestedDraft = true;
           calls = [{ id: proposed?.id ?? randomUUID(), name: draft.name, input: { ...draft.input, text: body.text } }];
-        } else if (needsSource && (!calls.length || calls.some(call => tools.some(tool => tool.name === call.name && tool.name !== source.name)))) {
+        } else if (!documents && needsSource && (!calls.length || calls.some(call => tools.some(tool => tool.name === call.name && tool.name !== source.name)))) {
           // The user explicitly requested this selection. Run its checked capability through the ordinary tool gates.
           requestedSource = true;
           calls = [{ id: randomUUID(), name: source.name, input: source.input }];
@@ -273,6 +286,8 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
             hooks.event({ type: "text.done", message: randomUUID(), text: savedReply });
             return { action: "end" };
           }
+          // The explicit batch of document reads requests no model turn.
+          if (task.sourceRead?.documents && message.stopReason === "toolUse") return undefined;
           turns += 1;
           if (message.stopReason !== "toolUse" || turns < task.maxTurns) return undefined;
           limited = true;

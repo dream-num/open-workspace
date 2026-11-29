@@ -28,7 +28,7 @@ const signing = (direction: string, method: string, timestamp: string, nonce: st
   ["open-workspace-recorder-rpc-v1", direction, method, timestamp, nonce, sha256(body)].join("\n");
 const sign = (text: string) => createHmac("sha256", secret).update(text).digest();
 
-type Fault = "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "forget";
+type Fault = "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "forget";
 interface Track { trackId: string; kind: "audio" | "video"; state: "allocated" | "ready" | "receiving" | "stopped" | "failed"; port: number; firstPacketMs?: number; endMs?: number; rtpParameters?: unknown; srtp: boolean; interrupted: number }
 interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; objects: Map<string, Buffer> }
 

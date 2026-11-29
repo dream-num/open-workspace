@@ -28,11 +28,12 @@ export async function finishedRecording(db: WorkspaceDatabase, data: string, own
     objects.push(object);
     segments.push({ index, startMs: part.startMs, endMs: part.startMs + part.durationMs, state: "valid" as const, object: object.name });
   }
+  const meetingDuration = segments.length ? segments.at(-1)!.endMs : 1000 + durationMs;
   const folder = randomUUID();
   await db.files.put(workspace, owner, planCreate([], { id: folder, kind: "folder", name: "Meet Recordings", parentId: null }, now));
   await db.files.put(workspace, owner, planCreate(await db.files.list(workspace, owner), { id, kind: "recording", name: "Weekly briefing", parentId: folder }, now));
   await db.recordings.add({ workspace, id, call: randomUUID(), origin: { type: "meet.meeting", id: randomUUID() }, mode: "audio", state: "ready",
-    startedBy: { id: owner, name: "Organizer" }, operationId: randomUUID(), requestedAt: now, startedAt: now, endedAt: now + 1000 + durationMs, durationMs: 1000 + durationMs,
+    startedBy: { id: owner, name: "Organizer" }, operationId: randomUUID(), requestedAt: now, startedAt: now, endedAt: now + meetingDuration, durationMs: meetingDuration,
     revision: 3, updatedAt: now, marks: [], gaps: [], drive: { file: id, folder, owner, scheduled: false, shared: [], at: now },
     tracks: [{ id: "mic-1", sourceTrack: "rtp-1", source: "microphone", kind: "audio", participant: "p1", endpoint: "room-mic",
       user: { id: owner, name: "Organizer" }, mediaEpoch: 1, state: "ended", exitOperation: "capture", offsetMs: 900, object: "microphone.ogg",

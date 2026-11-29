@@ -1195,3 +1195,100 @@ copilotScenario("Docs reads the chosen source documents and withholds the answer
   assert.equal(events.status, 200);
   assert.doesNotMatch(JSON.stringify(events.body), /Warehouse Thursday 5421|x{30}|Dispatch reference 8619/);
 });
+
+copilotScenario("Chat summarizes the selected thread and attached Docs with current access, preserving unread positions", async (t, db) => {
+  const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
+  const key = randomUUID();
+  const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+  const port = await matrix.listen(0);
+  t.after(() => matrix.close());
+  const site = await accountsServer(t, {
+    ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",chat", WORKSPACE_WORKER: "embedded",
+    WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
+  });
+  const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  const view = { capability: (id: string, input: object = {}) => site.capability(id, input, viewer) };
+  async function ok(id: string, input: object) {
+    const response = await cap(id, input);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return response.body;
+  }
+  let change: (() => Promise<void>) | undefined;
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub({ key: KEY, onChat: () => change?.() });
+  t.after(() => model.close());
+  await connect({ capability: cap }, model.url);
+  const { id: conversation } = await ok("chat.conversation.create", { kind: "space", name: "Dispatch", people: ["viewer"] });
+  const { id: first } = await ok("office.document.create", { kind: "doc", name: "Delivery", text: "Deliver to dock 4119" });
+  const { id: second } = await ok("office.document.create", { kind: "smartdoc", name: "Capacity", text: "Capacity is 227 crates" });
+  const { id: hidden } = await ok("office.document.create", { kind: "doc", name: "Restricted margin", text: "Hidden balance 7728" });
+  const { id: unrelated } = await ok("office.document.create", { kind: "doc", name: "Other topic", text: "Unrelated workshop 1048" });
+  const subject = { kind: "user", id: "viewer" };
+  for (const id of [first, second, unrelated]) await ok("drive.access.grant", { id, role: "viewer", subject });
+  const { id: thread } = await ok("chat.message.send", { conversation, text: "Dispatch is Friday", files: [first, hidden] });
+  const attachment = await ok("chat.message.send", { conversation, thread, text: "See capacity", files: [second, first] });
+  await ok("chat.message.send", { conversation, text: "Other timeline message", files: [unrelated] });
+  const marker = async () => {
+    const { body } = await view.capability("chat.conversation.get", { conversation });
+    return [body.unread, body.threadUnread, body.readPosition];
+  };
+  const before = await marker();
+  assert.ok(before[0] > 0);
+  const resource = { workspace: "default", type: "chat.conversation", id: conversation };
+  const input = { prompt: "Summarize the thread and its documents.", chatAction: "summarizeChatWithDocuments",
+    context: envelope("chat", "chat.conversation", [resource], { surfaceId: "chat:thread",
+      contentRefs: [{ resource, capability: "chat.message.list", input: { conversation, thread, forAssistant: true }, description: "The open thread" }] }) };
+  const answer = "Friday dispatch goes to dock 4119 with capacity for 227 crates.";
+  const queue = () => script([{ text: JSON.stringify({ text: answer }) }], "gpt-4.1", model.port);
+  await queue();
+  const app = await site.app("Dispatch assistant", viewer);
+  const call = () => site.mcp("tools/call", { name: "copilot_run_start", arguments: input }, app.headers);
+  const firstTry = (await call()).body.result;
+  const accepted = await site.confirm(firstTry.structuredContent, viewer) ? (await call()).body.result : firstTry;
+  assert.ok(!accepted.isError, accepted.content[0]?.text);
+  const run = await until(view, JSON.parse(accepted.content[0].text).id, ended);
+  assert.equal(run.state, "done", JSON.stringify(run));
+  assert.equal(run.answer, answer);
+  const [request, ...rest] = await asked(model.port);
+  assert.equal(rest.length, 0);
+  assert.deepEqual(request.tools, []);
+  const sent = JSON.stringify(request.messages);
+  for (const text of ["Dispatch is Friday", "See capacity", "Deliver to dock 4119", "Capacity is 227 crates"]) assert.ok(sent.includes(text), text);
+  assert.doesNotMatch(sent, /Restricted margin|Hidden balance 7728|Unrelated workshop 1048|Other timeline message/);
+  assert.equal(run.steps.filter((step: { capability: string }) => step.capability === "office.doc.read").length, 2, "a repeated attachment needs only one read");
+  assert.deepEqual(await marker(), before);
+
+  async function withhold(afterRead: () => Promise<void>) {
+    let changed = false;
+    change = async () => { await afterRead(); changed = true; };
+    await queue();
+    const during = await view.capability("copilot.run.start", input);
+    assert.equal(during.status, 200, JSON.stringify(during.body));
+    const withheld = await until(view, during.body.id, ended);
+    assert.ok(changed);
+    assert.deepEqual([withheld.state, withheld.answer], ["failed", ""]);
+    const events = await site.call("GET", "/workspace-api/copilot/runs/" + during.body.id + "/events?after=0", undefined, viewer);
+    assert.equal(events.status, 200);
+    assert.doesNotMatch(JSON.stringify(events.body), /Friday dispatch goes|Dispatch is Friday|Deliver to dock 4119|Capacity is 227 crates/);
+    change = undefined;
+  }
+  await withhold(async () => { await ok("drive.access.revoke", { id: second, subject }); });
+  await ok("drive.access.grant", { id: second, role: "viewer", subject });
+  await withhold(async () => { await ok("chat.message.remove", { conversation, message: attachment.id }); });
+  assert.deepEqual(await marker(), before);
+
+  const { id: sheet } = await ok("office.document.create", { kind: "sheet", name: "Inventory", rows: [["Sheet-only value"]] });
+  await ok("drive.access.grant", { id: sheet, role: "viewer", subject });
+  const { id: sheetThread } = await ok("chat.message.send", { conversation, text: "Only a sheet and a restricted file", files: [sheet, hidden] });
+  const checked = await asked(model.port);
+  const context = { ...input.context, contentRefs: [{ resource, capability: "chat.message.list", input: { conversation, thread: sheetThread, forAssistant: true }, description: "The open thread" }] };
+  const noDocs = await view.capability("copilot.run.start", { ...input, context });
+  assert.equal(noDocs.status, 200);
+  const empty = await until(view, noDocs.body.id, ended);
+  assert.deepEqual([empty.state, empty.answer], ["failed", ""]);
+  assert.match(empty.error, /no readable Docs or Smart Docs/i);
+  assert.equal((await asked(model.port)).length, checked.length);
+});

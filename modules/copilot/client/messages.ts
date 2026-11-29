@@ -1,5 +1,6 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.suggest.summarizeChatWithDocuments": "Summarize with attached Docs",
   "copilot.suggest.summarizeUnreadChat": "Summarize unread messages",
   "copilot.sight.unreadChat": "Can read unread messages in the selected Chat conversation when you ask",
   "copilot.admin.copilot.setup.name": "Setup help",

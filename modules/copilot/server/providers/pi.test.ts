@@ -129,6 +129,24 @@ test("a Mail reply finishes only after saving one unsent draft through its write
   }
 });
 
+test("a personal Chat draft with an empty body or a further tool call has nothing to insert", async () => {
+  const read = { id: "read", name: sheetRead.name, input: { id: "selected" } };
+  for (const invalid of [{ output: { text: " " } }, { output: { text: "Unreviewed." }, toolCalls: [{ ...read, id: "extra" }] }]) {
+    const { models, asked } = scriptedModels([{ toolCalls: [read] }, invalid]);
+    const { hooks, after } = recorder();
+    const run = piProvider(models).start({ system: "S", history: [], prompt: "Draft a reply", use: "copilot.chat", context, maxTurns: 3,
+      sourceRead: { name: sheetRead.name, input: read.input, replyToChat: true, authorize: async () => {} },
+    }, [sheetRead], hooks);
+    const result = await run.done;
+    assert.equal(result.state, "failed");
+    assert.equal(result.answer, "");
+    assert.deepEqual(after, [sheetRead.capability + ":ok"]);
+    assert.equal(asked.length, 2);
+    assert.equal(asked[1].tools, undefined);
+    assert.ok(asked[1].output);
+  }
+});
+
 test("an Office shortcut that reaches its turn limit before a successful read has no answer", async () => {
   const { models } = scriptedModels([{ text: "A guess" }]);
   const { hooks } = recorder(() => ({ allow: false, outcome: "refused", reason: "No access" }));

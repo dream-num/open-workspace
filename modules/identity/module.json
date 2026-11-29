@@ -7,6 +7,30 @@
     "zh-CN": {
       "name": "账号",
       "description": "登录、账号和会话，以及用户授权访问其账号的应用。"
+    },
+    "zh-TW": {
+      "name": "帳戶"
+    },
+    "ja-JP": {
+      "name": "アカウント"
+    },
+    "ko-KR": {
+      "name": "계정"
+    },
+    "de-DE": {
+      "name": "Konten"
+    },
+    "fr-FR": {
+      "name": "Comptes"
+    },
+    "es-ES": {
+      "name": "Cuentas"
+    },
+    "pt-BR": {
+      "name": "Contas"
+    },
+    "ar-SA": {
+      "name": "الحسابات"
     }
   }
 }

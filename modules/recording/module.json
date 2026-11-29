@@ -9,6 +9,38 @@
     "zh-CN": {
       "name": "录制",
       "description": "通话和会议的录制，单独授权。"
+    },
+    "zh-TW": {
+      "name": "錄製",
+      "description": "在同一時間軸上分軌錄製通話及會議，錄製檔存放於私人空間，並有獨立的存取權限。"
+    },
+    "ja-JP": {
+      "name": "録音・録画",
+      "description": "通話や会議を同じ時間軸の別々のトラックに記録し、個別にアクセス権を設定して非公開で保存します。"
+    },
+    "ko-KR": {
+      "name": "녹음 및 녹화",
+      "description": "통화와 회의를 같은 시간축의 별도 트랙에 기록합니다. 기록은 비공개로 저장되며 개별 접근 권한을 갖습니다."
+    },
+    "de-DE": {
+      "name": "Aufzeichnung",
+      "description": "Anrufe und Konferenzen auf getrennten Spuren mit gemeinsamer Zeitachse aufzeichnen. Die Aufzeichnungen werden privat gespeichert und haben eigene Zugriffsrechte."
+    },
+    "fr-FR": {
+      "name": "Enregistrement",
+      "description": "Enregistrez les appels et les réunions sur des pistes distinctes partageant une même chronologie. Chaque enregistrement est stocké en privé avec ses propres droits d’accès."
+    },
+    "es-ES": {
+      "name": "Grabación",
+      "description": "Graba llamadas y reuniones en pistas separadas sobre una misma línea de tiempo. Las grabaciones se guardan en privado con permisos propios."
+    },
+    "pt-BR": {
+      "name": "Gravação",
+      "description": "Grave chamadas e reuniões em faixas separadas na mesma linha do tempo. As gravações são armazenadas de forma privada e têm permissões próprias."
+    },
+    "ar-SA": {
+      "name": "التسجيل",
+      "description": "سجّل المكالمات والاجتماعات على مسارات منفصلة ضمن خط زمني واحد. تُحفظ التسجيلات في مساحة خاصة ولها أذونات وصول مستقلة."
     }
   }
 }

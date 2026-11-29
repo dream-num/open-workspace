@@ -10,6 +10,38 @@
     "zh-CN": {
       "name": "转写",
       "description": "通过管理员选择的语音模型将录制转为文字。"
+    },
+    "zh-TW": {
+      "name": "轉錄",
+      "description": "使用管理員選定的語音模型轉錄錄製檔，標示發言者並保留修訂版本。"
+    },
+    "ja-JP": {
+      "name": "文字起こし",
+      "description": "管理者が選んだ音声モデルで録音を文字に起こし、話者と改訂履歴を記録します。"
+    },
+    "ko-KR": {
+      "name": "음성 전사",
+      "description": "관리자가 선택한 음성 모델로 녹음 내용을 텍스트로 옮기고 화자와 수정 이력을 기록합니다."
+    },
+    "de-DE": {
+      "name": "Transkription",
+      "description": "Aufzeichnungen mit dem von der Administration gewählten Sprachmodell transkribieren, mit Sprecherangaben und Versionsverlauf."
+    },
+    "fr-FR": {
+      "name": "Transcription",
+      "description": "Transcrivez les enregistrements avec le modèle vocal choisi par l’administrateur, en identifiant les intervenants et en conservant les révisions."
+    },
+    "es-ES": {
+      "name": "Transcripción",
+      "description": "Transcribe grabaciones con el modelo de voz que elija el administrador, con identificación de hablantes e historial de revisiones."
+    },
+    "pt-BR": {
+      "name": "Transcrição",
+      "description": "Transcreva gravações com o modelo de voz escolhido pela administração, identifique quem falou e mantenha o histórico de revisões."
+    },
+    "ar-SA": {
+      "name": "التفريغ النصي",
+      "description": "حوّل التسجيلات إلى نص باستخدام النموذج الصوتي الذي يختاره المشرف، مع تحديد المتحدثين وحفظ المراجعات."
     }
   }
 }

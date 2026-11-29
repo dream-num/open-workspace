@@ -10,6 +10,38 @@
     "zh-CN": {
       "name": "会议纪要",
       "description": "由模型根据转写生成的会议纪要。"
+    },
+    "zh-TW": {
+      "name": "會議紀錄",
+      "description": "模型根據逐字稿撰寫會議紀錄，每項重點均附出處，並保留人工編修。"
+    },
+    "ja-JP": {
+      "name": "議事録",
+      "description": "モデルが文字起こしから出典付きの議事録を作成し、人が加えた編集も保持します。"
+    },
+    "ko-KR": {
+      "name": "회의록",
+      "description": "모델이 녹취록을 바탕으로 항목별 출처가 있는 회의록을 작성하며 사람이 편집한 내용도 유지합니다."
+    },
+    "de-DE": {
+      "name": "Sitzungsprotokolle",
+      "description": "Aus dem Transkript erstellt ein Modell ein Protokoll mit Belegen für jeden Punkt. Manuelle Bearbeitungen bleiben erhalten."
+    },
+    "fr-FR": {
+      "name": "Comptes rendus",
+      "description": "Un modèle rédige le compte rendu à partir de la transcription, avec une source pour chaque point et conservation des modifications humaines."
+    },
+    "es-ES": {
+      "name": "Actas de reuniones",
+      "description": "Un modelo redacta el acta a partir de la transcripción, cita la fuente de cada punto y conserva las modificaciones hechas por las personas."
+    },
+    "pt-BR": {
+      "name": "Atas de reunião",
+      "description": "Um modelo redige a ata a partir da transcrição, indica a fonte de cada ponto e preserva as alterações feitas pelas pessoas."
+    },
+    "ar-SA": {
+      "name": "محاضر الاجتماعات",
+      "description": "يكتب نموذج محضر الاجتماع انطلاقًا من التفريغ النصي، ويذكر مصدر كل نقطة ويحفظ تعديلات الأشخاص."
     }
   }
 }

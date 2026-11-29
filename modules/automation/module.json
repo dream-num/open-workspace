@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "自动化流程",
       "description": "运行多个模块操作的流程：以流程图呈现，运行前经过检查，以所有者的身份运行。"
+    },
+    "zh-TW": {
+      "name": "工作流程",
+      "description": "以流程圖串連多個模組的動作，執行前檢查，並以擁有者的身分執行。"
+    },
+    "ja-JP": {
+      "name": "フロー",
+      "description": "複数のモジュールの操作をフローチャートでつなぎ、事前に検証して所有者の権限で実行します。"
+    },
+    "ko-KR": {
+      "name": "워크플로",
+      "description": "여러 모듈의 동작을 흐름도로 연결하고, 미리 검증한 뒤 소유자 권한으로 실행합니다."
+    },
+    "de-DE": {
+      "name": "Abläufe",
+      "description": "Aktionen mehrerer Module als Flussdiagramm verbinden, vorab prüfen und unter dem Konto des Eigentümers ausführen."
+    },
+    "fr-FR": {
+      "name": "Flux de travail",
+      "description": "Reliez les actions de plusieurs modules dans un diagramme, vérifiez le flux avant son exécution, puis exécutez-le avec les droits de son propriétaire."
+    },
+    "es-ES": {
+      "name": "Flujos de trabajo",
+      "description": "Conecta acciones de varios módulos en un diagrama de flujo, compruébalo antes de ejecutarlo y usa los permisos de su propietario."
+    },
+    "pt-BR": {
+      "name": "Fluxos de trabalho",
+      "description": "Conecte ações de vários módulos em um fluxograma, valide antes da execução e execute com as permissões do proprietário."
+    },
+    "ar-SA": {
+      "name": "مسارات العمل",
+      "description": "اربط إجراءات من وحدات متعددة في مخطط، وتحقق من مسار العمل قبل تشغيله بصلاحيات مالكه."
     }
   }
 }

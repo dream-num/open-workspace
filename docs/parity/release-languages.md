@@ -87,6 +87,29 @@ At the measured revision those source dictionaries cover workspace (634), Admin 
 
 The release team's linguistic review, font coverage on other systems, state-by-state layouts and the other G10 release scenarios continue under [issue 26](https://github.com/dream-num/open-workspace/issues/26). Only English and Simplified Chinese are currently offered as complete interface languages.
 
+## Application catalogs and the first-run installer at the private release candidate
+
+On 2026-11-29 the inventory at `2a5c168b` found 5,656 registered English-source messages. Both English and Simplified Chinese cover all 5,656. For each of the other seventeen workspace languages, all 5,656 messages fall back to English. The counts below cover the registered application dictionaries. The native Office pack counts and their three upstream exceptions remain as recorded above.
+
+| Namespace | Source IDs | Namespace | Source IDs | Namespace | Source IDs |
+| --- | ---: | --- | ---: | --- | ---: |
+| Admin | 698 | Drive | 309 | Notifications | 48 |
+| Flows | 596 | Identity | 677 | Office | 116 |
+| Calendar | 273 | Localization | 82 | Organization | 133 |
+| Chat | 432 | Mail | 401 | Sites | 331 |
+| Contacts | 0 | Meet | 264 | Workspace | 644 |
+| Copilot | 406 | Models | 246 | | |
+
+The first-run installer has separate messages and reads feature labels from module manifests. The terminal showed an English explanation under the Chinese AI models choice until `115e0cd1`. With this correction the Simplified Chinese menu showed seven core feature names and all seventeen optional feature names and explanations in Chinese. The English menu showed the same choices in English. The remaining eight first-cohort message locales (Traditional Chinese, Japanese, Korean, German, French, Spanish, Brazilian Portuguese and Arabic) each used the English menu. Pressing Enter kept the same 24 feature IDs in all ten cases. These checks exercise the interactive choice with a supplied terminal and the repository's real feature catalog. Human linguistic review remains open for the application release. [First-run menu and catalog acceptance](../../tests/release-languages.spec.ts)
+
+### Localized first-run choices
+
+The private installer at `53285dd9` provides all 24 offered feature names and all 17 optional explanations in the ten GAT-03 terminal locales. The eight new translations are drafts awaiting human linguistic review. Source setup and the installed command read the same module-owned feature text. For a locale outside the cohort the package keeps its English fallback. The two planned, unavailable features displayed by the source checkout remain outside this result.
+
+The [terminal and catalog test](../../tests/release-languages.spec.ts) exercises the source checkbox menu and the installed command's first-start logic, including the data-directory question, an invalid selection, the confirmation and stable feature IDs. Its private `release-installer-coverage` attachment groups the actual feature names and descriptions by locale for linguistic review. In a separate packaging drill on macOS, the installed npm command ran in a real terminal for all ten locales and an Italian fallback. Each run showed the seven core names and seventeen optional names and explanations, recovered from an invalid number, toggled Notifications off and on, and saved the same 24 IDs in an isolated data directory. The existing web build was reused because the drill exercised only the terminal. No package was published.
+
+The release candidate also gained seven Mail application strings, bringing that namespace to 408 and the registered dictionary to 5,663. English and Simplified Chinese cover all 5,663. Each of the other seventeen workspace languages still falls back for all 5,663 messages. This count excludes feature manifests, terminal prompts and inline menu text. The application language picker, native Office packs and human review requirement remain independent of the installer.
+
 ## Calendar invitations in personal mailboxes
 
 GAT-12 runs through the Calendar API and the organization's own Stalwart 1.2.0. For a weekly event at 09:00 London time, the two recipients opened their own inboxes and saw 04:00 in New York in English and 17:00 in Shanghai in Chinese. Each invitation contained an iCalendar REQUEST with the series rule. A cancellation for December 10 contained the original series UID, the London recurrence ID, and no series rule. Each recipient received exactly one invitation and one cancellation. The [native recipient case](../../apps/api/src/workspace-mail-stalwart.test.ts) passed on SQLite and PostgreSQL using local accounts.

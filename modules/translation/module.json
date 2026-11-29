@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "翻译",
       "description": "使用组织选择的模型和术语表，按需翻译文档，并为读者手动或自动翻译聊天消息。"
+    },
+    "zh-TW": {
+      "name": "翻譯",
+      "description": "使用機構選定的模型與詞彙表，依要求翻譯文件，並為讀者手動或自動翻譯聊天訊息。"
+    },
+    "ja-JP": {
+      "name": "翻訳",
+      "description": "組織が選んだモデルと用語集を使い、依頼に応じて文書を翻訳し、チャットは読み手のために手動または自動で翻訳します。"
+    },
+    "ko-KR": {
+      "name": "번역",
+      "description": "조직에서 선택한 모델과 용어집으로 요청받은 문서를 번역하고 독자를 위해 채팅 메시지를 수동 또는 자동으로 번역합니다."
+    },
+    "de-DE": {
+      "name": "Übersetzung",
+      "description": "Mit den Modellen und dem Glossar der Organisation Dokumente auf Anfrage sowie Chatnachrichten für die Lesenden manuell oder automatisch übersetzen."
+    },
+    "fr-FR": {
+      "name": "Traduction",
+      "description": "Traduisez les documents sur demande et les messages de chat pour leurs destinataires, manuellement ou automatiquement, avec les modèles et le glossaire de l’organisation."
+    },
+    "es-ES": {
+      "name": "Traducción",
+      "description": "Traduce documentos a petición y mensajes de chat para quienes los leen, manual o automáticamente, con los modelos y el glosario de la organización."
+    },
+    "pt-BR": {
+      "name": "Tradução",
+      "description": "Traduza documentos sob demanda e mensagens de chat para quem as lê, manual ou automaticamente, usando os modelos e o glossário da organização."
+    },
+    "ar-SA": {
+      "name": "الترجمة",
+      "description": "ترجِم المستندات عند الطلب، ورسائل المحادثة لقارئها يدويًا أو تلقائيًا، باستخدام النماذج والمسرد اللذين تختارهما المؤسسة."
     }
   }
 }

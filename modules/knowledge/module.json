@@ -2,5 +2,38 @@
   "name": "Knowledge",
   "description": "Search what you can currently read, and explore how people, documents and messages connect.",
   "order": 100,
-  "translations": { "zh-CN": { "name": "知识", "description": "搜索当前有权阅读的内容，并了解人员、文档和消息之间的关联。" } }
+  "translations": { "zh-CN": { "name": "知识", "description": "搜索当前有权阅读的内容，并了解人员、文档和消息之间的关联。" },
+    "zh-TW": {
+      "name": "知識",
+      "description": "搜尋您目前有權閱讀的內容，並探索人員、文件及訊息之間的關聯。"
+    },
+    "ja-JP": {
+      "name": "ナレッジ",
+      "description": "現在閲覧できる情報を検索し、人、文書、メッセージのつながりを調べられます。"
+    },
+    "ko-KR": {
+      "name": "지식",
+      "description": "현재 읽을 수 있는 내용을 검색하고 사람, 문서, 메시지 사이의 관계를 살펴봅니다."
+    },
+    "de-DE": {
+      "name": "Wissen",
+      "description": "Aktuell lesbare Inhalte durchsuchen und Zusammenhänge zwischen Personen, Dokumenten und Nachrichten erkunden."
+    },
+    "fr-FR": {
+      "name": "Connaissances",
+      "description": "Recherchez les contenus que vous pouvez consulter et explorez les liens entre personnes, documents et messages."
+    },
+    "es-ES": {
+      "name": "Conocimiento",
+      "description": "Busca en los contenidos que puedes leer y explora los vínculos entre personas, documentos y mensajes."
+    },
+    "pt-BR": {
+      "name": "Conhecimento",
+      "description": "Pesquise o conteúdo que você pode ler e explore as relações entre pessoas, documentos e mensagens."
+    },
+    "ar-SA": {
+      "name": "المعرفة",
+      "description": "ابحث في المحتوى الذي يمكنك قراءته واستكشف الروابط بين الأشخاص والمستندات والرسائل."
+    }
+  }
 }

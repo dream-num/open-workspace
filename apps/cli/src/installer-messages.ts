@@ -1,13 +1,24 @@
+import { cohortTerminal } from "./installer-cohort.ts";
+
+type InstallerLanguage = keyof typeof cohortTerminal | "en-US" | "zh-CN";
+
 /** The terminal has no browser localization context. Its first-run messages follow the operating system's message locale. */
-export function installerLanguage(locale: string): "en-US" | "zh-CN" {
+export function installerLanguage(locale: string): InstallerLanguage {
   try {
-    const language = new Intl.Locale(locale.split(/[.@]/, 1)[0].replaceAll("_", "-")).maximize();
+    const requested = new Intl.Locale(locale.split(/[.@]/, 1)[0].replaceAll("_", "-"));
+    const language = requested.maximize();
     if (language.language === "zh" && language.script === "Hans") return "zh-CN";
+    for (const key of Object.keys(cohortTerminal) as (keyof typeof cohortTerminal)[]) {
+      const supported = new Intl.Locale(key).maximize();
+      if (requested.language === supported.language && language.script === supported.script &&
+        (!requested.region || requested.region === supported.region)) return key;
+    }
   } catch { /* POSIX C and unknown locale names use the English source. */ }
   return "en-US";
 }
 
 export const installerMessages = {
+  ...cohortTerminal,
   "en-US": {
     data: (path: string) => `Where should the workspace keep its data? [${path}] `,
     core: (names: string[]) => "Choose the features of this workspace. The core is always installed: " + names.join(", ") + ".",

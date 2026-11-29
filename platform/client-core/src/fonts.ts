@@ -34,6 +34,7 @@ let packStacks: Map<string, string> | undefined;
 let language: LocaleTag | undefined;
 let pending: Promise<void> | undefined;
 let manifestState: "loading" | "ready" | "unavailable" | undefined;
+let onlineDuringLoad = false;
 let scheduled = false;
 
 const merged = (): FontManifest => ({ version: 1, sets: registered.flatMap(({ manifest }) => manifest.sets) });
@@ -84,15 +85,20 @@ function schedule() {
   if (typeof queueMicrotask === "function") queueMicrotask(apply); else void Promise.resolve().then(apply);
 }
 
+function reconnect() {
+  if (manifestState === "loading") {
+    onlineDuringLoad = true;
+  } else if (manifestState === "unavailable" && language) {
+    pending = undefined;
+    void showFonts(language);
+  }
+}
+
 // A brand may change the stacks under the families put into them (brand.ts): they are read again, from what the
 // root element has now.
 if (typeof window !== "undefined") {
   window.addEventListener(TOKENS_CHANGED, () => { packStacks = undefined; schedule(); });
-  window.addEventListener("online", () => {
-    if (manifestState !== "unavailable" || !language) return;
-    pending = undefined;
-    void showFonts(language);
-  });
+  window.addEventListener("online", reconnect);
 }
 
 /**
@@ -138,6 +144,11 @@ export function showFonts(locale: LocaleTag): Promise<void> {
       manifestState = "unavailable";
       // A page is never held back, or broken, by its fonts: it keeps the system's and says why in the console.
       console.warn("The deployment's font manifest was not used.", error);
+    } finally {
+      // Going online can precede the old connection's rejection. Coalesce those events into one retry after failure.
+      const retry = onlineDuringLoad && manifestState === "unavailable";
+      onlineDuringLoad = false;
+      if (retry) reconnect();
     }
   })();
   return pending;

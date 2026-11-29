@@ -197,3 +197,28 @@ test("a restored deployment font manifest is read once after reconnecting and re
   await settle();
   assert.equal(state.requests.length, 2);
 });
+
+test("an online event during a font request retries only a late failure", async () => {
+  for (const firstStatus of [503, 200]) {
+    const endpoint = { meta: "/fonts/manifest.json", status: firstStatus, manifest: standIn };
+    const state = page(endpoint), fonts = await load("late-" + firstStatus);
+    const send = globalThis.fetch;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    globalThis.fetch = async (...args) => {
+      const response = await send(...args);
+      if (state.requests.length === 1) await gate;
+      return response;
+    };
+    const initial = fonts.showFonts("zh-CN");
+    state.reconnect();
+    state.reconnect();
+    assert.equal(state.requests.length, 1);
+    endpoint.status = 200;
+    release();
+    await initial;
+    await settle();
+    assert.equal(state.requests.length, firstStatus === 503 ? 2 : 1);
+    assert.equal(fonts.fontState().manifest, "ready");
+  }
+});

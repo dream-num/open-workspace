@@ -2,6 +2,14 @@
 
 What a server needs, which database to choose, and how to keep and move its data. Running a copy on one's own machine is in the [README](../../README.md#run-locally); licenses, accounts and modules are set as it says there.
 
+## Connect an existing model for AI features
+
+You can install and run the workspace without a model.
+
+1. As a deployment administrator, open **Admin › Apps › AI models › Connections › Add connection**. Choose **Self-hosted model server** for an OpenAI-compatible endpoint your organization operates, or **OpenAI-compatible server** for another compatible endpoint. Enter the API base URL in **Address**, including any version path the service uses (for example, `https://models.example.com/v1`), and an **API key** if required. Choose **Add**.
+2. Choose **Test** on that connection. It appends `/models` to the base URL and reads the published model IDs. In **Models**, find the intended ID, switch it on if needed, and check its listed capabilities against the provider's documentation. Meeting minutes, for example, require **Structured output**. If a supported capability is missing, choose **Edit**, select it and choose **Save**.
+3. As an administrator of the organization where the feature will be used, open **Features** and switch it on. Review what it sends and when it runs, select the model for each listed use, and confirm with **Turn on**. Check the feature row for **Ready** or the reason one of its uses is unavailable.
+
 ## What a server keeps
 
 | Where | What |

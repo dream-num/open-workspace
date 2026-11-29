@@ -1,8 +1,9 @@
-import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { fork } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { once } from "node:events";
+import { Worker } from "node:worker_threads";
 import sherpa from "sherpa-onnx-node";
 import type { SpeechSegment } from "./recognizer.ts";
 
@@ -15,29 +16,41 @@ export async function hasDiarization(directory: string) {
   return files.includes(segmentation);
 }
 
-/** The native clustering call is synchronous. A separate process keeps HTTP cancellation and readiness responsive. */
+/** Isolate the synchronous native call so cancellation can stop processing the microphone immediately. */
 export function speakerTurns(entry: URL, directory: string, samples: Float32Array, signal: AbortSignal): Promise<Turn[]> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = execFile(process.execPath, [fileURLToPath(entry), "--speaker-turns", directory], { signal, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
-      (error, stdout) => {
-        if (error) return reject(error);
-        try { resolve(JSON.parse(stdout)); } catch (error) { reject(error); }
-      });
-    child.stdin!.on("error", reject);
-    child.stdin!.end(Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength));
+    const child = fork(fileURLToPath(entry), ["--speaker-turns", directory], { execArgv: [], serialization: "advanced",
+      stdio: ["ignore", "ignore", "ignore", "ipc"], signal, killSignal: "SIGKILL" });
+    child.once("error", reject);
+    child.once("exit", () => reject(new Error("The speaker service stopped before returning its estimates.")));
+    child.once("message", turns => resolve(turns as Turn[]));
+    child.send(samples, error => { if (error) reject(error); });
   });
 }
 
-export function runSpeakerModel(directory: string) {
+/** Keep IPC responsive while the native worker is busy, including when the calling service is terminated by its host. */
+export async function superviseSpeakerModel(entry: URL, directory: string) {
+  if (!process.send) throw new Error("The speaker worker requires its service connection.");
+  const disconnected = () => { process.kill(process.pid, "SIGKILL"); };
+  process.once("disconnect", disconnected);
+  const [samples] = await once(process, "message") as [Float32Array<ArrayBuffer>];
+  const worker = new Worker(entry, { workerData: { directory, samples }, transferList: [samples.buffer] });
+  const [turns] = await Promise.race([once(worker, "message"), once(worker, "exit").then(() => {
+    throw new Error("Speaker inference ended without estimates.");
+  })]);
+  await new Promise<void>((resolve, reject) => process.send!(turns, (error: Error | null) => error ? reject(error) : resolve()));
+  process.off("disconnect", disconnected);
+  process.disconnect();
+}
+
+export function runSpeakerModel(directory: string, samples: Float32Array): Turn[] {
   const engine = new sherpa.OfflineSpeakerDiarization({
     segmentation: { pyannote: { model: join(directory, segmentation) }, numThreads: 1, provider: "cpu" },
     embedding: { model: join(directory, embedding), numThreads: 1, provider: "cpu" },
     clustering: { numClusters: -1, threshold: 0.5 },
   });
-  const input = readFileSync(0);
-  const samples = new Float32Array(input.buffer, input.byteOffset, input.byteLength / Float32Array.BYTES_PER_ELEMENT);
-  process.stdout.write(JSON.stringify(samples.length ? engine.process(samples) : []));
+  return samples.length ? engine.process(samples) : [];
 }
 
 /** Split recognition between distinct, non-overlapping turns, leaving any simultaneous voices in the same window. */

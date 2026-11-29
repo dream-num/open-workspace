@@ -1,10 +1,13 @@
 import { once } from "node:events";
-import { hasDiarization, runSpeakerModel, speakerTurns } from "./diarization.ts";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import { hasDiarization, runSpeakerModel, speakerTurns, superviseSpeakerModel } from "./diarization.ts";
 import { installedWhisper, whisper } from "./recognizer.ts";
 import { serveSpeech } from "./server.ts";
 
-if (process.argv[2] === "--speaker-turns") {
-  runSpeakerModel(process.argv[3]);
+if (!isMainThread) {
+  parentPort!.postMessage(runSpeakerModel(workerData.directory, workerData.samples));
+} else if (process.argv[2] === "--speaker-turns") {
+  await superviseSpeakerModel(new URL(import.meta.url), process.argv[3]);
 } else {
   await start();
 }
@@ -23,12 +26,21 @@ async function start() {
     if (entry) await speakerTurns(entry, directory, new Float32Array(0), AbortSignal.timeout(60_000));
     return;
   }
-  const server = serveSpeech(env.WORKSPACE_SPEECH_SECRET ?? "", recognize, "sherpa-whisper-" + variant);
+  const shutdown = new AbortController();
+  const server = serveSpeech(env.WORKSPACE_SPEECH_SECRET ?? "", (file, signal, hint) =>
+    recognize(file, AbortSignal.any([signal, shutdown.signal]), hint), "sherpa-whisper-" + variant);
+  function stop() {
+    if (shutdown.signal.aborted) return;
+    shutdown.abort();
+    server.close();
+    server.closeAllConnections();
+    if (process.connected) process.disconnect();
+  }
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  process.once("disconnect", stop);
   server.listen(port, env.HOST ?? "127.0.0.1");
   await once(server, "listening");
   console.log("The private speech service is listening on port " + port + ".");
-  if (process.send) {
-    process.once("disconnect", () => process.exit(0));
-    process.send("ready");
-  }
+  process.send?.("ready");
 }

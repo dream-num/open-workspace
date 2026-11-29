@@ -252,6 +252,12 @@ test("BAT-05: space managers set a standing destination, members see it and an a
   await panel.getByRole("button", { name: "Close" }).click();
   const badge = member.locator(".ch-conversation-head").getByRole("button", { name: `Forwarding to ${destination.name}` });
   await expect(badge).toBeVisible();
+  const header = member.locator(".ch-conversation-head");
+  const heading = await header.getByRole("heading", { name, exact: true }).boundingBox();
+  const frame = await header.boundingBox();
+  const badgeBounds = await badge.boundingBox();
+  expect(heading!.y).toBeGreaterThanOrEqual(frame!.y);
+  expect(badgeBounds!.y + badgeBounds!.height).toBeLessThanOrEqual(frame!.y + frame!.height);
   await badge.click();
   const readonly = member.getByRole("dialog", { name: "Automatic forwarding" });
   await expect(readonly.getByRole("button", { name: "Pause forwarding" })).toHaveCount(0);

@@ -105,6 +105,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-conversation-title { flex: 1; min-width: 0; }
 .ch-conversation-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .ch-conversation-title > span { display: flex; align-items: center; gap: 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-rule-status { min-width: 0; max-width: 65%; height: 24px; padding: 0 4px; overflow: hidden; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: var(--ow-color-primary); font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .ch-conversation-tools { display: flex; align-items: center; gap: 2px; }
 .ch-external-banner, .ch-banner { display: flex; align-items: center; gap: 8px; margin: 8px 24px 0; padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); }
 .ch-banner button, .ch-error button { margin-left: auto; padding: 0; border: 0; background: transparent; }
@@ -316,6 +317,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 
 /* Dialogs */
 .ch-dialog { width: min(560px, calc(100vw - 32px)); }
+.app-dialog.ch-forward-rules .rp-box > input { height: 32px; padding: 0 4px; border: 0; background: transparent; }
 .ch-dialog.wide { width: min(720px, calc(100vw - 32px)); }
 .ch-dialog form, .ch-dialog { display: flex; flex-direction: column; gap: 12px; }
 .ch-label { display: flex; flex-direction: column; gap: 4px; font-weight: var(--ow-font-weight-medium); }

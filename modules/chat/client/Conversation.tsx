@@ -529,8 +529,9 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
         <h1>{name}</h1>
         <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount })
           : view.kind === "self" ? t("chat.self.subtitle") : ""}
-          {view.external && <External/>}</span>
-        {view.kind === "space" && <ConversationRules key={view.id} room={view} open={dialog === "forwardRules"} onOpen={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)}/>}
+          {view.external && <External/>}
+          {view.kind === "space" && <ConversationRules key={view.id} room={view} open={dialog === "forwardRules"} onOpen={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)}/>}
+        </span>
       </div>
       <div className="ch-conversation-tools">
         {/* Calls not installed are not offered; turned off by the organization, the button stays, disabled with the reason (R8). */}

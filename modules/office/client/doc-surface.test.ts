@@ -9,5 +9,5 @@ test("a local or unsaved selection has no remote passage reference until a nativ
   const acknowledged = documentSurface("smartdoc", "notes", range, 3);
   assert.deepEqual(acknowledged.contentRefs?.map(ref => ref.input), [{ id: "notes", range: { ...selection, revision: 3 } }]);
   const cursor = documentSurface("doc", "notes", { startOffset: 2, endOffset: 2 }, 3);
-  assert.deepEqual(cursor.contentRefs?.map(ref => ref.input), [{ id: "notes" }]);
+  assert.deepEqual(cursor.contentRefs?.map(ref => ref.input), [{ id: "notes" }, { id: "notes", summaryRevision: 3 }]);
 });

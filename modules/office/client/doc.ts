@@ -81,7 +81,12 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
       api: univerAPI, document, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       // A standalone snapshot's catalog timestamp can move while the editor still holds the old text.
-      surface: saved => documentSurface(kind, file.id, selections.getActiveTextRange(), saved && together ? model?.getRev() : undefined),
+      surface: saved => {
+        const range = selections.getActiveTextRange();
+        const before = range && !range.segmentId && range.startOffset === range.endOffset
+          ? model?.getBody()?.paragraphs?.find(p => p.startIndex >= range.startOffset)?.paragraphId : undefined;
+        return documentSurface(kind, file.id, range, saved && together ? model?.getRev() : undefined, before);
+      },
       // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
       selectionFormat() {
         const range = selections.getActiveTextRange();

@@ -5,7 +5,7 @@ import { describeSurface, surfaceDraftTarget, surfaceGeneration } from "@open-wo
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
-import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, inlineDocument, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { answered, stopReading } from "./speech";
 
 /*
@@ -17,7 +17,7 @@ import { answered, stopReading } from "./speech";
 
 /** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
 export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep };
-export interface Turn { title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
+export interface Turn { summary?: ReturnType<typeof inlineDocument>; summaryDiscarded?: boolean; title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
 export interface Conversation { session?: string; turns: Turn[]; error?: string }
 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
@@ -163,10 +163,11 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
       }
       const purpose = action && surfaceAction(action);
       const passage = action === "suggestRewrite" || action === "proofreadPassage" ? documentPassage(context) : undefined;
+      const summary = action === "inlineDocumentSummary" ? inlineDocument(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
       const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), context });
-      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }) }] });
+      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(summary && { summary }) }] });
       follow(run.id);
     } catch (error) {
       set({ ...state, error: messageOf(error) });
@@ -223,11 +224,15 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
     set({ turns: [] });
   }
 
+  function discardSummary(runId: string) {
+    update(runId, turn => turn.summary ? { ...turn, summaryDiscarded: true } : turn);
+  }
+
   function dismissCorrections(runId: string) {
     update(runId, turn => turn.proofreading === "review" ? { ...turn, proofreading: "dismissed" } : turn);
   }
   const dismissError = () => set({ ...state, error: undefined });
-  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, dismissError, dismissCorrections };
+  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, dismissError, dismissCorrections, discardSummary };
 }
 
 export const conversationStore = createConversationStore("regular");

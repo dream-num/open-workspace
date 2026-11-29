@@ -27,7 +27,7 @@ import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
-import { referencedDocuments, selectedDocument, selectedDriveDocument } from "./doc-passage.ts";
+import { referencedDocuments, selectedDocument, selectedDriveDocument, selectedInlineDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
@@ -950,6 +950,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (input.slideAction) bounded = selectedSlide(input.slideAction, resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
       if (input.docAction === "referenceDocuments") bounded = referencedDocuments(resolved);
+      else if (input.docAction === "inlineDocumentSummary") bounded = selectedInlineDocument(resolved);
       else if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved, input.docAction === "proofreadPassage");
       if (input.chatAction) bounded = chatConversation(input.chatAction, resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
@@ -1052,6 +1053,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
+          ...(input.docAction === "inlineDocumentSummary" && { documents: [selectedInput], proposal: "inlineSummary" as const }),
           ...(input.docAction === "referenceDocuments" && { documents: resolved!.contentRefs.map(ref => ref.input) }),
           ...(bounded.summary && { summarizeConversation: bounded.summary.parts }),
           ...((input.chatAction === "summarizeChat" || input.chatAction === "summarizeUnreadChat") && { quoteChatMessages: true }),
@@ -1067,6 +1069,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (input.slideAction === "suggestSlideTitle") selectedSlide(input.slideAction, current);
             if (input.docAction === "proofreadPassage") selectedDocument(current, true);
             if (input.docAction === "referenceDocuments") referencedDocuments(current);
+            if (input.docAction === "inlineDocumentSummary") selectedInlineDocument(current);
             const ref = selectionRead.resource;
             if (!current.contentRefs.some(entry => entry.capability === selectionRead.capability &&
                 entry.resource.workspace === ref.workspace && entry.resource.type === ref.type && entry.resource.id === ref.id)) {

@@ -64,7 +64,12 @@ const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: t
 async function connect(page: Page) {
   await page.getByRole("button", { name: "Add connection" }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Address").fill("https://hosted-provider.example/v1");
+  await dialog.getByLabel("API key").fill("test-value-from-the-previous-provider");
   await dialog.getByLabel("Provider").selectOption("self-hosted");
+  await expect(dialog.getByLabel("Address")).toBeEmpty();
+  await expect(dialog.getByLabel("API key")).toBeEmpty();
+  await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
   await expect(dialog.getByRole("checkbox")).toBeChecked();
   await dialog.getByLabel("Provider").selectOption({ label: "OpenAI-compatible server" });
   await expect(dialog.getByRole("checkbox")).not.toBeChecked();

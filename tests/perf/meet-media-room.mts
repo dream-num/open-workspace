@@ -12,6 +12,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { chromium } from "@playwright/test";
 import { build } from "vite";
 import { accountsServer } from "../../apps/api/src/testing.ts";
+import { videoDelta } from "./meet-video-sample.ts";
 import { openSignaling } from "../../modules/meet/client/call/signaling.ts";
 import { createMediasoupEngine } from "../../services/media/mediasoup.ts";
 import { createMediaService } from "../../services/media/registry.ts";
@@ -175,6 +176,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const pathsAt = async boundary => (await Promise.all(pages.slice(1).map(page => page.evaluate(
     ([ip, point]) => meetingFixture.mediaPaths(ip, point), [listenIp, boundary])))).flat();
   const initialPaths = new Map((controls.length ? await pathsAt("before") : []).map(path => [path.person, path]));
+  if (camera) await Promise.all(pages.map(page => page.evaluate(() => meetingFixture.waitForCameraReports())));
   const before = new Map((await sample()).map(row => [row.person, row]));
   const sourceBefore = await pages[0].evaluate(() => meetingFixture.publisherSample());
   const firstWorkers = workers(), measured = performance.now();
@@ -187,6 +189,11 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const pathByPerson = new Map(paths.map(path => [path.person, path]));
   const receipts = after.map(row => {
     const initial = before.get(row.person), path = pathByPerson.get(row.person), opening = initialPaths.get(row.person);
+    let video;
+    if (camera) {
+      const { frames, ...counts } = videoDelta(initial.camera, row.camera);
+      video = { ...counts, framesDecoded: frames, width: row.camera.width, height: row.camera.height, codec: row.camera.codec, playing: row.camera.playing };
+    }
     return { person: row.person, browser: hostOf(row.person), page: groupOf(row.person),
       offeredPortIndex: ports.indexOf(receiverPorts.get(row.person)), selectedPortIndex: ports.indexOf(path?.port),
       ...(controls.length && { openingPairState: opening?.pairState, openingConnection: opening?.connection,
@@ -194,10 +201,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       connectionBefore: initial.connection, connectionAfter: row.connection, pairState: path?.pairState ?? "unavailable",
       protocol: path?.protocol ?? "unavailable", matchesMediaAddress: path?.matchesAddress ?? false,
       packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones,
-      ...(camera && { camera: { framesDecoded: row.camera.frames - initial.camera.frames,
-        sampleMs: row.camera.timestamp - initial.camera.timestamp,
-        packets: row.camera.packets - initial.camera.packets, bytes: row.camera.bytes - initial.camera.bytes,
-        width: row.camera.width, height: row.camera.height, codec: row.camera.codec, playing: row.camera.playing } }) };
+      ...(video && { camera: video }) };
   });
   progress.phase = "leaving";
   const stopped = performance.now();
@@ -211,8 +215,9 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     publisher: { before: sourceBefore, after: sourceAfter },
     profile: (camera ? "One microphone and camera publisher, both tracks selected by every receiver, " : "One two-tone Opus publisher, one selected audio track per receiver, ")
       + (controls.length ? "private LAN" : "loopback") + " UDP",
-    ...(camera && { cameraReceivers: receipts.filter(row => row.camera.framesDecoded > 0 && row.camera.playing).length,
-      cameraRtpBitsPerSecond: Math.round(receipts.reduce((sum, row) => sum + row.camera.bytes, 0) * 8000 / elapsed) }),
+    ...(camera && { cameraReceivers: receipts.filter(row => row.camera.continuous && row.camera.framesDecoded > 0 && row.camera.playing).length,
+      cameraRtpBitsPerSecond: receipts.every(row => row.camera.bytes !== null)
+        ? Math.round(receipts.reduce((sum, row) => sum + row.camera.bytes, 0) * 8000 / elapsed) : null }),
     node: process.version, browser: sourceBrowser.version(),
     receiverBrowsers: receiverBrowsers.map((browser, index) => ({ version: browser.version(), receivers: receipts.filter(r => hostOf(r.person) === index).length })),
     hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.length,
@@ -232,10 +237,11 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   }
   assert.ok(sourceAfter.bytes > sourceBefore.bytes && sourceAfter.packets > sourceBefore.packets, "the publishing browser sent new RTP during the final window");
   if (camera) {
-    assert.ok(sourceAfter.camera.trackState === "live" && sourceAfter.camera.frames > sourceBefore.camera.frames
-      && sourceAfter.camera.packets > sourceBefore.camera.packets && sourceAfter.camera.bytes > sourceBefore.camera.bytes,
+    const source = videoDelta(sourceBefore.camera, sourceAfter.camera);
+    assert.ok(sourceAfter.camera.trackState === "live" && source.continuous && (source.frames ?? 0) > 0
+      && (source.packets ?? 0) > 0 && (source.bytes ?? 0) > 0,
       "the camera captured, encoded and sent fresh video during the same window");
-    assert.ok(receipts.every(row => row.camera.framesDecoded > 0 && row.camera.sampleMs > 0 && row.camera.packets > 0 && row.camera.bytes > 0
+    assert.ok(receipts.every(row => row.camera.continuous && row.camera.framesDecoded > 0 && row.camera.sampleMs > 0 && row.camera.packets > 0 && row.camera.bytes > 0
       && row.camera.width > 0 && row.camera.height > 0 && row.camera.playing),
       "every receiver must play a native camera tile and receive and decode fresh video in the common window");
   }

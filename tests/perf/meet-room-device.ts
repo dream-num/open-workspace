@@ -48,14 +48,37 @@ export async function publish(capabilities: types.RtpCapabilities, includeCamera
   return { audio: producer.id, ...(camera && { camera: camera.id }) };
 }
 
+const videoSeries = new WeakMap<types.Consumer | types.Producer, { id: string; generation: number }>();
+
 async function videoSample(track: types.Producer | types.Consumer, direction: "outbound" | "inbound") {
   const stats = await track.getStats();
   const row = [...stats.values()].find(entry => entry.type === direction + "-rtp" && entry.kind === "video");
-  return { packets: Number((direction === "inbound" ? row?.packetsReceived : row?.packetsSent) ?? 0),
+  let series = videoSeries.get(track);
+  if (row && row.id !== series?.id) {
+    series = { id: row.id, generation: (series?.generation ?? 0) + 1 };
+    videoSeries.set(track, series);
+  }
+  return { sampledAt: performance.now(), series: row ? series!.generation : null,
+    packets: Number((direction === "inbound" ? row?.packetsReceived : row?.packetsSent) ?? 0),
     bytes: Number((direction === "inbound" ? row?.bytesReceived : row?.bytesSent) ?? 0),
     frames: Number((direction === "inbound" ? row?.framesDecoded : row?.framesEncoded) ?? 0),
-    width: Number(row?.frameWidth ?? 0), height: Number(row?.frameHeight ?? 0), timestamp: Number(row?.timestamp ?? 0),
+    width: Number(row?.frameWidth ?? 0), height: Number(row?.frameHeight ?? 0),
     codec: row?.codecId ? stats.get(row.codecId)?.mimeType : undefined };
+}
+
+/** A new inbound RTP report can appear after play starts. Collect an opening series before the timed sample. */
+export async function waitForCameraReports() {
+  const waiting = new Map<types.Consumer | types.Producer, "inbound" | "outbound">();
+  if (sender?.camera) waiting.set(sender.camera, "outbound");
+  for (const { camera } of listeners.values()) if (camera) waiting.set(camera.consumer, "inbound");
+  const deadline = performance.now() + 5_000;
+  while (waiting.size) {
+    await Promise.all([...waiting].map(async ([track, direction]) => {
+      if ((await videoSample(track, direction)).series !== null) waiting.delete(track);
+    }));
+    if (!waiting.size || performance.now() >= deadline) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
 }
 
 /** Source telemetry distinguishes an interrupted capture/transport from a subscriber forwarding failure. */

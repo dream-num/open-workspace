@@ -127,6 +127,8 @@ An editor can revise one point and download the current draft as Markdown. In pr
 
 Google Meet saves the notes in a Google document and can share it according to the organizer's settings. The workspace currently displays a private structured draft on the recording page. A visual measurement of Google's post-meeting notes document remains open. [Google Meet's notes guide](https://support.google.com/meet/answer/14754931?hl=en)
 
+The action editor uses the workspace person picker and a calendar-date field in the same 960px desktop reader. A dated quotation sits above the editor and explicit **Use suggested date** and **Save changes** controls retain the date. The [production browser scenario](../../tests/meeting-minutes.spec.ts) picks a real member, saves the dates and reads them back in the downloaded Markdown on both databases. The Google sources above provide no equivalent measurements for this editor.
+
 ## Attendance reports
 
 [Google Meet's organizer guide](https://support.google.com/meet/answer/10090454) places attendance tracking in Host controls and describes each person's arrival, exit and total attendance. Workspace follows that control placement. Its organizer opens the report from the meeting's entry under Meetings and downloads a CSV. Google documents delivery by email. Its guide does not give panel or table dimensions.

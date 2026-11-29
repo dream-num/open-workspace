@@ -9,6 +9,7 @@ const saveRoute = "**/workspace-api/capabilities/mail.draft.save";
 async function holdSavedDraft(page: Page, text: string) {
   const committed = Promise.withResolvers<string>();
   const resume = Promise.withResolvers<void>();
+  const delivered = Promise.withResolvers<void>();
   const handler = async (route: Route) => {
     if (route.request().postDataJSON().text !== text) return route.continue();
     try {
@@ -18,10 +19,12 @@ async function holdSavedDraft(page: Page, text: string) {
       await resume.promise;
       await route.fulfill({ response });
     } catch (error) { committed.reject(error); throw error; }
+    finally { delivered.resolve(); }
   };
   await page.route(saveRoute, handler);
   return { id: committed.promise, release: async () => {
     resume.resolve();
+    await delivered.promise;
     await page.unroute(saveRoute, handler);
   } };
 }

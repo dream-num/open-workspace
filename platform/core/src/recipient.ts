@@ -16,6 +16,10 @@ import type { CapabilityDefinition, JsonSchema } from "./capability.ts";
 // Targets.
 
 /** How a target is reached: a webhook that posts to one conversation, or an app installed in the company's account. */
+/** Chat owns this action; Flows presents its editor and supplies the trusted source event. */
+export const chatFlowSend = "chat.flowmessage.send";
+export const chatFlowSource = (event?: string) => event === "chat.message.created" || event === "chat.forwardrule.message";
+
 export const targetConnections = ["webhook", "app"] as const;
 export type TargetConnection = (typeof targetConnections)[number];
 

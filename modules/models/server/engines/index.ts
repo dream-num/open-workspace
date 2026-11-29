@@ -1,4 +1,5 @@
 import type { TranscriptResult } from "@open-workspace/server-core/models";
+import { canonicalize } from "@open-workspace/intl/negotiate";
 import { createOpenAI } from "@ai-sdk/openai";
 import { experimental_streamTranscribe as streamTranscribe, transcribe } from "ai";
 import { failureOf, ProviderFailure, type Endpoint } from "../providers/index.ts";
@@ -78,6 +79,27 @@ export function bufferedSpeech(engine: SpeechEngine, request: SpeechRequest): Sp
 const trimmed = (address: string) => address.replace(/\/+$/, "");
 const languageOf = (tag: string | undefined) => tag?.split("-")[0].toLowerCase();
 
+/** Attach provider metadata only to its exact SDK passage. Anonymous voice numbers are local to this microphone. */
+function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>) {
+  const response = answer.responses.at(-1);
+  const body = response && "body" in response ? response.body : undefined;
+  const native = body && typeof body === "object" && "segments" in body && Array.isArray(body.segments) ? body.segments : [];
+  const voices = new Map<string, number>();
+  return answer.segments.map((part, i) => {
+    const { startSecond: start, endSecond: end, text } = part;
+    const raw = native[i];
+    if (raw?.start !== start || raw?.end !== end || raw?.text !== text) return { start, end, text };
+    const language = typeof raw.language === "string" ? canonicalize(raw.language) : undefined;
+    const label = typeof raw.speaker === "string" ? raw.speaker.trim() : "";
+    let speaker: number | undefined;
+    if (label && label.length <= 256 && label.toLowerCase() !== "unknown") {
+      speaker = voices.get(label) ?? voices.size + 1;
+      voices.set(label, speaker);
+    }
+    return { start, end, text, ...(language && { language }), ...(speaker && { speaker }) };
+  });
+}
+
 export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
   const speaks = endpoint.family === "openai" || endpoint.family === "openai-compatible";
   const model = (id: string) => createOpenAI({ baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "" }).transcription(id);
@@ -97,7 +119,7 @@ export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
           ...("file" in request ? { timestampGranularities: ["segment" as const] } : {}),
           ...(Object.keys(options).length ? { providerOptions: { openai: options } } : {}),
         });
-        const segments = "file" in request ? answer.segments.map(part => ({ start: part.startSecond, end: part.endSecond, text: part.text })) : [];
+        const segments = "file" in request ? recordingSegments(answer) : [];
         return { text: answer.text, ...(segments.length ? { segments } : {}), ...(answer.language ? { language: answer.language } : {}), ...(answer.durationInSeconds !== undefined ? { seconds: answer.durationInSeconds } : {}) };
       } catch (error) {
         throw failureOf(error, request.signal);

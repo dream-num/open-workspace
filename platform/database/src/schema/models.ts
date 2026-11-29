@@ -128,6 +128,7 @@ export const modelsMigrations: Migration[] = [
   // Whose cost each call is, and the outside app it came through (AP7, AGP-073). Calls kept before are the inside
   // agent's by the uses Copilot had then, and a workspace service otherwise; none recorded an app.
   { id: 266, name: "whose cost a call of a model is, and the app it came through", sqlite: meters, postgres: meters },
+  { id: 295, name: "model provider retry deadlines survive a worker restart", sqlite: "ALTER TABLE models_models ADD COLUMN retry_at INTEGER", postgres: "ALTER TABLE models_models ADD COLUMN retry_at BIGINT" },
 ];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -150,12 +151,14 @@ export const connectionRow = (row: ConnectionRow): ModelConnection => ({
 });
 
 export interface ModelRow {
+  retry_at: number | string | null;
   connection_id: string; model: string; name: string; capabilities: string; corrected: number | boolean; context_length: number | null; price: string | null; enabled: number | boolean;
 }
 export const modelValues = (entry: ModelEntry) => [
   entry.connection, entry.model, entry.name, JSON.stringify(entry.capabilities), entry.corrected ? 1 : 0, entry.contextLength ?? null, json(entry.price), entry.enabled ? 1 : 0,
 ];
 export const modelRow = (row: ModelRow): ModelEntry => ({
+  ...(row.retry_at != null ? { restingUntil: Number(row.retry_at) } : {}),
   connection: row.connection_id, model: row.model, name: row.name, capabilities: JSON.parse(row.capabilities) as ModelCapability[], corrected: Boolean(row.corrected),
   ...(row.context_length !== null ? { contextLength: Number(row.context_length) } : {}), ...(row.price !== null ? { price: JSON.parse(row.price) } : {}),
   enabled: Boolean(row.enabled),

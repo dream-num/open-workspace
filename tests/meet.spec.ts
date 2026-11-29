@@ -149,7 +149,8 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
     const mute = host.getByRole("button", { name: "Turn off Ada Lovelace's microphone" });
     await mute.click();
     for (const page of [host, member]) {
-      await expect(page.getByRole("listitem").filter({ hasText: "Ada Lovelace" })).toContainText("Microphone turned off by a host");
+      const muted = page.getByRole("listitem").filter({ has: page.getByText("Microphone turned off by a host", { exact: true }) });
+      await expect(muted).toContainText("Ada Lovelace");
     }
     await expect(mute).toHaveCount(0);
     await host.getByRole("button", { name: "Remove Ada Lovelace from the call" }).click();

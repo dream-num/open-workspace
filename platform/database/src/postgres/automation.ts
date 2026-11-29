@@ -10,13 +10,13 @@ import {
 
 const runColumns = "id, flow_id, workspace_id, revision, mode, state, at, ended_at, event_id, correlation_id, task_id, actor, actor_id, reason, error, input, confirmed";
 const runPlaces = "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17";
-import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 const places = (columns: string) => columns.split(", ").map((_column, index) => `$${index + 1}`).join(", ");
 const updates = (columns: string, keys: string[]) => columns.split(", ").filter((column) => !keys.includes(column)).map((column) => `${column} = excluded.${column}`).join(", ");
 
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
-  return repositoryOf<AutomationRepository>(database, {
+  const store = repositoryOf<AutomationRepository>(database, {
     async addMentionTask(on, task) {
       const result = await on.query(`INSERT INTO automation_mention_tasks (id, workspace_id, message_id, connector_id, sequence, body)
         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, [...mentionTaskValues(task)]);
@@ -176,8 +176,9 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
 
 
     documentFlows: async (on, workspace) => (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(documentFlowRow),
-    documentFlow: async (on, workspace, id) => {
-      const row = (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+    documentFlow: async (on, workspace, id, lock) => {
+      const sql = "SELECT * FROM automation_documents WHERE workspace_id = $1 AND id = $2";
+      const row = (await on.query<DocumentFlowRow>(lock === "share" ? sql + " FOR SHARE" : sql, [workspace, id])).rows[0];
       return row && documentFlowRow(row);
     },
     startingDocuments: async (on, workspace, event) => (await on.query<DocumentFlowRow>(
@@ -264,5 +265,6 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     runs: async (on, workspace, { flow: flowId, limit }) => (flowId
       ? await on.query<RunRow>("SELECT * FROM automation_runs WHERE workspace_id = $1 AND flow_id = $2 ORDER BY at DESC, id DESC LIMIT $3", [workspace, flowId, limit])
       : await on.query<RunRow>("SELECT * FROM automation_runs WHERE workspace_id = $1 ORDER BY at DESC, id DESC LIMIT $2", [workspace, limit])).rows.map(runRow),
-  }, { lock: "automation" });
+  }, { lock: "automation", readJoins: ["documentFlow"] });
+  return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

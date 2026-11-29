@@ -67,6 +67,8 @@ export interface ModelConnection {
 
 /** A model a connection offers. */
 export interface ModelEntry {
+  /** The earliest time the provider accepts another call to this model. */
+  restingUntil?: number;
   connection: string;
   /** Its id at the provider. */
   model: string;
@@ -186,6 +188,9 @@ export interface ModelsRepository {
   /** The models of one connection, or of all, by connection and then by id. */
   models(connection?: string): Promise<ModelEntry[]>;
   putModel(model: ModelEntry): Promise<void>;
+  /** Persist a provider pause without shortening a longer pause from another worker. */
+  rest(ref: ModelRef, until: number): Promise<void>;
+  resting(ref: ModelRef): Promise<number | undefined>;
   removeModel(connection: string, model: string): Promise<void>;
   defaults(): Promise<KindDefault[]>;
   putDefault(entry: KindDefault): Promise<void>;

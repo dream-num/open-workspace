@@ -211,6 +211,10 @@ The fragment opens the account card after ordinary sign-in. A tab keeps the toke
 
 The personal list and removal capabilities use the caller's account and organization. Administrator listing returns link metadata for the current organization. Creating and removing links publish the speaker and account with the change. Grant checks and task delegation belong to AP1 and AP2.
 
+### A person’s signed mention as a Flow starter
+
+A supported app conversation can expose a reference-only occurrence for the linked speaker. Identity joins the occurrence to the original signed delivery, checks its current grant, membership and target audience, and evaluates any phrase inside Identity. The Flow receives only the receipt reference. A delegated source list checks each concrete target before returning its name. Removing the link also stops a previously queued outside post when the worker checks it at transport time. [HTTP and MCP coverage](../../apps/api/src/chat-targets.test.ts)
+
 ## Sending through a chat platform (AP8.3)
 
 When a credential that requests are sent with is entered and all of them are there, the installation update asks the connector to identify the bot. The guarded transport performs the lookup before the write transaction. Slack uses `auth.test`. Only a connector whose lookup returns `unsupported` accepts a hand-entered id. A rate-limited lookup stores the credentials and queues identification by the mark of what is sent with, which names secret references and never a secret. The worker applies the same readiness rule to the current credentials and preserves an administrator’s off switch.

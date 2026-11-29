@@ -9,6 +9,12 @@ const request = (body: object = {}): PlatformRequest => ({ kind: "request", meth
 /** The testing server verifies signed deliveries and keeps all fixture sends in process. */
 export const browserChatPlatform: ChatPlatform = {
   platform: "test-chat", supports: slackSupport,
+  conversations: {
+    name: "Fixture Chat", can: { post: true, threadReply: false, edit: false, mentions: true, ordinaryMessages: false, directMessages: false, files: false },
+    link: () => undefined, accepts: conversation => conversation === "fixture-orders",
+    describe: conversation => request({ describe: conversation }),
+    described: response => response.status === 200 && JSON.parse(response.body).name === "Orders" ? { name: "Orders" } : { failed: "not_in_conversation" },
+  },
   installation(delivery) {
     const event = slackConnector("test-bot").read(delivery);
     return event.kind === "mention" ? event.mention.installation : undefined;
@@ -46,6 +52,7 @@ export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedO
     if (webhook === fixtureWebhooks.accepting) return Promise.resolve({ status: 200, body: JSON.stringify({ id: "1" }) });
     if (webhook === fixtureWebhooks.removed) return Promise.resolve({ status: 404, body: JSON.stringify({ message: "Unknown Webhook", code: 10015 }) });
     if (incoming.url !== address) return outside(incoming);
+    if (JSON.parse(incoming.body).describe === "fixture-orders") return Promise.resolve({ status: 200, body: JSON.stringify({ name: "Orders" }) });
     const body = incoming.headers.authorization === "Bearer test-revoked" ? { ok: false, error: "token_revoked" } :
       { ok: true, bot_id: "test-app-bot", user_id: "test-bot", ts: "123.45" };
     return Promise.resolve({ status: 200, body: JSON.stringify(body) });

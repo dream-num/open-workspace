@@ -99,6 +99,14 @@ export interface RecordedMeeting {
   microphones: RecordedMicrophone[];
 }
 export interface RecordingSpeechSource {
+  /** Optional recording lifecycle for personal automatic transcription. Media always uses the ordinary source checks. */
+  automatic?: {
+    onStart(park: (context: ExecutionContext, recording: string) => Promise<void>): void;
+    /** A Drive installation publishes a second terminal revision after filing. */
+    waitsForFiling: boolean;
+    /** Returns only the revision currently eligible for this person's organization setting and meeting. */
+    revision(context: ExecutionContext, recording: string): Promise<number | undefined>;
+  };
   /** A person's current right to derive from the exact recording; no audio or private storage keys are returned. */
   describe(context: ExecutionContext, recording: string): Promise<RecordedMeeting>;
   /** Revalidates the worker's exact delegation and the revision before any model transfer. */

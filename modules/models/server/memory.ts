@@ -26,8 +26,14 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
       return state.models.filter((model) => !connection || model.connection === connection)
         .sort((left, right) => left.connection.localeCompare(right.connection) || left.model.localeCompare(right.model)).map(copy);
     },
+    async resting(ref) { return state.models.find(entry => entry.connection === ref.connection && entry.model === ref.model)?.restingUntil; },
+    async rest(ref, until) {
+      const entry = state.models.find(entry => entry.connection === ref.connection && entry.model === ref.model);
+      if (entry) entry.restingUntil = Math.max(entry.restingUntil ?? 0, until);
+    },
     async putModel(model) {
-      state.models = [...state.models.filter((entry) => entry.connection !== model.connection || entry.model !== model.model), copy(model)];
+      const until = await store.resting(model);
+      state.models = [...state.models.filter((entry) => entry.connection !== model.connection || entry.model !== model.model), { ...copy(model), ...(until !== undefined && { restingUntil: until }) }];
     },
     async removeModel(connection, model) {
       state.models = state.models.filter((entry) => entry.connection !== connection || entry.model !== model);

@@ -10,18 +10,32 @@ $ps = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powersh
 # All interpolated values below come from the canonical GUID above.
 $remove = @'
 $ErrorActionPreference='Stop'
-foreach ($n in @('%PREFIX%-tcp','%PREFIX%-udp')) {
-  $r=Get-NetFirewallRule -PolicyStore PersistentStore -Name $n -ErrorAction SilentlyContinue
-  if ($null -ne $r -and $r.Description -ceq '%OWNER%') { $r | Remove-NetFirewallRule }
+function Get-LeaseObject($kind, $name) {
+  try {
+    if ($kind -eq 'rule') { return Get-NetFirewallRule -PolicyStore PersistentStore -Name $name -ErrorAction Stop }
+    return Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+  } catch {
+    if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }
+  }
 }
+function Remove-LeaseObject($kind, $name) {
+  $object = Get-LeaseObject $kind $name
+  if ($null -eq $object -or $object.Description -cne '%OWNER%') { return }
+  try {
+    if ($kind -eq 'rule') { Remove-NetFirewallRule -InputObject $object -ErrorAction Stop }
+    else { Unregister-ScheduledTask -InputObject $object -Confirm:$false -ErrorAction Stop }
+  } catch {
+    # The monitor and the SYSTEM expiry can observe the same object before either deletes it.
+    $remaining = Get-LeaseObject $kind $name
+    if ($null -ne $remaining -and $remaining.Description -ceq '%OWNER%') { throw }
+  }
+}
+foreach ($n in @('%PREFIX%-tcp','%PREFIX%-udp')) { Remove-LeaseObject 'rule' $n }
 '@
 $remove = $remove.Replace('%PREFIX%', $name).Replace('%OWNER%', $owner)
+$finish = $remove + [Environment]::NewLine + "Remove-LeaseObject 'task' '$task'"
 if ($inputRule.op -eq 'remove') {
-  & ([ScriptBlock]::Create($remove))
-  $existing = Get-ScheduledTask -TaskName $task -TaskPath '\' -ErrorAction SilentlyContinue
-  if ($null -ne $existing -and $existing.Description -ceq $owner) {
-    Unregister-ScheduledTask -TaskName $task -TaskPath '\' -Confirm:$false
-  }
+  & ([ScriptBlock]::Create($finish))
   return
 }
 if ($inputRule.op -ne 'add') { throw 'Unknown firewall operation.' }
@@ -41,7 +55,6 @@ foreach ($e in $entries) {
   if ((Get-NetFirewallProfile -PolicyStore ActiveStore -Name $category).Enabled -ne 'True') { throw 'Windows Firewall must be active for this network profile.' }
   if (Get-NetFirewallRule -PolicyStore PersistentStore -Name ($name+'-'+$e.protocol) -ErrorAction SilentlyContinue) { throw 'The firewall rule name is in use.' }
 }
-$finish = $remove + [Environment]::NewLine + "Unregister-ScheduledTask -TaskName '$task' -TaskPath '\' -Confirm:`$false"
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($finish))
 $action = New-ScheduledTaskAction -Execute $ps -Argument ("-NoProfile -NonInteractive -EncodedCommand " + $encoded)
 $triggers = @((New-ScheduledTaskTrigger -Once -At $end.LocalDateTime),(New-ScheduledTaskTrigger -AtStartup))

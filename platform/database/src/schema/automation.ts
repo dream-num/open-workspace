@@ -317,18 +317,19 @@ export interface DocumentFlowRow {
   enabled_by: string | null; starter_event: string | null; paused: string | null; failing: string | null; schedule: string | null;
 }
 export const documentFlowValues = (flow: DocumentFlow) => [flow.id, flow.workspace, flow.name, JSON.stringify(flow.owner), flow.createdAt, flow.enabled ? 1 : 0,
-  flow.activeRevision ?? null, json(flow.enabledBy ? { ...flow.enabledBy, ...(flow.service ? { service: flow.service } : {}) } : undefined), flow.starterEvent ?? null, json(flow.paused), json(flow.failing), json(flow.schedule)];
+  flow.activeRevision ?? null, json(flow.enabledBy ? { ...flow.enabledBy, ...(flow.personalActivation && { personalActivation: flow.personalActivation }), ...(flow.service ? { service: flow.service } : {}) } : undefined), flow.starterEvent ?? null, json(flow.paused), json(flow.failing), json(flow.schedule)];
 export const documentFlowRow = (row: DocumentFlowRow): DocumentFlow => {
   const activeRevision = number(row.active_revision);
   // An organization's flow keeps who had it run as a service account beside the account (F3).
-  const { service, ...enabledBy } = parsed<NonNullable<DocumentFlow["enabledBy"]> & { service?: DocumentFlow["service"] }>(row.enabled_by) ?? {} as { service?: DocumentFlow["service"] };
+  type Activation = { service?: DocumentFlow["service"]; personalActivation?: string };
+  const { service, personalActivation, ...enabledBy } = parsed<NonNullable<DocumentFlow["enabledBy"]> & Activation>(row.enabled_by) ?? {} as Activation;
   const paused = parsed<DocumentFlow["paused"]>(row.paused);
   const failing = parsed<DocumentFlow["failing"]>(row.failing);
   const schedule = parsed<DocumentFlow["schedule"]>(row.schedule ?? null);
   return {
     id: row.id, workspace: row.workspace_id, name: row.name, owner: JSON.parse(row.owner), createdAt: Number(row.created_at), enabled: Boolean(row.enabled),
     ...(activeRevision !== undefined ? { activeRevision } : {}), ...(row.enabled_by !== null ? { enabledBy: enabledBy as NonNullable<DocumentFlow["enabledBy"]> } : {}), ...(service ? { service } : {}), ...(row.starter_event !== null ? { starterEvent: row.starter_event } : {}),
-    ...(paused ? { paused } : {}), ...(failing ? { failing } : {}), ...(schedule ? { schedule } : {}),
+    ...(personalActivation && { personalActivation }), ...(paused ? { paused } : {}), ...(failing ? { failing } : {}), ...(schedule ? { schedule } : {}),
   };
 };
 
@@ -344,15 +345,16 @@ export interface DocumentRunRow {
   event_id: string | null; correlation_id: string; task_id: string | null; actor: string; actor_id: string; reason: string | null; error: string | null; input: string | null; confirmed: string | null;
 }
 export const documentRunValues = (run: DocumentRun) => [run.id, run.flow, run.workspace, run.revision, run.mode, run.state, run.at, run.endedAt ?? null, run.event ?? null,
-  run.correlationId, run.task ?? null, JSON.stringify(run.actor), run.actor.id, run.reason ?? null, json(run.error), json(run.input), json(run.confirmed)];
+  run.correlationId, run.task ?? null, JSON.stringify({ ...run.actor, ...(run.personalActivation && { personalActivation: run.personalActivation }) }), run.actor.id, run.reason ?? null, json(run.error), json(run.input), json(run.confirmed)];
 export const documentRunRow = (row: DocumentRunRow): DocumentRun => {
+  const { personalActivation, ...actor } = JSON.parse(row.actor) as DocumentRun["actor"] & { personalActivation?: string };
   const endedAt = number(row.ended_at);
   const error = parsed<DocumentRun["error"]>(row.error);
   const confirmed = parsed<string[]>(row.confirmed);
   return {
     id: row.id, flow: row.flow_id, workspace: row.workspace_id, revision: Number(row.revision), mode: row.mode as DocumentRun["mode"], state: row.state as DocumentRun["state"],
     at: Number(row.at), ...(endedAt !== undefined ? { endedAt } : {}), ...(row.event_id !== null ? { event: row.event_id } : {}), correlationId: row.correlation_id,
-    ...(row.task_id !== null ? { task: row.task_id } : {}), actor: JSON.parse(row.actor), ...(row.reason !== null ? { reason: row.reason } : {}), ...(error ? { error } : {}),
+    ...(row.task_id !== null ? { task: row.task_id } : {}), actor, ...(personalActivation && { personalActivation }), ...(row.reason !== null ? { reason: row.reason } : {}), ...(error ? { error } : {}),
     ...(row.input !== null ? { input: JSON.parse(row.input) } : {}), ...(confirmed ? { confirmed } : {}),
   };
 };

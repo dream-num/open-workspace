@@ -71,6 +71,8 @@ export interface FlowScheduleOccurrence {
 }
 
 export const FLOW_SCHEDULE_METADATA = "schedule";
+/** Match the person who enabled the active revision before persisting an event in a run. */
+export const FLOW_PERSONAL_EVENT_METADATA = "onlyRunnerEvents";
 
 /** The Open Workflow DSL subset F1 authors. The server verifies imported documents against the pinned schema. */
 export interface FlowDocument {

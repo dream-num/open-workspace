@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { planCreate } from "@open-workspace/core/files";
 import { localBlobStores } from "@open-workspace/connector-storage";
 import type { WorkspaceDatabase } from "@open-workspace/database/open";
 import { turnOnWithDefaults } from "./testing.ts";
 
 // 120 ms of silence encoded with FFmpeg's Ogg/Opus muxer, the recorder's output format.
-const silence = Buffer.from("T2dnUwACAAAAAAAAAADoUpjmAAAAADbUWz8BE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAOhSmOYBAAAArdm46gE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAwAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABLgXAAAAAAAA6FKY5gIAAADNDswsBwMDAwMDAwP4//74//74//74//74//74//74//4=", "base64");
+const silence = readFileSync(new URL("../../../tests/support/silent-microphone.ogg", import.meta.url));
 export async function finishedRecording(db: WorkspaceDatabase, data: string, owner: string, workspace: string, microphone = { audio: silence, durationMs: 120 }) {
   const { audio, durationMs } = microphone;
   const id = randomUUID(), key = randomUUID(), now = Date.now();

@@ -54,3 +54,11 @@ test("a channel roster returns only Slack IDs with the existing channel scope", 
   assert.deepEqual(read({ ok: false, error: "missing_scope" }), { failed: "missing_permission" });
   assert.deepEqual(read({ ok: true, members: [{ token: "fixture" }] }), { failed: "unknown" });
 });
+
+test("a temporary directory outage can retry without exposing Slack's response", () => {
+  const failure = { status: 503, body: '{"ok":true,"private":"detail"}' };
+  assert.deepEqual(slackConversations.described(failure), { failed: "unavailable" });
+  assert.deepEqual(slackConversations.listed!(failure), { failed: "unavailable" });
+  assert.deepEqual(slackConversations.members!.read(failure), { failed: "unavailable" });
+  assert.deepEqual(slackConversations.privateSpeaker!.read(failure, "U123", "T123"), { failed: "unavailable" });
+});

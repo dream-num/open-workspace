@@ -66,7 +66,6 @@ const refusals: Record<string, Extract<PlatformSent, { failed: string }>["failed
 };
 
 export function responseData({ status, body }: PlatformResponse): { data: Record<string, unknown> } | PlatformFailure {
-  if (status >= 500 && status <= 599) return { failed: "unavailable" };
   if (status === 429) return { failed: "rate_limited" };
   if (!(status >= 200 && status < 300)) return { failed: "unknown" };
   let result: Record<string, unknown> | null;

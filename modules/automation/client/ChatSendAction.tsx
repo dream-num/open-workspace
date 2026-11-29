@@ -75,7 +75,7 @@ export function ChatSendAction({ file, from, input, onChange, textControl, membe
     {rendered && <section className="fl-chat-preview" aria-label={t("flows.chatMessage.preview")}>
       {rendered.destinations.map(d => <div className="fl-field" key={JSON.stringify(d.recipient)}><strong>{d.name}</strong>
         <p>{d.reason ? t(d.reason === "sharedFlow" ? "flows.chatMessage.shared" : "flows.chatMessage.unavailable") : d.text}</p></div>)}
-      <button type="button" className="fl-primary" disabled={!rendered.destinations.length || rendered.destinations.some(d => d.reason)}
+      <button type="button" className="fl-button primary" disabled={!rendered.destinations.length || rendered.destinations.some(d => d.reason)}
         onClick={() => onChange({ recipients: refs, text })}>{t("flows.chatMessage.apply")}</button>
     </section>}
   </>;

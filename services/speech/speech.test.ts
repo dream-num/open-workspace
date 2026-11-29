@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { labelPassages, speakerChanges } from "./diarization.ts";
-import { model, whisper, type Recognize, type SpeechSegment } from "./recognizer.ts";
+import { model, senseVoiceModel, whisper, type Recognize, type SpeechSegment } from "./recognizer.ts";
 import { serveSpeech } from "./server.ts";
 
 async function setup(t: TestContext, recognize: Recognize, installedModel = model) {
@@ -168,4 +168,18 @@ test("disconnecting or force-stopping the service stops an occupied native speak
     while (alive() && Date.now() < stopping) await wait(20);
     assert.equal(alive(), false, "the synchronous inference must end even when its owner was killed");
   }
+});
+
+
+test("the private SenseVoice profile accepts only its supported hints and advertises its own model ID", async t => {
+  const hinted: (string | undefined)[] = [];
+  const service = await setup(t, async (_file, _signal, hint) => {
+    hinted.push(hint);
+    return { text: "hello", duration: 1, language: "en", segments: [{ start: 0.12, end: 1, text: "hello", language: "en" }] };
+  }, senseVoiceModel);
+  assert.deepEqual((await (await fetch(service.url + "/models", { headers: service.headers })).json()).data.map((item: { id: string }) => item.id), [senseVoiceModel]);
+  const file = new Blob(["private audio"]);
+  assert.equal((await service.transcribe(file, "de")).status, 400);
+  assert.equal((await service.transcribe(file, "yue")).status, 200);
+  assert.deepEqual(hinted, ["yue"]);
 });

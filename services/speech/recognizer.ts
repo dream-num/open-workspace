@@ -6,11 +6,22 @@ import { labelPassages, speakerChanges, speakerTurns } from "./diarization.ts";
 
 const rate = 16_000;
 export const model = "sherpa-whisper-tiny.en";
+export const senseVoiceModel = "sherpa-sensevoice-small-int8";
+export const senseVoiceLanguages = new Set(["zh", "en", "ja", "ko", "yue"]);
 export type WhisperVariant = "tiny" | "tiny.en";
 
 export async function installedWhisper(directory: string): Promise<WhisperVariant> {
   const files = await readdir(directory);
   return files.includes("tiny.en-encoder.int8.onnx") ? "tiny.en" : "tiny";
+}
+
+export async function installedModel(directory: string) {
+  const files = await readdir(directory);
+  if (files.includes("sensevoice-small-int8.onnx")) {
+    if (files.includes("tiny.en-encoder.int8.onnx") || files.includes("tiny-encoder.int8.onnx")) throw new Error("Choose one installed speech model profile.");
+    return senseVoiceModel;
+  }
+  return "sherpa-whisper-" + await installedWhisper(directory);
 }
 
 export interface SpeechSegment { start: number; end: number; text: string; language?: string; speaker?: string; marks?: ("overlap" | "uncertainSpeaker")[] }
@@ -52,6 +63,26 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
     featConfig: { sampleRate: rate, featureDim: 80 },
     modelConfig: { whisper: { encoder, decoder, task: "transcribe", enableSegmentTimestamps: 1 }, tokens, numThreads: 2, provider: "cpu" },
   });
+  return recognizeWindows(engine, variant, directory, ffmpeg, speakerEntry);
+}
+
+export async function senseVoice(directory: string, ffmpeg: string, speakerEntry?: URL): Promise<Recognize> {
+  const settings = { model: join(directory, "sensevoice-small-int8.onnx"), language: "auto", useInverseTextNormalization: 1 };
+  const tokens = join(directory, "sensevoice-tokens.txt");
+  await Promise.all([settings.model, tokens].map(path => access(path)));
+  const config = { featConfig: { sampleRate: rate, featureDim: 80 }, modelConfig: { senseVoice: settings, tokens, numThreads: 2, provider: "cpu" } };
+  const engine = await sherpa.OfflineRecognizer.createAsync(config);
+  const recognize = recognizeWindows(engine, "sensevoice", directory, ffmpeg, speakerEntry);
+  return (file, signal, hint) => {
+    // The service admits one request at a time. SenseVoice reads the language from its model config.
+    if (hint && !senseVoiceLanguages.has(hint)) throw new Error("Unsupported SenseVoice language.");
+    engine.setConfig({ ...config, modelConfig: { ...config.modelConfig, senseVoice: { ...settings, language: hint ?? "auto" } } });
+    return recognize(file, signal, hint);
+  };
+}
+
+function recognizeWindows(engine: Awaited<ReturnType<typeof sherpa.OfflineRecognizer.createAsync>>, variant: WhisperVariant | "sensevoice",
+  directory: string, ffmpeg: string, speakerEntry?: URL): Recognize {
   return async (file, signal, hint) => {
     const samples = await samplesOf(file, ffmpeg, signal);
     const turns = speakerEntry ? await speakerTurns(speakerEntry, directory, samples, signal) : [];
@@ -78,7 +109,7 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
       let begin = at, last = end;
       while (begin < last && Math.abs(samples[begin]) <= 1 / 32768) begin++;
       while (last > begin && Math.abs(samples[last - 1]) <= 1 / 32768) last--;
-      if (variant === "tiny" && !hint) {
+      if (variant !== "tiny.en" && !hint) {
         // Whisper detects one language per decode. At a sustained pause, detect the next turn independently.
         let quiet = 0;
         for (let i = begin; i < last; i++) {
@@ -93,8 +124,21 @@ export async function whisper(directory: string, ffmpeg: string, variant: Whispe
       stream.acceptWaveform({ sampleRate: rate, samples: samples.subarray(begin, last) });
       const result = await engine.decodeAsync(stream);
       const text = result.text.trim();
-      const language = variant === "tiny.en" ? "en" : result.lang || "und";
+      const detected = variant === "sensevoice" ? /^<\|(en|zh|ja|ko|yue)\|>$/.exec(result.lang ?? "")?.[1] : result.lang;
+      const language = variant === "tiny.en" ? "en" : detected || "und";
       if (text) { texts.push(text); languages.add(language); }
+      if (variant === "sensevoice") {
+        if (!text) continue;
+        const cues: number[] = result.timestamps ?? [];
+        const length = (last - begin) / rate;
+        if (!cues.length || cues.length !== result.tokens?.length || cues.some((time, i) =>
+          !Number.isFinite(time) || time < 0 || time >= length || (i > 0 && time < cues[i - 1]))) {
+          throw new Error("The speech model returned unusable source timing.");
+        }
+        // This CTC model emits token onsets only. The passage ends at the measured end of its PCM window.
+        segments.push({ start: begin / rate + cues[0], end: last / rate, text, language });
+        continue;
+      }
       const labels: string[] = result.segment_texts ?? [];
       for (const [i, label] of labels.entries()) {
         const start = result.segment_timestamps[i];

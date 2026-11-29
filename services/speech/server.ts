@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type ServerResponse } from "node:http";
-import { model, type Recognize } from "./recognizer.ts";
+import { model, senseVoiceLanguages, senseVoiceModel, type Recognize } from "./recognizer.ts";
 
 // The qualified tiny encoder's all_language_codes metadata lists these 99 hint tokens.
 const languages = new Set((
@@ -46,7 +46,8 @@ export function serveSpeech(key: string, recognize: Recognize, installedModel = 
       const form = await new Response(Buffer.concat(chunks), { headers: { "Content-Type": contentType } }).formData();
       if (form.get("model") !== installedModel) return error(404, "This speech model is not installed.");
       const language = form.get("language");
-      if (language && (typeof language !== "string" || !languages.has(language))) return error(400, "This model does not support the requested language.");
+      const supported = installedModel === senseVoiceModel ? senseVoiceLanguages : languages;
+      if (language && (typeof language !== "string" || !supported.has(language))) return error(400, "This model does not support the requested language.");
       if (language && installedModel === model && language !== "en") return error(400, "This model recognizes English only.");
       const file = form.get("file");
       if (!(file instanceof File) || !file.size) return error(400, "Include a nonempty recording.");

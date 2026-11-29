@@ -50,11 +50,21 @@ function RuleRows({ rows, manager, admin, reload }: { rows: ForwardRuleView[]; m
     catch (failure) { setError(errorText(failure)); }
     finally { setRemoving(undefined); setBusy(false); reload(); }
   }
+  async function customize(entry: ForwardRuleView) {
+    setBusy(true); setError("");
+    try {
+      const { flow } = await callCapability<{ flow: string }>(forwardingRules.customize.id, { rule: entry.rule.id, expectedVersion: entry.version });
+      location.hash = `#/flows/f/${encodeURIComponent(flow)}`;
+    } catch (failure) { setError(errorText(failure)); }
+    finally { setBusy(false); reload(); }
+  }
   return <>{rows.length > 0 && <ul className="ch-members">{rows.map(entry => <li key={entry.rule.id}>
     <div><strong>{t("chat.rules.direction", { source: entry.sourceName, target: entry.destinations.map(dest => dest.name).join(", ") })}</strong>
       <p>{t(`chat.rules.state.${entry.rule.state}`)}{entry.rule.stopped && ` · ${t(`chat.rules.why.${entry.rule.stopped.why}`)}`}</p>
       {entry.destinations.map(dest => <p key={dest.recipient.id}>{t("chat.rules.destinationMembers", { name: dest.name, people: dest.members ? dest.members.join(", ") || t("chat.rules.noMembers") : t("chat.rules.unknown") })}</p>)}
+      {entry.flow && <p>{manager ? <a href={`#/flows/f/${encodeURIComponent(entry.flow)}`}>{t("chat.rules.openFlow")}</a> : t("chat.rules.managedInFlows")}</p>}
       {(manager || admin) && <div className="ch-dialog-actions">
+        {manager && !entry.flow && <button type="button" className="text-button" disabled={busy} onClick={() => void customize(entry)}>{t("chat.rules.customize")}</button>}
         {entry.rule.state === "active" && <button type="button" className="text-button" disabled={busy} onClick={() => void change(entry, "pause")}>{t("chat.rules.pause")}</button>}
         {manager && entry.rule.state !== "active" && <button type="button" className="text-button" disabled={busy} onClick={() => void change(entry, "resume")}>{t("chat.rules.resume")}</button>}
         {removing?.id === entry.rule.id && removing.version === entry.version ? <>

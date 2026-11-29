@@ -27,7 +27,7 @@ export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResu
       throw new WorkspaceError("unsupported", "The speech model returned a timestamp outside the recorded track.");
     }
     return { segmentId: track.track + ":" + index, sourceTrack: track.track, speaker: { endpointId: track.endpoint },
-      startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language };
+      startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language: segment.language ?? language };
   });
 }
 

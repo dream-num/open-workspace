@@ -13,33 +13,39 @@ import { configureSpeech, finishedRecording } from "../../../apps/api/src/transc
 import { toolName } from "../../../platform/core/src/capability.ts";
 import type { TranscriptSegment } from "../../../platform/core/src/call-artifacts.ts";
 import { startTestPostgres } from "../../../platform/database/src/testing/postgres.ts";
-import { model, whisper, type Recognition } from "../../../services/speech/recognizer.ts";
+import { installedWhisper, whisper, type Recognition } from "../../../services/speech/recognizer.ts";
 import { serveSpeech } from "../../../services/speech/server.ts";
 
 const run = promisify(execFile);
 const directory = process.env.WORKSPACE_SPEECH_MODEL_DIRECTORY ?? "";
-if (!directory) throw new Error("Set WORKSPACE_SPEECH_MODEL_DIRECTORY to the installed English model with its upstream test WAVs.");
+if (!directory) throw new Error("Set WORKSPACE_SPEECH_MODEL_DIRECTORY to the installed model with its upstream test WAVs.");
+const variant = await installedWhisper(directory);
+const chinese = process.env.WORKSPACE_SPEECH_CHINESE_SAMPLE;
+if (variant === "tiny" && !chinese) throw new Error("Set WORKSPACE_SPEECH_CHINESE_SAMPLE to the upstream Mandarin reference recording.");
+const model = "sherpa-whisper-" + variant;
+const bilingual = variant === "tiny";
+const secondAt = bilingual ? 10_000 : 32_000;
 
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the recording queue saves real private speech anchors beyond 32 seconds (RAT-23)", { timeout: 120_000 }, async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the recording queue saves real private speech and its original anchors with " + model + " (RAT-23)", { timeout: 120_000 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "meet-native-speech-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";
   const path = join(scratch, "microphone.ogg");
-  await run(ffmpeg, ["-v", "error", "-i", join(directory, "test_wavs", "0.wav"), "-i", join(directory, "test_wavs", "1.wav"),
-    "-filter_complex", "[1:a]adelay=32000:all=1[late];[0:a][late]amix=inputs=2:normalize=0", "-c:a", "libopus", path]);
+  await run(ffmpeg, ["-v", "error", "-i", join(directory, "test_wavs", "0.wav"), "-i", bilingual ? chinese! : join(directory, "test_wavs", "1.wav"),
+    "-filter_complex", `[1:a]adelay=${secondAt}:all=1[late];[0:a][late]amix=inputs=2:normalize=0`, "-c:a", "libopus", path]);
   const duration = await run(process.env.WORKSPACE_FFPROBE || "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path]);
   const durationMs = Math.round(Number(duration.stdout.trim()) * 1000);
-  assert.ok(durationMs > 48_000 && durationMs < 50_000);
+  assert.ok(bilingual ? durationMs > 14_000 && durationMs < 17_000 : durationMs > 48_000 && durationMs < 50_000);
   const audio = await readFile(path);
-  const recognize = await whisper(directory, ffmpeg);
+  const recognize = await whisper(directory, ffmpeg, variant);
   const received: Recognition[] = [];
   const key = randomBytes(32).toString("hex");
-  const service = serveSpeech(key, async (file, signal) => {
+  const service = serveSpeech(key, async (file, signal, language) => {
     assert.equal(createHash("sha256").update(Buffer.from(await file.arrayBuffer())).digest("hex"), createHash("sha256").update(audio).digest("hex"));
-    const native = await recognize(file, signal);
+    const native = await recognize(file, signal, language);
     received.push(native);
     return native;
-  });
+  }, model);
   service.listen(0, "127.0.0.1");
   await once(service, "listening");
   t.after(() => new Promise<void>(resolve => { service.close(() => resolve()); service.closeAllConnections(); }));
@@ -78,13 +84,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the recor
   assert.equal(ready.sourceRevision, 3);
   assert.equal(received.length, 1);
   const expected = received[0].segments.map((segment, index) => ({
-    segmentId: "mic-1:" + index, sourceTrack: "mic-1", speaker: { endpointId: "room-mic" }, language: "en", text: segment.text.trim(),
+    segmentId: "mic-1:" + index, sourceTrack: "mic-1", speaker: { endpointId: "room-mic" }, language: segment.language ?? "en", text: segment.text.trim(),
     startMs: 1000 + Math.round(segment.start * 1000), endMs: 1000 + Math.round(segment.end * 1000),
   }));
   assert.deepEqual(ready.segments, expected);
-  assert.match(ready.segments.map((s: TranscriptSegment) => s.text).join(" "), /early nightfall.*lovely child/i);
-  const late = expected.find(segment => /as a direct consequence/i.test(segment.text));
-  assert.ok(late && late.startMs >= 32_000 && late.endMs <= durationMs + 1000);
+  assert.equal(ready.language, bilingual ? "mul" : "en");
+  const words = ready.segments.map((s: TranscriptSegment) => s.text).join(" ");
+  assert.match(words, /early nightfall/i);
+  if (bilingual) assert.match(words, /\u65e9\u4e0a.*[\u9ede\u70b9]/u);
+  else assert.match(words, /lovely child/i);
+  const late = expected.find(segment => bilingual ? segment.language === "zh" : /as a direct consequence/i.test(segment.text));
+  assert.ok(late && late.startMs >= secondAt && late.endMs <= durationMs + 1000);
   const program = await app.app("Meeting transcript reader", owner, "read");
   const mcp = await app.mcp("tools/call", { name: toolName(get), arguments: { transcript } }, program.headers);
   assert.deepEqual(JSON.parse(mcp.body.result.content[0].text).segments, expected);

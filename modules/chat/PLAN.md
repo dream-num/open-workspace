@@ -122,6 +122,8 @@ The preview reads a single message under its sender's current Chat membership an
 
 The private Slack profile supplies durable original attribution (BRG-052). The signed-provider HTTP/MCP case in [chat-targets.test.ts](../../apps/api/src/chat-targets.test.ts) checks a member's same-platform and internal forwarding, re-forwarding, and refusal on a different platform (BRG-014). Paired threads, edits, file posts and other receiving platforms remain open for BAT-10.
 
+A forwarded copy keeps the first message's conversation, author and time through subsequent native forwards. Each reader's access to that first message determines whether they see its link. The audit records the copy and conversation the current sender selected (BRG-015).
+
 ## BR7 automatic forwarding
 
 - [x] Let a manager select a fixed destination and supervise active rules through Space settings and the published capabilities.

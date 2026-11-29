@@ -938,7 +938,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
       let bounded: Live["bounded"];
-      if (input.slideAction) bounded = selectedSlide(resolved);
+      if (input.slideAction) bounded = selectedSlide(input.slideAction, resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
       if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved);
       if (input.chatAction) bounded = chatConversation(resolved);

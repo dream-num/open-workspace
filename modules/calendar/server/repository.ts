@@ -150,6 +150,7 @@ export interface CalendarRepository {
   publishedSchedule(publicId: string): Promise<AppointmentScheduleRecord | undefined>;
   putSchedule(schedule: AppointmentScheduleRecord, expectedVersion: number | null): Promise<boolean>;
   guestRequest(publicId: string, requestId: string): Promise<GuestAppointmentRecord | undefined>;
+  booking(workspace: string, id: string): Promise<GuestAppointmentRecord | undefined>;
   managedBooking(manageHash: string): Promise<GuestAppointmentRecord | undefined>;
   bookingsIn(workspace: string, calendar: string, from: number, to: number): Promise<GuestAppointmentRecord[]>;
   putBooking(booking: GuestAppointmentRecord): Promise<void>;

@@ -53,6 +53,10 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
       const row = sql("SELECT data FROM calendar_guest_bookings WHERE public_id=? AND request_id=?").get(publicId, request);
       return row && JSON.parse((row as { data: string }).data);
     },
+    booking: (workspace, id) => {
+      const row = sql("SELECT data FROM calendar_guest_bookings WHERE workspace_id=? AND id=?").get(workspace, id);
+      return row && JSON.parse(String(row.data));
+    },
     managedBooking: hash => {
       const row = sql("SELECT data FROM calendar_guest_bookings WHERE manage_hash=?").get(hash);
       return row && JSON.parse((row as { data: string }).data);

@@ -27,6 +27,10 @@ export function postgresCalendar(database: PostgresDatabase): CalendarRepository
       const row = (await on.query<{data: string}>("SELECT data FROM calendar_guest_bookings WHERE public_id=$1 AND request_id=$2", [publicId, request])).rows[0];
       return row && JSON.parse(row.data);
     },
+    async booking(on, workspace, id) {
+      const row = (await on.query<{data: string}>("SELECT data FROM calendar_guest_bookings WHERE workspace_id=$1 AND id=$2", [workspace, id])).rows[0];
+      return row && JSON.parse(row.data);
+    },
     async managedBooking(on, hash) {
       const row = (await on.query<{data: string}>("SELECT data FROM calendar_guest_bookings WHERE manage_hash=$1", [hash])).rows[0];
       return row && JSON.parse(row.data);

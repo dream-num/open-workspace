@@ -55,6 +55,14 @@ test("one organization's tasks wait while another's run, past its share", async 
   await tasks.idle();
 });
 
+test("no organization takes a slot from a queue whose share is zero", async () => {
+  const { tasks } = setup({ organizationShare: 0 });
+  tasks.define(kind(async () => "should not run"));
+  const task = await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.tick();
+  assert.deepEqual([(await tasks.get(task.id))?.state, task.position], ["queued", 0]);
+});
+
 test("a full queue, or an organization's full share of it, refuses new work clearly", async () => {
   const { tasks } = setup({ maxWaiting: 2, maxWaitingPerOrganization: 1 });
   tasks.define(kind(async () => undefined));

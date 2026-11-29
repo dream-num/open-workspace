@@ -268,7 +268,7 @@ export function createTasks(options: TaskOptions): Tasks {
 
   async function view(task: TaskRecord) {
     if (task.state !== "queued") return viewOf(task);
-    const share = queues.get(task.queue)?.organizationShare ?? Number.MAX_SAFE_INTEGER;
+    const share = Math.max(1, queues.get(task.queue)?.organizationShare ?? Number.MAX_SAFE_INTEGER);
     return viewOf(task, await repository.ahead(task, Math.max(now(), task.runAfter), share));
   }
 
@@ -416,7 +416,7 @@ export function createTasks(options: TaskOptions): Tasks {
         started.set(queue.name, recent);
         free = Math.min(free, queue.perMinute - recent.length);
       }
-      if (free <= 0) continue;
+      if (free <= 0 || queue.organizationShare <= 0) continue;
       const taken = await repository.atomically(async (store) => {
         const at = now();
         const running = await store.running(queue.name, at);

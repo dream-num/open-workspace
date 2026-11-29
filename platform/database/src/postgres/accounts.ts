@@ -103,7 +103,7 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       const asked = [...new Set(addresses.map((address) => address.trim().toLowerCase()).filter(Boolean))];
       if (!asked.length) return found;
       const { rows } = await on.query<{ address: string; id: string }>(`SELECT lower(email) AS address, id FROM users
-        WHERE email IS NOT NULL AND email_verified = 1 AND lower(email) = ANY($1::text[]) ORDER BY id`, [asked]);
+        WHERE email IS NOT NULL AND email_verified = 1 AND lower(email) = ANY($1::text[]) ORDER BY id FOR SHARE`, [asked]);
       for (const row of rows) found.set(row.address, [...found.get(row.address) ?? [], row.id]);
       return found;
     },
@@ -178,5 +178,5 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);
       await on.query("DELETE FROM account_links WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", readJoins: ["hasAdministratorSignIn", "isAdministrator"] });
+  }, { lock: "identity", readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts"] });
 }

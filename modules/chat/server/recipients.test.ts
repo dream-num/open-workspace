@@ -157,6 +157,7 @@ test("outside targets and people come through the port, never to a guest, and ar
   assert.ok(!asked.some((entry) => entry.includes(":hedy")), "a guest's search never asks for outside targets");
 
   const own = await setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Board", people: ["grace"] }, as("ada"));
+  const note = await setup.call<ChatMessage>("chat.message.send", { conversation: own.id, text: "Review the agenda" }, as("ada"));
   const stored = (await setup.repository.conversation("acme", own.id))!;
   await setup.repository.putConversation({ ...stored, encrypted: true });
   const locked = await setup.call<RecipientSearchResult>("chat.recipient.search", { from: own.id }, as("ada"));
@@ -166,8 +167,9 @@ test("outside targets and people come through the port, never to a guest, and ar
   }
   assert.equal(await refusal(setup.call("chat.recipient.search", { from: own.id }, as("bob"))), "not_found", "the source is one the caller reads");
   // The port is told what for, from where and which message, so that it applies BRG-006, BRG-014 and BRG-034.
-  await setup.call("chat.recipient.search", { kinds: ["target"], purpose: "forward", from: own.id, message: "m1", query: "s" }, as("ada"));
-  assert.equal(asked.at(-1), `conversations:ada:s:forward:${own.id}:m1`);
+  await setup.call("chat.recipient.search", { kinds: ["target"], purpose: "forward", from: own.id, message: note.id, query: "s" }, as("ada"));
+  assert.equal(asked.at(-1), `conversations:ada:s:forward:${own.id}:${note.id}`);
+  assert.equal(await refusal(setup.call("chat.recipient.search", { from: own.id, message: "missing" }, as("ada"))), "not_found");
 
   // Where the organization has no message server, the outside sections still answer, and Chat's own are left out.
   const without = chatFor(homeserver.url, { "chat.matrix.url": "" }, { targets });

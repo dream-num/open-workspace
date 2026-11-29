@@ -153,6 +153,8 @@ test("the title suggestion accepts only one heading after its authorized read", 
     { answer: { output: { title: "  Friday launch  " } }, expected: "Friday launch" },
     { answer: { output: { title: "  " } }, expected: "" },
     { answer: { output: { title: "Friday launch\nAlso change the next slide" } }, expected: "" },
+    { answer: { output: { title: "First\u2028Second" } }, expected: "" },
+    { answer: { output: { title: "First\u2029Second" } }, expected: "" },
     { answer: { output: { title: "Friday launch" }, toolCalls: [{ ...read, id: "additional" }] }, expected: "" },
   ];
   for (const { answer, expected } of cases) {

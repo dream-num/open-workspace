@@ -116,7 +116,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         }, task.context);
         if (source && proposal === "slideTitle") {
           const title = answer.output;
-          if (answer.toolCalls.length || !title || typeof title !== "object" || !("title" in title) || typeof title.title !== "string" || !title.title.trim() || /[\r\n]/u.test(title.title.trim())) {
+          if (answer.toolCalls.length || !title || typeof title !== "object" || !("title" in title) || typeof title.title !== "string" || !title.title.trim() || /[\r\n\u2028\u2029]/u.test(title.title.trim())) {
             throw new Error("The model did not return a single slide title.");
           }
           await source.authorize(reads);

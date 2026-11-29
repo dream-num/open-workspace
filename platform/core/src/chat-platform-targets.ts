@@ -112,6 +112,8 @@ export interface DescribedConversation {
   workspace?: string;
   /** It is shared with another company (Slack Connect), which a target may not be (requirements-chat-bridges, section 7). */
   sharedOutside?: boolean;
+  /** The platform explicitly identifies the roster as internal to its tenant. Required before reading member identities. */
+  internalRoster?: boolean;
 }
 export type PlatformConversations = { conversations: PlatformConversation[]; next?: string };
 
@@ -136,6 +138,11 @@ export interface ChatConversations {
   /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
   fits?(text: string): boolean;
   files?: ConversationFiles;
+  /** One page of the authenticated app's visible conversation members. No unrequested profile lookup. */
+  members?: {
+    list(conversation: string, cursor?: string): PlatformRequest;
+    read(response: PlatformResponse): { members: string[]; next?: string } | PlatformFailure;
+  };
   /** The platform's name, as people know it. */
   readonly name: string;
   /** What a target reached through this app can do, only what the connector implements and verified (BRG-003, AGP-090). */

@@ -46,16 +46,28 @@ const get = (method: string, query: Record<string, string>): PlatformRequest => 
   kind: "request", method: "GET", url: `https://slack.com/api/${method}?${new URLSearchParams(query)}`, authorization: "bearer", headers: {}, body: "",
 });
 
-function conversationOf(value: unknown): (PlatformConversation & { shared: boolean; team?: string }) | undefined {
+function conversationOf(value: unknown): (PlatformConversation & { shared?: boolean; team?: string }) | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { id, name, is_im: direct, is_ext_shared: shared, context_team_id: team } = value as Record<string, unknown>;
   if (typeof id !== "string" || !channel.test(id) || typeof name !== "string" || !name.trim() || direct === true) return undefined;
-  return { id, name: "#" + name, shared: shared === true, ...(typeof team === "string" && team ? { team } : {}) };
+  return { id, name: "#" + name, ...(typeof shared === "boolean" && { shared }), ...(typeof team === "string" && team ? { team } : {}) };
 }
 
 export const slackConversations: ChatConversations = {
   name: "Slack",
   files: slackFiles,
+  members: {
+    list: (conversation, cursor) => get("conversations.members", { channel: conversation, limit: "200", ...(cursor && { cursor }) }),
+    read(response) {
+      const result = responseData(response);
+      if ("failed" in result) return result;
+      const { members, response_metadata: meta } = result.data as { members?: unknown; response_metadata?: { next_cursor?: unknown } };
+      if (!Array.isArray(members) || !members.every(id => typeof id === "string" && /^[UW][A-Z0-9]+$/.test(id))) return { failed: "unknown" };
+      if (meta?.next_cursor !== undefined && typeof meta.next_cursor !== "string") return { failed: "unknown" };
+      // The channel grants return user IDs. Profile names would require a separate people-directory permission.
+      return { members, ...(meta?.next_cursor && { next: meta.next_cursor }) };
+    },
+  },
   fits: text => slackTextLength(text) <= slackTextLimit,
   // What the connector builds and was verified against Slack's stand-in: posts, thread replies, edits and mentions.
   can: { post: true, threadReply: slackSupport.threads, edit: slackSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: slackSupport.directMessages, files: true },
@@ -66,7 +78,7 @@ export const slackConversations: ChatConversations = {
     const result = responseData(response);
     if ("failed" in result) return result;
     const found = conversationOf(result.data.channel);
-    return found ? { name: found.name, ...(found.team ? { workspace: found.team } : {}), sharedOutside: found.shared } : { failed: "unknown" };
+    return found ? { name: found.name, ...(found.team ? { workspace: found.team } : {}), sharedOutside: found.shared === true, ...(found.shared === false && { internalRoster: true }) } : { failed: "unknown" };
   },
   list: cursor => get("conversations.list", { types: "public_channel,private_channel", exclude_archived: "true", limit: "200", ...(cursor ? { cursor } : {}) }),
   listed(response: PlatformResponse): PlatformConversations | PlatformFailure {

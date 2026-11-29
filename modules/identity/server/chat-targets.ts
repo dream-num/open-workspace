@@ -22,6 +22,7 @@ import { knownInstallation, type StoredInstallation } from "./chat-platform-repo
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
 import english from "./messages.ts";
+import { readTargetMembers } from "./chat-target-members.ts";
 import chinese from "./messages.zh-CN.ts";
 
 /*
@@ -35,6 +36,7 @@ import chinese from "./messages.zh-CN.ts";
  */
 
 export interface ChatTargetServices extends ChatPlatformServices {
+  rosterKey(): Buffer;
   registry?: Pick<CapabilityRegistry, "check">;
   targets: ChatTargetRepository;
   forward?(): ChatForwardDispatch | undefined;
@@ -512,8 +514,25 @@ export function chatTargets(chat: ChatTargetServices) {
     && (!use.ruleFlowTarget || (use.purpose === "flow" && Boolean(use.flow?.event && use.delivery)))
     && (use.purpose === "rule" ? context.actor.kind === "system" && use.rule !== undefined && context.actor.id === ruleActorId(use.rule.id) : context.actor.kind !== "system");
 
+  const routeOf = (row: StoredTarget) => digest(JSON.stringify([row.platform, row.connection, row.installation, row.conversation, row.addressKey]));
+
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
   const port: ChatTargets = {
+    async ruleMembers(context, id, route, after, authorizeSource) {
+      async function select() {
+        if (context.actor.kind !== "person" || context.role === "guest") return;
+        const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
+        if (!role || role === "guest") return;
+        const row = await targets.get(context.workspace, id);
+        if (!row || row.connection !== "app" || !row.installation || !row.conversation || routeOf(row) !== route ||
+            !await mayUse({ ...context, role }, row, { purpose: "rule" }, groupsOf(context))) return;
+        const connection = await repository.installation(context.workspace, row.installation);
+        const connector = platforms.get(row.platform)?.conversations;
+        if (connection?.state !== "active" || connection.platform !== row.platform || !connector?.members) return;
+        return { connection, conversation: row.conversation, connector };
+      }
+      return readTargetMembers(chat, context, id, route, after, select, authorizeSource);
+    },
     fits(target, text) {
       const connector = target.connection === "webhook" ? platforms.webhook(target.platform) : platforms.get(target.platform)?.conversations;
       // App connectors that send the complete payload and report a refusal need no truncation-specific preflight.
@@ -570,7 +589,7 @@ export function chatTargets(chat: ChatTargetServices) {
       const row = await targets.get(context.workspace, id);
       if (row && await mayUse(context, row, use, groups) && await usable(row)) {
         // Administrators may replace a webhook under the same public name and target id. Bind a preview to its actual route.
-        const routingVersion = digest(JSON.stringify([row.platform, row.connection, row.installation, row.conversation, row.addressKey]));
+        const routingVersion = routeOf(row);
         found.push({ ...target(row), routingVersion });
       }
     }

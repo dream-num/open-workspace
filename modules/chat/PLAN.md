@@ -129,6 +129,8 @@ BR9 still owns durable identity for genuine messages received through a paired o
 - [x] Show members the destination in the header and notify active managers of a stopped rule. Let administrators inspect, pause and remove rules and set per-source outside policy.
 - [x] Bind group conversations and spaces to a department in Admin and apply the chosen-departments policy to pending sends and file copies. [Owner decision](https://github.com/dream-num/open-workspace/issues/506#issuecomment-7252186502).
 
+- [x] Let a source member open and page through the people the installed channel app can identify. Withhold members when the provider, saved route, source or viewer no longer permits it. The [desktop case](../../tests/chat-rule-members.spec.ts) covers deliberate keyboard access and pagination.
+
 BAT-05 covers the published HTTP/MCP, two database adapters, actual provider-boundary revocation, and a three-account desktop scenario in [the Chat recipient suite](../../tests/chat-recipients.spec.ts).
 
 

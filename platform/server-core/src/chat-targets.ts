@@ -63,6 +63,9 @@ export interface ChatTargetQuery extends ChatTargetUse {
 
 export interface ChatTargets {
   /** A webhook can impose a smaller text or encoded byte limit than native Chat. */
+  /** Read one page for a stored standing rule after the caller and its exact source are authorized. */
+  ruleMembers?(context: ExecutionContext, target: string, routingVersion: string, cursor: string | undefined, authorizeSource: () => Promise<void>):
+    Promise<{ members: string[]; next?: string } | undefined>;
   fits?(target: ChatTarget, text: string): boolean;
   /** Current reason a standing rule lost its previously authorized destination. Only the rule itself can ask. */
   ruleRefusal?(context: ExecutionContext, target: string, use: ChatTargetUse): Promise<"targetRemoved" | "connectionOff" | "policy" | undefined>;

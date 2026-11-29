@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
 import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarget, type TargetSent } from "@open-workspace/core/chat-platform-targets";
 import { mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
-import { authorizationDetailType } from "@open-workspace/core/grant";
+import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import { routes } from "@open-workspace/core/api";
 import { chatPlatformCapabilities as installations, chatPlatformEvents, ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
@@ -66,6 +66,10 @@ function platforms() {
   let onSlot: (() => Promise<void>) | undefined;
   let onUpload: (() => Promise<void>) | undefined;
   let inChannel = true, scoped = true;
+  let onRoster: (() => Promise<void>) | undefined;
+  let sharedRoster = false;
+  let externalGroup: boolean | undefined = false;
+  const rosterQueries: string[] = [];
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
     // A Slack Connect channel, and a channel of another team, which a link to this workspace's address name may still reach.
     { id: "C0PARTNER", name: "sales-partners", is_ext_shared: true }, { id: "C0ELSEWHR", name: "elsewhere", context_team_id: "T0OTHER" }]
@@ -86,6 +90,22 @@ function platforms() {
       if (onUpload) { const run = onUpload; onUpload = undefined; await run(); }
       return answer(200, "OK");
     }
+    if (["open.feishu.cn", "open.larksuite.com"].includes(address.hostname) && !address.pathname.includes("/bot/v2/hook/")) {
+      if (address.pathname === "/open-apis/auth/v3/tenant_access_token/internal") {
+        const credentials = JSON.parse(body);
+        assert.equal(credentials.app_secret, "test-group-secret");
+        return answer(200, { code: 0, tenant_access_token: "test-group-token", expire: 7200 });
+      }
+      assert.equal(headers.authorization, "Bearer test-group-token");
+      if (address.pathname === "/open-apis/bot/v3/info") return answer(200, { code: 0, bot: { open_id: "ou_groupbot" } });
+      if (address.pathname === "/open-apis/im/v1/chats/oc_sales") return answer(200, { code: 0, data: { name: "Group sales", external: externalGroup } });
+      if (address.pathname === "/open-apis/im/v1/chats/oc_sales/members") {
+        assert.equal(address.searchParams.get("member_id_type"), "open_id");
+        if (onRoster) { const run = onRoster; onRoster = undefined; await run(); }
+        return answer(200, { code: 0, data: { items: [{ member_id_type: "open_id", member_id: "ou_sales", name: "Sales colleague" }], has_more: false } });
+      }
+      return answer(404);
+    }
     if (address.hostname === "slack.com") {
       assert.equal(headers.authorization, `Bearer ${BOT_TOKEN}`);
       const method = address.pathname.slice("/api/".length);
@@ -101,7 +121,14 @@ function platforms() {
       if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
       if (method === "conversations.info") {
         const channel = channels.find(item => item.id === address.searchParams.get("channel"));
-        return answer(200, channel ? { ok: true, channel } : { ok: false, error: "channel_not_found" });
+        return answer(200, channel ? { ok: true, channel: { ...channel, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
+      }
+      if (method === "conversations.members") {
+        assert.equal(address.searchParams.get("channel"), "C0SALES01");
+        const cursor = address.searchParams.get("cursor") ?? "";
+        rosterQueries.push(cursor);
+        if (onRoster) { const change = onRoster; onRoster = undefined; await change(); }
+        return answer(200, { ok: true, members: cursor === "page2" ? ["W0GRACE"] : ["U0ADA"], response_metadata: { next_cursor: cursor ? "" : "page2" } });
       }
       if (method === "conversations.list") return answer(200, { ok: true, channels });
       if (method === "chat.postMessage") {
@@ -125,7 +152,9 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, slackTexts, uploads, sharedFiles, afterSlot: (work: () => Promise<void>) => { onSlot = work; }, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
+  return { transport, removed, posts, slackTexts, uploads, sharedFiles, rosterQueries,
+    setExternalGroup: (external: boolean | undefined) => { externalGroup = external; },
+    whileReadingMembers: (work: () => Promise<void>) => { onRoster = work; }, setSharedRoster: (value: boolean) => { sharedRoster = value; }, afterSlot: (work: () => Promise<void>) => { onSlot = work; }, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -426,6 +455,62 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const ruleSource = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Recurring sales updates", people: ["grace"] }, bob);
       const postForRule = (text: string) => ok("chat.message.send", { conversation: ruleSource.id, text }, grace);
       await postForRule("BAT-05 old private message");
+      // The active channel roster is requested explicitly; listing a room or supervising another person's rule only shows its saved destination.
+      const rosterRoom = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Channel roster", people: ["grace"] }, bob);
+      const rosterRule = await ok<RuleReceipt>("chat.forwardrule.create", { conversation: rosterRoom.id, recipient: { kind: "target", id: channel.id }, operation: "read-channel-people" }, bob);
+      const rosterInput = { conversation: rosterRoom.id, rule: rosterRule.rule.id, target: channel.id };
+      const rosterId = "chat.forwardrule.members";
+      const queryRoster = (input: object, who: Headers = grace) => ok<{ members?: string[]; next?: string }>(rosterId, input, who);
+      await ok("chat.forwardrule.list", { conversation: rosterRoom.id }, grace);
+      assert.ok(!JSON.stringify(await ok("chat.forwardrule.supervise", {})).includes("U0ADA"));
+      assert.equal(stand.rosterQueries.length, 0);
+      assert.equal((await call(rosterId, rosterInput)).status, 404, "a nonmember administrator cannot inspect this private rule");
+      assert.equal((await call(rosterId, { ...rosterInput, target: board.id }, grace)).status, 404, "knowing a second target does not make it part of the stored rule");
+      const initial = await queryRoster(rosterInput);
+      assert.deepEqual(initial.members, ["U0ADA"]);
+      assert.ok(initial.next);
+      const second = await mcp("tools/call", { name: "chat_forwardrule_members", arguments: { ...rosterInput, after: initial.next } }, grace);
+      assert.deepEqual(JSON.parse(second.body.result.content[0].text), { members: ["W0GRACE"] });
+      assert.equal((await call(rosterId, { ...rosterInput, after: initial.next }, bob)).status, 400, "another source member cannot reuse the native cursor");
+      assert.equal((await call(rosterId, { ...rosterInput, after: "page2" }, grace)).status, 400);
+      assert.deepEqual(stand.rosterQueries, ["", "page2"]);
+      const grantItem = (kind: string, item: string): AuthorizationDetail => ({ type: authorizationDetailType, actions: ["read"], resource: { kind, id: item } });
+      const onlyRoom = await ws.app("Read one source room", grace, { scope: "read", items: [grantItem("chat.conversation", rosterRoom.id)] });
+      const oneRoute = await ws.app("Read the rule recipient", grace, { scope: "read", items: [grantItem("chat.conversation", rosterRoom.id), grantItem("chat.target", channel.id)] });
+      assert.notEqual((await call(rosterId, rosterInput, onlyRoom.headers)).status, 200);
+      assert.deepEqual((await queryRoster(rosterInput, oneRoute.headers)).members, ["U0ADA"]);
+      stand.scopes(false);
+      assert.deepEqual(await queryRoster(rosterInput), {}, "the provider can refuse an older bot's scope");
+      stand.scopes(true);
+      stand.whileReadingMembers(async () => { await ok(installations.update.id, { id: installation, state: "off" }); });
+      assert.deepEqual(await queryRoster(rosterInput), {}, "disabling the installation while the provider reply is pending withholds its members");
+      await ok(installations.update.id, { id: installation, state: "on" });
+      stand.whileReadingMembers(async () => { stand.setSharedRoster(true); });
+      assert.deepEqual(await queryRoster(rosterInput), {}, "a Slack Connect channel cannot release a roster read before the change");
+      stand.setSharedRoster(false);
+      stand.whileReadingMembers(async () => { await ok(ops.update.id, { id: channel.id, audience: { who: "groups", groups: ["board"] } }); });
+      assert.deepEqual(await queryRoster(rosterInput), {}, "the final native reply cannot disclose members after the viewer loses the target");
+      await ok(ops.update.id, { id: channel.id, audience: { who: "everyone" } });
+      stand.whileReadingMembers(async () => { await ok("chat.member.remove", { conversation: rosterRoom.id, user: "grace" }, bob); });
+      assert.deepEqual(await queryRoster(rosterInput), {}, "losing the source while the provider returns its roster suppresses the collected names");
+      assert.equal((await call(rosterId, rosterInput, grace)).status, 404);
+      await ok("chat.forwardrule.remove", { rule: rosterRule.rule.id, expectedVersion: 1 }, bob);
+      for (const platform of ["feishu", "lark"]) {
+        const app = (await ok<{ installation: { id: string } }>(installations.create.id, { platform, appName: "Group roster" })).installation.id;
+        await ok(installations.update.id, { id: app, credentials: { appId: "cli_" + platform, appSecret: "test-group-secret", verificationToken: "test-verification", encryptKey: "test-encryption" } });
+        const group = await ok<AdministeredTarget>(ops.create.id, { platform, connection: "app", installation: app, conversationId: "oc_sales" });
+        const groupRule = await ok<RuleReceipt>("chat.forwardrule.create", { conversation: ruleSource.id, recipient: { kind: "target", id: group.id }, operation: "inspect-" + platform }, bob);
+        const selection = { conversation: ruleSource.id, rule: groupRule.rule.id, target: group.id };
+        assert.deepEqual((await queryRoster(selection)).members, ["Sales colleague (ou_sales)"]);
+        stand.whileReadingMembers(async () => { stand.setExternalGroup(true); });
+        assert.deepEqual(await queryRoster(selection), {}, "an internal group becoming external suppresses the held native roster");
+        stand.setExternalGroup(undefined);
+        assert.deepEqual(await queryRoster(selection), {}, "an unreported group visibility cannot qualify the roster");
+        stand.setExternalGroup(false);
+        await ok("chat.forwardrule.remove", { rule: groupRule.rule.id, expectedVersion: 1 }, bob);
+        await ok(ops.remove.id, { id: group.id });
+        await ok(installations.remove.id, { id: app });
+      }
       const ruleAddress = webhookAddresses.teams + "-standing-rule";
       const ruleTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: ruleAddress, conversation: "Standing sales" });
       const operation = { conversation: ruleSource.id, recipient: { kind: "target", id: ruleTarget.id }, operation: "sales-standing-target" };
@@ -463,6 +548,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal((await call("chat.forwardrule.preview", proposed, grace)).status, 403);
       assert.equal(stand.posts.length, existingPosts, "a manager's example sends nothing");
       const createdRule = await ok<RuleReceipt>("chat.forwardrule.create", operation, bob);
+      const beforeWebhook = stand.rosterQueries.length;
+      assert.deepEqual(await queryRoster({ conversation: ruleSource.id, rule: createdRule.rule.id, target: ruleTarget.id }), {});
+      assert.equal(stand.rosterQueries.length, beforeWebhook, "a webhook cannot identify its people");
       const readRules = await mcp("tools/call", { name: "chat_forwardrule_list", arguments: { conversation: ruleSource.id } }, grace);
       assert.equal(JSON.parse(readRules.body.result.content[0].text).rules[0].rule.id, createdRule.rule.id);
       await postForRule("BAT-05 first new message");

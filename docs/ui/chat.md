@@ -173,6 +173,8 @@ More options → Space settings → Automatic forwarding opens the standing-rule
 
 In the private desktop capture at 1440 × 900 the settings dialog measured 453 × 470 CSS pixels around the two-person source and destination. Its Close button was 40 pixels high. The conversation header measured 65 pixels including its border. Both its heading and its forwarding status fit inside that height. The recipient field uses the shared picker and the space settings use the existing Chat dialog. Google Chat's measured space header, menu and settings appear above. This cross-platform standing-rule control has no directly measured Google equivalent.
 
+In the 1440 × 900 desktop fixture, Show members reads the selected app destination on activation. The continuation control measured 309 × 40 CSS pixels. Keyboard activation followed by Show more members displayed both pages in the same dialog. Opening the settings alone made zero requests for destination members. Webhooks and unavailable membership display Unknown.
+
 Before enabling a standing rule, its manager sees the proposed destination and rendered example. They can write a sample or choose a recent readable source message. That message's file links retain their access and show the same restriction notice as a manual forward. At 1440 × 900 the example selector measured 405 × 56 CSS pixels. The [production browser check](../../tests/flows-chat-message.spec.ts) captures it before saving and verifies that previewing creates neither a rule nor a message.
 
 ## Reviewing an assistant reply in desktop Chat

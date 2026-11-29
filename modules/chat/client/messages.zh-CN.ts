@@ -28,6 +28,8 @@ export default {
   "chat.rules.why.targetRemoved": "目标已不可用。",
   "chat.rules.why.connectionOff": "连接已关闭。",
   "chat.rules.why.other": "未确认送达。请先检查目标再恢复。",
+  "chat.rules.showPeople": "查看 {name} 的成员",
+  "chat.rules.morePeople": "查看更多 {name} 的成员",
   "chat.rules.destinationMembers": "{name} 成员：{people}",
   "chat.rules.sourceMembers": "{source} 成员：{people}",
   "chat.rules.noMembers": "无成员",

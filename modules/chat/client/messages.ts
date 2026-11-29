@@ -28,6 +28,8 @@ export default {
   "chat.rules.why.targetRemoved": "The destination is unavailable.",
   "chat.rules.why.connectionOff": "The connection is turned off.",
   "chat.rules.why.other": "Delivery was not confirmed. Check the destination before resuming.",
+  "chat.rules.showPeople": "Show members of {name}",
+  "chat.rules.morePeople": "Show more members of {name}",
   "chat.rules.destinationMembers": "{name} members: {people}",
   "chat.rules.sourceMembers": "{source} members: {people}",
   "chat.rules.noMembers": "No members",

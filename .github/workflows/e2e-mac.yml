@@ -108,7 +108,7 @@ jobs:
            result=subprocess.run(['curl','-fLsS','--max-time','8','--config','-','--url',url],capture_output=True,input=headers.encode())
            if result.returncode: return None
            return result.stdout
-          for _ in range(36):
+          for _ in range(180):
            raw=read(f'{base}/runs/{run}/artifacts')
            rows=json.loads(raw)['artifacts'] if raw else []
            item=next((r for r in rows if r['name']==artifact and not r['expired']),None)
@@ -144,7 +144,7 @@ jobs:
            result=subprocess.run(['curl','-fLsS','--max-time','8','--config','-','--url',url],capture_output=True,input=headers.encode())
            if result.returncode: return None
            return result.stdout
-          for _ in range(36):
+          for _ in range(180):
            raw=read(f'{base}/runs/{run}/artifacts')
            rows=json.loads(raw)['artifacts'] if raw else []
            item=next((r for r in rows if r['name']==artifact and not r['expired']),None)
@@ -348,12 +348,6 @@ jobs:
           Path(sys.argv[1]).write_text(json.dumps(dict(os=platform.system(),workers=len(os.sched_getaffinity(0)),gib=round(os.sysconf('SC_PAGE_SIZE')*os.sysconf('SC_PHYS_PAGES')/2**30,2),linuxChrome=bool(linux or pw),windowsChrome=window.exists(),wsl='microsoft' in platform.release().lower())))
           PY
           echo "answer=$state/answer" >> "$GITHUB_OUTPUT"
-      - name: Supply only the temporary public details to the paired private runner
-        uses: actions/upload-artifact@v4
-        with:
-          name: private-receiver-${{ runner.name }}
-          path: ${{ steps.stage.outputs.answer }}
-          retention-days: 1
       - name: Read the paired runner's public identity
         shell: bash
         env:
@@ -373,7 +367,7 @@ jobs:
            result=subprocess.run(['curl','-fLsS','--max-time','8','--config','-','--url',url],capture_output=True,input=headers.encode())
            if result.returncode: return None
            return result.stdout
-          for _ in range(36):
+          for _ in range(180):
            raw=read(f'{base}/runs/{run}/artifacts')
            rows=json.loads(raw)['artifacts'] if raw else []
            item=next((r for r in rows if r['name']==artifact and not r['expired']),None)
@@ -423,6 +417,12 @@ jobs:
           (s/'browser-port').write_text(str(p))
           print('Verified the pinned private browser and loopback-only control: '+v['Browser'])
           PY
+      - name: Supply only the temporary public details to the paired private runner
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-receiver-${{ runner.name }}
+          path: ${{ steps.stage.outputs.answer }}
+          retention-days: 1
       - name: Prove the restricted LAN connection
         shell: bash
         run: |

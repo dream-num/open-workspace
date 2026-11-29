@@ -210,6 +210,8 @@ What the page does with Chinese, Japanese, Korean and Arabic text, as built with
 | A right-to-left interface | Sides are named logically in the stylesheets of the shell, the editor shell and Drive, so the layout turns; the arrows for back, into a folder and into a submenu are mirrored and no other icon. Not offered to anyone yet, and not looked at on a screen |
 | The editors' content | Univer's. Its rendering does not follow a right-to-left direction in the release in use ([decision 0009](../decisions/0009-globalization-baseline.md)); that and the editors' font menu come with G6 |
 
+The [offline font qualification](../parity/release-languages.md#offline-fonts-and-reconnection) records the actual desktop platform fonts for five scripts in Drive and the same-tab recovery of a deployment font.
+
 ## A draft kept on a conflict
 
 EN1 (ENT-001, ENT-002). When a save is refused because the file moved on, keeps failing, or the editor meets a conflict with changes the server had not taken, a dialog over the editor says why and where the changes are: "Your changes are kept as a draft" once the server has them, "Your changes could not be saved" while the tab still holds them, for a protected file (kept nowhere) and without a server. It offers Compare (a table of Where, In the file now and In your draft: cells of a sheet as `Sheet1!A3`, paragraphs of a document as `¶ 2`), Download my changes (disabled with the reason when the file's settings do not let the person download it), Keep mine as a copy (a new file "<name> (my changes)" next to the original, which opens), Later and Keep theirs. A draft found when the file opens is offered in a bar under the toolbar with Review and Discard.

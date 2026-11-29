@@ -19,7 +19,7 @@ The Office languages with 63 installed exports lack the `@univerjs-pro/docs-sdt-
 
 ## Native editor follow-up
 
-Office selects each of the first ten requested languages. Seven have all 64 native exports. German, Brazilian Portuguese and Arabic use every one of their 63 available exports across Sheets, Docs, Slides, Base, Board, PDF and collaboration. Their structured-field controls in Docs load the corresponding English dictionary. All eight languages beyond English and Simplified Chinese still fall back for 5,274 registered application messages. Only English and Simplified Chinese are offered as complete languages in the workspace picker.
+Office selects each of the first ten requested languages. Seven have all 64 native exports. German, Brazilian Portuguese and Arabic use every one of their 63 available exports across Sheets, Docs, Slides, Base, Board, PDF and collaboration. Their structured-field controls in Docs load the corresponding English dictionary. At `46d920ad`, all eight languages beyond English and Simplified Chinese fell back for 5,274 registered application messages. Only English and Simplified Chinese are offered as complete languages in the workspace picker.
 
 The installed desktop browser mounted each of the ten Sheets languages and the Italian fallback, then right-clicked a cell and read the localized Copy command. In Arabic it checked the actual menu’s RTL direction, glyph order and viewport bounds. Three more mounted Docs readers showed their own toolbar language and the English Content Control label. Their network traces identified one off-language entry per document, the structured-field dictionary. The application’s module-level translations, human review, remaining RTL states and fonts still require qualification. [Desktop measurements](../ui/editor.md#native-editor-language-downloads)
 
@@ -41,10 +41,26 @@ The same qualification at `2c55e745` covers all nineteen declared languages. Eac
 
 Both Arabic and Persian declare a right-to-left interface. The inventory asserts those declarations; native shaping, layout, font and reader review require separate qualification.
 
+## Offline fonts and reconnection
+
+On 2026-11-29 the production Drive list showed five synthetic file names in desktop Chrome 158.0.8127.38 at 1440 × 900 on macOS 26.5.1. A same-origin deployment manifest initially returned HTTP 503. Chrome then went offline. While it reported `navigator.onLine` as false, DevTools reported the system fonts and glyph counts below for the five visible name elements. The two sampled characters in each row produced distinct pixel masks, each different from the missing-character reference. Both supported workspace databases produced the same results.
+
+| Name in Drive | Script | Platform font and rendered glyphs |
+| --- | --- | --- |
+| 项目 | Simplified Chinese | PingFang SC (1), Apple SD Gothic Neo (1) |
+| 圖書 | Traditional Chinese | Apple SD Gothic Neo (2) |
+| かな | Japanese | Apple SD Gothic Neo (2) |
+| 한글 | Korean | Apple SD Gothic Neo (2) |
+| عمل | Arabic | Geeza Pro (3) |
+
+When the same tab reconnected, it requested the manifest a second time and loaded exactly one same-origin WOFF2 file. This used the Hebrew subset from the already installed Google Sans Variable 5.3.2; the browser locale selected Hebrew for that part of the test. No request went to another origin. The [GAT-32 Drive case](../../tests/text.spec.ts) ran against SQLite in 12.9 seconds and PostgreSQL in 14.2 seconds. It attaches Chrome's glyph report. The result applies to an already open Drive page on this OS and font installation. A fresh offline launch, other operating systems' font sets and language-specific typography require separate evidence.
+
+The nineteen-language inventory at `38109b9e` counts 5,286 registered application messages after the Office Help additions. English and Simplified Chinese cover all 5,286. Each of the other seventeen has 5,286 English fallbacks. Native editor coverage and the earlier 5,274-message baseline are recorded above.
+
 ## Reproduce the inventory
 
 Run `pnpm exec playwright test tests/release-languages.spec.ts` in the checked-out release. The test attaches a JSON breakdown by language and module, including ICU argument errors, direction, and missing upstream SDK exports. It compares the application's own language declaration with the exact local catalogs, the pinned package exports, and Office's normal choice of locale. It runs without a signed-in account, organization overrides, or external service credentials.
 
 At the measured revision those source dictionaries cover workspace (634), Admin (697), Flows (575), Calendar (209), Chat (353), Copilot (381), Drive (308), Identity (677), Localization (82), Mail (313), Meet (183), Models (246), Notifications (48), Office (104), Organization (133) and Sites (331). Contacts registers an empty source dictionary. This scope counts each ID once per module and omits English embedded in menus and manifest entries, server notifications and the command line. The existing [Chinese browser sweep](../../tests/languages.spec.ts) checks rendered labels including the Office menus. The [language-pack tests](../../tests/language-packs.spec.ts) cover organization-managed packs separately.
 
-The release team's linguistic review, offline font evidence, state-by-state layouts, and the other G10 release scenarios continue under [issue 26](https://github.com/dream-num/open-workspace/issues/26). Only English and Simplified Chinese are currently offered as complete interface languages.
+The release team's linguistic review, font coverage on other systems, state-by-state layouts and the other G10 release scenarios continue under [issue 26](https://github.com/dream-num/open-workspace/issues/26). Only English and Simplified Chinese are currently offered as complete interface languages.

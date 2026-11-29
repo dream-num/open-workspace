@@ -15,7 +15,7 @@ import { TOKENS_CHANGED } from "./brand.ts";
  * A deployment's fonts come from two places, and never from another origin:
  * - the application that builds the page registers the sets it bundles (`registerFonts`), files and all;
  * - a deployment names a manifest beside its page with `<meta name="workspace-fonts" content="fonts/manifest.json">`,
- *   which is fetched once from the page's own origin. Without the tag nothing is asked for.
+ *   which is fetched from the page's own origin and retried on reconnect after failure. Without a tag, no request is made.
  * Sets of scripts nobody has needed yet are not declared to the browser, so a set without `unicodeRange` is not
  * fetched for a page that shows no character of its script.
  */

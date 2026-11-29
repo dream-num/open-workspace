@@ -332,7 +332,10 @@ export function chatTargets(chat: ChatTargetServices) {
             if (pair.root) {
               thread = await repository.pairByNative(pair.installation, pair.conversation, review.rule.id, pair.root);
               // Native projection can arrive while the parent acceptance is still committing its exact Slack identity.
-              if (!thread) throw new RetryLater("The private reply is waiting for its paired parent.", 1000);
+              if (!thread) {
+                if (task.attempts >= task.maxAttempts) return finish(failure("unknown"));
+                throw new RetryLater("The private reply is waiting for its paired parent.", 1000);
+              }
             }
           }
         }

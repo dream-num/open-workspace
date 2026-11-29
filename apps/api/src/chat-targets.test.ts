@@ -226,6 +226,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const same = await call(ops.create.id, { platform: "slack", connection: "app", installation: id, conversationId: "C0SUPPORT" });
     const different = await call(ops.create.id, { platform: "teams", connection: "webhook", address: webhookAddresses.teams, conversation: "Blank" });
     const room = await call("chat.conversation.create", { kind: "space", name: "Private board", people: ["native-reader"] });
+    const earlierNative = await call("chat.message.send", { conversation: room.id, text: "Native topic predating the pairing" }, reader);
     const pair = { conversation: room.id, recipient: { kind: "target", id: source.id }, operation: "pair-the-board-channel", receivePrivateText: true };
     assert.equal((await ws.capability("chat.forwardrule.create", pair, owner)).status, 403);
     await call(installations.update.id, { id, privateChannelMessages: true });
@@ -233,6 +234,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.capability("chat.forwardrule.create", { ...pair, recipient: { kind: "target", id: same.id } }, owner)).status, 403);
     const rule = await call("chat.forwardrule.create", pair);
     assert.equal(rule.receivePrivateText, true);
+    await call("chat.message.send", { conversation: room.id, thread: earlierNative.id, text: "An unrelated old thread" }, reader);
+    await flush();
+    assert.equal(stand.slackPosts.length, 0, "a reply to an unpaired historical root stays inside the workspace");
     const words = "The blue cedar shipment leaves Friday.";
     const incoming = async (delivery: string, ts: string, text = words, secret = testSecret, thread?: string) => {
       const body = JSON.stringify({ type: "event_callback", event_id: delivery, team_id: "T0UNIVER", is_ext_shared_channel: false,

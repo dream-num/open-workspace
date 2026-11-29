@@ -65,7 +65,17 @@ export function memoryChat(): ChatRepository {
       async putConversation(entry) {
         const clash = [...t().conversations.values()].find((other) => other.workspace === entry.workspace && entry.directKey && other.directKey === entry.directKey && other.id !== entry.id);
         if (clash) throw new Error("UNIQUE constraint failed: chat_conversations.direct_key");
-        t().conversations.set(key(entry.workspace, entry.id), copy(entry));
+        const id = key(entry.workspace, entry.id);
+        const next = copy(entry);
+        const department = t().conversations.get(id)?.department;
+        if (department) next.department = department;
+        else delete next.department;
+        t().conversations.set(id, next);
+      },
+      async setDepartment(workspace, id, department) {
+        const room = t().conversations.get(key(workspace, id));
+        if (room && department) room.department = department;
+        else if (room) delete room.department;
       },
       discoverable: async (workspace) => copy([...t().conversations.values()]
         .filter((entry) => entry.workspace === workspace && entry.kind === "space" && entry.discoverable && !entry.deletedAt && !entry.allowsGuests)

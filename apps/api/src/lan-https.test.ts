@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { X509Certificate } from "node:crypto";
+import { createPrivateKey, X509Certificate } from "node:crypto";
 import { createServer } from "node:http";
 import { get } from "node:https";
 import { once } from "node:events";
@@ -88,14 +88,30 @@ test("BP1-002: fresh TLS connections use renewed certificates on the running pri
     assert.ok(expected(leaf));
   }
   await waitFor(value => value === next);
+  const later = join(data, "short-chain");
+  const { directory: other } = await initializeLanHttps(later, ip);
+  const replacement = await readFile(join(other, "issuer.pem"));
+  await renewLanHttps(data);
+  const full = await readFile(pem);
+  const leaf = new X509Certificate(full);
+  const key = createPrivateKey(full).export({ type: "pkcs8", format: "pem" });
+  // Clients only know the enrolled root. Both missing and unrelated intermediates must leave a usable chain.
+  for (const extra of ["", replacement.toString()]) {
+    const incomplete = leaf.toString() + extra + key;
+    await writeFile(join(directory, ".replacement"), incomplete);
+    await rename(join(directory, ".replacement"), pem);
+    const normalized = await (await localCertificates(data, ip)).current();
+    assert.deepEqual(normalized.bytes, full);
+    await waitFor(value => value === leaf.fingerprint256);
+  }
   let observed!: () => void;
   const failed = new Promise<void>(resolve => { observed = resolve; });
   t.mock.method(console, "warn", (message: string) => { if (message.includes("could not reload")) observed(); });
   await writeFile(join(directory, ".invalid"), "invalid certificate bundle");
   await rename(join(directory, ".invalid"), pem);
   await Promise.race([failed, delay(5000, undefined, { ref: false }).then(() => assert.fail("The invalid bundle was not observed."))]);
-  assert.equal(await handshake(), next);
+  assert.equal(await handshake(), leaf.fingerprint256);
   await writeFile(join(directory, ".earlier"), due);
   await rename(join(directory, ".earlier"), pem);
-  await waitFor(value => value !== next && value !== new X509Certificate(due).fingerprint256);
+  await waitFor(value => value !== leaf.fingerprint256 && value !== new X509Certificate(due).fingerprint256);
 });

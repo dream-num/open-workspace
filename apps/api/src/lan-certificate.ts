@@ -12,10 +12,12 @@ export async function localCertificates(data: string, ip: string) {
   async function load() {
     const bytes = await readFile(pem);
     const cert = new X509Certificate(bytes);
-    if (!cert.checkIP(ip) || !cert.checkIssued(issuer) || !cert.verify(issuer.publicKey) || !cert.checkPrivateKey(createPrivateKey(bytes))) {
+    const key = createPrivateKey(bytes);
+    if (!cert.checkIP(ip) || !cert.checkIssued(issuer) || !cert.verify(issuer.publicKey) || !cert.checkPrivateKey(key)) {
       throw new Error("The server certificate and key do not match the enrolled LAN identity.");
     }
-    return { bytes, cert };
+    // Always send the enrolled intermediate, even when the on-disk bundle omits it.
+    return { bytes: Buffer.from(cert.toString() + issuer.toString() + key.export({ type: "pkcs8", format: "pem" })), cert };
   }
   return {
     dir,
@@ -27,7 +29,9 @@ export async function localCertificates(data: string, ip: string) {
       if (now >= start + (end - start) * 2 / 3 && end < Date.parse(issuer.validTo)) {
         try {
           await renewLanHttps(data, now, issuer.fingerprint256);
-          return await load();
+          const renewed = await load();
+          if (now < Date.parse(renewed.cert.validFrom) || now >= Date.parse(renewed.cert.validTo)) throw new Error("The renewed LAN certificate is outside its validity period.");
+          return renewed;
         } catch {
           if (now >= end) throw new Error("The expired LAN HTTPS certificate could not be renewed. Check the enrolled issuer and key.");
           return { ...current, warning: "LAN HTTPS renewal failed. The current certificate remains valid until " + current.cert.validTo + "." };

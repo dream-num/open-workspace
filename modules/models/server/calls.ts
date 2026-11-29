@@ -458,8 +458,11 @@ export function createCalls(options: CallsOptions): Calls {
     } catch (error) {
       const failure = failureOf(error, signal);
       if (failure.kind === "rate_limited") {
-        const after = failure.retryAfterMs ?? restMs;
-        await repository.rest(model, now() + after);
+        const at = now();
+        // Provider extensions may give fractional milliseconds; the stored deadline is an integer timestamp.
+        const until = Math.min(8_640_000_000_000_000, at + Math.max(0, Math.ceil(failure.retryAfterMs ?? restMs)));
+        const after = until - at;
+        await repository.rest(model, until);
         const detail = `${failure.message} It asked to wait ${Math.ceil(after / 1000)} s.`;
         await record(call, candidate, attempt, started, "rate_limited", detail);
         return { ok: false, outcome: "rate_limited", detail, retryAfterMs: after };
@@ -489,13 +492,15 @@ export function createCalls(options: CallsOptions): Calls {
     }
     queue(connection);
     const id = randomUUID();
-    let settle!: (outcome: Attempted) => void;
+    let settle!: (outcome: Attempted | Promise<Attempted>) => void;
     const settled = new Promise<Attempted>((resolve) => { settle = resolve; });
     let ran = false;
     waiting.set(id, async (slot) => {
       ran = true;
-      const outcome = await make(call, candidate, index, slot);
-      settle(outcome);
+      // A failed repository read must also release the caller waiting for this slot.
+      const making = make(call, candidate, index, slot);
+      settle(making);
+      const outcome = await making;
       // What the task keeps of the call is a count, never the answer: not the text, and not the audio.
       if (outcome.ok) return Array.isArray(outcome.result) ? { segments: outcome.result.length }
         : "bytes" in outcome.result ? { characters: outcome.result.characters }

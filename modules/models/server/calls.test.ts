@@ -68,6 +68,16 @@ async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => 
 }
 const ask = (text = "What did we decide?") => ({ use: "minutes.summary", messages: [{ role: "user" as const, content: text }] });
 
+test("a failed provider deadline read inside the slot releases the waiting caller", { timeout: 3000 }, async t => {
+  const { service, repository } = await setUp();
+  const before = (await asked("gpt-4.1")).length;
+  const check = t.mock.method(repository, "resting");
+  check.mock.mockImplementationOnce(async () => undefined, 0);
+  check.mock.mockImplementationOnce(async () => { throw new Error("The model deadline store is unavailable."); }, 1);
+  await assert.rejects(service.generate(ask(), context), /deadline store is unavailable/);
+  assert.equal((await asked("gpt-4.1")).length, before);
+});
+
 test("a use is answered by its model through the connection's queue, with the sealed key, and its usage is recorded", async () => {
   const { service, repository } = await setUp();
   const answer = await service.generate(ask(), context);

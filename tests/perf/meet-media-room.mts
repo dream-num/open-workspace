@@ -4,8 +4,9 @@ import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { isIPv4 } from "node:net";
 import { join as pathJoin } from "node:path";
-import { availableParallelism, cpus, freemem, loadavg, tmpdir, totalmem } from "node:os";
+import { availableParallelism, cpus, freemem, loadavg, networkInterfaces, tmpdir, totalmem } from "node:os";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium } from "@playwright/test";
@@ -54,20 +55,33 @@ function microphoneWav() {
 test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: 25 * 60_000 }, async t => {
   const people = Number(process.env.MEET_PEOPLE ?? "8"), workersCount = 2;
   assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
+  // Remote browsers run on dedicated hosts. Their control channels are authenticated tunnels terminating on loopback.
+  const controls = (process.env.MEET_RECEIVER_PORTS || "").split(",").filter(Boolean).map(Number);
+  const listenIp = process.env.MEET_MEDIA_LAN_IP || "127.0.0.1";
+  if (controls.length) {
+    assert.ok(controls.length <= people - 1 && controls.length <= 16 && new Set(controls).size === controls.length);
+    assert.ok(controls.every(port => Number.isInteger(port) && port >= 1024 && port <= 65535), "Use distinct loopback control ports");
+    assert.ok(isIPv4(listenIp) && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(listenIp), "Distributed media needs a private IPv4 interface");
+    assert.ok(Object.values(networkInterfaces()).flat().some(link => link?.address === listenIp && !link.internal), "The director must own the private media address");
+  } else assert.equal(listenIp, "127.0.0.1", "The default profile uses loopback");
   const progress = { requested: people, phase: "starting", join: 0, leave: 0, closedBeforeMeasure: 0, checkpoints: [] };
   if (process.env.MEET_REPORT) t.after(() => writeFile(process.env.MEET_REPORT + ".progress.json", JSON.stringify(progress) + "\n"));
   const clients = new Map();
-  let browser, sourceBrowser;
+  let sourceBrowser;
+  const receiverBrowsers = [], pages = [];
   const directory = await mkdtemp(pathJoin(tmpdir(), "meet-pattern-"));
   const microphone = pathJoin(directory, "microphone.wav");
   await writeFile(microphone, microphoneWav());
   t.after(async () => {
     for (const client of clients.values()) client.close();
-    try { await Promise.all([browser?.close(), sourceBrowser?.close()]); }
+    try {
+      await Promise.allSettled(pages.map(page => page.close()));
+      await Promise.all([...receiverBrowsers.map(browser => browser.close()), sourceBrowser?.close()]);
+    }
     finally { await rm(directory, { recursive: true, force: true }); }
   });
   const secret = randomBytes(32).toString("hex");
-  const media = createMediaService({ engine: await createMediasoupEngine({ workers: workersCount, listenIp: "127.0.0.1", ports: 44000 + Math.floor(Math.random() * 2000) }),
+  const media = createMediaService({ engine: await createMediasoupEngine({ workers: workersCount, listenIp, ports: 44000 + Math.floor(Math.random() * 2000) }),
     nodeId: "capacity", singleRouterReceivers: Math.min(16, people - 2) });
   const service = serveMedia({ service: media, secret });
   const mediaPort = await service.listen(0, "127.0.0.1");
@@ -93,12 +107,19 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const script = compiled[0].output.find(item => item.type === "chunk").code;
   const flags = ["--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
   sourceBrowser = await chromium.launch({ channel: "chrome", args: [...flags, "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + microphone] });
-  browser = await chromium.launch({ channel: "chrome", args: flags });
-  const endpoints = new Set(), pages = [], entered = [];
-  const groupOf = person => person === 0 ? 0 : 1 + Math.floor((person - 1) / 32);
-  for (let i = 0; i <= groupOf(people - 1); i++) {
-    const page = await (i === 0 ? sourceBrowser : browser).newPage();
+  if (controls.length) {
+    for (const port of controls) receiverBrowsers.push(await chromium.connectOverCDP("http://127.0.0.1:" + port));
+  } else receiverBrowsers.push(await chromium.launch({ channel: "chrome", args: flags }));
+  const endpoints = new Set(), entered = [];
+  const hosts = receiverBrowsers.length;
+  // Round-robin listeners across hosts, retaining at most 32 independent receivers on any page.
+  const hostOf = person => (person - 1) % hosts;
+  const groupOf = person => person === 0 ? 0 : 1 + hostOf(person) + hosts * Math.floor((person - 1) / (32 * hosts));
+  const lastGroup = Math.max(...Array.from({ length: people }, (_, person) => groupOf(person)));
+  for (let i = 0; i <= lastGroup; i++) {
+    const page = await (i === 0 ? sourceBrowser : receiverBrowsers[(i - 1) % hosts]).newPage();
     const group = i;
+    pages.push(page);
     await page.exposeFunction("signal", (person, method, input) => {
       assert.equal(groupOf(person), group);
       return clients.get(person).request(method, input);
@@ -106,7 +127,6 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     await page.route("http://127.0.0.1/fixture", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Private media fixture</title>" }));
     await page.goto("http://127.0.0.1/fixture");
     await page.addScriptTag({ content: script });
-    pages.push(page);
   }
   const ports = new Set(), starting = performance.now();
   progress.phase = "joining";
@@ -156,6 +176,12 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const after = await sample(), elapsed = performance.now() - measured, endWorkers = workers();
   const sourceAfter = await pages[0].evaluate(() => meetingFixture.publisherSample());
   const receipts = after.map(row => ({ person: row.person, packets: row.packets - before.get(row.person).packets, bytes: row.bytes - before.get(row.person).bytes, twoTones: row.twoTones }));
+  if (controls.length) {
+    const paths = (await Promise.all(pages.slice(1).map(page => page.evaluate(() => meetingFixture.mediaPaths())))).flat();
+    assert.equal(new Set(paths.map(path => path.person)).size, people - 1);
+    assert.ok(paths.every(path => path.connected && path.protocol === "udp" && path.address === listenIp),
+      "Every receiver must use the private media interface over a connected UDP candidate pair");
+  }
   assert.equal(progress.closedBeforeMeasure, 0, "every admitted person stays connected throughout the sample");
   progress.phase = "leaving";
   const stopped = performance.now();
@@ -167,7 +193,9 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   progress.phase = "finished";
   const report = { people, extraJoinStatus: full.status, senders: 1, receivers: receipts.length, callEpoch: epoch, left: progress.leave, joinMs, leaveMs: Math.round(performance.now() - stopped),
     publisher: { before: sourceBefore, after: sourceAfter },
-    profile: "One two-tone Opus publisher, one selected audio track per receiver, loopback UDP", node: process.version, browser: browser.version(),
+    profile: "One two-tone Opus publisher, one selected audio track per receiver, " + (controls.length ? "private LAN" : "loopback") + " UDP",
+    node: process.version, browser: sourceBrowser.version(),
+    receiverBrowsers: receiverBrowsers.map((browser, index) => ({ version: browser.version(), receivers: receipts.filter(r => hostOf(r.person) === index).length })),
     hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.size,
     sampleMs: Math.round(elapsed), rtpBitsPerSecond: Math.round(receipts.reduce((sum, r) => sum + r.bytes, 0) * 8000 / elapsed),
     workerCpuPercent: endWorkers.map(w => Math.round(100_000 * (w.seconds - firstWorkers.find(p => p.pid === w.pid).seconds) / elapsed)), workerRssKiB: endWorkers.map(w => w.rssKiB),

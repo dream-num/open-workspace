@@ -1051,7 +1051,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
           ...(bounded.summary && { summarizeConversation: bounded.summary.parts }),
-          ...(input.chatAction === "summarizeChat" && { quoteChatMessages: true }),
+          ...((input.chatAction === "summarizeChat" || input.chatAction === "summarizeUnreadChat") && { quoteChatMessages: true }),
           ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
           ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
           ...(input.docAction === "proofreadPassage" && { proofreading: { policy: profile.policy?.text, preferences: preferences.value } }),

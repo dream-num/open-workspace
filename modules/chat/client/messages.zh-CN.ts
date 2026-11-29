@@ -1,5 +1,6 @@
 // Chat's messages in Chinese (ICU MessageFormat), translated from messages.ts.
 export default {
+  "chat.askUnread": "询问{name}的未读消息",
   "chat.rules.outsidePolicy": "转发到工作区外的消息",
   "chat.rules.eligibleSources": "来源会话",
   "chat.rules.scope.all": "所有会话",

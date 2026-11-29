@@ -67,6 +67,11 @@
 .ch-rows { margin: 0; padding: 0 8px 8px; list-style: none; }
 .ch-row { display: flex; align-items: center; gap: 16px; min-height: var(--ow-control-height-60); padding: 8px 16px; border-radius: var(--ow-radius-8); }
 a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
+.ch-row-with-summary { position: relative; }
+.ch-row-with-summary .ch-row { padding-inline-end: 60px; }
+.ch-row-summary { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); opacity: 0; }
+.ch-row-with-summary:hover .ch-row-summary, .ch-row-with-summary:focus-within .ch-row-summary { opacity: 1; }
+@media (hover: none) { .ch-row-summary { opacity: 1; } }
 .ch-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ch-row-name { display: flex; align-items: center; gap: 8px; color: var(--ow-color-on-surface-variant); }
 .ch-row.unread .ch-row-name, .ch-row.unread .ch-row-last { font-weight: var(--ow-font-weight-bold); color: var(--ow-color-on-surface); }

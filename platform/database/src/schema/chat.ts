@@ -501,6 +501,13 @@ export const chatStatements: ChatStatements = {
       WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active' ORDER BY cm.conversation_id`, workspace, user);
     return rows.map((row) => ({ conversation: String(row.conversation_id), unread: Number(row.unread), mentions: Number(row.mentions), threadUnread: Number(row.thread_unread) }));
   },
+  *unreadMessages(workspace, user, conversation, from, limit) {
+    return (yield q(`SELECT m.* FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.position >= ?
+      AND (m.app IS NOT NULL OR m.sender <> ?) AND ${notRemovedNorNotice} AND m.position > ${readOf("?")}
+      AND (m.thread_id = '' OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.workspace_id = m.workspace_id
+        AND f.conversation_id = m.conversation_id AND f.thread_id = m.thread_id AND f.user_id = ? AND f.following = 1))
+      ORDER BY m.position LIMIT ?`, workspace, conversation, from, user, user, user, limit)).map(messageRow);
+  },
   *threadUnread(workspace, user, conversation, roots, from) {
     if (!roots.length) return [];
     const rows = yield q(`SELECT m.thread_id, COUNT(*) AS unread, SUM(CASE WHEN ${mentionsUser("?")} THEN 1 ELSE 0 END) AS mentions FROM chat_messages m

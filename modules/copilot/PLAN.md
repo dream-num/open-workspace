@@ -212,3 +212,5 @@ For an outside app reading or changing its person's existing agent, Copilot look
 - [x] Check a delegated profile change on the stored agent and verify the rename without an audience grant (WAT-26).
 
 The two Sheets reading shortcuts limit the configured model to the active tab or selected A1 range. Workbook inventory and write tools stay outside these calls.
+
+- [x] Summarize the unread timeline and followed thread replies of one selected Chat Home conversation. Chat supplies the reader's unread subset to the existing bounded summary flow.

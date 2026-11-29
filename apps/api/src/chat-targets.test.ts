@@ -122,7 +122,7 @@ function platforms() {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: BAT-01, BAT-02, BAT-04, BAT-05 and BAT-08: native and outside forwarding, permitted file copies and private target administration over HTTP and MCP`,
+  test(`${engine}: BAT-01, BAT-02 and BAT-04 to BAT-08: native forwarding, private flow fields, previews, outside delivery and target administration over HTTP and MCP`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;
       const matrix = await homeserver(t);
@@ -288,6 +288,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const ruleAddress = webhookAddresses.teams + "-standing-rule";
       const ruleTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: ruleAddress, conversation: "Standing sales" });
       const operation = { conversation: ruleSource.id, recipient: { kind: "target", id: ruleTarget.id }, operation: "sales-standing-target" };
+      const existingPosts = stand.posts.length;
+      const realExample = (await ok<{ messages: { id: string; text: string }[] }>("chat.message.list", { conversation: ruleSource.id }, bob)).messages.find(entry => entry.text === "BAT-05 old private message")!;
+      const proposed = { conversation: ruleSource.id, recipient: operation.recipient, example: "Placeholder text", message: realExample.id };
+      const rulePreview = await mcp("tools/call", { name: "chat_forwardrule_preview", arguments: proposed }, bob);
+      assert.deepEqual(JSON.parse(rulePreview.body.result.content[0].text).destinations.map((dest: { text: string }) => dest.text), ["BAT-05 old private message"]);
+      assert.equal((await call("chat.forwardrule.preview", proposed, grace)).status, 403);
+      assert.equal(stand.posts.length, existingPosts, "a manager's example sends nothing");
       const createdRule = await ok<RuleReceipt>("chat.forwardrule.create", operation, bob);
       const readRules = await mcp("tools/call", { name: "chat_forwardrule_list", arguments: { conversation: ruleSource.id } }, grace);
       assert.equal(JSON.parse(readRules.body.result.content[0].text).rules[0].rule.id, createdRule.rule.id);
@@ -607,6 +614,38 @@ for (const engine of ["sqlite", "postgres"] as const) {
         const selfRoom = await ok<{ id: string }>("chat.conversation.self", {});
         const selfMessage = await ok<{ text: string }>("chat.message.get", { conversation: selfRoom.id, message: written.steps[0].outputValue.destinations[1].message });
         assert.equal(selfMessage.text, example.text);
+        // A replacement credential makes the queued route stale while its original address is being read.
+        const heldAddress = webhookAddresses.teams + "-held-flow";
+        const heldTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: heldAddress, conversation: "Held flow" });
+        const heldText = "A queued quote whose destination changed";
+        const onlyOutside = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition: {
+          ...definition, do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: heldText, recipients: [{ kind: "target", id: heldTarget.id }] } } }],
+        } });
+        await ok("automation.flow.turnon", { id: onlyOutside.id, revision: onlyOutside.draftRevision });
+        const queued = await ok<{ run: string }>("automation.flow.run", { id: onlyOutside.id, mode: "live", input: quote });
+        await drive();
+        const receipt = await ok<{ steps: { outputValue: Shown }[] }>("automation.run.get", { id: queued.run });
+        const task = receipt.steps[0].outputValue.destinations[0].task!;
+        let preparing!: () => void, resume!: () => void;
+        const entered = new Promise<void>(resolve => { preparing = resolve; });
+        const released = new Promise<void>(resolve => { resume = resolve; });
+        const reader = secrets.read.bind(secrets);
+        const held = t.mock.method(secrets, "read", async (ref: string) => {
+          const value = await reader(ref);
+          if (value === heldAddress) { preparing(); await released; }
+          return value;
+        });
+        const dispatch = drive();
+        try {
+          await entered;
+          await ok(ops.update.id, { id: heldTarget.id, address: heldAddress + "-replaced" });
+        } finally {
+          resume();
+          held.mock.restore();
+          await dispatch;
+        }
+        assert.equal((await outcome(task))?.sent, false);
+        assert.ok(!stand.posts.some(post => JSON.stringify(post.body).includes(heldText)), "the old and new receivers read zero bytes");
         await ok("drive.access.grant", { id: flow.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
         const shared = await tool<Shown>("chat.flowmessage.preview", example);
         assert.equal(shared.personal, false);
@@ -615,7 +654,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.equal(blocked.state, "failed", JSON.stringify(blocked));
         await drive();
         assert.equal(before().length, 1, "a shared Me anywhere in the selection refuses every recipient");
-
+        const fixed = [recipients[0], recipients[2]];
+        const revised = await ok<{ draftRevision: number }>("automation.flow.update", { id: flow.id, expectedRevision: flow.draftRevision,
+          definition: { ...definition, do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: selected, recipients: fixed } } }] } });
+        await ok("automation.flow.turnon", { id: flow.id, revision: revised.draftRevision });
+        const sharedRun = await runQuote("live");
+        assert.equal(sharedRun.state, "done", JSON.stringify(sharedRun));
+        assert.equal(sharedRun.steps[0].outputValue.personal, false);
+        assert.deepEqual(sharedRun.steps[0].outputValue.destinations.map(entry => entry.state), ["queued", "sent"]);
+        await drive();
+        assert.equal(before().length, 2, "the shared flow may still send to a fixed target and a member id from its data");
+        assert.ok(!JSON.stringify(before()).includes(quote.amount));
       }
       await checkFlowMessage();
 

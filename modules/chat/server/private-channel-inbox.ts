@@ -6,11 +6,12 @@ import type { ChatPrivateInbox, PrivateChannelAddress } from "@open-workspace/se
 import { trackAppEdit } from "./app-posts.ts";
 import type { ChatProvider } from "./provider.ts";
 import type { chatForwarding } from "./forward.ts";
+import type { StoredForwardRule } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
 /** A platform user writes as a labelled app post. They are never added to Chat or resolved to a workspace account. */
 export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatForwarding>, provider: ChatProvider,
-  isOn: (workspace: string) => Promise<boolean>): ChatPrivateInbox {
+  isOn: (workspace: string) => Promise<boolean>): ChatPrivateInbox & { consentSince(row: StoredForwardRule): Promise<number | undefined> } {
   async function active(workspace: string, address: PrivateChannelAddress, at: number) {
     const row = await chat.repository.incomingRule(workspace, address);
     if (!row || row.removed || row.flow || row.rule.state !== "active" || row.activeSince >= at || !row.routingVersion) return;
@@ -30,6 +31,14 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
   }
 
   return {
+    async consentSince(row) {
+      if (!row.incoming) return;
+      const live = await active(row.workspace, row.incoming, Infinity);
+      if (!live || live.row.rule.id !== row.rule.id || live.row.version !== row.version) return;
+      const grant = await forward.targets()?.privateChannelGrant?.(live.context, live.target.id, live.route);
+      if (grant?.installation === row.incoming.installation && grant.conversation === row.incoming.conversation)
+        return Math.max(row.activeSince, grant.since);
+    },
     async binding(workspace, address, at, textLength) {
       if (textLength > MESSAGE_LIMIT) return;
       const row = await chat.repository.incomingRule(workspace, address);

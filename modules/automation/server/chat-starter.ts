@@ -24,9 +24,9 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
   }
   async function pairedSince(context: ExecutionContext, conversation: string, rule: string) {
     const { rules } = await registry.execute("chat.forwardrule.list", { conversation, rule, incomingOnly: true }, context) as
-      { rules: { rule: { id: string; changedAt: number } }[] };
+      { rules: { rule: { id: string }; incomingSince: number }[] };
     const pair = rules.find(row => row.rule.id === rule);
-    return pair?.rule.changedAt;
+    return pair?.incomingSince;
   }
   return {
     async verify(context: ExecutionContext, definition: FlowDocument): Promise<FlowFinding[]> {

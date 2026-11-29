@@ -20,6 +20,7 @@ export interface ForwardRuleView {
   /** The editable Flow that now owns this rule. Reading its file still requires Drive permission. */
   flow?: string;
   receivePrivateText?: boolean;
+  incomingSince?: number;
   destinations: { recipient: RuleRecipient; name: string; members?: string[] }[];
 }
 
@@ -35,7 +36,7 @@ export const setForwardDepartment = {
 } as const;
 
 const recipient = object({ kind: { enum: ["member", "conversation", "target", "outsidePerson"] }, id });
-const view = object({ rule: forwardingRuleSchema, version, sourceName: id, flow: id, receivePrivateText: { type: "boolean" }, destinations: { type: "array", items: object({ recipient, name: id,
+const view = object({ rule: forwardingRuleSchema, version, sourceName: id, flow: id, incomingSince: { type: "integer", description: "Start of the current pairing and installation consent, for an active incoming source." }, receivePrivateText: { type: "boolean" }, destinations: { type: "array", items: object({ recipient, name: id,
   members: { type: "array", items: id, description: "Names the caller may see. Absent when the destination membership is unknown." } }, ["recipient", "name"]) } }, ["rule", "version", "sourceName", "destinations"]);
 const pagination = { after: id, limit: { type: "integer", minimum: 1, maximum: 100 } };
 const page = object({ rules: { type: "array", items: view }, next: id }, ["rules"]);

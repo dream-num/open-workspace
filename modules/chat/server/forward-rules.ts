@@ -27,7 +27,8 @@ export const forwardStopReasons: Record<RuleStopReason, string> = {
   connectionOff: "The destination connection is turned off.", other: "The destination did not confirm delivery. Review it before resuming this rule.",
 };
 export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForwarding>, events?: Pick<Events, "publish">, now = Date.now,
-  handover?: { flows(): ForwardRuleFlows | undefined; member(workspace: string, user: string): Promise<boolean> }) {
+  handover?: { flows(): ForwardRuleFlows | undefined; member(workspace: string, user: string): Promise<boolean> },
+  consentSince?: (row: StoredForwardRule) => Promise<number | undefined>) {
   const repo = chat.repository;
   async function manager(store: ChatRepository, context: ExecutionContext, conversation: string) {
     const entry = await store.conversationMembership(context.workspace, conversation, context.actor.id);
@@ -59,8 +60,15 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       rows = await repo.forwardingRules(context.workspace, source, after, limit + 1);
     }
     const shown = rows.slice(0, limit);
-    const visible = incomingOnly ? shown.filter(row => row.incoming && !row.flow && row.rule.state === "active") : shown;
-    const rules = await Promise.all(visible.map(async row => {
+    const next = rows.length > limit ? shown.at(-1)!.rule.id : undefined;
+    if (incomingOnly) {
+      const eligible = await Promise.all(shown.filter(row => row.incoming && row.rule.state === "active").map(async row => {
+        const incomingSince = await consentSince?.(row);
+        return incomingSince === undefined ? [] : [{ ...publicView(row), incomingSince }];
+      }));
+      return { rules: eligible.flat(), ...(next && { next }) };
+    }
+    const rules = await Promise.all(shown.map(async row => {
       const view = publicView(row);
       if (!source) return view;
       // An administrator supervising a private room sees its approved target name, never the membership of another room.
@@ -72,7 +80,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       }));
       return { ...view, destinations };
     }));
-    return { rules, ...(rows.length > limit && { next: shown.at(-1)!.rule.id }) };
+    return { rules, ...(next && { next }) };
   }
   async function preview(context: ExecutionContext, conversation: string, recipient: RuleRecipient, example: string, message?: string): Promise<ForwardPreview> {
     const room = await manager(repo, context, conversation);

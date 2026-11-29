@@ -4,9 +4,9 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { RequestRecord, RequestRepository } from "@open-workspace/server-core/requests/repository";
-import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import { positionFromCounts, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskRow, taskValues,
+  auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskPositionCountsSql, taskRow, taskValues,
   type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -22,8 +22,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
   const get = sql("SELECT * FROM tasks WHERE id = ?");
   const waiting = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING})`);
   const waitingOf = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING}) AND workspace_id = ?`);
-  const ahead = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'queued' AND run_after <= ?
-    AND (priority < ? OR (priority = ? AND (created_at < ? OR (created_at = ? AND id < ?))))`);
+  const ahead = sql(taskPositionCountsSql("?", "?"));
   const due = sql(`SELECT * FROM tasks WHERE queue = ? AND ((state IN (${WAITING}) AND run_after <= ?) OR (state = 'running' AND lease_until < ?))
     ORDER BY priority, created_at, id LIMIT ?`);
   const running = sql("SELECT workspace_id, COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'running' AND lease_until >= ? GROUP BY workspace_id");
@@ -60,10 +59,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
       return (sql(`SELECT * FROM tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values, limit) as TaskRow[]).map(taskRow);
     },
     waiting: (queue, workspace) => ((workspace === undefined ? waiting.get(queue) : waitingOf.get(queue, workspace)) as { n: number }).n,
-    ahead: (task) => {
-      const priority = task.priority === "interactive" ? 0 : 1;
-      return (ahead.get(task.queue, task.runAfter, priority, priority, task.createdAt, task.createdAt, task.id) as { n: number }).n;
-    },
+    ahead: (task, at, share) => positionFromCounts(task.workspace, share, ahead.all(at, task.id) as unknown as TaskPositionCounts[]),
     due: (queue, now, limit) => (due.all(queue, now, now, limit) as TaskRow[]).map(taskRow),
     running: (queue, now) => Object.fromEntries((running.all(queue, now) as { workspace_id: string; n: number }[]).map((row) => [row.workspace_id, row.n])),
     take: (id, owner, now, leaseUntil) => void take.run(owner, leaseUntil, now, id),

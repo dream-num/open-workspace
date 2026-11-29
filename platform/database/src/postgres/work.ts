@@ -4,9 +4,9 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { RequestRepository } from "@open-workspace/server-core/requests/repository";
-import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import { positionFromCounts, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskRow, taskValues,
+  auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskPositionCountsSql, taskRow, taskValues,
   type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
 import { lockResource, repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
@@ -45,10 +45,9 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     waiting: (on, queue, workspace) => workspace === undefined
       ? count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue])
       : count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING}) AND workspace_id = $2`, [queue, workspace]),
-    ahead(on, task) {
-      const priority = task.priority === "interactive" ? 0 : 1;
-      return count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state = 'queued' AND run_after <= $2
-        AND (priority < $3 OR (priority = $3 AND (created_at < $4 OR (created_at = $4 AND id < $5))))`, [task.queue, task.runAfter, priority, task.createdAt, task.id]);
+    async ahead(on, task, at, share) {
+      const result = await on.query<TaskPositionCounts>(taskPositionCountsSql("$1", "$2"), [at, task.id]);
+      return positionFromCounts(task.workspace, share, result.rows);
     },
     due: (on, queue, now, limit) => rows(on, `SELECT * FROM tasks WHERE queue = $1 AND ((state IN (${WAITING}) AND run_after <= $2) OR (state = 'running' AND lease_until < $2))
       ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit]),

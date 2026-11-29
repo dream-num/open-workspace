@@ -60,6 +60,24 @@ export interface TaskFilter {
   limit: number;
 }
 
+/** One organization's eligible work at a single queue read. No task input or actor leaves the store. */
+export interface TaskPositionCounts { workspace: string; live: number; pending: number; earlier: number }
+
+/** Rank by available organization slots, then by the queue's usual priority, creation time and ID. */
+export function positionFromCounts(workspace: string, share: number, counts: TaskPositionCounts[]) {
+  const own = counts.find(row => row.workspace === workspace);
+  if (!own) return 0;
+  const round = Math.floor((own.live + own.earlier) / share);
+  let position = 0;
+  for (const { live, pending, earlier } of counts) {
+    const previousSlots = Math.max(0, round * share - live);
+    const throughThisRound = Math.max(0, (round + 1) * share - live);
+    position += Math.min(pending, previousSlots);
+    position += Math.max(0, Math.min(earlier, throughThisRound) - previousSlots);
+  }
+  return position;
+}
+
 export interface TaskRepository {
   /** Adds a task. When the organization has one of its kind with its idempotency key, answers that one instead. */
   add(task: TaskRecord): Promise<TaskRecord>;
@@ -69,8 +87,8 @@ export interface TaskRepository {
   list(filter: TaskFilter): Promise<TaskRecord[]>;
   /** How many of a queue's tasks wait their turn (queued, waiting or retrying), in all or of one organization. */
   waiting(queue: string, workspace?: string): Promise<number>;
-  /** How many queued tasks of its queue go before this one: due no later, and before it in the order of `due`. */
-  ahead(task: TaskRecord): Promise<number>;
+  /** Snapshot of due work ahead, using each organization's share and its leases at the requested time. */
+  ahead(task: TaskRecord, at: number, organizationShare: number): Promise<number>;
   /**
    * Tasks of a queue that may be taken at `now`, in the order they are due: interactive before batch, then oldest
    * first. That is a task waiting its turn whose time has come, and a running one whose lease ran out.

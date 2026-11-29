@@ -134,6 +134,24 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     assert.deepEqual(ended, [{ state: "done", output: { madeBy: "node-b" } }], "ended once");
   });
 
+  test(`${name}: the public queue position reflects organization shares, due retries and expired leases`, async () => {
+    const store = await make();
+    for (let i = 0; i < 20; i++) await store.add(base("long-" + i, { createdAt: 100 + i }));
+    const short = await store.add(base("short", { workspace: "other", createdAt: 200 }));
+    let at = 1000;
+    const tasks = createTasks({ repository: store, now: () => at });
+    tasks.defineQueue({ name: "test", concurrency: 2, maxWaiting: 100, maxWaitingPerOrganization: 50, timeoutMs: 1000, organizationShare: 1 });
+    assert.equal((await tasks.get(short.id))?.position, 1, "only the first of the twenty can enter this scheduling round");
+    assert.equal(await store.ahead(short, 1000, 2), 2);
+    await store.take("long-0", "worker", 1000, 2000);
+    assert.equal(await store.ahead(short, 2000, 1), 0, "the first organization still holds its only slot");
+    assert.equal(await store.ahead(short, 2001, 1), 1, "an expired lease rejoins due work");
+    await store.add(base("retry", { workspace: "other", priority: "interactive", state: "retrying", runAfter: 3000 }));
+    assert.equal(await store.ahead(short, 2001, 1), 1, "a future retry cannot move the current position");
+    at = 3000;
+    assert.equal((await tasks.get(short.id))?.position, 3, "the due same-organization retry shifts the short task into the next round");
+  });
+
   test(`${name}: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost`, async () => {
     const store = await make();
     await store.add(base("old", { createdAt: 100 }));
@@ -143,7 +161,7 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     await store.add(base("elsewhere", { queue: "other" }));
     assert.deepEqual((await store.due("test", 1000, 10)).map((task) => task.id), ["now", "old", "new"]);
     assert.equal(await store.waiting("test"), 4);
-    assert.equal(await store.ahead((await store.get("new"))!), 2);
+    assert.equal(await store.ahead((await store.get("new"))!, 1000, 10), 2);
     await store.take("now", "p1", 1000, 2000);
     const taken = (await store.get("now"))!;
     assert.deepEqual([taken.state, taken.attempts, taken.leaseOwner, taken.leaseUntil, taken.startedAt], ["running", 1, "p1", 2000, 1000]);

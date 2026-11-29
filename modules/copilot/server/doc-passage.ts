@@ -1,6 +1,6 @@
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { documentPassage, driveDocument, matchesPassage, type ResolvedContext } from "@open-workspace/copilot-contracts";
+import { documentPassage, driveDocument, inlineDocument, matchesPassage, type ResolvedContext } from "@open-workspace/copilot-contracts";
 
 export function selectedDocument(context?: ResolvedContext, proofreading = false) {
   const passage = documentPassage(context);
@@ -75,6 +75,41 @@ export function referencedDocuments(context?: ResolvedContext) {
         throw new WorkspaceError("forbidden", "Only the selected documents can be read for this question.");
       }
       return { id: given.id };
+    },
+  };
+}
+
+/** Editor placement state and its exclusion read belong only to an explicitly requested inline summary. */
+export function ordinaryDocumentContext(context?: ResolvedContext) {
+  if (context?.moduleId !== "office" || (context.providerId !== "office.doc" && context.providerId !== "office.smartdoc")) return;
+  context.contentRefs = context.contentRefs.filter(ref => ref.capability !== "office.doc.read" || ref.input.summaryRevision === undefined);
+  if (context.viewState && typeof context.viewState === "object" && "inlineSummary" in context.viewState) {
+    const { inlineSummary: _summary, ...rest } = context.viewState;
+    context.viewState = Object.keys(rest).length ? rest : undefined;
+  }
+}
+
+/** Only the acknowledged main body is eligible. Office omits the previously accepted native paragraph. */
+export function selectedInlineDocument(context?: ResolvedContext) {
+  const target = inlineDocument(context), file = context?.resources[0];
+  if (!context || !target || !file?.may.edit || context.resources.length !== 1 || context.refused.length ||
+      file.ref.workspace !== target.workspace || file.ref.id !== target.id || context.providerId !== "office." + file.kind ||
+      context.surfaceId !== file.kind + ":" + file.ref.id) throw new WorkspaceError("forbidden", "Open an editable saved document to insert or refresh its summary.");
+  const input = { id: target.id, summaryRevision: target.revision };
+  context.selection = undefined;
+  context.viewState = undefined;
+  context.contentRefs = [{ resource: file.ref, capability: "office.doc.read", input, description: "The current document body, excluding the accepted summary" }];
+  return {
+    allows(entry: CatalogEntry) { return entry.id === "office.doc.read"; },
+    check(capability: string, given: Record<string, unknown>) {
+      if (capability !== "office.doc.read" || given.id !== target.id || given.summaryRevision !== target.revision || Object.keys(given).length !== 2)
+        throw new WorkspaceError("forbidden", "Only this saved document body may be read.");
+      return input;
+    },
+    captureDocument(output: unknown, limit: number) {
+      const text = JSON.stringify(output);
+      if (typeof output !== "string" || text.length > limit) return { text: "The complete document body exceeds the reading allowance.", isError: true, incompleteSource: true as const };
+      return { text, isError: false };
     },
   };
 }

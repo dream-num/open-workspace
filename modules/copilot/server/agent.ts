@@ -63,14 +63,17 @@ export interface AgentTask {
     input: Record<string, unknown>;
     /** Explicit sources are read together before the tool-free answer. */
     documents?: Record<string, unknown>[];
+    /** After the selected Chat read, its live result determines the native document reads. */
+    attachedDocuments?: { name: string; inputs(): Record<string, unknown>[] };
     authorize(readCalls: readonly string[]): Promise<void>;
     /** A Mail reply has one destination chosen by the app. Only its body comes from the model. */
     replyDraft?: { name: string; input: Record<string, unknown> };
     /** The selection produces a piece of text for the person to review before applying it. */
-    proposal?: "chatReply" | "slideTitle";
+    proposal?: "chatReply" | "slideTitle" | "inlineSummary";
     /** Editorial guidance for the tool-free correction pass, separate from agent navigation and service metadata. */
+    reviewSlideText?(paragraphs: string[][]): void;
     proofreading?: { policy?: string; preferences?: string };
-    quoteChatMessages?: boolean;
+    conversationSource?: "chat" | "chatWithDocuments";
     /** Summarize the approved conversation in chronological order within the remaining model calls. */
     summarizeConversation?(available: number): { parts: readonly string[]; limit: number };
   };

@@ -127,7 +127,7 @@ export interface RunView {
   answer: string;
   target?: RunTarget;
   /** What Copilot saw when the run started. */
-  context?: Pick<ResolvedContext, "moduleId" | "surfaceId" | "providerId" | "sight" | "note"> & { resources: ResourceRef[]; identityProposal?: IdentityProposal };
+  context?: Pick<ResolvedContext, "moduleId" | "surfaceId" | "providerId" | "sight" | "note"> & { resources: ResourceRef[]; identityProposal?: IdentityProposal; slideParagraphs?: string[][] };
   /** The version of the profile in effect the run used. */
   profileVersion: string;
   /** The agent provider that ran it, and the use of a model it asked for. */
@@ -162,7 +162,7 @@ export type RunEvent =
   | RunEventOf<"answered", { ask: string; allowed: boolean }>
   | RunEventOf<"steered", { text: string; input?: "voice" }>
   | RunEventOf<"state", { state: RunState }>
-  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string; identityProposal?: IdentityProposal }>;
+  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string; identityProposal?: IdentityProposal; slideParagraphs?: string[][] }>;
 export type RunEventType = RunEvent["type"];
 
 /**
@@ -176,17 +176,17 @@ export const mailActions = ["summarizeConversation", "draftReply"] as const;
 export type MailAction = typeof mailActions[number];
 
 /** Chat shortcuts read only the chosen timeline or thread. A reply stays with its author until they choose to send it. */
-export const chatActions = ["summarizeChat", "summarizeUnreadChat", "draftChatReply"] as const;
+export const chatActions = ["summarizeChat", "summarizeUnreadChat", "summarizeChatWithDocuments", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
 
-export const slideActions = ["summarizeSlide", "suggestSlideTitle"] as const;
+export const slideActions = ["summarizeSlide", "suggestSlideTitle", "reviseSlideText"] as const;
 export type SlideAction = typeof slideActions[number];
 
 export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
 export type SheetAction = typeof sheetActions[number];
 
 /** A finished proofreadPassage returns the replacement, or an empty answer when the selected text needs no change. */
-export const docActions = ["summarizePassage", "suggestRewrite", "proofreadPassage", "summarizeDriveDocument", "referenceDocuments"] as const;
+export const docActions = ["summarizePassage", "suggestRewrite", "proofreadPassage", "summarizeDriveDocument", "referenceDocuments", "inlineDocumentSummary"] as const;
 export type DocAction = typeof docActions[number];
 
 const surfaceActions = { slideAction: slideActions, docAction: docActions, chatAction: chatActions, mailAction: mailActions, sheetAction: sheetActions };
@@ -222,10 +222,36 @@ export function slideTitle(context?: { moduleId: string; providerId?: string; se
   return { workspace: source.resource.workspace, id: source.resource.id, slideId, revision };
 }
 
+/** One selected text box and its saved revision. Its words are fetched only after the author requests them. */
+export function slideTextBox(context?: { moduleId: string; providerId?: string; selection?: unknown; contentRefs?: ContentRef[] } | null) {
+  if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;
+  const selection = context.selection as { slide?: unknown; element?: unknown } | undefined;
+  if (!selection || typeof selection.slide !== "string" || !selection.slide || typeof selection.element !== "string" || !selection.element) return;
+  const source = context.contentRefs?.find(entry => entry.capability === "office.slide.read" &&
+    entry.input.slideId === selection.slide && entry.input.element === selection.element && entry.input.expectedRevision !== undefined);
+  const revision = source?.input.expectedRevision;
+  if (!source || source.resource.type !== "drive.file" || source.input.id !== source.resource.id || Object.keys(source.input).length !== 4 ||
+      typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  return { workspace: source.resource.workspace, id: source.resource.id, slideId: selection.slide, element: selection.element, revision };
+}
+
 export interface DocumentPassage {
   workspace: string;
   id: string;
   range: { start: number; end: number; revision: number; segment?: string };
+}
+
+/** The acknowledged main document revision used to propose and accept an inline summary. */
+export function inlineDocument(context?: { moduleId: string; providerId?: string; contentRefs?: ContentRef[]; viewState?: unknown } | null) {
+  if (context?.moduleId !== "office" || (context.providerId !== "office.doc" && context.providerId !== "office.smartdoc")) return;
+  const [ref] = context.contentRefs ?? [];
+  if (context.contentRefs?.length !== 1 || ref?.capability !== "office.doc.read" || ref.resource.type !== "drive.file" ||
+      ref.input.id !== ref.resource.id || ref.input.range !== undefined) return;
+  const view = (context.viewState as { inlineSummary?: { revision?: unknown; beforeParagraph?: unknown } } | undefined)?.inlineSummary;
+  const revision = ref.input.summaryRevision ?? view?.revision;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  const before = view?.beforeParagraph;
+  return { workspace: ref.resource.workspace, id: ref.resource.id, revision, ...(typeof before === "string" && before && { beforeParagraph: before }) };
 }
 
 export function documentPassage(context?: { moduleId: string; providerId?: string; selection?: unknown; contentRefs?: ContentRef[] } | null): DocumentPassage | undefined {

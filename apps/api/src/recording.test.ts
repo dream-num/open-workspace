@@ -289,11 +289,23 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
   assert.equal((await app.call("GET", `/workspace-api/recording/recordings/${forged.id}/objects/${encodeURIComponent(rejectedObject)}`, undefined, who.ada)).status, 404);
   assert.equal((await capability("recording.recording.export", { recording: forged.id }, who.ada)).status, 404);
 
+  const prepared = await round("retained-windows");
+  assert.equal(prepared.state, "ready");
+  const stored = await app.database.recordings.get("default", prepared.id);
+  const windows = stored!.objects.filter(object => object.speech);
+  assert.equal(windows.length, 4, "the signed manifest's verified microphone windows reach private storage");
+  assert.ok(windows.every(window => window.speech?.original === prepared.objects[0].sha256));
+  assert.deepEqual(prepared.objects.map(object => object.name), [prepared.tracks[0].object]);
+  const privateName = windows[0].name;
+  assert.equal((await app.call("GET", `/workspace-api/recording/recordings/${prepared.id}/objects/${privateName}`, undefined, who.ada)).status, 404);
+  const exports = await capability("recording.recording.export", { recording: prepared.id }, who.ada);
+  assert.deepEqual(exports.body.objects.map((object: { name: string }) => object.name), [prepared.tracks[0].object]);
+
   const slow = await round("slow-finalize");
   assert.equal(slow.state, "ready", "finishing waited in the queue while the recorder worked, and then was whole");
   assert.equal(slow.transcription, "not_configured", "this installation has no transcription consumer");
   const ended = [...await events("recording.recording.partial"), ...await events("recording.recording.failed"), ...await events("recording.recording.ready")];
-  assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "ready"]);
+  assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "ready", "ready"]);
   assert.equal(ended.find((event) => (event.data as { state: string }).state === "ready")?.data && (ended.find((event) => (event.data as { state: string }).state === "ready")!.data as { transcription: string }).transcription, "not_configured");
 });
 

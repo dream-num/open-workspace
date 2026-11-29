@@ -21,6 +21,7 @@ function latch() {
 interface TeamMailbox {
   owner: string; source: string; target: string; password: string; port: number;
   addLater(): Promise<void>; verify(copied: number): Promise<void>;
+  load?: { seed(prefix: string, count: number): Promise<void>; count(): Promise<number> };
 }
 
 /** Exercise the normal queue, capability registry, access checks and sealed source on an actual native mail server. */
@@ -424,8 +425,6 @@ export async function qualifyMigration(t: TestContext, options: {
     assert.equal((await terminal(first.id)).state, "ended");
     await copy(second.id, 1);
     const secondComplete = await copy(second.id, 0);
-    await ok("mail.import.end", { id: second.id, revision: secondComplete.revision });
-    assert.equal((await terminal(second.id)).state, "ended");
     for (const { person: mailbox } of enrollments) {
       await mailbox.verify(2);
       await ok("mail.admin.binding.set", { user: mailbox.owner, address: mailbox.target, bound: true });
@@ -448,6 +447,39 @@ export async function qualifyMigration(t: TestContext, options: {
       assert.equal((await capability("mail.message.search", otherMailbox, actor)).status, 403);
       assert.ok((await tool("mail_message_search", otherMailbox, actor)).isError);
     }
+    let revision = secondComplete.revision;
+    if (second.person.load) {
+      const { load } = second.person, batch = 256;
+      await load.seed("bulk-", batch);
+      const started = performance.now();
+      const full = await copy(second.id, batch);
+      const rate = batch * 1000 / (performance.now() - started);
+      t.diagnostic(engine + ": " + rate.toFixed(1) + " messages/s from MCP admission through published completion");
+      assert.ok(rate >= 20, "MAIL-095 requires at least 20 messages/s");
+      assert.equal(await load.count(), batch + 2);
+
+      await load.seed("after-", batch);
+      const requested = await ok<MailImportView>("mail.import.run", { id: second.id, revision: full.revision });
+      const deadline = Date.now() + 20_000;
+      while (await load.count() <= batch + 2) {
+        assert.ok(Date.now() < deadline, "The actual target did not receive the first new message.");
+        await wait(20);
+      }
+      const stopping = performance.now();
+      await ok("mail.import.stop", { id: second.id, revision: requested.revision });
+      const stopped = await terminal(second.id);
+      const elapsed = performance.now() - stopping;
+      assert.equal(stopped.state, "stopped");
+      assert.ok(elapsed < 10_000, "MAIL-095 requires stopping within ten seconds");
+      const retained = await load.count();
+      assert.ok(retained > batch + 2 && retained < batch * 2 + 2);
+      t.diagnostic(engine + ": stopped in " + Math.round(elapsed) + " ms with " + (retained - batch - 2) + "/" + batch + " new messages committed");
+      const resumed = await copy(second.id, batch * 2 + 2 - retained);
+      await second.person.verify(batch * 2 + 2);
+      revision = resumed.revision;
+    }
+    await ok("mail.import.end", { id: second.id, revision });
+    assert.equal((await terminal(second.id)).state, "ended");
   });
   if (options.browser && origin) {
     await options.browser({ origin, cookie: admin.cookie });

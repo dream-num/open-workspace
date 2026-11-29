@@ -18,12 +18,18 @@ export async function emptyDovecotMailbox(port: number, address: string, passwor
     await session.run('CREATE "Migration"');
     await session.run('CREATE "Migration/Archive"');
   });
+  async function appendBatch(messages: readonly Buffer[], read: boolean) {
+    await use(async session => {
+      for (const bytes of messages) {
+        await session.run('APPEND "Migration/Archive" ', read ? "(\\Seen \\Answered)" : "(\\Flagged)",
+          ' "08-Mar-2021 12:34:56 +0000" ', bytes);
+      }
+    });
+  }
   return {
     address, password, port,
-    async append(bytes: Buffer, read: boolean) {
-      await use(session => session.run('APPEND "Migration/Archive" ', read ? "(\\Seen \\Answered)" : "(\\Flagged)",
-        ' "08-Mar-2021 12:34:56 +0000" ', bytes));
-    },
+    append: (bytes: Buffer, read: boolean) => appendBatch([bytes], read),
+    appendBatch,
     async snapshot() {
       return use(async session => {
         await session.run('EXAMINE "Migration/Archive"');

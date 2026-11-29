@@ -21,6 +21,7 @@ const execute = promisify(execFile);
 const archivePath = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
 const vandelayPath = process.env.WORKSPACE_TEST_VANDELAY_ARCHIVE;
 const dovecotFile = process.env.WORKSPACE_TEST_DOVECOT_FIXTURE;
+const measureRate = process.env.WORKSPACE_TEST_MAIL_IMPORT_RATE === "1";
 const domain = "openworkspace.test";
 const alice = `alice@${domain}`, bob = `bob@${domain}`;
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -48,8 +49,9 @@ function message(id: string, sender = alice, recipient = `Bob <${bob}>`, body = 
 }
 
 test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
-  skip: !dovecotFile && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false, timeout: 120_000,
+  skip: !dovecotFile && !measureRate && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false, timeout: 120_000,
 }, async (t) => {
+  if (measureRate) assert.ok(dovecotFile, "MAIL-095 requires the separate Dovecot fixture.");
   if (dovecotFile) assert.ok(archivePath && vandelayPath && process.env.WORKSPACE_TEST_DATABASE_URL,
     "Independent IMAP qualification requires both native archives and the test PostgreSQL URL.");
   const dovecot: { port: number; passwords: Record<string, string> } | undefined =
@@ -141,11 +143,24 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
       const parent = boxes.list.find((row: { name: string }) => row.name === "Migration");
       if (!parent) return [];
       const names = new Map<string,string>(boxes.list.filter((row: { parentId: string }) => row.parentId === parent.id).map((row: { id: string; name: string }) => [row.id, row.name]));
-      const { query } = await jmap(login, [["Email/query", { accountId, filter: { operator: "OR", conditions: [...names.keys()].map((inMailbox) => ({ inMailbox })) } }, "query"]]);
-      const { messages } = await jmap(login, [["Email/get", { accountId, ids: query.ids,
-        properties: ["id", "blobId", "mailboxIds", "keywords", "receivedAt", "messageId", "hasAttachment"] }, "messages"]]);
+      const limit = source.capabilities["urn:ietf:params:jmap:core"].maxObjectsInGet;
+      assert.ok(Number.isInteger(limit) && limit > 0);
+      const filter = { operator: "OR", conditions: [...names.keys()].map(inMailbox => ({ inMailbox })) };
+      const messages = [];
+      for (let position = 0; ; ) {
+        const { page } = await jmap(login, [["Email/query", { accountId, filter, position, limit, calculateTotal: true }, "page"]]);
+        if (page.ids.length) {
+          const { found } = await jmap(login, [["Email/get", { accountId, ids: page.ids,
+            properties: ["id", "blobId", "mailboxIds", "keywords", "receivedAt", "messageId", "hasAttachment"] }, "found"]]);
+          assert.equal(found.list.length, page.ids.length);
+          messages.push(...found.list);
+        }
+        position += page.ids.length;
+        if (position === page.total) break;
+        assert.ok(page.ids.length && position < page.total);
+      }
       const output = [];
-      for (const email of messages.list as { id: string; blobId: string; mailboxIds: Record<string,boolean>; keywords: Record<string,boolean>; receivedAt: string; messageId: string[]; hasAttachment: boolean }[]) {
+      for (const email of messages as { id: string; blobId: string; mailboxIds: Record<string,boolean>; keywords: Record<string,boolean>; receivedAt: string; messageId: string[]; hasAttachment: boolean }[]) {
         const raw = await fetch(`${base}/jmap/download/${accountId}/${email.blobId}/mail.eml`, { headers: headers(login) });
         assert.equal(raw.status, 200);
         output.push({ id: email.id, message: email.messageId[0], hash: hash(new Uint8Array(await raw.arrayBuffer())), arrival: email.receivedAt,
@@ -193,7 +208,19 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
           expected.push({ hash: hash(bytes), flags: read ? ["$answered", "$seen"] : ["$flagged"] });
         }
         await add("shared-message-id");
-        people.push({ owner, source: from.address, target: to.address, password: from.password, port: from.port,
+        const load = measureRate && "appendBatch" in from ? {
+          async seed(prefix: string, count: number) {
+            const messages = Array.from({ length: count }, (_, index) => message(prefix + index, from.address, to.address));
+            await from.appendBatch(messages, false);
+            expected.push(...messages.map(bytes => ({ hash: hash(bytes), flags: ["$flagged"] })));
+          },
+          async count() {
+            const { found } = await jmap(to.address, [["Email/query", { accountId: to.account, calculateTotal: true, limit: 1 }, "found"]]);
+            assert.equal(typeof found.total, "number");
+            return found.total;
+          },
+        } : undefined;
+        people.push({ owner, source: from.address, target: to.address, password: from.password, port: from.port, load,
           addLater: () => add("late-" + owner),
           async verify(copied: number) {
             const originals = await from.snapshot(), received = await snapshot(to.address, to.account);

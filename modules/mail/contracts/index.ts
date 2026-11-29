@@ -1,3 +1,4 @@
+import type { Availability } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 
 /*
@@ -9,6 +10,10 @@ import type { EventDefinition } from "@open-workspace/core/event";
 
 /** A mailbox whose current readers Mail resolves for the workspace. */
 export const MAILBOX_RESOURCE = "mail.mailbox";
+
+/** Mail's prompted writing feature sends only the instructions the writer enters. */
+export const MAIL_WRITING_USE = "mail.compose";
+export const MAIL_WRITING_PROMPT_LIMIT = 4000;
 
 /** The demonstration domain of the local test (MAIL-011). `.test` is reserved and never reaches the internet (RFC 2606). */
 export const MAIL_TEST_DOMAIN = "openworkspace.test";
@@ -574,6 +579,7 @@ export const MAIL_ATTACHMENTS_LIMIT = 25 * 1024 * 1024;
 
 /** What `mail.status.get` answers, for anyone in the organization. */
 export interface MailStatus {
+  writing?: Availability;
   /** Whether this deployment offers self-hosted mail at all. */
   selfHosted: boolean;
   mode: MailMode;

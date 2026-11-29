@@ -1,6 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import Database from "libsql";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { openPostgres } from "../postgres/database.ts";
@@ -11,9 +12,8 @@ import { openPostgres } from "../postgres/database.ts";
  * both sides. The source is only read. Uploaded bytes stay where they are, in the data directory, which the server
  * keeps using on PostgreSQL.
  *
- * The Univer Server SDK's own records are not moved. Today they are the records of Office conversions, which are
- * made again when a file is converted again. Documents the SDK keeps for collaboration would have to move with
- * the SDK's own tools, which do not exist yet, so a source that has any stops the move with that reason.
+ * Every populated native Office store needs a lossless SDK transfer. Only an absent or empty initialized
+ * Office database can accompany the workspace table copy on this release.
  *
  *   WORKSPACE_DATA=.data WORKSPACE_DATABASE_URL=postgres://… pnpm db:move
  */
@@ -23,6 +23,32 @@ export interface MoveReport { tables: { table: string; rows: number }[] }
 export class MoveRefused extends Error {}
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+/** Both conversion entry points check the same native store before writing to any destination. */
+export function collaborationMoveProblem(directory: string): string | undefined {
+  const filename = resolve(directory, "collaboration.sqlite");
+  let sdk: DatabaseSync | undefined;
+  try {
+    if (!lstatSync(filename, { throwIfNoEntry: false })) return;
+    sdk = new DatabaseSync(filename, { readOnly: true });
+    // Discover and inspect the tables in one SQLite read snapshot. A new SDK table with data also blocks conversion.
+    sdk.exec("BEGIN");
+    const tables = sdk.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name <> 'collaboration_schema_versions' ORDER BY name").all();
+    if (tables.some(table => table.name === "collaboration_units")) {
+      const units = sdk.prepare("SELECT COUNT(*) AS units FROM collaboration_units").get()?.units;
+      if (units) return `The Univer Server SDK keeps ${units} collaborative document${units === 1 ? "" : "s"} here, which this command cannot move yet. Keep this installation on SQLite with a verified backup.`;
+    }
+    for (const table of tables) {
+      if (table.name !== "collaboration_units" && sdk.prepare(`SELECT 1 FROM ${quote(String(table.name))} LIMIT 1`).get()) {
+        return "The local Office collaboration store contains SDK data that cannot be moved to PostgreSQL. Keep this installation on SQLite with a verified backup.";
+      }
+    }
+  } catch {
+    return "The local Office collaboration store could not be inspected. Verify the SQLite backup before converting this installation.";
+  } finally {
+    sdk?.close();
+  }
+}
 
 export async function moveToPostgres(options: { directory: string; url: string }): Promise<MoveReport> {
   const filename = resolve(options.directory, "workspace.sqlite");
@@ -35,17 +61,8 @@ export async function moveToPostgres(options: { directory: string; url: string }
     if (applied.join() !== expected.join()) {
       throw new MoveRefused("The SQLite database is not at this release's schema. Start the server of this release on it once, stop it, and move again.");
     }
-    const collaboration = resolve(options.directory, "collaboration.sqlite");
-    if (existsSync(collaboration)) {
-      const sdk = new Database(collaboration, { readonly: true });
-      try {
-        const table = sdk.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'collaboration_units'").get();
-        const units = table ? (sdk.prepare("SELECT COUNT(*) AS units FROM collaboration_units").get() as { units: number }).units : 0;
-        if (units) throw new MoveRefused(`The Univer Server SDK keeps ${units} collaborative document${units === 1 ? "" : "s"} here, which this command cannot move yet. Nothing was moved.`);
-      } finally {
-        sdk.close();
-      }
-    }
+    const problem = collaborationMoveProblem(options.directory);
+    if (problem) throw new MoveRefused(problem);
 
     const target = await openPostgres(options.url, workspaceMigrations, { max: 1 });
     try {

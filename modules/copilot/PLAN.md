@@ -5,6 +5,8 @@ Docs and Smart Docs offer a read-only summary or rewrite proposal for an acknowl
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
+For a single native document selected in Drive, the panel offers a summary scoped to its current file ID. The server verifies the selected file kind, read operation and caller’s access, then requires a successful read before showing the model’s answer.
+
 ## C1.1: Contracts and profiles
 
 Needs: W6.

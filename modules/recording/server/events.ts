@@ -1,5 +1,5 @@
 import { CALL_RESOURCE } from "@open-workspace/core/call";
-import { recordingStates } from "@open-workspace/core/call-artifacts";
+import { recordingStates, recordingTranscriptionStates } from "@open-workspace/core/call-artifacts";
 import type { EventDefinition } from "@open-workspace/core/event";
 
 /*
@@ -11,7 +11,7 @@ const recording = { type: "string", description: "The recording's id; read it wi
 const call = { type: "string", description: "The call it records; see it with rtc.call.get." } as const;
 const revision = { type: "integer", description: "The recording's revision after the change." } as const;
 const reason = { type: "string", description: "Why, in words." } as const;
-const transcription = { type: "string", enum: ["follows", "not_configured", "not_for_partial"], description: "Whether a transcript follows by the organization's setting recording.transcription." } as const;
+const transcription = { type: "string", enum: [...recordingTranscriptionStates], description: "Whether the original automatic request was admitted and remains eligible for this finished recording. A full queue is reported as queue_full." } as const;
 const event = (type: string, description: string, properties: Record<string, unknown>, required: string[], resource = "recording.recording"): EventDefinition =>
   ({ type, version: 1, description, resource, data: { type: "object", properties, required } });
 

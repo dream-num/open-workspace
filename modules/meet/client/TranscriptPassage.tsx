@@ -31,6 +31,7 @@ export function TranscriptPassage({ transcript, revision, segment, writable, ref
   </div>;
   return <>
     <p lang={segment.language}>{segment.text}</p>
+    {segment.speaker.label && <p>{t("meet.transcript.estimatedVoice", { voice: segment.speaker.label })}</p>}
     {segment.speaker.confirmedUserId && <p>{t("meet.transcript.confirmedSpeaker")} <PersonName id={segment.speaker.confirmedUserId}/></p>}
     {writable && <button type="button" onClick={() => { setText(segment.text); setSpeaker(segment.speaker.confirmedUserId); setError(undefined); edit(true); }}>{t("meet.transcript.correct")}</button>}
   </>;

@@ -5,15 +5,20 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { JoinAnswer } from "@open-workspace/core/call";
 import type { CallRecordingStatus, RecordingView } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { CALLS, type Calls } from "@open-workspace/server-core/calls";
+import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
+import { CALLS, CALL_SCHEDULES, type Calls } from "@open-workspace/server-core/calls";
+import { toolName } from "@open-workspace/core/capability";
+import { MODELS, type ModelService, type TranscribeInput } from "@open-workspace/server-core/models";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { device, mediaStandIn, opus, signalingClient, track, vp8 } from "./rtc-media.testing.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 import { installed } from "./server.ts";
+import { configureSpeech } from "./transcription.testing.ts";
 
 /*
  * Recording a call through the server as it is put together (R5; docs/requirements-rtc-meet.md: RAT-19 to RAT-22, and
@@ -30,8 +35,8 @@ const context = (id: string, workspace = "default"): ExecutionContext => ({
 });
 const people = ["ada", "bob", "cho", "dee"] as const;
 
-async function recorderStandIn(t: TestContext, secret: string) {
-  const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", recorderScript], {
+async function recorderStandIn(t: TestContext, secret: string, sample: boolean) {
+  const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", recorderScript, ...(sample ? ["--opus-sample"] : [])], {
     env: { ...process.env, PORT: "0", WORKSPACE_RECORDING_SECRET: secret }, stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(() => new Promise<void>((resolve) => { if (child.exitCode !== null) return resolve(); child.once("exit", () => resolve()); child.kill(); }));
@@ -46,23 +51,35 @@ async function recorderStandIn(t: TestContext, secret: string) {
   };
 }
 
-async function recording(t: TestContext, engine: "sqlite" | "postgres", variables: Record<string, string> = {}) {
+async function recording(t: TestContext, engine: "sqlite" | "postgres", variables: Record<string, string> = {}, sample = false) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const mediaSecret = randomBytes(32).toString("hex"), recorderSecret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, mediaSecret);
-  const recorder = await recorderStandIn(t, recorderSecret);
+  const recorder = await recorderStandIn(t, recorderSecret, sample);
   let calls!: Calls;
+  let tasks!: Tasks;
+  let authorization!: Authorization;
+  let models: ModelService | undefined;
   const roster = new Map<string, Set<string>>();
+  const organizers = new Map<string, string>();
   // A room its people are in; its first is its host, and owns it, so that a recording of it can be shared.
   const fixture: ServerModule = {
-    manifest: { id: "recfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, AUTHORIZATION] },
+    manifest: { id: "recfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, CALL_SCHEDULES, AUTHORIZATION, TASKS], optional: [MODELS] },
     start(_ctx, services) {
       calls = services.get(CALLS);
+      tasks = services.get(TASKS);
+      authorization = services.get(AUTHORIZATION);
+      models = services.find(MODELS);
+      services.get(CALL_SCHEDULES).register({ type: "recfixture.room", async schedule(workspace, origin) {
+        const organizer = organizers.get(`${workspace}/${origin.id}`);
+        const invitees = [...roster.get(`${workspace}/${origin.id}`) ?? []].filter(id => id !== organizer);
+        return organizer ? { organizer, invitees } : undefined;
+      } });
       calls.origin({ type: "recfixture.room", async admit(ctx, origin) {
         const members = roster.get(`${ctx.workspace}/${origin.id}`);
         return { outcome: members?.has(ctx.actor.id) ? "admit" : "deny", role: [...members ?? []][0] === ctx.actor.id ? "host" : "participant", source: "room.member", reason: "A member of the room" };
       } });
-      services.get(AUTHORIZATION).register({ type: "recfixture.room", async resolve(workspace, ids) {
+      authorization.register({ type: "recfixture.room", async resolve(workspace, ids) {
         return new Map(ids.filter((id) => roster.has(`${workspace}/${id}`)).map((id) => [id, { owner: [...roster.get(`${workspace}/${id}`)!][0], parents: [] }]));
       } });
       return {};
@@ -82,14 +99,15 @@ async function recording(t: TestContext, engine: "sqlite" | "postgres", variable
   const { port } = app.server.app.server.address() as AddressInfo;
   const who = {} as Record<(typeof people)[number], Headers>;
   for (const id of people) who[id] = await app.person(id, "member");
-  async function start(members: string[]) {
+  async function start(members: string[], organizer = members[0]) {
     const room = randomUUID();
     roster.set(`default/${room}`, new Set(members));
+    organizers.set(`default/${room}`, organizer);
     return calls.start(context(members[0]), { mode: "meeting", origin: { type: "recfixture.room", id: room }, operationId: randomUUID() });
   }
   /** Joins, opens the signaling session and its transports, as a device does. */
-  async function enter(headers: Headers, call: string) {
-    const joined = (await app.capability("rtc.call.join", { call }, headers)).body;
+  async function enter(headers: Headers, call: string, admitted?: JoinAnswer) {
+    const joined = admitted ?? (await app.capability("rtc.call.join", { call }, headers)).body;
     assert.equal(joined.media?.state, "ready", JSON.stringify(joined));
     const client = await signalingClient(t, port, headers, { callId: call, endpointId: joined.endpoint, mediaEpoch: joined.call.mediaEpoch });
     await client.ok("session.open", { grant: joined.grant });
@@ -113,7 +131,7 @@ async function recording(t: TestContext, engine: "sqlite" | "postgres", variable
   /** Waits until the call's recording reaches a state, read as its owner. */
   const reaches = (id: string, headers: Headers, states: string[]) => eventually(() => view(id, headers), (found) => states.includes(found.state), `the recording reaches ${states.join(" or ")}`, 30_000);
   const events = (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 });
-  return { app, media, recorder, who, start, enter, eventually, capability, status, view, reaches, events, reopen, repository: app.database.recordings };
+  return { app, media, recorder, tasks, authorization, models: models as ModelService | undefined, who, start, enter, eventually, capability, status, view, reaches, events, reopen, repository: app.database.recordings };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: recording started twice is one recording, everyone sees it, a late track reaches the recorder once it is ready, and an arbitrary exit is refused (RAT-19, RAT-18's label)`, async (t) => {
@@ -272,11 +290,279 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
 
   const slow = await round("slow-finalize");
   assert.equal(slow.state, "ready", "finishing waited in the queue while the recorder worked, and then was whole");
-  assert.equal(slow.transcription, "follows");
+  assert.equal(slow.transcription, "not_configured", "this installation has no transcription consumer");
   const ended = [...await events("recording.recording.partial"), ...await events("recording.recording.failed"), ...await events("recording.recording.ready")];
   assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "ready"]);
-  assert.equal(ended.find((event) => (event.data as { state: string }).state === "ready")?.data && (ended.find((event) => (event.data as { state: string }).state === "ready")!.data as { transcription: string }).transcription, "follows");
+  assert.equal(ended.find((event) => (event.data as { state: string }).state === "ready")?.data && (ended.find((event) => (event.data as { state: string }).state === "ready")!.data as { transcription: string }).transcription, "not_configured");
 });
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an opted-in recording starts one private transcript for the person who recorded it (RTC-048)", async t => {
+  const { app, who, start, enter, capability, eventually, reaches, repository, events } = await recording(t, engine, {
+    WORKSPACE_RECORDING_TRANSCRIPTION: "ready", WORKSPACE_MODULES: "organization,authorization,admin,rtc,recording,recfixture,models,transcription",
+  }, true);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub();
+  t.after(() => model.close());
+  const admin = await app.person("admin", "owner");
+  await app.database.accounts.addAdministrator("admin@example.com", Date.now());
+  await app.database.accounts.claimAdministrator("admin@example.com", "admin");
+  await configureSpeech((id, args) => capability(id, args, admin), model);
+  const response = { task: "transcribe", language: "en", text: "Meeting.", duration: 0.1,
+    segments: [{ id: 0, seek: 0, start: 0.01, end: 0.05, text: "Meeting.", tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }] };
+  assert.ok((await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "whisper-1", responses: [{ transcript: response }] }) })).ok);
+  const call = await start(["ada", "bob"]);
+  const ada = await enter(who.ada, call.id);
+  await ada.publish("microphone");
+  const made = await capability("recording.recording.start", { call: call.id }, who.ada);
+  assert.equal(made.status, 200);
+  const id = made.body.recording.id;
+  await eventually(() => repository.get("default", id), row => row?.tracks.some(track => track.state === "receiving") === true, "the microphone reaches the recorder");
+  await wait(150);
+  assert.equal((await capability("recording.recording.stop", { call: call.id }, who.ada)).status, 200);
+  const finished = await reaches(id, who.ada, ["ready"]);
+  assert.equal(finished.transcription, "follows");
+  const args = { recording: id, sourceRevision: finished.revision };
+  const found = await eventually(() => capability("transcription.transcript.find", args, who.ada), r => Boolean(r.body.transcript), "the completed recording starts a transcript");
+  const transcript = found.body.transcript;
+  const answered = await eventually(() => capability("transcription.transcript.get", { transcript }, who.ada), r => ["ready", "failed"].includes(r.body.state), "the transcript finishes");
+  assert.equal(answered.body.state, "ready", JSON.stringify((await app.database.work.tasks.get(transcript))?.error));
+  assert.deepEqual(answered.body.segments.map((segment: { text: string }) => segment.text), ["Meeting."]);
+  assert.notEqual((await capability("transcription.transcript.get", { transcript }, who.bob)).status, 200);
+  assert.equal((await capability("transcription.transcript.create", { recording: id }, who.ada)).body.transcript, transcript);
+  const reader = await app.app("Transcript reader", who.ada, "read");
+  const read = await app.mcp("tools/call", { name: toolName("transcription.transcript.get"), arguments: { transcript } }, reader.headers);
+  assert.equal(JSON.parse(read.body.result.content[0].text).segments[0].text, "Meeting.");
+
+  const terminal = (await events("recording.recording.ready")).find(event => event.subject === id)!;
+  const replay = { ...terminal, id: randomUUID() };
+  await app.database.work.outbox.atomically(store => store.add(replay, Date.now()));
+  const delivery = () => app.database.work.tasks.byKey("default", "workspace.event.deliver", replay.id + ":transcription.finishedRecording");
+  await eventually(delivery, task => task?.state === "done", "the terminal notice is redelivered");
+  const sent = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string; digest?: string }[];
+  assert.deepEqual(sent.filter(request => request.path === "/v1/audio/transcriptions").map(request => request.digest), [finished.objects[0].sha256]);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": automatic speech respects the original grant, meeting organizer and model choice after Drive filing (RTC-048)", async t => {
+  const { app, who, start, enter, capability, eventually, reaches, repository, events, models, tasks } = await recording(t, engine, {
+    WORKSPACE_RECORDING_TRANSCRIPTION: "ready", WORKSPACE_MODULES: "organization,authorization,admin,files,drive,rtc,recording,recfixture,models,transcription",
+  }, true);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub();
+  t.after(() => model.close());
+  const admin = await app.person("admin", "owner");
+  await app.database.accounts.addAdministrator("admin@example.com", Date.now());
+  await app.database.accounts.claimAdministrator("admin@example.com", "admin");
+  const invoke = (id: string, args: object) => capability(id, args, admin);
+  const capture = async (organizer: string, headers: Headers, beforeStop?: (recording: string) => Promise<void>) => {
+    const call = await start(["ada", "bob"], organizer);
+    const device = await enter(who.ada, call.id);
+    await device.publish("microphone");
+    const ask = () => capability("recording.recording.start", { call: call.id }, headers);
+    let made = await ask();
+    if (await app.confirm(made.body, who.ada)) made = await ask();
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const id = made.body.recording.id as string;
+    await eventually(() => repository.get("default", id), row => row?.tracks.some(track => track.state === "receiving") === true, "the recorder receives a microphone");
+    await beforeStop?.(id);
+    assert.equal((await capability("recording.recording.stop", { call: call.id }, who.ada)).status, 200);
+    await reaches(id, who.ada, ["ready"]);
+    const filed = await eventually(() => repository.get("default", id), row => !!row?.drive, "the original recording is filed");
+    const notice = (await events("recording.recording.filed")).find(event => event.subject === id)!;
+    if (await follow(id)) {
+      await eventually(() => app.database.work.tasks.byKey("default", "workspace.event.deliver", notice.id + ":transcription.finishedRecording"),
+        task => task?.state === "done", "the committed Drive revision is delivered");
+    }
+    return filed!;
+  };
+  const follow = (id: string) => app.database.work.tasks.get("recording-follow:default:" + id);
+  const find = (id: string, revision: number) => capability("transcription.transcript.find", { recording: id, sourceRevision: revision }, who.ada);
+  const noModel = await capture("ada", who.ada);
+  await eventually(() => follow(noModel.id), row => row?.state === "failed", "the unconfigured model is refused");
+  assert.deepEqual((await find(noModel.id, noModel.revision)).body, {});
+
+  const other = await capture("bob", who.ada);
+  assert.equal(other.drive?.owner, "bob");
+  const readSource = async (id: string) => (await capability("recording.recording.get", { recording: id }, who.ada)).body;
+  assert.equal((await readSource(other.id)).transcription, "follows");
+  const noProvider = await eventually(() => follow(other.id), row => row?.state === "failed", "the organizer's unavailable provider is refused");
+  assert.equal(noProvider?.actor.id, "bob");
+  assert.equal(noProvider?.grantId, undefined);
+  const unknown = await capture("unlinked", who.ada);
+  assert.equal((await readSource(unknown.id)).transcription, "not_requested");
+  assert.equal(await follow(unknown.id), undefined);
+  await app.organization("elsewhere", "Elsewhere");
+  await app.person("outside", "member", "elsewhere");
+  const outside = await capture("outside", who.ada);
+  assert.equal((await readSource(outside.id)).transcription, "not_requested");
+  assert.equal(await follow(outside.id), undefined);
+  await configureSpeech(invoke, model);
+  // Hold the organization's actual fifty queue places and submit the next capture through its ordinary route.
+  const parked: string[] = [];
+  try {
+    for (let n = 0; n < 50; n++) {
+      const pending = await tasks.enqueue("transcription.recording.follow", { recording: randomUUID() }, context("ada"), { waitingFor: "Test source to finish." });
+      parked.push(pending.id);
+    }
+    const full = await capture("ada", who.ada);
+    const result = await capability("recording.recording.get", { recording: full.id }, who.ada);
+    assert.deepEqual([result.body.state, result.body.transcription], ["ready", "queue_full"]);
+    assert.ok(result.body.objects[0].sha256);
+    assert.equal(await follow(full.id), undefined);
+    const event = (await events("recording.recording.ready")).find(event => event.subject === full.id);
+    assert.equal((event?.data as { transcription: string }).transcription, "queue_full");
+    assert.deepEqual((await find(full.id, full.revision)).body, {});
+  } finally { for (const id of parked) await tasks.cancel(id); }
+  const program = await app.app("Recording operator", who.ada, "read write");
+  const grant = await app.database.apps.grantOf("default", "ada", program.client);
+  assert.ok(grant);
+  const revoked = await capture("ada", program.headers, async id => {
+    const task = await follow(id);
+    assert.equal(task?.grantId, grant.id);
+    assert.deepEqual(task.scopes, ["read", "write"]);
+    assert.equal((await invoke("identity.grant.revoke", { grant: grant.id, expectedWorkspace: "default" })).status, 200);
+  });
+  const denied = await eventually(() => follow(revoked.id), task => task?.state === "failed", "the parked principal lost its grant");
+  assert.equal(denied?.error?.code, "forbidden");
+  assert.deepEqual((await find(revoked.id, revoked.revision)).body, {});
+  // Hold the actual model's source check after it has a provider slot, before the HTTP request.
+  assert.ok(models);
+  let held: string | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const transcribe = models.transcribe.bind(models);
+  const intercept = t.mock.method(models, "transcribe", (input: TranscribeInput, context: ExecutionContext) => {
+    const audio = input.audio;
+    if (!("authorize" in audio)) return transcribe(input, context);
+    return transcribe({ ...input, audio: { ...audio, async authorize() {
+      held = context.taskId;
+      await gate;
+      await audio.authorize();
+    } } }, context);
+  });
+  const change = (value: "off" | "ready", expectedVersion: number) => invoke("admin.setting.change", { key: "recording.transcription", value, expectedVersion });
+  try {
+    const stopped = await capture("ada", who.ada);
+    await eventually(() => held, Boolean, "the speech worker entered the filed transcript");
+    const row = await app.database.transcripts.get("default", held!);
+    assert.equal(row?.sourceRevision, stopped.revision);
+    assert.equal((await change("off", 0)).status, 200);
+  } finally { release(); intercept.mock.restore(); }
+  await eventually(() => app.database.work.tasks.get(held!), task => task?.state === "failed", "the worker honors the changed organization setting");
+  const requests = async () => {
+    const all = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string; digest?: string }[];
+    return all.filter(request => request.path === "/v1/audio/transcriptions");
+  };
+  assert.equal((await requests()).length, 0);
+  assert.equal((await change("ready", 1)).status, 200);
+  let discharge!: () => void;
+  const resume = new Promise<void>(resolve => { discharge = resolve; });
+  let organizerTask: string | undefined;
+  const suspended = t.mock.method(models, "transcribe", (input: TranscribeInput, context: ExecutionContext) => {
+    const audio = input.audio;
+    if (!("authorize" in audio)) return transcribe(input, context);
+    return transcribe({ ...input, audio: { ...audio, async authorize() {
+      organizerTask = context.taskId;
+      await resume;
+      await audio.authorize();
+    } } }, context);
+  });
+  try {
+    await capture("bob", who.ada);
+    await eventually(() => organizerTask, Boolean, "the organizer enters the provider admission slot");
+    const worker = await app.database.work.tasks.get(organizerTask!);
+    assert.equal(worker?.actor.id, "bob");
+    assert.equal(worker?.grantId, undefined);
+    assert.equal((await invoke("organization.member.update", { userId: "bob", state: "suspended" })).status, 200);
+  } finally { discharge(); suspended.mock.restore(); }
+  await eventually(() => app.database.work.tasks.get(organizerTask!), row => row?.state === "failed" || row?.state === "cancelled", "the suspended organizer has no live speech task");
+  assert.equal((await requests()).length, 0);
+  const kept = await capture("ada", who.ada);
+  const found = await eventually(() => find(kept.id, kept.revision), reply => !!reply.body.transcript, "the filed revision names its one transcript");
+  await eventually(() => app.database.work.tasks.get(found.body.transcript), task => task?.state === "done", "the authorized filed source was transcribed");
+  assert.deepEqual((await requests()).map(entry => entry.digest), [kept.objects[0].sha256]);
+  assert.deepEqual((await find(kept.id, kept.revision - 1)).body, {}, "the pre-filing revision was never submitted");
+});
+
+for (const engine of ["sqlite", "postgres"] as const) for (const backing of ["Drive", "private recording", "shared recording"] as const) {
+  test(`${engine}: three different people organize, start and stop an opted-in meeting using a ${backing} (RTC-048)`, async t => {
+    const drive = backing === "Drive";
+    const { app, who, enter, capability, eventually, repository, events, authorization } = await recording(t, engine, {
+      WORKSPACE_RECORDING_TRANSCRIPTION: "ready", WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet,recording,recfixture,models,transcription" + (drive ? ",files,drive" : ""),
+    }, true);
+    const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+    const model = await startModelStub();
+    t.after(() => model.close());
+    const admin = await app.person("admin", "owner");
+    await app.database.accounts.addAdministrator("admin@example.com", Date.now());
+    await app.database.accounts.claimAdministrator("admin@example.com", "admin");
+    await configureSpeech((id, input) => capability(id, input, admin), model);
+    const ok = async (id: string, input: object, headers = who.ada) => {
+      const answer = await capability(id, input, headers);
+      assert.equal(answer.status, 200, id + ": " + JSON.stringify(answer.body));
+      return answer.body;
+    };
+    const { meeting } = await ok("meet.meeting.create", { cohosts: ["bob", "cho"] });
+    const { join } = await ok("meet.session.join", { code: meeting.code }, who.bob);
+    const call = join.call;
+    await ok("meet.session.join", { code: meeting.code }, who.cho);
+    const mic = await enter(who.bob, call.id, join);
+    await mic.publish("microphone");
+    const limited = await app.app("Audience-restricted recorder", who.bob, { items: [{ ...kindGrant("rtc.call", "record"),
+      resource: { kind: "rtc.call", id: call.id }, audience: "organization" }] });
+    const refused = await capability("recording.recording.start", { call: call.id }, limited.headers);
+    assert.equal(refused.status, 403, "an unverified live-call audience stays restricted");
+    const program = await app.app("Co-host recorder", who.bob, "read write");
+    const record = () => capability("recording.recording.start", { call: call.id }, program.headers);
+    let admitted = await record();
+    if (await app.confirm(admitted.body, who.bob)) admitted = await record();
+    assert.equal(admitted.status, 200, JSON.stringify(admitted.body));
+    const id = admitted.body.recording.id as string;
+    await eventually(() => repository.get("default", id), row => row?.tracks.some(track => track.state === "receiving") === true, "the microphone is recording");
+    const follow = () => app.database.work.tasks.get("recording-follow:default:" + id);
+    const parked = await follow();
+    assert.equal(parked?.actor.id, "ada");
+    assert.equal(parked?.grantId, undefined, "the organizer never inherits the co-host's program grant");
+    const grant = await app.database.apps.grantOf("default", "bob", program.client);
+    assert.ok(grant);
+    await ok("identity.grant.revoke", { grant: grant.id, expectedWorkspace: "default" }, admin);
+    const placeSourceGrant = () => authorization.grant(context("bob"), { workspace: "default", type: "recording.recording", id },
+      { kind: "user", id: "ada" }, "editor");
+    // Exercise an existing explicit source ACL. A live Meet co-host does not gain sharing rights to its origin.
+    if (backing === "shared recording") await placeSourceGrant();
+    await ok("recording.recording.stop", { call: call.id }, who.cho);
+    const finalized = await eventually(() => repository.get("default", id), row => row?.state === "ready" && (!drive || !!row.drive), "the original recording is retained");
+    assert.ok(finalized);
+    const args = { recording: id, sourceRevision: finalized.revision };
+    const requests = async () => {
+      const all = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string; digest?: string }[];
+      return all.filter(request => request.path === "/v1/audio/transcriptions");
+    };
+    if (backing !== "private recording") {
+      if (drive) assert.equal(finalized.drive?.owner, "ada");
+      await eventually(follow, row => row?.state === "done", "the organizer's authorized recording is submitted");
+    } else {
+      await eventually(follow, row => row?.state === "failed", "the organizer lacks access to the co-host's private source");
+      assert.equal((await capability("recording.recording.get", { recording: id }, who.ada)).status, 404);
+      assert.equal((await requests()).length, 0);
+      assert.equal((await capability("recording.recording.share", { recording: id, user: "ada", role: "editor" }, who.bob)).status, 403);
+      await placeSourceGrant();
+      await ok("transcription.transcript.create", { recording: id });
+    }
+    const { transcript } = await ok("transcription.transcript.find", args);
+    assert.ok(transcript);
+    await eventually(() => ok("transcription.transcript.get", { transcript }), row => row.state === "ready", "the private transcript finishes");
+    const read = await app.app("Organizer reader", who.ada, "read");
+    const result = await app.mcp("tools/call", { name: toolName("transcription.transcript.get"), arguments: { transcript } }, read.headers);
+    assert.equal(JSON.parse(result.body.result.content[0].text).id, transcript);
+    for (const other of [who.bob, who.cho, who.dee]) assert.notEqual((await capability("transcription.transcript.get", { transcript }, other)).status, 200);
+    const terminal = (await events(drive ? "recording.recording.filed" : "recording.recording.ready")).find(event => event.subject === id)!;
+    const replay = { ...terminal, id: randomUUID() };
+    await app.database.work.outbox.atomically(store => store.add(replay, Date.now()));
+    await eventually(() => app.database.work.tasks.byKey("default", "workspace.event.deliver", replay.id + ":transcription.finishedRecording"), task => task?.state === "done", "the terminal notice is delivered again");
+    assert.deepEqual((await requests()).map(request => request.digest), [finalized.objects[0].sha256]);
+  });
+}
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an upgrade continues a prematurely completed recording job once, under its original principal (RTC-040, RTC-062)`, async (t) => {
   const { app, repository, who, start, enter, eventually, capability, events, reopen } = await recording(t, engine, { WORKSPACE_WORKER: "off" });

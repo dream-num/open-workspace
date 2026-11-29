@@ -1,9 +1,10 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readdir, readFile, readlink, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
 /*
@@ -31,7 +32,7 @@ export const TEST_DOMAIN = "openworkspace.test";
 const PEOPLE = ["alice", "bob"];
 const OUTSIDE = "check@outside.invalid";
 
-const directory = (data) => join(data, "mail");
+const directory = (data) => resolve(data, "mail");
 const connectionFile = (data) => join(directory(data), "connection.json");
 const binaryOf = (data, version) => join(directory(data), `stalwart-${version}`, "stalwart");
 const secret = () => randomBytes(24).toString("base64url");
@@ -41,20 +42,40 @@ async function exists(path) {
 }
 
 /** A port on the loopback address nothing listens on now, kept for the instance from then on. */
-async function freePort() {
+async function freePort(port = 0) {
   const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address();
+  server.listen(port, "127.0.0.1");
+  try { await once(server, "listening"); }
+  catch (error) {
+    if (error.code === "EADDRINUSE") throw new Error("The managed mail port is in use. Stop its original listener before starting the restored installation on this host.");
+    throw error;
+  }
+  const address = server.address();
   server.close();
   await once(server, "close");
-  return port;
+  return address.port;
 }
 
 async function writePrivate(path, text) {
   const temporary = `${path}.${process.pid}.tmp`;
   await writeFile(temporary, text, { mode: 0o600 });
   await rename(temporary, path);
+}
+
+/** The local test always owns its store under this data directory, including after a restore elsewhere. */
+async function prepareConfiguration(data) {
+  const file = join(directory(data), "config.json");
+  const path = "data/stalwart.sqlite3";
+  if (!await exists(file)) {
+    await writePrivate(file, JSON.stringify({ "@type": "Sqlite", path }));
+    return;
+  }
+  const stored = JSON.parse(await readFile(file, "utf8"));
+  if (stored["@type"] === "Sqlite" && stored.path === path) return;
+  if (stored["@type"] !== "Sqlite" || typeof stored.path !== "string" || !isAbsolute(stored.path) || !stored.path.endsWith("/mail/" + path)) {
+    throw new Error("The local mail test requires its managed SQLite store. Connect a custom mail deployment separately.");
+  }
+  await writePrivate(file, JSON.stringify({ ...stored, path }));
 }
 
 /** Fetches the pinned archive, checks it and unpacks the binary, unless this version is there already. */
@@ -90,7 +111,7 @@ function run(binary, data, connection, recovery) {
     ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}`,
     ...(recovery ? { STALWART_RECOVERY_MODE: "true", STALWART_RECOVERY_MODE_BIND: "127.0.0.1", STALWART_RECOVERY_MODE_PORT: String(connection.port) } : {}),
   };
-  return spawn(binary, ["--config", join(directory(data), "config.json")], { env, stdio: ["ignore", "ignore", "pipe"] });
+  return spawn(binary, ["--config", join(directory(data), "config.json")], { cwd: directory(data), env, stdio: ["ignore", "ignore", "pipe"] });
 }
 
 async function stop(child) {
@@ -108,12 +129,61 @@ function admin(connection, fetcher) {
       method: "POST", signal, headers: { authorization, "content-type": "application/json" },
       body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], methodCalls }),
     });
-    if (!response.ok) throw new Error(`Stalwart answered ${response.status}.`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Stalwart answered ${response.status}.`);
+    }
     const { methodResponses } = await response.json();
     const failed = methodResponses.find(([name]) => name === "error");
     if (failed) throw new Error(`Stalwart refused ${failed[2]}: ${failed[1].type}${failed[1].description ? ` (${failed[1].description})` : ""}`);
-    return Object.fromEntries(methodResponses.map(([, value, id]) => [id, value]));
+    return Object.fromEntries(methodCalls.map(([method, , id]) => {
+      const matches = methodResponses.filter(([, , tag]) => tag === id);
+      if (matches.length !== 1 || matches[0][0] !== method) throw new Error("Stalwart did not return the requested JMAP result.");
+      return [id, matches[0][1]];
+    }));
   };
+}
+
+const runTool = promisify(execFile);
+
+/** A backup and its source have the same port and credentials. Only this newly started process may answer. */
+async function ownsListener(pid, port) {
+  if (!pid) return false;
+  if (process.platform === "darwin") {
+    try {
+      const { stdout } = await runTool("/usr/sbin/lsof", ["-nP", "-a", "-p", String(pid), "-iTCP@127.0.0.1:" + port, "-sTCP:LISTEN", "-Fp"],
+        { timeout: 2000, encoding: "utf8" });
+      const fields = stdout.trim().split("\n");
+      return fields[0] === "p" + pid && fields.some(field => /^f\d+$/.test(field));
+    } catch (error) {
+      if (error.code === 1) return false; // No matching open descriptor.
+      throw error;
+    }
+  }
+  if (process.platform !== "linux") throw new Error("The managed mail listener can be verified only on its supported Linux and macOS platforms.");
+  // /proc/<pid>/net lists sockets across the process's network namespace. Its own fd must point to the listening inode.
+  const root = "/proc/" + pid;
+  const address = "0100007F:" + port.toString(16).toUpperCase().padStart(4, "0");
+  try {
+    const sockets = (await readFile(root + "/net/tcp", "utf8")).trim().split("\n").slice(1).map(line => line.trim().split(/\s+/));
+    const listening = sockets.find(row => row[1] === address && row[3] === "0A");
+    if (!listening) return false;
+    for (const file of await readdir(root + "/fd")) {
+      try { if (await readlink(root + "/fd/" + file) === "socket:[" + listening[9] + "]") return true; }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
+    return false;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+function waitForOwnedMail(child, connection, fetcher = globalThis.fetch) {
+  return waitForMailTest(child, connection, async (url, init) => {
+    if (!await ownsListener(child.pid, connection.port)) throw new Error("The managed mail process does not own its listener yet.");
+    return fetcher(url, init);
+  });
 }
 
 /** A spawn can precede the JMAP listener. Provisioning and callers that need mail immediately use the same check. */
@@ -125,20 +195,30 @@ export async function waitForMailTest(child, connection, fetcher = globalThis.fe
   child.once("error", onStop);
   child.stderr?.resume();
   const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(30_000)]);
+  let probes = 0;
+  let last = "no matching domain list";
   try {
     while (!signal.aborted && child.exitCode === null && child.signalCode === null) {
+      // A warming listener can accept a socket without answering it. Leave time for a fresh authenticated request.
+      const attempt = AbortSignal.timeout(5_000);
+      const probe = AbortSignal.any([signal, attempt]);
+      probes++;
       try {
-        const { ready } = await request([["x:Domain/get", { ids: null, properties: ["name"] }, "ready"]], signal);
-        if (!signal.aborted && Array.isArray(ready?.list)) return;
-      } catch {
-        // A restarting listener can refuse connections before it serves authenticated requests.
+        const { ready } = await request([["x:Domain/get", { ids: null, properties: ["name"] }, "ready"]], probe);
+        if (!probe.aborted && Array.isArray(ready?.list)) return;
+        last = "no matching domain list";
+      } catch (error) {
+        if (signal.aborted) break;
+        if (attempt.aborted) last = "probe timed out";
+        else if (error?.cause?.code === "ECONNREFUSED") last = "connection refused";
+        else last = "request failed";
       }
       await delay(250, undefined, { signal }).catch(() => {});
     }
     if (stopped.signal.aborted || child.exitCode !== null || child.signalCode !== null) {
       throw new Error(`Stalwart stopped before JMAP was ready (${child.signalCode ?? child.exitCode ?? "spawn failed"}).`);
     }
-    throw new Error("Stalwart did not answer the authenticated JMAP readiness check within 30 seconds.");
+    throw new Error(`Stalwart did not answer the authenticated JMAP readiness check within 30 seconds (${probes} probes, ${last}).`);
   } finally {
     child.removeListener("exit", onStop);
     child.removeListener("error", onStop);
@@ -219,22 +299,22 @@ export async function addMailTest(options) {
   else {
     connection = { version: release.version, port: options.port ?? await freePort(), user: "admin", secret: secret(), passwords: Object.fromEntries(PEOPLE.map((person) => [person, secret()])) };
   }
+  await freePort(connection.port);
   connection.version = release.version;
   await writePrivate(connectionFile(data), JSON.stringify(connection, null, 2));
-  const config = join(directory(data), "config.json");
-  if (!await exists(config)) await writePrivate(config, JSON.stringify({ "@type": "Sqlite", path: join(directory(data), "data", "stalwart.sqlite3") }));
+  await prepareConfiguration(data);
   const request = admin(connection, fetcher);
 
   const recovery = run(binary, data, connection, true);
   try {
-    await waitForMailTest(recovery, connection, fetcher);
+    await waitForOwnedMail(recovery, connection, fetcher);
     await provision(request, connection, log);
   } finally {
     await stop(recovery);
   }
   const instance = run(binary, data, connection, false);
   try {
-    await waitForMailTest(instance, connection, fetcher);
+    await waitForOwnedMail(instance, connection, fetcher);
     await exchange(connection, fetcher, options.loadClient ?? installedClient);
   } finally {
     await stop(instance);
@@ -254,17 +334,29 @@ export async function startMailTest(data, env = process.env) {
   if (env.WORKSPACE_MAIL_STALWART_URL || !await exists(connectionFile(data))) return undefined;
   const connection = JSON.parse(await readFile(connectionFile(data), "utf8"));
   const binary = binaryOf(data, connection.version);
-  if (!await exists(binary)) return undefined;
+  if (!await exists(binary)) throw new Error("The installed mail executable is missing. Repair it with open-workspace add mail --test.");
+  await prepareConfiguration(data);
+  await freePort(connection.port);
+  const logFile = await open(join(directory(data), "stalwart.log"), "a", 0o600);
+  const child = spawn(binary, ["--config", join(directory(data), "config.json")], {
+    env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
+    cwd: directory(data), stdio: ["ignore", logFile.fd, logFile.fd],
+  });
+  const onExit = () => child.kill("SIGTERM");
+  process.once("exit", onExit);
+  child.once("close", () => {
+    process.off("exit", onExit);
+    void logFile.close();
+  });
+  try {
+    await waitForOwnedMail(child, connection);
+  } catch (error) {
+    await stop(child);
+    throw error;
+  }
   env.WORKSPACE_MAIL_STALWART_MODE ??= "test";
   env.WORKSPACE_MAIL_STALWART_URL = `http://127.0.0.1:${connection.port}`;
   env.WORKSPACE_MAIL_STALWART_USER ??= connection.user;
   env.WORKSPACE_MAIL_STALWART_SECRET ??= connection.secret;
-  const logFile = await open(join(directory(data), "stalwart.log"), "a", 0o600);
-  const child = spawn(binary, ["--config", join(directory(data), "config.json")], {
-    env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
-    stdio: ["ignore", logFile.fd, logFile.fd],
-  });
-  child.on("exit", () => { void logFile.close(); });
-  process.on("exit", () => child.kill("SIGTERM"));
   return child;
 }

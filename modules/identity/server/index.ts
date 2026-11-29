@@ -227,7 +227,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         // Webhooks and the conversations installed apps reach, as targets people may send to (BR2, BRG-001 to BRG-006).
         const targets = services.find(CHAT_TARGET_REPOSITORY);
         if (targets) {
-          const service = chatTargets({ ...chat, targets, sender, transport, tasks, memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), forward: () => services.find(CHAT_FORWARD_DISPATCH) });
+          const service = chatTargets({ ...chat, registry: catalog, targets, sender, transport, tasks, memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), forward: () => services.find(CHAT_FORWARD_DISPATCH) });
           running.capabilities = [...running.capabilities, ...service.capabilities];
           services.provide(CHAT_TARGETS, service.port);
         } else services.provide(CHAT_TARGETS, noTargets);

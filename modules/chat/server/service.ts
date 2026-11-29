@@ -956,7 +956,28 @@ export function createChat(deps: ChatDeps) {
 
     async message(context: ExecutionContext, input: { conversation: string; message: string }) {
       const { conversation, member } = await within(context, input.conversation);
-      return (await messageViews(context, conversation, member, [await oneMessage(context, conversation, member, input.message)]))[0];
+      const flow = context.channel === "automation";
+      if (flow && conversation.encrypted) throw messageNotFound();
+      const stored = await oneMessage(context, conversation, member, input.message);
+      const [view] = await messageViews(context, conversation, member, [stored]);
+      if (flow) {
+        // Matrix can answer after the source or the reader's standing changed. Check the local index before releasing its text.
+        let reader = context;
+        if (context.actor.kind === "person") {
+          const role = memberships?.roles
+            ? (await memberships.roles(context.workspace, [context.actor.id])).get(context.actor.id)
+            : (await memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
+          if (!role) throw notFound();
+          reader = { ...context, role };
+        }
+        const current = await within(reader, input.conversation);
+        if (current.conversation.encrypted || current.conversation.room !== conversation.room) throw messageNotFound();
+        const latest = await oneMessage(reader, current.conversation, current.member, input.message);
+        if (latest.removedAt !== stored.removedAt) throw messageNotFound();
+        if ((latest.editEvent ?? latest.eventId) !== (stored.editEvent ?? stored.eventId))
+          throw new WorkspaceError("unavailable", "The message changed while Chat was reading it. Read it again.", { retryable: true });
+      }
+      return view;
     },
 
     /** Where a link leads now (CHAT-013, CHAT-044): the conversation, the thread and the message, each still there or not. */
@@ -989,11 +1010,12 @@ export function createChat(deps: ChatDeps) {
       return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
     },
 
-    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }, forwardedAudience?: string[]) {
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post, including a guest in a space that allows them.
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
+      if (id.startsWith("rule-flow-") && (!context.flowStep || !authorize)) throw new WorkspaceError("invalid_input", "That message id is reserved for a customized forwarding rule.");
       if (id.startsWith("fwd-") && !forwardedAudience) throw new WorkspaceError("invalid_input", "That message id is reserved for forwarding.");
       const existing = await repository.message(context.workspace, id);
       if (existing) {
@@ -1008,7 +1030,7 @@ export function createChat(deps: ChatDeps) {
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
       const message: ProviderMessage = { id, ...draft, ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
-      const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
+      const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, authorize);
       await projectOwn(context, conversation, sent);
       return service.message(context, { conversation: conversation.id, message: id });
     },

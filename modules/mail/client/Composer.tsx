@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import type { Availability } from "@open-workspace/core/capability";
+import { WritingHelp } from "./WritingHelp";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { describe } from "@open-workspace/client-core/apps";
 import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
@@ -58,25 +60,30 @@ function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void
   </div>;
 }
 
-export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients }: {
-  draft: Draft; mailbox: Mailbox;
-  onChange: (draft: Draft) => void; onClose: (keep: boolean) => void; onSent: (outcome: SendOutcome) => void;
+export interface ComposerHandle {
+  saveAndClose(): Promise<boolean>;
+}
+
+export function Composer({ draft, mailbox, visible, writing, ref, onChange, onClose, onSent, recipients }: {
+  draft: Draft; mailbox: Mailbox; visible: boolean; writing?: Availability;
+  ref: Ref<ComposerHandle>; onChange: (draft: Draft) => void; onClose: (keep: boolean, finished: Draft) => void; onSent: (outcome: SendOutcome) => void;
   recipients: (text: string) => string[];
 }) {
   // E2: whether this mailbox's provider keeps drafts, and how the last save went.
   const keeps = mailbox.abilities?.some((entry) => entry.ability === "drafts" && entry.available) ?? false;
   const [saved, setSaved] = useState<"saving" | "saved" | { problem: string }>();
   const latest = useRef(draft);
-  latest.current = draft;
   const saving = useRef<Promise<Draft | undefined>>(Promise.resolve(undefined));
   // Once it is being sent or thrown away, nothing saves it again.
   const done = useRef(false);
+  const finishing = useRef<{ keep: boolean; result: Promise<boolean> } | undefined>(undefined);
+  const [closing, setClosing] = useState(false);
   const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.id);
   /** Writes the draft as it is now to the mailbox's Drafts, after any save under way; answers it with its new id and files. */
   const save = () => {
     saving.current = saving.current.catch(() => undefined).then(async () => {
       const now = latest.current;
-      if (!keeps || done.current || !written(now)) return now;
+      if (!keeps || done.current || now.synced || !written(now)) return now;
       setSaved("saving");
       try {
         const pending = now.attachments.filter((file) => file.content !== undefined && !file.blobId);
@@ -89,17 +96,17 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
         const kept = new Set(now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []));
         const fresh = answer.draft.attachments.filter((file) => !kept.has(file.blobId));
         const current = latest.current;
-        const next: Draft = { ...current, id: answer.draft.id, attachments: current.attachments.map((file) => {
+        const next: Draft = { ...current, id: answer.draft.id, synced: current === now, attachments: current.attachments.map((file) => {
           const at = pending.indexOf(file);
           return at >= 0 && fresh[at] ? { ...file, blobId: fresh[at].blobId } : file;
         }) };
         latest.current = next;
-        onChange(next);
-        setSaved("saved");
+        if (!done.current) onChange(next);
+        setSaved(current === now ? "saved" : undefined);
         return next;
       } catch (failure) {
         setSaved({ problem: errorText(failure) });
-        return now;
+        return undefined;
       }
     });
     return saving.current;
@@ -109,7 +116,7 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
   useEffect(() => {
     if (first.current) { first.current = false; return; }
     if (!keeps) return;
-    const timer = window.setTimeout(() => void save(), SAVE_AFTER_MS);
+    const timer = window.setTimeout(() => { if (!finishing.current) void save(); }, SAVE_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [changed, keeps]);
   const t = useT();
@@ -128,20 +135,56 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
   const asked = `${cards.map((card) => card.file).join(",")}|${everyone.join(",")}`;
   // Who may open each card, asked again a moment after the recipients or the cards change (MAIL-050).
   useEffect(() => {
-    if (!cards.length || !everyone.length) { setChecks({}); return; }
+    if (!visible || !cards.length || !everyone.length) { setChecks({}); return; }
     let current = true;
     const timer = window.setTimeout(() => {
       void Promise.all(cards.map(async (card) => [card.file, await mailApi.cardCheck(draft.from, card.file, everyone).catch((failure: unknown) => errorText(failure))] as const))
         .then((found) => { if (current) setChecks(Object.fromEntries(found)); });
     }, 400);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [asked, draft.from]);
+  }, [asked, draft.from, visible]);
   async function share(file: string) {
     const files = await listFiles();
     const found = files.find((entry) => entry.id === file);
     if (found) setSharing({ file: found, files });
   }
-  const set = (change: Partial<Draft>) => onChange({ ...draft, ...change });
+  const set = (change: Partial<Draft>) => {
+    if (finishing.current || sending) return;
+    latest.current = { ...latest.current, ...change, synced: false };
+    onChange(latest.current);
+  };
+  function finish(keep: boolean): Promise<boolean> {
+    if (finishing.current) return finishing.current.keep === keep ? finishing.current.result : Promise.resolve(false);
+    if (sending || done.current) return Promise.resolve(false);
+    setClosing(true);
+    if (!keep) done.current = true;
+    const result = (async () => {
+      try {
+        if (keep) {
+          const stored = await save();
+          if (!stored) return false;
+          done.current = true;
+        } else {
+          // An in-flight creation may be the first operation to return this provider's draft ID.
+          await saving.current;
+          if (latest.current.id) await mailApi.discardDraft(latest.current.from, latest.current.id);
+        }
+        onClose(keep, latest.current);
+        return true;
+      } catch (failure) {
+        done.current = false;
+        onChange(latest.current);
+        setProblem(errorText(failure));
+        return false;
+      } finally {
+        finishing.current = undefined;
+        setClosing(false);
+      }
+    })();
+    finishing.current = { keep, result };
+    return result;
+  }
+  useImperativeHandle(ref, () => ({ saveAndClose: () => finish(true) }));
   const title = draft.subject.trim() || t(`mail.compose.title.${draft.mode}`);
   const weight = draft.attachments.reduce((sum, file) => sum + file.size, 0);
 
@@ -158,13 +201,15 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
   }
 
   async function send() {
+    if (finishing.current || sending || done.current) return;
     setSending(true);
     setProblem("");
     // A card goes out as its title and its link, and nothing else of the file (MAIL-050).
     const links = cards.map((card) => `${card.name}\n${mailCardLink(window.location.origin, card.file)}`);
     // A draft opened again from the Drafts is sent as it is kept there, once it holds what is on screen; any other
     // waits for a save under way, so that the draft it names is the one in the Drafts.
-    const kept = draft.mode === "draft" ? await save() : await saving.current.catch(() => undefined);
+    const kept = draft.mode === "draft" ? await save() : await saving.current;
+    if (draft.mode === "draft" && !kept) { setSending(false); return; }
     done.current = true;
     const message = {
       mailbox: draft.from, send: draft.send, to: recipients(draft.to), cc: recipients(draft.cc), bcc: recipients(draft.bcc), subject: draft.subject,
@@ -191,11 +236,13 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
     }
   }
 
-  return <section className={`ml-composer ${small ? "small" : ""}`} role="dialog" aria-label={title}>
+  // Browser history can temporarily visit a different mailbox while this draft still has a provider write.
+  if (!visible) return null;
+  return <section className={`ml-composer ${small ? "small" : ""}`} role="dialog" aria-label={title} aria-busy={closing || sending} inert={closing || sending}>
     <header className="ml-composer-bar">
       <h2>{title}</h2>
       <button type="button" onClick={() => setSmall(!small)} aria-label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} title={t(small ? "mail.compose.restore" : "mail.compose.minimize")}><Minus size={18}/></button>
-      <button type="button" onClick={() => { void save(); onClose(true); }} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
+      <button type="button" onClick={() => void finish(true)} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
     </header>
     {!small && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output></div>
@@ -246,17 +293,14 @@ export function Composer({ draft, mailbox, onChange, onClose, onSent, recipients
       {problem && <p className="ml-problem" role="alert">{problem}</p>}
       <footer className="ml-composer-actions">
         <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : "mail.compose.send")}</button>
+        <WritingHelp key={draft.send + changed} availability={writing} mailbox={draft.from}
+          insert={text => set({ text: draft.text ? text + (draft.text.startsWith("\n") ? "" : "\n\n") + draft.text : text })}/>
         <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
         <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>
         <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={20}/></button>
         <span className="ml-toolbar-gap"/>
         {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
-        <button type="button" className="ml-round" onClick={() => {
-          // Discarded, the draft is thrown away in the Drafts too, once any save under way is done.
-          done.current = true;
-          void saving.current.then(() => latest.current.id ? mailApi.discardDraft(latest.current.from, latest.current.id) : undefined).catch(() => undefined);
-          onClose(false);
-        }} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
+        <button type="button" className="ml-round" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
       </footer>
     </form>}
     {choosing && <FilePicker onClose={() => setChoosing(false)} onPick={(file) => {

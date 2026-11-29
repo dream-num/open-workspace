@@ -67,6 +67,8 @@ export interface TaskKind<Input = any, Output = unknown> {
   description: string;
   /** How many attempts it gets before it fails. Default 5. */
   maxAttempts?: number;
+  /** Explicitly retryable service refusals may wait beyond the usual attempt limit. */
+  waitForService?: boolean;
   run(input: Input, run: TaskRun): Promise<Output>;
 }
 
@@ -107,6 +109,8 @@ export interface EnqueueOptions {
   maxAttempts?: number;
   /** Not before this time. */
   runAfter?: number;
+  /** Park the original principal's task until its owning module signals that the source is ready. */
+  waitingFor?: string;
   /**
    * Internal to the module that queued the earlier task, never taken from a caller's input: an earlier task of the
    * same organization and kind, the module's own, whose principal this one runs as: its actor with the reach it was
@@ -145,7 +149,7 @@ export interface Tasks {
   /** Puts a failed or cancelled task back in its queue. */
   retry(id: string): Promise<TaskView | undefined>;
   /** Lets a task that waits for a decision go on now (AP3). Answers whether it was waiting. */
-  wake(id: string): Promise<boolean>;
+  wake(id: string, expectedReason?: string): Promise<boolean>;
   stats(): Promise<QueueStats[]>;
   /** One pass of the worker: takes what the queues let it and starts it. */
   tick(): Promise<void>;
@@ -205,6 +209,9 @@ export interface TaskOptions {
 /** A pause that grows with each attempt, with jitter so that retries do not arrive together: 1 s, 2 s, 4 s … up to 5 min. */
 export const backoff = (attempt: number, random = Math.random) => Math.round(Math.min(300_000, 1000 * 2 ** Math.max(0, attempt - 1)) * (0.5 + random() / 2));
 
+// A signal-only wait has no public retry date.
+const untilSignalled = Number.MAX_SAFE_INTEGER;
+
 function completedFor(task: TaskRecord | undefined, workspace: string, kind: string, input: unknown): task is TaskRecord {
   return task?.state === "done" && task.workspace === workspace && task.kind === kind && isDeepStrictEqual(task.input, input);
 }
@@ -214,7 +221,7 @@ export function viewOf(task: TaskRecord, position?: number): TaskView {
     id: task.id, kind: task.kind, queue: task.queue, workspace: task.workspace, state: task.state, priority: task.priority,
     ...(position !== undefined ? { position } : {}), attempts: task.attempts, maxAttempts: task.maxAttempts, createdAt: task.createdAt,
     ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}), ...(task.endedAt !== undefined ? { endedAt: task.endedAt } : {}),
-    ...(task.state === "waiting" || task.state === "retrying" ? { runAfter: task.runAfter } : {}),
+    ...((task.state === "waiting" || task.state === "retrying") && task.runAfter !== untilSignalled ? { runAfter: task.runAfter } : {}),
     ...(task.waitingFor ? { waitingFor: task.waitingFor } : {}), ...(task.cancelRequested && task.state === "running" ? { cancelRequested: true } : {}),
     actor: { id: task.actor.id, name: task.actor.name, kind: task.actor.kind },
     ...(task.output !== undefined ? { output: task.output } : {}), ...(task.error ? { error: task.error } : {}),
@@ -265,7 +272,9 @@ export function createTasks(options: TaskOptions): Tasks {
   }
 
   async function view(task: TaskRecord) {
-    return viewOf(task, task.state === "queued" ? await repository.ahead(task) : undefined);
+    if (task.state !== "queued") return viewOf(task);
+    const share = Math.max(1, queues.get(task.queue)?.organizationShare ?? Number.MAX_SAFE_INTEGER);
+    return viewOf(task, await repository.ahead(task, Math.max(now(), task.runAfter), share));
   }
 
   function breaker(queue: string) {
@@ -390,9 +399,10 @@ export function createTasks(options: TaskOptions): Tasks {
       return;
     }
     // A change that was made and could not be recorded is not made a second time: the step ends as failed and says so.
-    if (final.has(code) || (error instanceof Unrecorded && error.changed) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: refusal });
+    const serviceWait = kinds.get(task.kind)?.waitForService && (unavailable || code === "rate_limited") && refusal.retryable === true;
+    if (final.has(code) || (error instanceof Unrecorded && error.changed) || (!serviceWait && task.attempts >= task.maxAttempts)) return end(task, "failed", { error: refusal });
     if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
-      const pause = error instanceof RetryLater ? error.afterMs : backoff(task.attempts);
+      const pause = error instanceof RetryLater ? error.afterMs : refusal.retryAfter !== undefined ? refusal.retryAfter * 1000 : backoff(task.attempts);
       await repository.reschedule(task.id, task.leaseOwner!, { state: "waiting", runAfter: now() + pause, error: refusal, waitingFor: message });
       return;
     }
@@ -411,19 +421,23 @@ export function createTasks(options: TaskOptions): Tasks {
         started.set(queue.name, recent);
         free = Math.min(free, queue.perMinute - recent.length);
       }
-      if (free <= 0) continue;
+      if (free <= 0 || queue.organizationShare <= 0) continue;
       const taken = await repository.atomically(async (store) => {
         const at = now();
-        const due = await store.due(queue.name, at, free * 4 + 8);
         const running = await store.running(queue.name, at);
+        const saturated = new Set(Object.keys(running).filter(workspace => running[workspace] >= queue.organizationShare));
         const chosen: TaskRecord[] = [];
-        for (const task of due) {
-          if (chosen.length >= free) break;
-          if ((running[task.workspace] ?? 0) >= queue.organizationShare) continue;
-          const owner = `${worker}:${randomUUID()}`;
-          await store.take(task.id, owner, at, at + leaseMs);
-          running[task.workspace] = (running[task.workspace] ?? 0) + 1;
-          chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
+        while (chosen.length < free) {
+          const due = await store.due(queue.name, at, free - chosen.length, [...saturated]);
+          if (!due.length) break;
+          for (const task of due) {
+            if (saturated.has(task.workspace)) continue;
+            const owner = `${worker}:${randomUUID()}`;
+            await store.take(task.id, owner, at, at + leaseMs);
+            running[task.workspace] = (running[task.workspace] ?? 0) + 1;
+            if (running[task.workspace] >= queue.organizationShare) saturated.add(task.workspace);
+            chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
+          }
         }
         return chosen;
       });
@@ -494,9 +508,10 @@ export function createTasks(options: TaskOptions): Tasks {
       }
       const rootTask = parent?.[receiptRoot]?.id;
       const record: TaskRecord = {
-        id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
+        id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch",
+        state: enqueueOptions.waitingFor ? "waiting" : "queued", ...(enqueueOptions.waitingFor && { waitingFor: enqueueOptions.waitingFor }),
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
-        runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
+        runAfter: enqueueOptions.runAfter ?? (enqueueOptions.waitingFor ? untilSignalled : at), ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
         actor: reach ? { ...context.actor, reach, ...(context[boundTargets] && { bindings: context[boundTargets] }), ...(rootTask && { rootTask }) } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
         // As the earlier task was asked for: the same principal, reach, scopes and app.
@@ -563,8 +578,11 @@ export function createTasks(options: TaskOptions): Tasks {
       if (after && timer) soon();
       return after && view(after);
     },
-    async wake(id) {
-      const woken = await repository.wake(id, now());
+    async wake(id, expectedReason) {
+      const woken = expectedReason === undefined ? await repository.wake(id, now()) : await repository.atomically(async store => {
+        const task = await store.get(id);
+        return task?.waitingFor === expectedReason && await store.wake(id, now());
+      });
       if (woken && timer) soon();
       return woken;
     },

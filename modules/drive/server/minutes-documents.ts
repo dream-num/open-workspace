@@ -10,7 +10,7 @@ export function minutesDocuments(repository: FilesRepository, documentsOf: (stor
     if (!file) return { created: false };
     const path = await store.catalog(caller.workspace, [file]);
     const entry = path.find(item => item.id === file);
-    if (entry?.kind !== "doc" || !path.some(item => item.parentId === null)
+    if (!entry || (entry.kind !== "smartdoc" && entry.kind !== "doc") || !path.some(item => item.parentId === null)
       || path.some(item => item.owner !== caller.user || item.source || item.trashedAt || item.driveId || item.kind === "project")
       || !await documentsOf(store).allowed(caller, file, "read")) return { created: true };
     return { created: true, file };
@@ -29,7 +29,7 @@ export function minutesDocuments(repository: FilesRepository, documentsOf: (stor
         if (prior.file) return prior.file;
         if (prior.created) throw new WorkspaceError("not_found", "The previous document is unavailable.");
         if ((await store.taken([file.id])).length) throw new WorkspaceError("conflict", "The new document ID was already taken.");
-        await documentsOf(store).create(caller, { id: file.id, kind: "doc", name: file.name, parentId: null }, file);
+        await documentsOf(store).create(caller, { id: file.id, kind: "smartdoc", name: file.name, parentId: null }, file);
         await store.rememberMinutesDocument(caller.workspace, caller.user, source.summary, source.expectedRevision, file.id);
         return file.id;
       }));

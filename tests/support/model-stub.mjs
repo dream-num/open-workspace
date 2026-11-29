@@ -59,7 +59,7 @@ function sample(schema) {
   return "stub";
 }
 
-export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
+export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription, onChat } = {}) {
   const scripts = new Map();
   const requests = [];
   const server = createServer(async (request, response) => {
@@ -98,7 +98,9 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
         const digest = createHash("sha256").update(new Uint8Array(await file.arrayBuffer())).digest("hex");
         requests.push({ path: url.pathname, at: Date.now(), keyed, model, digest, file: file.name, granularity: form.getAll("timestamp_granularities[]") });
         const scripted = scripts.get(model)?.shift();
-        if (scripted?.status) return json(response, scripted.status, { error: { message: "The speech fixture refused this request." } });
+        await onTranscription?.(digest);
+        if (scripted?.status) return json(response, scripted.status, { error: { message: "The speech fixture refused this request." } },
+          scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
         return json(response, 200, scripted?.transcript ?? { task: "transcribe", text: "A short meeting.", language: "en", duration: 0.12,
           segments: [{ id: 0, seek: 0, start: 0.01, end: 0.08, text: "A short meeting.", tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }] });
       }
@@ -137,6 +139,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
 
       const asked = [...(body.messages ?? [])].reverse().find((message) => message.role === "user");
       const prompt = textOf(asked?.content);
+      await onChat?.(prompt);
       const schema = body.response_format?.json_schema?.schema;
       const tool = body.tools?.[0]?.function;
       const answered = (body.messages ?? []).some((message) => message.role === "tool");
@@ -150,7 +153,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
         : scripted?.text === undefined && tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
       const usage = { prompt_tokens: tokens((body.messages ?? []).map((message) => textOf(message.content)).join(" ")), completion_tokens: tokens(content) };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
-      const finish = calls ? "tool_calls" : "stop";
+      const finish = calls ? "tool_calls" : scripted?.finish ?? "stop";
       if (!body.stream) {
         return json(response, 200, {
           id: "chatcmpl-stub", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: body.model,

@@ -12,6 +12,14 @@ Editing a point requires current edit access and the caller’s expected draft r
 
 A suggested deadline must quote words from one of the action’s cited segments. Exact ISO dates, localized relative-day names and English “by Friday” expressions have deterministic civil-date interpretations. Unsupported expressions remain quotations. A capture with no business zone cannot supply a relative calendar date. The requesting user’s time zone never substitutes for the source. A program or person can explicitly set or clear the due date and a current organization member on the action. Changing an action in minutes grants no access and queues no work.
 
+Office uses the authorized Markdown export to create a pageless Univer Smart Doc. Its Summary groups supported topics, decisions and disagreements. Next steps contains supported actions and their confirmed owners or dates. Empty minutes say that the transcript had no supported points. Both forms keep the exact cited time intervals. Meeting text stays literal when Office imports it.
+
 Existing drafts use their exact readable transcript revision for citations, playback, export and editing. After a passage is corrected, the current revision can generate a new private draft. Earlier drafts and their native Docs keep their original IDs, citations and edits. The worker verifies its input is still current before sending or storing a newly generated result.
 
 The product contracts are in [Calls, Meet and meeting records](../../docs/requirements-rtc-meet.md).
+
+## Personal meeting flows
+
+The two Discover templates create disabled drafts. A person can enable either in their own session. The first uses the ready transcript ID and revision to request cited minutes. The second uses a ready summary ID and revision to create a Doc, then hands that particular file ID to `minutes.summary.notify`. These are ordinary flow steps with their own durable results. If the inbox is unavailable after the Doc has been saved, resuming the run repeats just the delivery. A separately delivered copy of the business event reuses the saved summary, the Doc and its edits, and the same notification.
+
+Delivery reads the finished summary, the caller's ownership, the underlying transcript and recording, and the personal Doc receipt under the same transaction as the notification. Only the summary owner receives it. The notice contains a localized generic title and an optional authorized workspace Doc link. The recipient's ordinary inbox and device preferences also apply. Starting transcription and delivering a message to a shared Chat conversation are separate choices.

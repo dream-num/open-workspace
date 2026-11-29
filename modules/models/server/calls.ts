@@ -108,7 +108,7 @@ export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
 type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | string[];
-type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; denied?: WorkspaceError };
+type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; invalidOutput?: boolean; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
 interface Recording { pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; authorize?: () => Promise<void>; language?: string; hints?: string[] }
 interface Call {
@@ -182,7 +182,7 @@ export interface Calls {
   /** The models a call of the use would try now for this caller, in order, their own model first where it applies, and why it does not where not. */
   serving(use: string, context: ExecutionContext): Promise<{ list: ModelRef[]; notice?: string }>;
   /** Until when this server leaves a model alone, if it does. */
-  resting(connection: string, model: string): number | undefined;
+  resting(model: ModelEntry): number | undefined;
 }
 
 export function createCalls(options: CallsOptions): Calls {
@@ -197,11 +197,8 @@ export function createCalls(options: CallsOptions): Calls {
   const streamWaitMs = options.streamWaitMs ?? 3_000;
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
   const queues = new Map<string, QueueDefinition>();
-  /** The models a provider asked this server to leave alone, until when. */
-  const rests = new Map<string, number>();
   /** The calls this server waits for, by the id their task carries. */
   const waiting = new Map<string, (signal: AbortSignal) => Promise<unknown>>();
-  const restKey = (ref: ModelRef) => `${ref.connection}\u0000${ref.model}`;
 
   function queue(connection: ModelConnection) {
     const limits = { concurrency: Math.max(1, connection.limits.concurrency), perMinute: connection.limits.requestsPerMinute, timeoutMs: connection.limits.timeoutMs };
@@ -271,7 +268,7 @@ export function createCalls(options: CallsOptions): Calls {
     return { use, setting, list, ...(own.notice ? { notice: own.notice } : {}) };
   }
 
-  function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number): Availability | undefined {
+  function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number, durable = false): Availability | undefined {
     const { declaration } = use;
     if (setting && !setting.enabled) return { state: "not_enabled", reason: `${declaration.label} is turned off for your organization. An administrator can turn it on in ${ON_A_PAGE}.` };
     if (!found) {
@@ -280,7 +277,7 @@ export function createCalls(options: CallsOptions): Calls {
         reason: `No model that can serve ${declaration.label} is chosen for it. An administrator chooses one in ${ON_A_PAGE}.`,
       };
     }
-    if (!options.runsQueues) return { state: "unavailable", reason: "This server does not run the queues (WORKSPACE_WORKER is off), and models are called from them." };
+    if (!options.runsQueues && !durable) return { state: "unavailable", reason: "This server does not run the queues (WORKSPACE_WORKER is off), and models are called from them." };
     return undefined;
   }
 
@@ -290,12 +287,12 @@ export function createCalls(options: CallsOptions): Calls {
    * less those the organization's policy keeps the data from. Throws the refusal a call gets when there is none, or
    * the budget is used up, with which of the reasons it is as its `detail.state`.
    */
-  async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = [], how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean } = {}) {
+  async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = [], how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean; durable?: boolean } = {}) {
     const { use, setting, list, notice } = await resolve(id, context, needs);
     // The feature's switch first (A6, decision 0054), then the use's own, then the policy for every model it could try (A2).
     const off = await options.feature?.(use, context.workspace);
     if (off) throw new WorkspaceError("not_enabled", off, { detail: { state: "off" } });
-    const refused = unavailable(use, setting, list.length);
+    const refused = unavailable(use, setting, list.length, how.durable);
     if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
     const notices = notice ? [notice] : [];
     if (!options.policy) {
@@ -388,7 +385,7 @@ export function createCalls(options: CallsOptions): Calls {
       }
     }
     const { connection, model } = candidate;
-    const until = rests.get(restKey({ connection: connection.id, model: model.model }));
+    const until = await repository.resting(model);
     if (until && until > started) {
       const detail = `Not asked: the provider asked to be left alone until ${new Date(until).toISOString()}.`;
       await record(call, candidate, attempt, started, "rate_limited", detail);
@@ -453,7 +450,7 @@ export function createCalls(options: CallsOptions): Calls {
         if (!check(answer.output)) {
           const detail = `The answer does not fit the schema asked for: ${ajv.errorsText(check.errors)}.`;
           await record(call, candidate, attempt, started, "failed", detail, answer.usage);
-          return { ok: false, outcome: "failed", detail };
+          return { ok: false, outcome: "failed", detail, invalidOutput: answer.finish === "stop" };
         }
       }
       await record(call, candidate, attempt, started, "done", undefined, answer.usage);
@@ -461,8 +458,11 @@ export function createCalls(options: CallsOptions): Calls {
     } catch (error) {
       const failure = failureOf(error, signal);
       if (failure.kind === "rate_limited") {
-        const after = failure.retryAfterMs ?? restMs;
-        rests.set(restKey({ connection: connection.id, model: model.model }), now() + after);
+        const at = now();
+        // Provider extensions may give fractional milliseconds; the stored deadline is an integer timestamp.
+        const until = Math.min(8_640_000_000_000_000, at + Math.max(0, Math.ceil(failure.retryAfterMs ?? restMs)));
+        const after = until - at;
+        await repository.rest(model, until);
         const detail = `${failure.message} It asked to wait ${Math.ceil(after / 1000)} s.`;
         await record(call, candidate, attempt, started, "rate_limited", detail);
         return { ok: false, outcome: "rate_limited", detail, retryAfterMs: after };
@@ -471,10 +471,10 @@ export function createCalls(options: CallsOptions): Calls {
         const stopped = call.signal?.aborted;
         const detail = stopped ? "The caller stopped the call." : `It took longer than ${Math.round(connection.limits.timeoutMs / 1000)} s.`;
         await record(call, candidate, attempt, started, stopped ? "cancelled" : "timeout", detail);
-        return { ok: false, outcome: stopped ? "cancelled" : "timeout", detail };
+        return { ok: false, outcome: stopped ? "cancelled" : "timeout", detail, temporary: !stopped };
       }
       await record(call, candidate, attempt, started, "failed", failure.message);
-      return { ok: false, outcome: "failed", detail: failure.message };
+      return { ok: false, outcome: "failed", detail: failure.message, temporary: failure.temporary, invalidOutput: failure.kind === "invalid_output" };
     }
   }
 
@@ -483,22 +483,24 @@ export function createCalls(options: CallsOptions): Calls {
     const { connection, model } = candidate;
     const started = now();
     const budget = waitMs[call.priority];
-    const until = rests.get(restKey({ connection: connection.id, model: model.model }));
+    const until = await repository.resting(model);
     // Left alone for longer than this use may wait: it goes on to its next model without asking.
-    if (until && until - started > budget) {
-      const detail = `Not asked: the provider asked to be left alone until ${new Date(until).toISOString()}, longer than this use waits.`;
+    if (until && until > started && (until - started > budget || call.transcribe?.file)) {
+      const detail = `Not asked: the provider asked to be left alone until ${new Date(until).toISOString()}.`;
       await record(call, candidate, index, started, "rate_limited", detail);
       return { ok: false, outcome: "rate_limited", detail, retryAfterMs: until - started };
     }
     queue(connection);
     const id = randomUUID();
-    let settle!: (outcome: Attempted) => void;
+    let settle!: (outcome: Attempted | Promise<Attempted>) => void;
     const settled = new Promise<Attempted>((resolve) => { settle = resolve; });
     let ran = false;
     waiting.set(id, async (slot) => {
       ran = true;
-      const outcome = await make(call, candidate, index, slot);
-      settle(outcome);
+      // A failed repository read must also release the caller waiting for this slot.
+      const making = make(call, candidate, index, slot);
+      settle(making);
+      const outcome = await making;
       // What the task keeps of the call is a count, never the answer: not the text, and not the audio.
       if (outcome.ok) return Array.isArray(outcome.result) ? { segments: outcome.result.length }
         : "bytes" in outcome.result ? { characters: outcome.result.characters }
@@ -569,6 +571,9 @@ export function createCalls(options: CallsOptions): Calls {
         : operation === "speak" ? { speak: input as NonNullable<Call["speak"]> } : { transcribe: input as Recording }),
     };
     let last = "";
+    let retryAt: number | undefined;
+    let temporary = false;
+    let onlyInvalidOutput = true;
     for (const [position, candidate] of list.entries()) {
       const index = position;
       // A model that asked to be left alone for less than the use waits is asked again once it may be; twice at most.
@@ -579,15 +584,25 @@ export function createCalls(options: CallsOptions): Calls {
           return notices.length && !Array.isArray(result) && ("usage" in result) ? { ...result, notices } : result;
         }
         if (outcome.denied) throw outcome.denied;
+        onlyInvalidOutput &&= outcome.invalidOutput === true;
         last = outcome.detail;
         if (current.delivered) throw new WorkspaceError("unavailable", `${nameOf(use)}: the model stopped in the middle of its answer. ${outcome.detail}`);
         if (outcome.outcome === "cancelled") throw new WorkspaceError("unavailable", `${nameOf(use)}: ${outcome.detail}`);
+        // Recordings already have a durable worker. Try its other models now, then return the earliest safe retry to that worker.
+        if (current.transcribe?.file) {
+          if (outcome.retryAfterMs !== undefined) retryAt = Math.min(retryAt ?? Infinity, now() + outcome.retryAfterMs);
+          temporary ||= outcome.temporary === true;
+          break;
+        }
         const again = outcome.outcome === "rate_limited" && outcome.retryAfterMs !== undefined && outcome.retryAfterMs <= waitMs[current.priority] && waited < 2;
         if (!again) break;
       }
     }
     // Models the policy kept the data from were not tried in their place: say so (AI-04).
-    throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered. The last: ${last}${kept.length ? ` ${kept.join(" ")}` : ""}`);
+    const message = `None of the models of ${nameOf(use)} answered. The last: ${last}${kept.length ? ` ${kept.join(" ")}` : ""}`;
+    if (onlyInvalidOutput) throw new WorkspaceError("invalid_input", "The available models returned values outside the requested schema.");
+    if (retryAt !== undefined) throw new WorkspaceError("rate_limited", message, { retryable: true, retryAfter: Math.max(0, Math.ceil((retryAt - now()) / 1000)) });
+    throw new WorkspaceError("unavailable", message, temporary ? { retryable: true } : {});
   }
 
   /** A recording as an engine takes it: PCM at the engines' rate where it is PCM or WAV, the file itself otherwise. */
@@ -810,9 +825,9 @@ export function createCalls(options: CallsOptions): Calls {
       if (use.declaration.kind !== "translation") throw new WorkspaceError("invalid_input", `${input.use} is not a translation use.`);
       return translateBatches(input, batch => call("translate", batch.use, context, batch) as Promise<string[]>);
     },
-    async available(id, context) {
+    async available(id, context, execution) {
       try {
-        const { notices } = await admitted(id, context, [], { asking: true });
+        const { notices } = await admitted(id, context, [], { asking: true, durable: execution === "durable-task" });
         return notices.length ? { state: "ready", reason: notices.join(" ") } : { state: "ready" };
       } catch (error) {
         if (error instanceof WorkspaceError && (error.code === "not_enabled" || error.code === "not_configured" || error.code === "unsupported")) return { state: error.code, reason: error.message };
@@ -833,6 +848,6 @@ export function createCalls(options: CallsOptions): Calls {
       const found = await resolve(use, context);
       return { list: found.list.map(({ connection, model }) => ({ connection: connection.id, model: model.model })), ...(found.notice ? { notice: found.notice } : {}) };
     },
-    resting: (connection, model) => { const until = rests.get(restKey({ connection, model })); return until && until > now() ? until : undefined; },
+    resting: model => model.restingUntil && model.restingUntil > now() ? model.restingUntil : undefined,
   };
 }

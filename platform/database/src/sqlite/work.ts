@@ -4,9 +4,9 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { RequestRecord, RequestRepository } from "@open-workspace/server-core/requests/repository";
-import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import { positionFromCounts, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskRow, taskValues,
+  auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskPositionCountsSql, taskRow, taskValues,
   type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -22,10 +22,9 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
   const get = sql("SELECT * FROM tasks WHERE id = ?");
   const waiting = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING})`);
   const waitingOf = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING}) AND workspace_id = ?`);
-  const ahead = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'queued' AND run_after <= ?
-    AND (priority < ? OR (priority = ? AND (created_at < ? OR (created_at = ? AND id < ?))))`);
+  const ahead = sql(taskPositionCountsSql("?", "?"));
   const due = sql(`SELECT * FROM tasks WHERE queue = ? AND ((state IN (${WAITING}) AND run_after <= ?) OR (state = 'running' AND lease_until < ?))
-    ORDER BY priority, created_at, id LIMIT ?`);
+    AND workspace_id NOT IN (SELECT value FROM json_each(?)) ORDER BY priority, created_at, id LIMIT ?`);
   const running = sql("SELECT workspace_id, COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'running' AND lease_until >= ? GROUP BY workspace_id");
   const take = sql("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = ?, lease_until = ?, started_at = COALESCE(started_at, ?), waiting_for = NULL WHERE id = ?");
   const checkpoint = sql("UPDATE tasks SET checkpoint = ? WHERE id = ? AND state = 'running' AND lease_owner = ? AND lease_until >= ? AND cancel_requested = 0");
@@ -60,11 +59,8 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
       return (sql(`SELECT * FROM tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values, limit) as TaskRow[]).map(taskRow);
     },
     waiting: (queue, workspace) => ((workspace === undefined ? waiting.get(queue) : waitingOf.get(queue, workspace)) as { n: number }).n,
-    ahead: (task) => {
-      const priority = task.priority === "interactive" ? 0 : 1;
-      return (ahead.get(task.queue, task.runAfter, priority, priority, task.createdAt, task.createdAt, task.id) as { n: number }).n;
-    },
-    due: (queue, now, limit) => (due.all(queue, now, now, limit) as TaskRow[]).map(taskRow),
+    ahead: (task, at, share) => positionFromCounts(task.workspace, share, ahead.all(at, task.id) as unknown as TaskPositionCounts[]),
+    due: (queue, now, limit, saturated = []) => (due.all(queue, now, now, JSON.stringify(saturated), limit) as TaskRow[]).map(taskRow),
     running: (queue, now) => Object.fromEntries((running.all(queue, now) as { workspace_id: string; n: number }[]).map((row) => [row.workspace_id, row.n])),
     take: (id, owner, now, leaseUntil) => void take.run(owner, leaseUntil, now, id),
     saveCheckpoint: (id, owner, now, value) => checkpoint.run(json(value), id, owner, now).changes > 0,
@@ -89,6 +85,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
 export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
   const sql = (text: string) => database.prepare(text);
   const add = sql("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES (?, ?, ?, ?, ?)");
+  const position = sql("SELECT CAST(seq AS TEXT) AS position FROM outbox WHERE workspace_id = ? AND id = ?");
   const undispatched = sql("SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT ?");
   const dispatched = sql("UPDATE outbox SET dispatched_at = ? WHERE id = ?");
   const get = sql("SELECT envelope FROM outbox WHERE id = ?");
@@ -97,6 +94,7 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
     undispatched: (limit) => (undispatched.all(limit) as { envelope: string }[]).map(envelopeOf),
     dispatched: (ids, at) => { for (const id of ids) dispatched.run(at, id); },
     get: (id) => { const row = get.get(id) as { envelope: string } | undefined; return row && envelopeOf(row); },
+    position: (workspace, id) => (position.get(workspace, id) as { position: string } | undefined)?.position,
     purge: (before) => void sql("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < ?").run(before),
     list: ({ workspace, type, before, limit }) => {
       const where = ["workspace_id = ?"];

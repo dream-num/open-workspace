@@ -45,6 +45,7 @@ import { sqlitePlatformGrants } from "../sqlite/chat-platform-grants.ts";
 import { sqliteChatPlatforms } from "../sqlite/chat-platforms.ts";
 import { sqliteChatTargets } from "../sqlite/chat-targets.ts";
 import { postgresChatTargets } from "../postgres/chat-targets.ts";
+import { sqliteCollaboration } from "../sqlite/collaboration.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { sqliteCopilot } from "../sqlite/copilot.ts";
 import { openDatabase } from "../sqlite/database.ts";
@@ -189,6 +190,7 @@ async function seeded() {
     limits: { concurrency: 2, timeoutMs: 60_000 }, enabled: true, version: 1, createdAt: now, changedAt: now, changedBy: "u-ada",
   });
   await models.putModel({ connection: "c1", model: "small", name: "Small", capabilities: ["chat"], corrected: false, enabled: true });
+  await models.rest({ connection: "c1", model: "small" }, now + 60_000);
   await models.putDefault({ kind: "chat", model: { connection: "c1", model: "small" }, changedAt: now, changedBy: "u-ada" });
   await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
   await models.putFeature({ workspace: "default", feature: "minutes.notes", enabled: true, noticed: true, version: 1, changedAt: now, changedBy: "u-ada" });
@@ -527,6 +529,51 @@ test("collaborative documents the SDK keeps stop the move, before anything is wr
   const target = await openPostgres(url, workspaceMigrations);
   context.after(() => target.close());
   assert.deepEqual(await postgresFiles(target).list("default", "u-ada"), []);
+});
+
+type NativeStore = Awaited<ReturnType<typeof sqliteCollaboration>>;
+const nativeContext = { userID: "owner", memberID: "member", customData: {}, request: { unitID: "unit", fileID: "attachment", threadIDs: ["thread"] } };
+const nativeRecords = {
+  async files(store: NativeStore) {
+    await store.files.create({ fileID: "attachment", name: "brief", contentType: "text/plain", size: 3, source: 1,
+      assign: "owner", blobKey: "attachment", createdAt: 1 }, nativeContext);
+    return () => store.files.get("attachment", nativeContext);
+  },
+  async comments(store: NativeStore) {
+    await store.comments.createRoot({ unitID: "unit", threadID: "thread", authorUserID: "owner", content: "Keep me", mentions: [] }, nativeContext);
+    return async () => (await store.comments.listThreads(nativeContext.request, nativeContext))[0];
+  },
+  async history(store: NativeStore) {
+    await store.history.appendRecord(nativeContext, { unitID: "unit", startRevision: 1, userID: "owner", createdAt: 1, origin: 0 },
+      { expectedLatestStartRevision: null });
+    return () => store.history.getLatestRecord(nativeContext, "unit");
+  },
+  async worktrees(store: NativeStore) {
+    await store.worktrees.createWorktree(nativeContext, { record: { worktreeID: "draft", sid: "owner", status: "draft" }, units: [] });
+    return () => store.worktrees.getWorktree(nativeContext, "draft");
+  },
+};
+
+for (const [part, save] of Object.entries(nativeRecords)) {
+  test(`the move preserves SDK-only ${part} when no native unit exists`, async () => {
+    const { directory } = await seeded();
+    const store = await sqliteCollaboration(directory);
+    try {
+      const read = await save(store), before = await read();
+      assert.ok(before);
+      assert.equal(await store.database.getUnit(nativeContext, "unit"), null);
+      // Opening the destination would fail differently; this refusal must happen before PostgreSQL is contacted.
+      await assert.rejects(moveToPostgres({ directory, url: "postgres://127.0.0.1:1/unopened" }), /contains SDK data that cannot be moved/);
+      assert.deepEqual(await read(), before);
+    } finally { await store.close(); }
+  });
+}
+
+test("the native SDK's empty initialized stores allow the SQLite installation to move", async () => {
+  const { directory } = await seeded();
+  await (await sqliteCollaboration(directory)).close();
+  const report = await moveToPostgres({ directory, url: await targetDatabase() });
+  assert.ok(report.tables.some(table => table.table === "files" && table.rows > 0));
 });
 
 test("a data directory without a workspace says so", async (context) => {

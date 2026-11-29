@@ -66,7 +66,9 @@ export function chatForwarding(deps: ForwardDeps) {
       const direct = await chat.repository.direct(context.workspace, directKey(me, ref.id));
       if (!direct || direct.deletedAt) {
         if (!registry?.definitions().some(cap => cap.id === peopleCapabilities.get.id)) return blocked("unavailable");
-        const cards = await registry.execute(peopleCapabilities.get.id, { ids: [ref.id] }, context) as { people: DirectoryEntry[] };
+        // A directory lookup is already a read; a flow preview applies only to the enclosing send.
+        const { preview: _preview, idempotencyKey: _key, ...reader } = context;
+        const cards = await registry.execute(peopleCapabilities.get.id, { ids: [ref.id] }, reader) as { people: DirectoryEntry[] };
         if (!cards.people.some(person => person.kind === "person" && person.id === ref.id)) return blocked("unavailable");
         const rules = await deps.settings.guests(context.workspace);
         const role = (await chat.rolesOf(context.workspace, [ref.id])).get(ref.id);
@@ -155,6 +157,9 @@ export function chatForwarding(deps: ForwardDeps) {
     return { files };
   }
 
+  function textFits(place: Destination, text: string) {
+    return place.target ? (deps.targets()?.fits?.(place.target, text) ?? true) : text.length <= MESSAGE_LIMIT;
+  }
   async function plan(context: ExecutionContext, input: ForwardInput, includeContent = false, purpose: "rule" | "forward" = "forward") {
     const sources = new Map<string, CopySource | undefined>();
     async function prepare(id: string, name: string) {
@@ -183,7 +188,7 @@ export function chatForwarding(deps: ForwardDeps) {
       const pins: ForwardCopy[] = [];
       const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins, prepare);
       const text = refusal ? "" : [input.note, source.text, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
-      const fits = place.target ? (deps.targets()?.fits?.(place.target, text) ?? true) : text.length <= MESSAGE_LIMIT;
+      const fits = textFits(place, text);
       const blocked = refusal ?? (fits ? undefined : "textLimit");
       destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text, ...(blocked ? { refusal: blocked } : {}) } });
     }
@@ -277,7 +282,7 @@ export function chatForwarding(deps: ForwardDeps) {
     }
   }
 
-  return { plan, send, resolveDispatch, resolve, outsideRefusal, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
+  return { plan, send, resolveDispatch, resolve, outsideRefusal, textFits, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
     const resolved = await plan(context, input);
     return { preview: resolved.preview, destinations: resolved.destinations.map(entry => entry.shown) };
   } };

@@ -10,7 +10,8 @@ const missing = () => new WorkspaceError("not_found", "This recording is not ava
 const FILE_LIMIT = 25_000_000;
 
 function microphones(recording: RecordingRecord): RecordedMicrophone[] {
-  if (recording.state !== "ready") throw new WorkspaceError("conflict", "Finish recording before transcribing its complete microphone tracks.");
+  const partial = recording.state === "partial";
+  if (!partial && recording.state !== "ready") throw new WorkspaceError("conflict", "Finish recording before transcribing its microphone tracks.");
   const microphones: RecordedMicrophone[] = [];
   for (const track of recording.tracks) {
     if (track.source !== "microphone" || track.kind !== "audio") continue;
@@ -21,11 +22,14 @@ function microphones(recording: RecordingRecord): RecordedMicrophone[] {
       (index === 0 || segment.startMs === all[index - 1].endMs));
     if (!object || object.mediaType !== "audio/ogg" || !track.endpoint || !first || !continuous ||
         object.durationMs <= 0 || !Number.isSafeInteger(object.durationMs) || object.size <= 0 || object.size > FILE_LIMIT) {
+      if (partial) continue;
       throw new WorkspaceError("unsupported", "This microphone needs a complete, continuous Ogg track of at most 25 MB to bind words to the recording timeline.");
     }
+    // A partial capture can keep only its first surviving segment as the track's default object.
+    if (partial && object.durationMs !== track.segments.at(-1)!.endMs - first.startMs) continue;
     microphones.push({ track: track.id, endpoint: track.endpoint, object: object.name, offsetMs: first.startMs, durationMs: object.durationMs });
   }
-  if (!microphones.length) throw new WorkspaceError("unsupported", "This recording contains no microphone audio.");
+  if (!microphones.length) throw new WorkspaceError("unsupported", "This recording contains no complete microphone audio with usable timestamps.");
   return microphones;
 }
 

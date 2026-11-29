@@ -27,7 +27,7 @@ import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet } from "./sheet-selection.ts";
-import { selectedDocument } from "./doc-passage.ts";
+import { selectedDocument, selectedDriveDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
@@ -931,12 +931,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const identity = setup === IDENTITY_CONTEXT;
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
         throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
-      const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
       if ([input.slideAction, input.sheetAction, input.docAction, input.chatAction, input.mailAction].filter(Boolean).length > 1) throw new WorkspaceError("invalid_input", "Choose one assistant shortcut.");
+      // Context resolution drops unavailable references. A single-file shortcut must reject an ambiguous selection as supplied.
+      if (input.docAction === "summarizeDriveDocument" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
+        throw new WorkspaceError("forbidden", "Select exactly one document and its content in Drive before summarizing it.");
+      }
+      const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
       let bounded: Live["bounded"];
       if (input.slideAction) bounded = selectedSlide(resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
-      if (input.docAction) bounded = selectedDocument(resolved);
+      if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved);
       if (input.chatAction) bounded = chatConversation(resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";

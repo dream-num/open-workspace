@@ -48,3 +48,21 @@ test("the speech source ties bytes and the first valid packet to one authorized 
   await assert.rejects(f.source.read(context, "rec", 5, "mic", signal), /withdrawn/);
   assert.equal(f.opens(), 3);
 });
+
+test("a partial recording can transcribe its intact microphone without moving words across a damaged one", async () => {
+  const f = await fixture();
+  const damaged = { ...f.track, id: "damaged", object: "damaged.ogg", segments: [
+    { index: 0, startMs: 0, endMs: 300, state: "valid" as const },
+    { index: 1, startMs: 450, endMs: 900, state: "valid" as const },
+  ] };
+  const partial: RecordingRecord = { ...f.record, state: "partial", revision: 6, tracks: [damaged, f.track],
+    objects: [...f.record.objects, { ...f.record.objects[0], name: "damaged.ogg", track: damaged.id }] };
+  assert.ok(await f.repository.put(partial, 5));
+  const found = await f.source.describe(context, "rec");
+  assert.deepEqual(found.microphones.map(mic => [mic.track, mic.offsetMs]), [["mic", 180]]);
+  assert.deepEqual(await f.source.read(context, "rec", 6, "mic", AbortSignal.timeout(1000)), f.stored);
+  await assert.rejects(f.source.read(context, "rec", 6, damaged.id, AbortSignal.timeout(1000)), { code: "not_found" });
+  assert.equal(f.opens(), 1);
+  assert.ok(await f.repository.put({ ...partial, revision: 7, tracks: [damaged] }, 6));
+  await assert.rejects(f.source.describe(context, "rec"), { code: "unsupported" });
+});

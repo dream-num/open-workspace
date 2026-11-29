@@ -2,6 +2,12 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type ServerResponse } from "node:http";
 import { model, type Recognize } from "./recognizer.ts";
 
+// The qualified tiny encoder's all_language_codes metadata lists these 99 hint tokens.
+const languages = new Set((
+  "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy id is it " +
+  "ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl " +
+  "sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh"
+).split(" "));
 const fileLimit = 25 * 1024 * 1024;
 const formLimit = fileLimit + 64 * 1024;
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -11,7 +17,7 @@ const reply = (response: ServerResponse, status: number, value: unknown) => {
 };
 
 /** Authenticated local implementation of the two endpoints used by Admin and the queued speech engine. */
-export function serveSpeech(key: string, recognize: Recognize) {
+export function serveSpeech(key: string, recognize: Recognize, installedModel = model) {
   if (Buffer.byteLength(key) < 32) throw new Error("Set a speech service secret of at least 32 bytes.");
   const expected = digest("Bearer " + key);
   let busy = false;
@@ -19,7 +25,7 @@ export function serveSpeech(key: string, recognize: Recognize) {
     const error = (status: number, message: string) => reply(response, status, { error: { message } });
     if (!timingSafeEqual(expected, digest(request.headers.authorization ?? ""))) return error(401, "An API key is required.");
     if (request.method === "GET" && request.url === "/v1/models") {
-      return reply(response, 200, { object: "list", data: [{ id: model, object: "model", created: 0, owned_by: "open-workspace" }] });
+      return reply(response, 200, { object: "list", data: [{ id: installedModel, object: "model", created: 0, owned_by: "open-workspace" }] });
     }
     if (request.method !== "POST" || request.url !== "/v1/audio/transcriptions") return error(404, "Unknown endpoint.");
     const contentType = request.headers["content-type"] ?? "";
@@ -38,16 +44,16 @@ export function serveSpeech(key: string, recognize: Recognize) {
         chunks.push(chunk);
       }
       const form = await new Response(Buffer.concat(chunks), { headers: { "Content-Type": contentType } }).formData();
-      if (form.get("model") !== model) return error(404, "This speech model is not installed.");
+      if (form.get("model") !== installedModel) return error(404, "This speech model is not installed.");
       const language = form.get("language");
-      if (language && language !== "en") return error(400, "This model recognizes English only.");
+      if (language && (typeof language !== "string" || !languages.has(language))) return error(400, "This model does not support the requested language.");
+      if (language && installedModel === model && language !== "en") return error(400, "This model recognizes English only.");
       const file = form.get("file");
       if (!(file instanceof File) || !file.size) return error(400, "Include a nonempty recording.");
       if (file.size > fileLimit) return error(413, "The recording exceeds the upload limit.");
-      const result = await recognize(file, abort.signal);
-      // This model timestamps speech without identifying a speaker. Meet supplies the recorded microphone's owner.
+      const result = await recognize(file, abort.signal, language || undefined);
       const segments = result.segments.map((segment, index) => ({
-        ...segment, type: "transcript.text.segment", id: String(index), speaker: "unknown",
+        ...segment, type: "transcript.text.segment", id: String(index), speaker: segment.speaker ?? "unknown",
       }));
       reply(response, 200, { ...result, segments });
     } catch {

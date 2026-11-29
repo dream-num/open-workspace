@@ -18,7 +18,7 @@ import {
 import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
 import { AddMailbox } from "./AddMailbox";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
-import { Composer } from "./Composer";
+import { Composer, type ComposerHandle } from "./Composer";
 import { Delivery, FileCard, MessageBody, MessagePreview, Original } from "./Reading";
 import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
@@ -359,6 +359,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [drawer, setDrawer] = useState(() => typeof window === "undefined" || window.innerWidth > 720);
   const [draft, setDraft] = useState<Draft>();
   const openingDraft = useRef(0);
+  const composer = useRef<ComposerHandle>(null);
   const [notice, setNotice] = useState("");
   const [folderVersion, setFolderVersion] = useState(0);
   const [threadVersion, setThreadVersion] = useState(0);
@@ -384,6 +385,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const remembered = typeof localStorage === "undefined" ? undefined : localStorage.getItem(`${LAST_MAILBOX}.${me}`) ?? undefined;
   const address = place.mailbox || (mailboxes?.some((mailbox) => mailbox.address === remembered) ? remembered : mailboxes?.[0]?.address);
   const current = mailboxes?.find((mailbox) => mailbox.address === address);
+  const draftMailbox = draft && mailboxes?.find((entry) => entry.address === draft.from);
   const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label]);
 
   useEffect(() => () => { openingDraft.current++; }, [address]);
@@ -479,9 +481,10 @@ export default function WebMail({ app, route }: AppPageProps) {
     void mailApi.removeAccount(current.address).then(() => { loadMailboxes(); location.hash = "#/mail"; }, (failure) => setNotice(errorText(failure)));
   };
   const canAdd = Boolean(status?.connect?.some((option) => option.available));
-  const choose = (mailbox: Mailbox) => {
-    openingDraft.current++;
-    if (draft) { drafts.put(draft); setDraft(undefined); }
+  const choose = async (mailbox: Mailbox) => {
+    const request = ++openingDraft.current;
+    if (composer.current && !await composer.current.saveAndClose()) return;
+    if (request !== openingDraft.current) return;
     setOptions(false);
     setSettingsDialog(undefined);
     go({ mailbox: mailbox.address, view: "inbox", query: "" });
@@ -489,7 +492,9 @@ export default function WebMail({ app, route }: AppPageProps) {
   const compose = async (next?: Partial<Draft>) => {
     if (!current) return;
     const request = ++openingDraft.current;
-    const kept = next ? undefined : drafts.get(current.address);
+    const kept = next || draft?.from === current.address ? undefined : drafts.get(current.address);
+    if (composer.current && !await composer.current.saveAndClose()) return;
+    if (request !== openingDraft.current) return;
     if (kept) { setDraft(kept); return; }
     const fresh: Draft = { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next };
     if (current.personalSettings) {
@@ -557,14 +562,17 @@ export default function WebMail({ app, route }: AppPageProps) {
     }, (failure) => setNotice(errorText(failure)));
   };
   /** A draft in the Drafts opened again in the composer, as Gmail opens one, from the mailbox it is in. */
-  const openDraft = (id: string) => {
+  const openDraft = async (id: string) => {
     if (!current) return;
     const request = ++openingDraft.current;
+    if (draft?.from === current.address && draft.id === id) return;
+    if (composer.current && !await composer.current.saveAndClose()) return;
+    if (request !== openingDraft.current) return;
     void mailApi.draft(current.address, id).then(({ draft: kept }) => {
       if (request !== openingDraft.current) return;
-      if (draft) drafts.put(draft);
+      const cached = drafts.get(current.address);
       setDraft({
-        send: newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject, text: kept.text,
+        send: cached?.id === kept.id ? cached.send : newSend(), mode: "draft", id: kept.id, synced: true, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject, text: kept.text,
         attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
       });
     }, (failure) => { if (request === openingDraft.current) setNotice(errorText(failure)); });
@@ -701,12 +709,16 @@ export default function WebMail({ app, route }: AppPageProps) {
         </>}
       </main>
     </div>
-    {draft && current && draft.from === current.address && <Composer draft={draft} mailbox={current}
-      onChange={setDraft}
-      onClose={(keep) => { if (keep) drafts.put(draft); else drafts.remove(draft.from); setDraft(undefined); }}
+    {draft && draftMailbox?.rights.sendAs && <Composer key={draft.send} ref={composer} draft={draft} mailbox={draftMailbox} visible={draft.from === address} writing={status?.writing}
+      onChange={next => setDraft(current => current?.send === next.send ? next : current)}
+      onClose={(keep, finished) => {
+        if (keep) drafts.put(finished);
+        else if (drafts.get(finished.from)?.send === finished.send) drafts.remove(finished.from);
+        setDraft(current => current?.send === finished.send ? undefined : current);
+      }}
       onSent={(outcome) => {
-        drafts.remove(draft.from);
-        setDraft(undefined);
+        if (drafts.get(draft.from)?.send === draft.send) drafts.remove(draft.from);
+        setDraft(current => current?.send === draft.send ? undefined : current);
         const refused = outcome.recipients.filter((recipient) => recipient.state === "refused").map((recipient) => recipient.address);
         setNotice(refused.length ? t("mail.web.sentExcept", { addresses: refused.join(", ") }) : t("mail.web.sent"));
         if (place.message) setThreadVersion((version) => version + 1);

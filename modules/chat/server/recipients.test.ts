@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
+import { flowMessages } from "./flow-messages.ts";
 import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
 import { chatForwarding } from "./forward.ts";
 import { forwardDestinationKey, forwardPolicySettings, type ForwardRuleView, type ChatMessage, type ConversationView, type ForwardPreview } from "@open-workspace/chat-contracts";
@@ -446,4 +447,30 @@ test("BAT-05: a space paused while Matrix prepares its request receives no nativ
   } finally { release(); await work; }
   const messages = await call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: destination.id }, as("grace"));
   assert.equal(messages.messages.filter(post => post.text === "Native proposal under a revoked rule").length, 0);
+});
+
+test("BAT-06: after source encryption a held flow cannot deliver earlier plaintext to a native room", async t => {
+  const { chat, provider, call, settings, registry, drive, repository } = withDirectory();
+  const flow = flowMessages({ chat, isOn: async () => true, registry, authorization: drive.authorization,
+    documents: { ...drive.documents, metadata: async (_caller, id) => ({ id, kind: "flow", name: "Quotes", mine: false, starred: false }) },
+    forward: chatForwarding({ chat, settings, registry, targets: () => undefined }), targets: () => undefined });
+  registry.register(flow.capabilities);
+  const room = (name: string) => call<ConversationView>("chat.conversation.create", { kind: "space", name, people: ["grace"] }, as("ada"));
+  const source = await room("Original plaintext"), destination = await room("Native recipient");
+  const posted = await chat.send(as("ada"), { conversation: source.id, text: "An already read quote" });
+  const read = await chat.message(as("ada"), { conversation: source.id, message: posted.id });
+  const context: ExecutionContext = { ...as("ada"), channel: "automation", idempotencyKey: "quoted-order",
+    flowStep: { file: "quote-flow", event: { type: "chat.message.created", subject: source.id } } };
+  let entered!: () => void, resume!: () => void;
+  const preparing = new Promise<void>(resolve => { entered = resolve; });
+  const release = new Promise<void>(resolve => { resume = resolve; });
+  const send = provider.send.bind(provider);
+  t.mock.method(provider, "send", async (...args: Parameters<typeof send>) => { entered(); await release; return send(...args); });
+  const dispatch = call("chat.flowmessage.send", { recipients: [{ kind: "conversation", id: destination.id }], text: read.text }, context);
+  const stored = (await repository.conversation("acme", source.id))!;
+  try { await preparing; await repository.putConversation({ ...stored, encrypted: true }); }
+  finally { resume(); }
+  assert.equal(await refusal(dispatch), "forbidden");
+  const result = await chat.messages(as("grace"), { conversation: destination.id });
+  assert.ok(!result.messages.some(message => message.text === read.text));
 });

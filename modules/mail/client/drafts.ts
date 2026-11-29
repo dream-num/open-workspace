@@ -14,6 +14,8 @@ export interface Draft {
   mode: "new" | "reply" | "replyAll" | "forward" | "draft";
   /** E2: the draft's id in the mailbox's Drafts, as the last save answered it. */
   id?: string;
+  /** The provider has confirmed the current draft fields and attachments. */
+  synced?: boolean;
   /** The message replied to or forwarded. */
   message?: string;
   /** The mailbox it is sent from, which never changes once the draft is started. */

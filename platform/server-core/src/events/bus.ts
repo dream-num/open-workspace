@@ -57,6 +57,8 @@ export interface Events {
   /** Hands what was published to its subscribers, as tasks. Answers how many events it handed on. */
   dispatch(): Promise<number>;
   get(id: string): Promise<EventEnvelope | undefined>;
+  /** A stable ordering for consent and event-driven work across machines. */
+  position(workspace: string, id: string): Promise<string | undefined>;
   list(filter: { workspace: string; type?: string; before?: string; limit: number }): Promise<EventEnvelope[]>;
 }
 
@@ -235,6 +237,7 @@ export function createEvents(options: {
       });
     },
     get: (id) => outbox.get(id),
+    position: (workspace, id) => outbox.position(workspace, id),
     list: (filter) => outbox.list(filter),
   };
 }

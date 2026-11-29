@@ -472,7 +472,10 @@ export function createRecordings(options: RecordingServiceOptions) {
           if (part.state === "valid" && part.object?.playable && part.object.name !== track.output?.name) objects.push(part.object);
         }
       }
-      const windows = microphone && track.output ? track.speechWindows?.entries ?? [] : [];
+      const originals = new Set(objects.map(object => object.name));
+      const windows = microphone && track.output ? (track.speechWindows?.entries ?? []).filter(window =>
+        !originals.has(window.object.name) && window.object.mediaType === "audio/flac" && window.object.playable &&
+        window.object.size > 0 && window.object.size <= 25_000_000) : [];
       const prepared = new Map(windows.map((window, index) => [window.object.name, { ...window, index }]));
       for (const object of [...objects, ...windows.map(window => window.object)]) {
         signal.throwIfAborted();
@@ -482,7 +485,7 @@ export function createRecordings(options: RecordingServiceOptions) {
         });
         if (stored) {
           const window = prepared.get(object.name);
-          if (window && track.output && track.speechWindows) stored.speech = { startMs: window.startMs, original: track.output.sha256, index: window.index, count: windows.length, sourceDurationMs: track.speechWindows.durationMs };
+          if (window && track.output && track.speechWindows) stored.speech = { startMs: window.startMs, original: track.output.sha256, index: window.index, count: track.speechWindows.entries.length, sourceDurationMs: track.speechWindows.durationMs };
           kept.push(stored);
         }
       }

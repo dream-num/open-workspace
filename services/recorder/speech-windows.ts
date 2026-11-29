@@ -1,43 +1,108 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { open, rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { RecorderObject, RecorderTrackResult } from "@open-workspace/core/recorder-service";
 
 const run = promisify(execFile);
 const byteLimit = 25_000_000;
-const requestLimit = 30 * 60_000;
+const requestLimitMs = 30 * 60_000;
+const windowMs = 600_000;
 const overlapMs = 30_000;
 
-/** Decode just the bounded source interval into losslessly compressed PCM, keeping its channels and 48 kHz Opus clock. */
+async function channelsOf(path: string) {
+  const source = await open(path, "r");
+  try {
+    const bytes = Buffer.alloc(512);
+    const { bytesRead } = await source.read(bytes);
+    const header = 27 + bytes[26];
+    if (bytesRead < header + 19 || bytes.toString("ascii", 0, 4) !== "OggS" || bytes.toString("ascii", header, header + 8) !== "OpusHead") return;
+    const channels = bytes[header + 9];
+    if (channels === 1 || channels === 2) return channels;
+  } finally { await source.close(); }
+}
+
+async function writeAt(file: FileHandle, bytes: Buffer, at: number) {
+  let written = 0;
+  while (written < bytes.length) {
+    const { bytesWritten } = await file.write(bytes, written, bytes.length - written, at + written);
+    if (!bytesWritten) throw new Error("Could not write the microphone sample window.");
+    written += bytesWritten;
+  }
+}
+
+/** Keep just the unsubmitted tail and overlap, including when a channel's bitrate required a shorter window. */
+async function retainTail(file: FileHandle, drop: number, size: number) {
+  const copy = Buffer.alloc(64 * 1024);
+  for (let at = drop; at < size;) {
+    const { bytesRead } = await file.read(copy, 0, Math.min(copy.length, size - at), at);
+    if (!bytesRead) throw new Error("The microphone window ended before its recorded sample count.");
+    await writeAt(file, copy.subarray(0, bytesRead), at - drop);
+    at += bytesRead;
+  }
+  await file.truncate(size - drop);
+}
+
+/** Decode sequentially once so each cut and overlap uses the original playback clock, even across Ogg seek discontinuities. */
 export async function prepareSpeechWindows(ffmpeg: string, folder: string, input: RecorderObject,
   inspect: (folder: string, name: string, mediaType: string) => Promise<RecorderObject>): Promise<RecorderTrackResult["speechWindows"]> {
-  if (input.mediaType !== "audio/ogg" || (input.size <= byteLimit && input.durationMs <= requestLimit)) return;
+  if (input.mediaType !== "audio/ogg" || (input.size <= byteLimit && input.durationMs <= requestLimitMs)) return;
+  const source = join(folder, input.name), channels = await channelsOf(source);
+  if (!channels) return;
+  const bytesPerMs = 48 * channels * 3, scratch = join(folder, input.name + ".speech.pcm");
+  const file = await open(scratch, "w+", 0o600);
+  const child = spawn(ffmpeg, ["-nostdin", "-v", "error", "-i", source, "-map", "0:a:0", "-ar", "48000", "-f", "s24le", "pipe:1"],
+    { stdio: ["ignore", "pipe", "ignore"] });
+  const ended = new Promise<boolean>(resolve => { child.once("error", () => resolve(false)); child.once("close", code => resolve(code === 0)); });
   const entries: NonNullable<RecorderTrackResult["speechWindows"]>["entries"] = [];
-  let startMs = 0;
-  while (startMs < input.durationMs) {
-    let length = Math.min(600_000, input.durationMs - startMs);
+  let startMs = 0, size = 0, total = 0;
+  async function emit() {
+    let frames = size / (3 * channels!);
+    if (!Number.isSafeInteger(frames) || frames < 1) throw new Error("The decoded microphone did not end on a complete sample.");
     const name = input.name + ".speech." + entries.length + ".flac";
-    // Let the native decoder settle before the requested sample, then trim on its unmodified PCM clock.
-    const seek = Math.max(startMs - 1000, 0);
-    const from = (startMs - seek) * 48;
     for (;;) {
-      await run(ffmpeg, ["-nostdin", "-v", "error", "-y", "-ss", String(seek / 1000), "-i", join(folder, input.name), "-map", "0:a:0",
-        "-af", `atrim=start_sample=${from}:end_sample=${from + length * 48},asetpts=PTS-STARTPTS`, "-map_metadata", "-1",
-        "-c:a", "flac", "-sample_fmt", "s32", "-compression_level", "3", "-fs", String(byteLimit + 1), join(folder, name)]);
+      await run(ffmpeg, ["-nostdin", "-v", "error", "-y", "-f", "s24le", "-ar", "48000", "-ac", String(channels), "-i", scratch,
+        "-af", `atrim=end_sample=${frames}`, "-map_metadata", "-1", "-c:a", "flac", "-compression_level", "3", "-fs", String(byteLimit + 1), join(folder, name)]);
       const object = await inspect(folder, name, "audio/flac");
-      if (!object.playable) return;
-      if (object.size > byteLimit) {
-        length = Math.floor(length / 2);
-        if (length <= overlapMs) return;
+      if (!object.playable) throw new Error("The prepared microphone window did not decode.");
+      if (object.size > byteLimit || (object.durationMs < Math.round(frames / 48) && object.size >= byteLimit - 65536)) {
+        frames = Math.floor(frames / 96) * 48;
+        if (frames <= overlapMs * 48) throw new Error("The overlapping microphone window exceeds the provider's byte limit.");
         continue;
       }
-      // Opus may trim its terminal packet. Only the FLAC sample interval that actually decoded may be offered.
-      const last = startMs + length === input.durationMs;
-      if (object.durationMs > length || object.durationMs < length - (last ? 120 : 0)) return;
+      if (object.durationMs !== Math.round(frames / 48)) throw new Error("The encoded microphone window changed its duration.");
       entries.push({ startMs, object });
-      if (last) return { durationMs: startMs + object.durationMs, entries };
-      startMs += length - overlapMs;
-      break;
+      return frames * 3 * channels!;
     }
+  }
+  async function advance(bytes: number) {
+    const drop = bytes - overlapMs * bytesPerMs;
+    await retainTail(file, drop, size);
+    size -= drop;
+    startMs += drop / bytesPerMs;
+  }
+  try {
+    for await (const chunk of child.stdout) {
+      const bytes = Buffer.from(chunk as Uint8Array);
+      total += bytes.length;
+      for (let offset = 0; offset < bytes.length;) {
+        if (size === windowMs * bytesPerMs) await advance(await emit());
+        const length = Math.min(bytes.length - offset, windowMs * bytesPerMs - size);
+        await writeAt(file, bytes.subarray(offset, offset + length), size);
+        size += length;
+        offset += length;
+      }
+    }
+    if (!await ended || !size) return;
+    for (;;) {
+      const used = await emit();
+      if (used === size) break;
+      await advance(used);
+    }
+    return { durationMs: Math.round(total / bytesPerMs), entries };
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await ended;
+    try { await file.close(); } finally { await rm(scratch, { force: true }); }
   }
 }

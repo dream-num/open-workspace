@@ -258,8 +258,15 @@ for (const engine of ["sqlite", "postgres"] as const) if (!bilingual) test(engin
   }
   const pcm = async (name: string, fromMs: number) => (await run(ffmpeg, ["-v", "error", "-i", join(scratch, name), "-af",
     `atrim=start_sample=${fromMs * 48}:end_sample=${(fromMs + 6000) * 48}`, "-f", "s24le", "pipe:1"], { encoding: "buffer", maxBuffer: 4_000_000 })).stdout;
-  const originalSamples = await pcm(original.name, 579_000);
-  for (const entry of prepared.entries.slice(0, 2)) assert.deepEqual(await pcm(entry.object.name, 579_000 - entry.startMs), originalSamples);
+  for (const at of [579_000, 598_730]) {
+    const originalSamples = await pcm(original.name, at);
+    for (const entry of prepared.entries.filter(entry => at >= entry.startMs && at + 6000 <= entry.startMs + entry.object.durationMs)) {
+      assert.deepEqual(await pcm(entry.object.name, at - entry.startMs), originalSamples);
+    }
+  }
+  const fullSamples = (await run(ffmpeg, ["-v", "error", "-i", join(scratch, original.name), "-map", "0:a:0", "-f", "null", "-", "-progress", "pipe:1"])).stdout;
+  const processed = [...fullSamples.matchAll(/^out_time_us=(\d+)$/gm)].at(-1);
+  assert.ok(processed && Math.abs(Math.round(Number(processed[1]) / 1000) - prepared.durationMs) <= 1, "the final window ends at the original decoded sample count");
   const source = await readFile(join(scratch, original.name));
   const { expected, received } = await fromQueue(t, engine, source, original.durationMs, await whisper(directory, ffmpeg, variant), parts, false, windows);
   const final = expected.filter(passage => /nightfall/i.test(passage.text));

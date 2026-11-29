@@ -103,9 +103,9 @@ Needs: E2, W14; E5 for the switch on the internet. [Decision 0046](../../docs/de
 
 Proves: MAT-11 to MAT-15 as the package is completed.
 
-## E6 and E7: later
+## E6 and E7
 
-E6 hands a leaver's mailbox over and manages members in bulk (MAT-20, MAT-21). E7 brings end-to-end encrypted mail, password-protected mail, privacy aliases and encrypted file sharing (MAT-22), once its standard is chosen.
+E6 now keeps a suspended member's original Stalwart mailbox available read-only to a named successor through the avatar menu. An operator configures native access and verifies the old connections separately. The remaining MAT-20 and MAT-21 steps cover credential and connection revocation, receiving and sending policy controls, and bulk management. E7 brings end-to-end encrypted mail, password-protected mail, privacy aliases and encrypted file sharing (MAT-22), once its standard is chosen.
 
 ## Every step
 

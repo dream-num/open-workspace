@@ -26,18 +26,15 @@ try {
   const issuer = await read("issuer.pem"), signer = createPrivateKey(await read("issuer-key.pem"));
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
   const curl = windows ? join(system, "curl.exe") : "/usr/bin/curl";
-  const powershell = join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
-  const shell = (script: string) => run(powershell, ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + script], {
-    env: { ...process.env, OWS_TEST_ANCHOR: source, OWS_TEST_THUMBPRINT: root.fingerprint.replaceAll(":", "") },
-  });
+  const certutil = join(system, "certutil.exe");
   const redHat = process.platform === "linux" && await readFile("/etc/os-release", "utf8").then(text => /^ID="?fedora"?$/m.test(text));
   const anchors = redHat ? "/etc/pki/ca-trust/source/anchors" : "/usr/local/share/ca-certificates";
   const installed = join(anchors, "open-workspace-test-" + root.fingerprint256.replaceAll(":", "") + ".crt");
   const refreshLinux = () => redHat ? run("update-ca-trust", ["extract"]) : run("update-ca-certificates", []);
   async function enroll(add: boolean) {
     if (windows) {
-      if (add) await shell("Import-Certificate -FilePath $env:OWS_TEST_ANCHOR -CertStoreLocation Cert:\\LocalMachine\\Root | Out-Null");
-      else await shell("Remove-Item -LiteralPath ('Cert:\\LocalMachine\\Root\\' + $env:OWS_TEST_THUMBPRINT)");
+      if (add) await run(certutil, ["-addstore", "-f", "Root", source]);
+      else await run(certutil, ["-delstore", "Root", root.fingerprint.replaceAll(":", "")]);
     } else if (mac) {
       if (add) await run("/usr/bin/security", ["add-trusted-cert", "-d", "-r", "trustRoot", "-p", "ssl", "-s", address, "-k", "/Library/Keychains/System.keychain", source]);
       else {
@@ -68,8 +65,9 @@ try {
   }
   const original = await read("server.pem");
   await probe(original, address, false);
+  console.log("Verified refusal before enrollment. Installing the temporary public root.");
+  await enroll(true);
   try {
-    await enroll(true);
     await probe(original, address, true);
     console.log("System client accepted the enrolled private IPv4 address.");
     const key = generateKeyPairSync("ec", { namedCurve: "P-256" });

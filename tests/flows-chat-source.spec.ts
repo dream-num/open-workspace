@@ -119,6 +119,13 @@ for (const platform of ["test-chat", "discord"] as const) {
       expect(size!.width).toBeGreaterThan(100);
       await info.attach("named-platform-source", { body: await page.locator(".fl-panel-form").screenshot(), contentType: "image/png" });
       await info.attach("source-control", { body: JSON.stringify(size), contentType: "application/json" });
+      if (discord) {
+        await page.goto(server.origin + "/#/admin/p/identity.platforms/targets/" + encodeURIComponent(source.id));
+        const can = page.getByLabel("What it can do", { exact: true });
+        await expect(can.locator("div").filter({ hasText: "Receive mentions" }).locator("dd")).toHaveText("Supported");
+        await expect(can.locator("div").filter({ hasText: "Send messages" }).locator("dd")).toHaveText("Not supported");
+        await expect(page.getByRole("button", { name: "Send test message" })).toHaveCount(0);
+      }
     } finally { await server.stop(); }
   });
 }

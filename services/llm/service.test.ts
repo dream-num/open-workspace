@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fork } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { request as httpRequest } from "node:http";
@@ -98,4 +99,20 @@ test("installed CPU models summarize, stream, call a tool and embed with a fresh
   const vectors = await (await request("/embeddings", { model: "nomic-embed-text-v1.5", input: ["search_query: cedar sample", "search_document: Friday's cedar shipment"] })).json();
   assert.deepEqual(vectors.data.map((v: { embedding: number[] }) => v.embedding.length), [768, 768]);
   assert.ok(vectors.data.every((v: { embedding: number[] }) => v.embedding.every(Number.isFinite)));
+});
+
+test("the supervised model process releases its IPC channel after graceful shutdown", {
+  skip: process.platform === "win32" || !process.env.WORKSPACE_LLM_DIRECTORY, timeout: 45_000,
+}, async t => {
+  const child = fork(new URL("./main.ts", import.meta.url), [], { execArgv: [],
+    env: { HOST: "127.0.0.1", PORT: "0", WORKSPACE_LLM_DIRECTORY: process.env.WORKSPACE_LLM_DIRECTORY,
+      WORKSPACE_LLM_SECRET: randomBytes(32).toString("hex") },
+    stdio: ["ignore", "ignore", "ignore", "ipc"] });
+  const closed = once(child, "close");
+  t.after(async () => { child.kill("SIGKILL"); await closed; });
+  const [message] = await once(child, "message", { signal: t.signal });
+  assert.equal(message, "ready");
+  child.kill("SIGTERM");
+  const [code, signal] = await Promise.race([closed, once(AbortSignal.timeout(5000), "abort").then(() => assert.fail("The stopped model process still holds its parent IPC channel."))]);
+  assert.deepEqual([code, signal], [0, null]);
 });

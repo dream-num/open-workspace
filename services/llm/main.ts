@@ -21,15 +21,18 @@ async function start(directory: string, key: string) {
   server.listen(port, process.env.HOST ?? "127.0.0.1");
   await once(server, "listening");
   console.log("Private model service is ready.");
-  process.send?.("ready");
   let closing = false;
   async function stop() {
     if (closing) return;
     closing = true;
     await new Promise<void>(resolve => server.close(() => resolve()));
     await models.close();
+    if (process.connected) process.disconnect();
   }
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-  if (process.send) process.once("disconnect", stop);
+  if (process.send) {
+    process.once("disconnect", stop);
+    process.send("ready");
+  }
 }

@@ -16,8 +16,20 @@ jobs:
     timeout-minutes: 25
     env:
       BROWSER_DIGEST: mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+      BROWSER_TAG: ow-meet-private-receiver:6fd99aa6
       BROWSER_ID: sha256:35524db2ea7f14c0c4a6a5639fb8b6996144e873b1b9ac0ccbba3577c382a40d
     steps:
+      - name: Wait for both named physical Linux hosts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for try in $(seq 1 100); do
+            if curl --silent --fail --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" | python3 -c 'import json,sys; sys.exit(sorted(j["runner_name"] for j in json.load(sys.stdin)["jobs"] if j["status"]=="in_progress" and j["runner_name"]) != ["win-univer","win1"])'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
       - name: Check the dedicated Docker host and its available space
         shell: bash
         run: |
@@ -33,9 +45,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(timeout 30 docker image inspect --format '{{.Id}}' "$BROWSER_DIGEST")" = "$BROWSER_ID"
+          timeout 30 docker image inspect --format 'Cached image {{.Id}} {{json .RepoDigests}}' "$BROWSER_DIGEST"
+          docker image tag "$BROWSER_DIGEST" "$BROWSER_TAG"
           cd "$WARM_DIRECTORY"
-          timeout 300 docker image save "$BROWSER_DIGEST" | gzip -1 > browser.tar.gz
+          timeout 300 docker image save --platform linux/amd64 "$BROWSER_TAG" | gzip -1 > browser.tar.gz
+          python3 - <<'CHECK'
+          import hashlib,os,tarfile
+          expected=os.environ['BROWSER_ID'].split(':')[1]
+          wanted={expected+'.json','blobs/sha256/'+expected}
+          with tarfile.open('browser.tar.gz','r|gz') as archive:
+           for member in archive:
+            if member.name.lstrip('./') in wanted:
+             assert member.isfile() and member.size<1048576
+             assert hashlib.sha256(archive.extractfile(member).read()).hexdigest()==expected
+             break
+           else:raise SystemExit('The selected image archive does not contain the verified Linux/amd64 config')
+          CHECK
           sha256sum browser.tar.gz > archive.sha256
           ls -lh browser.tar.gz
       - name: Keep the public browser temporarily in the private repository
@@ -55,7 +80,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if timeout 30 docker image inspect "$BROWSER_ID" >/dev/null 2>&1; then
+          if timeout 30 docker image inspect --platform linux/amd64 "$BROWSER_TAG" >/dev/null 2>&1; then
             echo 'WARM_LOCAL=true' >> "$GITHUB_ENV"
             exit 0
           fi
@@ -80,7 +105,7 @@ jobs:
           [[ "$(awk '{print $2}' archive.sha256)" = browser.tar.gz ]]
           sha256sum -c archive.sha256
           timeout 360 docker image load -i browser.tar.gz
-          test "$(timeout 30 docker image inspect --format '{{.Id}}' "$BROWSER_ID")" = "$BROWSER_ID"
+          timeout 30 docker image inspect --platform linux/amd64 --format 'Loaded Linux image {{.Id}} {{json .RepoDigests}}' "$BROWSER_TAG"
       - name: Release temporary archive space
         if: always() && env.WARM_DIRECTORY != ''
         shell: bash

@@ -5,7 +5,12 @@ on:
     paths:
       - ".github/workflows/desktop-trust.yml"
       - "scripts/test-desktop-trust.ts"
+      - "apps/server/bin/lan-enrollment.mjs"
       - "platform/server-core/src/tls/**"
+
+concurrency:
+  group: desktop-trust-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

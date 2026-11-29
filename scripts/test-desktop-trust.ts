@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { exportLanRoot } from "../apps/server/bin/lan-enrollment.mjs";
 import { certificate, newSerial } from "../platform/server-core/src/tls/certificate.ts";
 import { initializeLanHttps, renewLanHttps } from "../platform/server-core/src/tls/lan.ts";
 
@@ -26,8 +27,17 @@ try {
   const { directory: issued } = await initializeLanHttps(directory, address);
   const read = (file: string) => readFile(join(issued, file), "utf8");
   const root = new X509Certificate(await read("root.pem"));
-  const source = join(issued, windows ? "public.cer" : "root.pem");
-  if (windows) await writeFile(source, root.raw);
+  const source = join(directory, windows ? "workspace.cer" : "workspace.crt");
+  assert.equal(await exportLanRoot(directory, address, source), root.fingerprint256);
+  if (mac) {
+    const profile = join(directory, "workspace.mobileconfig");
+    await exportLanRoot(directory, address, profile);
+    await run("/usr/bin/plutil", ["-lint", profile]);
+    const payload = await run("/usr/bin/plutil", ["-extract", "PayloadContent.0.PayloadType", "raw", profile]);
+    assert.equal(payload.stdout.trim(), "com.apple.security.root");
+    const exported = await run("/usr/bin/plutil", ["-extract", "PayloadContent.0.PayloadContent", "raw", profile]);
+    assert.deepEqual(Buffer.from(exported.stdout, "base64"), root.raw);
+  }
   const issuer = await read("issuer.pem"), signer = createPrivateKey(await read("issuer-key.pem"));
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 

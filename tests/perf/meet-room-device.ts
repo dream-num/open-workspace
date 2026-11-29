@@ -88,4 +88,15 @@ export async function sample(only?: number) {
   }));
 }
 
+/** Verify the actual path in the private multi-host profile. Never retain the receiver's local address in the report. */
+export async function mediaPaths() {
+  return Promise.all([...listeners].map(async ([person, { transport }]) => {
+    const stats = await transport.getStats();
+    const selected = [...stats.values()].find(row => row.type === "transport" && row.selectedCandidatePairId);
+    const pair = selected && stats.get(selected.selectedCandidatePairId);
+    const remote = pair && stats.get(pair.remoteCandidateId);
+    return { person, connected: pair?.state === "succeeded", address: remote?.address, protocol: remote?.protocol };
+  }));
+}
+
 export function close() { for (const transport of owned) transport.close(); return audio.close(); }

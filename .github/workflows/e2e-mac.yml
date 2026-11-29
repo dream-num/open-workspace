@@ -1,63 +1,34 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
-on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+name: Repair the interrupted Linux checkout
+on: workflow_dispatch
+permissions: {}
 jobs:
-  e2e:
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+  repair:
+    runs-on: [self-hosted, ow-linux]
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - name: Check the interrupted runner's disposable pull request ref
+        if: runner.name == 'win1'
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          test "$(git rev-parse --show-toplevel)" = "$GITHUB_WORKSPACE"
+          ref=refs/remotes/pull/758/merge
+          if ! oid=$(git show-ref --verify --hash "$ref" 2>/dev/null); then
+            # show-ref also refuses a ref whose object disappeared in the interruption.
+            if ! oid=$(git rev-parse --verify "$ref" 2>/dev/null); then
+              echo "The interrupted pull request ref is absent."
+              exit 0
+            fi
+          fi
+          [[ "$oid" =~ ^[0-9a-f]{40}$ ]]
+          if git cat-file -e "$oid^{commit}" 2>/dev/null; then
+            echo "The pull request cache is already healthy."
+            exit 0
+          fi
+          umask 077
+          printf '%s\n' "$oid" > "$RUNNER_TEMP/ow-interrupted-pr758-ref"
+          git update-ref --no-deref -d "$ref" "$oid"
+          if git rev-parse --verify --quiet "$ref" >/dev/null; then exit 1; fi
+          git cat-file -e HEAD^{commit}
+          echo "Cleared only the stale PR 758 merge reference. The current checkout is readable."

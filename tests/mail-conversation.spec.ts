@@ -125,7 +125,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     expect(JSON.stringify(turns[2].messages.filter(message => message.role === "tool"))).toContain(body);
     expect(JSON.stringify(turns)).not.toContain(other);
     const answer = "I received orchard-7241 and will complete the handoff.";
-    await script([read, { toolCalls: [{ name: "mail_draft_save", arguments: { mailbox: alice, reply: opened.id, subject: "Re: Project handoff", to: [bob], text: answer } }] }, { text: "Your reply is ready in Drafts." }]);
+    await script([{ toolCalls: [{ name: "mail_draft_save", arguments: { mailbox: alice, reply: opened.id, subject: "Unverified guess", to: [bob], text: "Not from the conversation." } }] }, { toolCalls: [{ name: "mail_draft_save", arguments: { mailbox: alice, reply: opened.id, subject: "Re: Project handoff", to: [bob], text: answer } }] }, { text: "Your reply is ready in Drafts." }]);
     await side.getByRole("button", { name: "New conversation" }).click();
     await side.getByText("Prepare a reply in Drafts for me to review", { exact: true }).click();
     await allow("mail.thread.get");
@@ -133,7 +133,8 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     await expect(side.locator(".cp-text").last()).toHaveText("Your reply is ready in Drafts.");
     const drafting = (await requests()).slice(turns.length);
     expect(drafting).toHaveLength(3);
-    expect(drafting[0].tools.sort()).toEqual(["mail_draft_save", "mail_thread_get"]);
+    expect(drafting[0].tools).toEqual(["mail_thread_get"]);
+    expect(drafting[1].tools.sort()).toEqual(["mail_draft_save", "mail_thread_get"]);
     expect(JSON.stringify(drafting[0].messages)).not.toContain(body);
     expect(JSON.stringify(drafting[1].messages.filter(message => message.role === "tool"))).toContain(body);
     expect((await search("sent")).map(row => row.id)).toEqual(sentBefore);

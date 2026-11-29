@@ -107,7 +107,7 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     expect(JSON.stringify(turns)).not.toContain(unrelated);
     expect(JSON.stringify(turns)).not.toContain(original);
     const reply = "I will be ready Thursday at 14:00.";
-    await script([read(room.id), { text: reply }]);
+    await script([{ text: "An ungrounded draft from the title alone." }, { text: reply }]);
     await panel.getByText("Draft a Chat reply for me to review", { exact: true }).click();
     const useReply = panel.getByRole("button", { name: "Use in Chat draft" });
     await expect(useReply).toBeInViewport();

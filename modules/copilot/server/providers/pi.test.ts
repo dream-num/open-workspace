@@ -68,6 +68,20 @@ test("a selected-source shortcut withholds guesses, runs the authorized read and
   }
 });
 
+test("a model cannot save an unread conversation draft even when it returns the unoffered tool", async () => {
+  const draft = { ...sheetRead, name: "mail_draft_save", capability: "mail.draft.save", effect: "write" as const,
+    execute: async () => assert.fail("a draft was saved before the thread could be read") };
+  const { models, asked } = scriptedModels([{ toolCalls: [{ id: "early", name: draft.name, input: { id: "selected" } }] }]);
+  const { hooks, events } = recorder(() => ({ allow: false, outcome: "refused", reason: "Thread access was removed." }));
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Draft a reply", use: "copilot.chat",
+    sourceRead: { name: sheetRead.name, input: { id: "selected" }, authorize: async () => {} }, maxTurns: 3, context }, [sheetRead, draft], hooks);
+  const result = await run.done;
+  assert.equal(result.state, "failed");
+  assert.equal(result.answer, "");
+  assert.deepEqual(asked[0].tools?.map(tool => tool.name), [sheetRead.name]);
+  assert.deepEqual(events.filter(event => event.type === "tool.started").map(event => event.tool.capability), [sheetRead.capability]);
+});
+
 test("an Office shortcut that reaches its turn limit before a successful read has no answer", async () => {
   const { models } = scriptedModels([{ text: "A guess" }]);
   const { hooks } = recorder(() => ({ allow: false, outcome: "refused", reason: "No access" }));

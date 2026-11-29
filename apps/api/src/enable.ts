@@ -9,8 +9,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { openBlobStores, localBlobStores, s3BlobStores } from "@open-workspace/connector-storage";
 import { moveBytes } from "@open-workspace/connector-storage/move";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
-import { openPostgres } from "@open-workspace/database/postgres/database";
-import { collaborationMoveProblem, moveToPostgres } from "@open-workspace/database/tools/move";
+import { collaborationMoveProblem, databaseHolds, moveToPostgres } from "@open-workspace/database/tools/move";
 import { createRedisBus } from "@open-workspace/server-core/bus/redis";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { createClusterService } from "@open-workspace/server-core/cluster";
@@ -133,22 +132,6 @@ function clusterHere(data: string) {
     return (database.prepare("SELECT id FROM cluster LIMIT 1").get() as { id: string } | undefined)?.id;
   } finally {
     database.close();
-  }
-}
-
-/** What the PostgreSQL database holds: nothing, this installation moved before, or another workspace. */
-async function databaseHolds(url: string, ours: string | undefined): Promise<"empty" | "ours" | "other"> {
-  const target = await openPostgres(url, [], { max: 1 });
-  try {
-    const exists = async (table: string) => (await target.pool.query<{ found: string | null }>("SELECT to_regclass($1) AS found", [`public.${table}`])).rows[0].found !== null;
-    if (await exists("cluster")) {
-      const id = (await target.pool.query<{ id: string }>("SELECT id FROM cluster LIMIT 1")).rows[0]?.id;
-      if (id) return id === ours ? "ours" : "other";
-    }
-    if (await exists("workspaces") && (await target.pool.query("SELECT 1 FROM workspaces WHERE id <> 'default' LIMIT 1")).rows.length) return "other";
-    return "empty";
-  } finally {
-    await target.close();
   }
 }
 

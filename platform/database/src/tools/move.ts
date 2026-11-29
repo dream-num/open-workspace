@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import Database from "libsql";
+import pg from "pg";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { inspectNativeMove, prepareNativeMove } from "./native-move.ts";
 import type { CollaborationObjects } from "../objects.ts";
@@ -29,6 +30,43 @@ export function collaborationMoveProblem(directory: string): string | undefined 
   return plan.state === "refused" ? plan.reason : undefined;
 }
 
+async function requireEmptyTarget(client: pg.ClientBase, locks: "none" | "workspace" | "all"): Promise<void> {
+  const tables = await client.query<{ tablename: string; native: boolean }>(
+    "SELECT tablename, schemaname = 'collaboration' AS native FROM pg_tables WHERE (schemaname = current_schema() AND tablename <> 'schema_migrations') OR (schemaname = 'collaboration' AND tablename <> 'schema_versions') ORDER BY schemaname, tablename",
+  );
+  const seed = { id: "default", name: "My organization", join_policy: "anyone", created_by: "system", group_members: "organization" };
+  for (const { tablename, native } of tables.rows) {
+    const name = native ? "collaboration." + quote(tablename) : quote(tablename);
+    // The SDK will lock its own tables after initializing its adapters on the second connection.
+    if (locks === "all" || (locks === "workspace" && !native)) await client.query("LOCK TABLE " + name + " IN SHARE ROW EXCLUSIVE MODE");
+    const existing = !native && tablename === "workspaces"
+      ? await client.query("SELECT 1 FROM workspaces WHERE to_jsonb(workspaces) - 'created_at' <> $1::jsonb LIMIT 1", [seed])
+      : await client.query("SELECT 1 FROM " + name + " LIMIT 1");
+    if (existing.rowCount) throw new MoveRefused(`The PostgreSQL database already holds ${native ? "native collaboration" : "workspace"} data (in ${tablename}). Move into an empty database.`);
+  }
+}
+
+/** Read-only cluster preflight, including targets which have never held a workspace. */
+export async function databaseHolds(url: string, ours: string | undefined): Promise<"empty" | "ours" | "other"> {
+  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  await client.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const cluster = await client.query("SELECT to_regclass('cluster') AS found");
+    if (cluster.rows[0].found) {
+      const id = (await client.query<{ id: string }>("SELECT id FROM cluster LIMIT 1")).rows[0]?.id;
+      if (id) return id === ours ? "ours" : "other";
+    }
+    await requireEmptyTarget(client, "none");
+    return "empty";
+  } catch (error) {
+    if (error instanceof MoveRefused) return "other";
+    throw error;
+  } finally {
+    await client.end();
+  }
+}
+
 export async function moveToPostgres(options: { directory: string; url: string; objects?: CollaborationObjects }): Promise<MoveReport> {
   const filename = resolve(options.directory, "workspace.sqlite");
   if (!existsSync(filename)) throw new MoveRefused(`There is no workspace.sqlite in ${options.directory}: set WORKSPACE_DATA to the data directory of the installation to move.`);
@@ -51,34 +89,17 @@ export async function moveToPostgres(options: { directory: string; url: string; 
     const plan = inspectNativeMove(options.directory);
     if (plan.state === "refused") throw new MoveRefused(plan.reason);
 
-    const target = await openPostgres(options.url, workspaceMigrations, { max: 2 });
+    const target = await openPostgres(options.url, workspaceMigrations, { max: 2, beforeMigrate: client => requireEmptyTarget(client, "all") });
     let native: Awaited<ReturnType<typeof prepareNativeMove>> | undefined;
     try {
       const client = await target.pool.connect();
       try {
         const tables: MoveReport["tables"] = [];
         await client.query("BEGIN");
-        const inventory = await client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> 'schema_migrations' ORDER BY tablename");
-        const names = inventory.rows.map(row => row.tablename);
-        await client.query(`LOCK TABLE ${names.map(quote).join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
-        // The schema's steps make the first organization in every new database, and the one moved in takes its place.
-        for (const table of names.filter((name) => name !== "workspaces")) {
-          const { rows } = await client.query<{ any: boolean }>(`SELECT EXISTS (SELECT 1 FROM ${quote(table)}) AS any`);
-          if (rows[0].any) throw new MoveRefused(`The PostgreSQL database already holds workspace data (in ${table}). Move into an empty database.`);
-        }
-        const seed = { id: "default", name: "My organization", join_policy: "anyone", created_by: "system", group_members: "organization" };
-        const customized = await client.query("SELECT 1 FROM workspaces WHERE to_jsonb(workspaces) - 'created_at' <> $1::jsonb LIMIT 1", [seed]);
-        if (customized.rowCount) throw new MoveRefused("The PostgreSQL database already holds workspace data (in workspaces). Move into an empty database.");
+        await requireEmptyTarget(client, plan.state === "empty" ? "all" : "workspace");
         if (plan.state === "transfer") {
           native = await prepareNativeMove(options.directory, target, options.objects);
           await native.run(client);
-        } else {
-          const sdkTables = await client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = 'collaboration' AND tablename <> 'schema_versions' ORDER BY tablename");
-          for (const { tablename } of sdkTables.rows) {
-            const name = "collaboration." + quote(tablename);
-            await client.query("LOCK TABLE " + name + " IN SHARE ROW EXCLUSIVE MODE");
-            if ((await client.query("SELECT 1 FROM " + name + " LIMIT 1")).rowCount) throw new MoveRefused("The PostgreSQL database already holds native collaboration data.");
-          }
         }
         await client.query("DELETE FROM workspaces");
         for (const table of workspaceTables) {

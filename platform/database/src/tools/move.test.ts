@@ -60,7 +60,7 @@ import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { sqliteOrganization } from "../sqlite/organization.ts";
 import { postgresOrganization } from "../postgres/organization.ts";
-import { moveToPostgres } from "./move.ts";
+import { databaseHolds, moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
 
@@ -541,8 +541,26 @@ test("a move preserves unrecognized source data and a customized destination org
   const target = await openPostgres(url, workspaceMigrations);
   t.after(() => target.close());
   await target.pool.query("UPDATE workspaces SET name = 'Existing workspace' WHERE id = 'default'");
+  assert.equal(await databaseHolds(url, undefined), "other");
   await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data \(in workspaces\)/);
   assert.equal((await target.pool.query("SELECT name FROM workspaces WHERE id = 'default'")).rows[0].name, "Existing workspace");
+});
+
+test("a populated older destination SDK remains at its original version after refusal", async t => {
+  const { directory } = await seeded();
+  const source = await sqliteCollaboration(directory);
+  await nativeRecords.files(source);
+  await source.close();
+  const url = await targetDatabase();
+  const target = await openPostgres(url, workspaceMigrations);
+  t.after(() => target.close());
+  const existing = await postgresCollaboration(target);
+  await nativeRecords.files(existing);
+  await existing.close();
+  await target.pool.query("ALTER TABLE collaboration.units DROP COLUMN metadata; ALTER TABLE collaboration.changesets DROP COLUMN metadata; UPDATE collaboration.schema_versions SET version=1 WHERE component='core'");
+  await assert.rejects(moveToPostgres({ directory, url }), nativeTransfer ? /already holds native collaboration data/ : /cannot be moved/);
+  assert.equal((await target.pool.query("SELECT version FROM collaboration.schema_versions WHERE component='core'")).rows[0].version, 1);
+  assert.equal((await target.pool.query("SELECT name FROM collaboration.files WHERE file_id='attachment'")).rows[0].name, "brief");
 });
 
 const nativeTransfer = typeof Reflect.get(postgresSDK, "transferSQLiteCollaboration") === "function";

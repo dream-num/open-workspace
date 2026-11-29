@@ -24,6 +24,10 @@ test("model inputs keep tool results attached to the preceding call and bound na
   const [model] = history([call, { role: "tool", tool_call_id: "previous", content: "Friday" }]);
   assert.deepEqual(model, { type: "model", response: [{ type: "functionCall", name: "weekday", params: { day: 4 }, result: "Friday" }] });
   assert.throws(() => functions([{ type: "function", function: { name: "a", parameters: { type: "object", properties: { id: { $ref: "#" } } } } }]), /constraint/);
+  const range = { type: "integer", minimum: 0 };
+  assert.throws(() => schema(range), /numeric/);
+  assert.deepEqual(functions([{ type: "function", function: { name: "read_selected", parameters: {
+    type: "object", properties: { start: range }, required: ["start"] } } }])?.read_selected.params, { type: "object", properties: { start: range }, required: ["start"] });
   assert.throws(() => schema({ type: ["object"] }), /type/);
   assert.throws(() => schema(JSON.parse('{"enum":[1e999]}')), /enumeration/);
   assert.throws(() => schema({ oneOf: Array.from({ length: 200 }, () => ({ type: "integer" })) }), /complex/);

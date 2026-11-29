@@ -701,7 +701,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         </>}
       </main>
     </div>
-    {draft && current && draft.from === current.address && <Composer draft={draft} mailbox={current}
+    {draft && current && draft.from === current.address && <Composer draft={draft} mailbox={current} writing={status?.writing}
       onChange={setDraft}
       onClose={(keep) => { if (keep) drafts.put(draft); else drafts.remove(draft.from); setDraft(undefined); }}
       onSent={(outcome) => {

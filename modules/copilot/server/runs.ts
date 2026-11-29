@@ -1018,6 +1018,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
           identity && agent ? introduceIdentity(agent.stored, earlier.length) : "",
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
+          bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           skillsBlock(chosen?.applied ?? [], context.actor.name),
           bounded || identity ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, acting(live), prompt)),
         ].filter(Boolean).join("\n\n");
@@ -1027,13 +1028,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           await finish(live, { answer: "", state: "cancelled" });
           return connectorMention ? runs.read(record.id, context) : view(record, live);
         }
-        const selectionRead = (input.docAction || input.sheetAction || input.slideAction) && resolved?.contentRefs[0];
+        const selectionRead = bounded && resolved?.contentRefs[0];
         const selectedTool = selectionRead && tools.find(tool => tool.capability === selectionRead.capability);
         if (selectionRead && !selectedTool) throw new WorkspaceError("forbidden", "The selected content is unavailable to the assistant.");
         const selectedInput = bounded && selectionRead && bounded.check(selectionRead.capability, selectionRead.input);
-        const sourceRead = selectedTool && selectedInput && selectionRead ? {
+        const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
-          async authorize(readCall?: string) {
+          async authorize(readCalls: readonly string[]) {
             const refusal = await checkAction(live, selectedTool, selectedInput);
             if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);
             const actor = acting(live);
@@ -1043,11 +1044,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
                 entry.resource.workspace === ref.workspace && entry.resource.type === ref.type && entry.resource.id === ref.id)) {
               throw new WorkspaceError("forbidden", "The selected content is no longer available to this assistant.");
             }
-            const rule = await registry.agentDecision(actor, { id: selectionRead.capability, effect: "none" });
+            const rule = await registry.agentDecision(actor, { id: selectedTool.capability, effect: selectedTool.effect });
             if (rule.decision === "forbidden") throw new WorkspaceError("forbidden", rule.because);
-            if (readCall !== undefined) {
-              // Check the exact read again, including any confirmation the person gave for that call.
-              const admission = await registry.check(selectedTool.capability, selectedInput, { ...actor, idempotencyKey: `copilot.run:${live.record.id}:${readCall}` });
+            for (const readCall of readCalls) {
+              const started = live.events.find(event => event.type === "tool.started" && event.call === readCall && event.capability === selectedTool.capability);
+              if (started?.type !== "tool.started") throw new WorkspaceError("forbidden", "The selected read could not be verified.");
+              // A conversation tool can page the same thread. Recheck the arguments the person actually approved.
+              const checked = bounded.check(selectedTool.capability, started.input as Record<string, unknown>);
+              const admission = await registry.check(selectedTool.capability, checked, { ...actor, idempotencyKey: `copilot.run:${live.record.id}:${readCall}` });
               if (admission.refusal) throw new WorkspaceError(admission.refusal.code, admission.refusal.message);
             }
           },

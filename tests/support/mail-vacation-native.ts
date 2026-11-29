@@ -11,6 +11,7 @@ import { accountsServer, kindGrant } from "../../apps/api/src/testing.ts";
 import { recipientInbox } from "../../apps/api/src/testing-mail-inbox.ts";
 import { connectedListeners, qualifyConnectedImap } from "./connected-imap-native.ts";
 import { deferredMail } from "./deferred-mail.ts";
+import { qualifyWritingAuthority } from "../../apps/api/src/testing-mail-writing.ts";
 import { qualifySharedMailbox } from "../../apps/api/src/testing-mail-shared.ts";
 import { qualifyVacation } from "../../apps/api/src/testing-mail-vacation.ts";
 import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/bin/mail.mjs";
@@ -128,6 +129,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
     const connectedWeb = connectedRoot ? await webFixture(connectedRoot, readSigned) : undefined;
     const receive = await recipientInbox(url, alice, local.passwords.alice);
     await t.test("MAT-08: connect privately over native IMAP and SMTP and read the independent recipient", subtest => qualifyConnectedImap(subtest, engine, endpoints, client, receive, connectedWeb));
+    await t.test("writing rechecks a native shared mailbox and the original program grant", subtest => qualifyWritingAuthority(subtest, engine, url, local.secret));
     await t.test("MAT-02, MAT-03: members use the native shared mailbox and trace delivery outcomes", subtest => qualifySharedMailbox(subtest, engine, url, local.secret, temporary.address, web));
     assert.ok(temporary.attempts() >= 1, "the native queue tried the loopback receiving server");
     await qualifyVacation(t, engine, { url, secret: local.secret,

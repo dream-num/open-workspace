@@ -576,11 +576,16 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       });
       return (await administered(context, resource)).list();
     },
-    async administerRevoke(context, resource, subject) {
+    async administerRevoke(context, resource, subject, reason) {
       const { placement } = await administered(context, resource);
       await repository.atomically(async (store) => {
-        await removeGrant(store, context, resource, subject, placement);
-        await options.changed?.(context, resource, { subject, removed: true, byAdministrator: true });
+        const current = reason === "ownership-transfer" && readInTransaction
+          ? (await readInTransaction(() => resolver(resource.type).resolve(context.workspace, [resource.id], context))).get(resource.id)
+          : placement;
+        if (!current || (reason === "ownership-transfer" && (subject.kind !== "user" || subject.id !== current.owner))) return;
+        await removeGrant(store, context, resource, subject, current);
+        const change = reason === "ownership-transfer" ? { owner: current.owner } : { removed: true };
+        await options.changed?.(context, resource, { subject, ...change, byAdministrator: true });
       });
       return (await administered(context, resource)).list();
     },

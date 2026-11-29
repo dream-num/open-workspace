@@ -242,6 +242,19 @@ test("CL-13: a local SDK file alone stops cluster check and conversion and leave
   const download = await fetch(port + "/universer-api/file/" + FileId + "/download", { headers: olga });
   assert.equal(download.status, 200);
   assert.equal(await download.text(), "A private pending import");
+
+  await app.server.close();
+  const args = ["cluster", "enable", "--database", "postgres://127.0.0.1:1/unopened", "--objects", target.objects, "--bus", target.bus];
+  const env = { WORKSPACE_DATA: data, WORKSPACE_URL: PAGE };
+  const output: string[] = [];
+  const terminal = { out: (line: string) => output.push(line), err: (line: string) => output.push(line),
+    fetch: (async () => { throw new Error("The source server has stopped."); }) as typeof fetch };
+  assert.equal(await runCluster([...args, "--check"], env, terminal), 3);
+  assert.ok(output.some(line => line.includes("contains SDK data")));
+  assert.ok(output.every(line => !line.includes("PostgreSQL did not answer")));
+  await assert.rejects(runCluster(args, env, terminal), /contains SDK data/);
+  assert.equal(readNodeFile(data), undefined);
+  assert.deepEqual(await sdk.files.get(FileId, ctx), file);
 });
 
 test("on the command line, with the server stopped, the move is made at once; a server that runs is not moved under it", async (t) => {

@@ -151,8 +151,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": recover l
     const site = await accountsServer(phase, { ...environment(target, targetUrl), ...mail });
     const admin = await session(site, "admin"), sender = await session(site, "sender"), viewer = await session(site, "viewer");
     assert.ok(oldCookie);
-    assert.notEqual((await site.capability("mail.mailbox.list", {}, oldCookie)).status, 200);
     await ok(site, admin, "workspace.restore.release", { id: restoreId });
+    assert.equal((await site.capability("mail.mailbox.list", {}, oldCookie)).status, 401);
     await verifyCopies(phase, site, viewer, sender);
     const messages = await (await recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, bob, local.passwords.bob))();
     assert.equal(messages.filter(message => message.subject === subject).length, 1);

@@ -118,7 +118,7 @@ test("new reply drafts default independent fields from the selected message with
   const source = await fetch(`${url}/jmap/`, { method: "POST", headers: { authorization, "content-type": "application/json" },
     body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId, create: {
       received: { mailboxIds: { inbox: true }, from: [{ email: BOB }], to: [{ email: ALICE }], cc: [{ email: "copy@example.com" }],
-        replyTo: [{ email: ALICE }, { email: "review@example.com" }], subject: "Re: Budget" },
+        replyTo: [{ email: ALICE }, { email: "incomplete@" }, { email: "review@example.com" }], subject: "Re: Budget" },
       outgoing: { mailboxIds: { sent: true }, from: [{ email: ALICE }], to: [{ email: BOB }], replyTo: [{ email: ALICE }], subject: "Plan" },
     } }, "seed"]] }) });
   const { methodResponses } = await source.json() as { methodResponses: [string, { created: Record<string, { id: string }> }, string][] };

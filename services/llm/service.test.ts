@@ -28,6 +28,12 @@ test("model inputs keep tool results attached to the preceding call and bound na
   assert.throws(() => schema(range), /numeric/);
   assert.deepEqual(functions([{ type: "function", function: { name: "read_selected", parameters: {
     type: "object", properties: { start: range }, required: ["start"] } } }])?.read_selected.params, { type: "object", properties: { start: range }, required: ["start"] });
+  const sheetId = { type: "string", minLength: 1 };
+  assert.deepEqual(functions([{ type: "function", function: { name: "sheet_read", parameters: {
+    type: "object", properties: { sheetId } } } }])?.sheet_read.params, { type: "object", properties: { sheetId } });
+  assert.throws(() => schema({ type: "string", minLength: 2, maxLength: 1 }), /length/);
+  assert.throws(() => schema({ type: "string", minLength: -1 }), /length/);
+  assert.throws(() => schema({ type: "object", properties: { a: { type: "string", maxLength: 200 }, b: { type: "string", maxLength: 200 } } }), /complex/);
   assert.throws(() => schema({ type: ["object"] }), /type/);
   assert.throws(() => schema(JSON.parse('{"enum":[1e999]}')), /enumeration/);
   assert.throws(() => schema({ oneOf: Array.from({ length: 200 }, () => ({ type: "integer" })) }), /complex/);
@@ -91,10 +97,11 @@ test("installed CPU models summarize, stream, call a tool and embed with a fresh
   assert.equal(JSON.parse(json.choices[0].message.content).color.toLowerCase(), "purple");
   const tool = await (await chat("Call the lookup_weekday function to look up the weekday for date 2026-01-09. Use the tool.", {
     tools: [{ type: "function", function: { name: "lookup_weekday", description: "Lookup the weekday of a date; always use this tool to look up dates.",
-      parameters: { type: "object", properties: { date: { type: "string" } }, required: ["date"], additionalProperties: false } } }],
+      parameters: { type: "object", properties: { date: { type: "string", minLength: 1, maxLength: 16 } }, required: ["date"], additionalProperties: false } } }],
   })).json();
   assert.equal(tool.choices[0].finish_reason, "tool_calls");
   assert.equal(tool.choices[0].message.tool_calls[0].function.name, "lookup_weekday");
+  assert.match(JSON.parse(tool.choices[0].message.tool_calls[0].function.arguments).date, /^.{1,16}$/u);
   const vectors = await (await request("/embeddings", { model: "nomic-embed-text-v1.5", input: ["search_query: cedar sample", "search_document: Friday's cedar shipment"] })).json();
   assert.deepEqual(vectors.data.map((v: { embedding: number[] }) => v.embedding.length), [768, 768]);
   assert.ok(vectors.data.every((v: { embedding: number[] }) => v.embedding.every(Number.isFinite)));

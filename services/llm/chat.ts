@@ -58,7 +58,7 @@ function literal(value: unknown) {
 // Native grammar construction happens before inference. Bound its work and refuse unsupported constraints.
 export function schema(value: unknown, toolProposal = false): GbnfJsonSchema<{}> {
   if (JSON.stringify(value ?? null).length > 16384) return invalid("The model schema is too large.");
-  let nodes = 0;
+  let nodes = 0, repetitions = 0;
   function check(raw: unknown, depth: number) {
     if (++nodes > 96 || depth > 10) return invalid("The model schema is too complex.");
     const item = record(raw);
@@ -86,6 +86,13 @@ export function schema(value: unknown, toolProposal = false): GbnfJsonSchema<{}>
           break;
         case "const":
           if (!literal(content)) return invalid("Unsupported literal.");
+          break;
+        case "minLength": case "maxLength":
+          if (item.type !== "string" || typeof content !== "number" || !Number.isSafeInteger(content) || content < 0) return invalid("Invalid string length.");
+          if (typeof item.minLength === "number" && typeof item.maxLength === "number" && item.minLength > item.maxLength) return invalid("Invalid string length.");
+          // Bound native grammar expansion across all constrained strings in the request schema.
+          repetitions += content;
+          if (repetitions > 256) return invalid("The string length constraints are too complex.");
           break;
         case "minimum": case "maximum": case "exclusiveMinimum": case "exclusiveMaximum":
           // llama.cpp can suggest a number; the workspace enforces its capability bounds before execution.

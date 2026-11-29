@@ -5,10 +5,12 @@
   "type": "module",
   "description": "Minutes on the server",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./repository": "./repository.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },
   "openWorkspace": {

@@ -78,6 +78,8 @@ export interface FilesRepository {
   firstDayOwners(workspace: string, after: string, limit: number): Promise<string[]>;
   firstDayWithdrawn(workspace: string, user: string): Promise<boolean>;
   withdrawFirstDay(workspace: string, user: string): Promise<void>;
+  minutesDocument(workspace: string, user: string, summary: string, revision: number): Promise<string | undefined>;
+  rememberMinutesDocument(workspace: string, user: string, summary: string, revision: number, file: string): Promise<void>;
   firstDayPair(workspace: string, user: string): Promise<FirstDayPair | undefined>;
   /** The first pair for this person wins. File deletion does not release its ids for adoption. */
   claimFirstDayPair(workspace: string, user: string, pair: FirstDayPair): Promise<boolean>;
@@ -151,6 +153,8 @@ export interface FilesRepository {
    * through the repository it is handed, which works inside the transaction. The one outside does not.
    */
   /** Holds the catalog and also the source stores used by an authorized setup checklist. Only supported by transactional adapters. */
+  /** The Drive write and Minutes, Transcription, Recording and identity reads share a bounded fence. */
+  minutesDocumentTransaction?<T>(change: (store: FilesRepository) => Promise<T>): Promise<T>;
   checklistTransaction?<T>(change: (store: FilesRepository) => Promise<T>): Promise<T>;
   atomically<T>(change: (store: FilesRepository) => Promise<T>): Promise<T>;
 }

@@ -79,7 +79,16 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
   async function look(watch: Watch) {
     let state: CallMediaState;
     try { state = await media.state(watch.workspace, watch.call); } catch (error) { app.log.error(error, "Reading a call's media state failed"); return; }
-    for (const session of [...watch.sessions]) {
+    const sessions = [...watch.sessions];
+    const oldest = sessions.reduce((version, session) =>
+      session.mediaEpoch === state.mediaEpoch ? Math.min(version, session.mediaVersion) : version, state.mediaVersion);
+    let changed: Awaited<ReturnType<typeof media.changesAfter>> | undefined;
+    if (!state.over && oldest < state.mediaVersion) {
+      try { changed = await media.changesAfter(watch.workspace, watch.call, oldest, state); }
+      catch (error) { app.log.error(error, "Reading a call's media changes failed"); }
+    }
+    for (const session of sessions) {
+      if (!watch.sessions.has(session)) continue;
       if (!session.websocket.open) { leave(session); continue; }
       if (state.over) { leave(session); end(session.websocket, { code: "not_found", reason: "stale_session", message: "This call is over." }, closeCodes.normal); continue; }
       if (state.endpoints.get(session.endpoint) !== session.connectionEpoch) {
@@ -96,7 +105,8 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         session.known.clear();
         changes.push({ type: "media.epoch", mediaEpoch: state.mediaEpoch, reason: "placed_again" });
       } else if (state.mediaVersion > session.mediaVersion) {
-        try { changes.push(...await media.changes(session, session.mediaVersion, state.mediaEpoch, session.known)); } catch (error) { app.log.error(error, "Reading a call's media changes failed"); continue; }
+        if (!changed) continue;
+        changes.push(...changed(session.endpoint, session.mediaVersion, session.known));
         session.mediaVersion = state.mediaVersion;
       }
       if (state.revision !== session.revision) { session.revision = state.revision; changes.push({ type: "call.changed" }); }
@@ -202,8 +212,12 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         case "session.sync": {
           const { since } = message.payload as SignalingPayloads["session.sync"]["request"];
           const state = await media.state(session.workspace, session.call);
+          if (state.over) throw new SignalingFailure("not_found", "This call is over.", "stale_session");
+          if (state.endpoints.get(session.endpoint) !== session.connectionEpoch)
+            throw new SignalingFailure("forbidden", "This device left or opened a newer session.", "stale_session");
           if (since !== undefined && state.mediaEpoch === epoch && since <= state.mediaVersion) {
-            const changes = await media.changes(session, since, state.mediaEpoch, session.known);
+            const changed = await media.changesAfter(session.workspace, session.call, since, state);
+            const changes = changed(session.endpoint, since, session.known);
             session.mediaVersion = Math.max(session.mediaVersion, state.mediaVersion);
             return { changes, mediaEpoch: state.mediaEpoch, mediaVersion: state.mediaVersion };
           }

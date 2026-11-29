@@ -1,3 +1,6 @@
+import { attendanceChange, attendanceReport, attendanceSelection, type AttendanceChange, type AttendanceSelection } from "@open-workspace/core/call-attendance";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { attendanceCsv } from "./attendance.ts";
 import { callViewSchema, clientKinds, endpointModes, joinAnswerSchema } from "@open-workspace/core/call";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -187,6 +190,28 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
     },
     run: async ({ call: id }, context) => ({ messages: await service.messages(context, id) }),
   };
-  const all = [create, get, list, update, start, join, sessions, call, post, messages] as unknown as Capability[];
+  const attendanceGet: Capability<AttendanceSelection> = {
+    definition: { ...read, module: "meet", version: 1, id: "meet.attendance.get", acts: [{ act: "read", resource: "meet.meeting", target: "meeting" }],
+      description: "Read the organizer's attendance setting and final report for one call of a meeting. A report needs two distinct people observed while tracking was enabled.",
+      input: attendanceSelection, output: attendanceReport },
+    run: (input, ctx) => service.attendance(ctx, input),
+  };
+  const attendanceSet: Capability<AttendanceChange> = {
+    definition: { ...write, effect: "write", idempotent: true, module: "meet", version: 1, id: "meet.attendance.set", acts: [{ act: "edit", resource: "meet.meeting", target: "meeting" }],
+      description: "As the meeting organizer, enable or pause attendance tracking in this call. Pass the version from meet.attendance.get. Tracking starts at the time of this action.",
+      input: attendanceChange, output: attendanceReport },
+    run: (input, ctx) => service.attendance(ctx, input),
+  };
+  const attendanceExport: Capability<AttendanceSelection> = {
+    definition: { ...read, module: "meet", version: 1, id: "meet.attendance.export", acts: [{ act: "read", resource: "meet.meeting", target: "meeting" }],
+      description: "Export the organizer's final attendance report as CSV. Includes each person's first arrival, last exit and total connected time across devices in this call.",
+      input: attendanceSelection, output: { type: "object", required: ["csv"], additionalProperties: false, properties: { csv: text } } },
+    async run(input, ctx) {
+      const report = await service.attendance(ctx, input);
+      if (report.state !== "ready") throw new WorkspaceError("precondition_failed", "There is no final attendance report for this call.");
+      return { csv: attendanceCsv(report.attendees) };
+    },
+  };
+  const all = [create, get, list, update, start, join, sessions, call, post, messages, attendanceGet, attendanceSet, attendanceExport] as unknown as Capability[];
   return calls ? all.map((capability) => onCalls.has(capability.definition.id) ? { ...capability, availability: calls } : capability) : all;
 }

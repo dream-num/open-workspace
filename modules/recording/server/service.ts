@@ -192,7 +192,13 @@ export function createRecordings(options: RecordingServiceOptions) {
       const refused = await options.residency?.refusal(context, input.call);
       if (refused) throw refused;
       const at = now();
+      const schedule = await options.schedule?.(context.workspace, view.origin, at).catch(error => {
+        options.log(error, "The recording will have no source time zone for interpreting relative meeting dates.");
+        return undefined;
+      });
+      const timeZone = schedule?.timeZone ?? schedule?.scheduled?.timeZone;
       const record: RecordingRecord = {
+        ...(timeZone && { originTimeZone: timeZone }),
         workspace: context.workspace, id: randomUUID(), call: input.call, origin: view.origin, ...(view.title ? { title: view.title } : {}),
         mode: input.mode ?? "audio", state: "requested", startedBy: { id: context.actor.id, name: context.actor.name },
         operationId: input.operationId ?? context.idempotencyKey ?? randomUUID(), requestedAt: at, revision: 1, updatedAt: at,

@@ -1,4 +1,4 @@
-import type { RtcRepository } from "@open-workspace/rtc-server/repository";
+import type { AttendanceInterval, RtcRepository } from "@open-workspace/rtc-server/repository";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
@@ -38,7 +38,28 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const mediaObjectByHandle = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND handle = ?");
   const putMediaObject = sql(`INSERT INTO rtc_media_objects (${mediaObjectColumns}) VALUES (${marks(21)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${mediaObjectUpdate}`);
   const one = <Row, Out>(row: unknown, read: (row: Row) => Out) => row === undefined ? undefined : read(row as Row);
+  const attendanceSetting = sql("SELECT enabled,version FROM rtc_attendance WHERE workspace_id=? AND call_id=?");
+  const setAttendance = sql(`INSERT INTO rtc_attendance (workspace_id,call_id,enabled,version) VALUES (?,?,?,?)
+    ON CONFLICT (workspace_id,call_id) DO UPDATE SET enabled=excluded.enabled,version=excluded.version`);
+  const openAttendance = sql(`INSERT INTO rtc_attendance_intervals (workspace_id,call_id,id,endpoint_id,user_id,started_at)
+    SELECT workspace_id,call_id,?,?,?,? FROM rtc_attendance WHERE workspace_id=? AND call_id=? AND enabled=1 ON CONFLICT DO NOTHING`);
+  const closeIntervals = "UPDATE rtc_attendance_intervals SET ended_at=MAX(started_at,?) WHERE workspace_id=? AND call_id=? AND ended_at IS NULL";
+  const closeAttendance = sql(closeIntervals), closeEndpointAttendance = sql(closeIntervals + " AND endpoint_id=?");
+  const attendanceIntervals = sql(`SELECT i.user_id AS user,p.name,i.started_at AS started,i.ended_at AS ended
+    FROM rtc_attendance_intervals i JOIN rtc_participants p ON p.workspace_id=i.workspace_id AND p.call_id=i.call_id AND p.user_id=i.user_id
+    WHERE i.workspace_id=? AND i.call_id=? AND i.ended_at IS NOT NULL ORDER BY i.user_id,i.started_at,i.ended_at`);
   return repositoryOf<RtcRepository>(database, {
+    attendanceSetting: (ws, call) => {
+      const row = attendanceSetting.get(ws, call) as { enabled: number; version: number } | undefined;
+      return row && { enabled: !!row.enabled, version: row.version };
+    },
+    putAttendanceSetting: (ws, call, setting) => void setAttendance.run(ws, call, Number(setting.enabled), setting.version),
+    openAttendance: (e, id, at) => void openAttendance.run(id, e.id, e.user, at, e.workspace, e.call),
+    closeAttendance: (ws, call, at, endpoint) => {
+      if (endpoint) closeEndpointAttendance.run(at, ws, call, endpoint);
+      else closeAttendance.run(at, ws, call);
+    },
+    attendanceIntervals: (ws, call) => attendanceIntervals.all(ws, call) as AttendanceInterval[],
     binding: (workspace, id) => one(binding.get(workspace, id), bindingRow),
     putBinding: (entry) => void putBinding.run(...bindingValues(entry)),
     bindings: (states, limit) => (database.prepare(`SELECT * FROM rtc_room_bindings WHERE state IN (${marks(states.length)}) ORDER BY updated_at, workspace_id, call_id LIMIT ?`)

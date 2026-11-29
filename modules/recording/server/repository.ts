@@ -40,6 +40,8 @@ export interface RecordingRecord {
   requestedAt: number;
   /** When capture began, by this server's clock in UTC: every offset of the timeline counts from it. */
   startedAt?: number;
+  /** The origin's business time zone when recording was requested. */
+  originTimeZone?: string;
   stoppedAt?: number;
   endedAt?: number;
   durationMs?: number;

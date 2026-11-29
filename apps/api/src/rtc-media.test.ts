@@ -280,6 +280,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a forged 
   assert.equal((await media.direct("endpoint.close", { callId: call.id, epoch: 1, endpointId: ada.endpoint }, randomBytes(32).toString("hex"))).status, 401);
   assert.equal(media.objects(call.id, "producer").length, 1);
   assert.equal(media.refused(), 2);
+
+  // Another API process advanced the endpoint generation. An outstanding sync must observe that change
+  // even before the periodic signaling watch on this process closes the older socket.
+  const endpoint = (await rtc.endpoint("default", bob.endpoint))!;
+  await rtc.putEndpoint({ ...endpoint, connectionEpoch: endpoint.connectionEpoch + 1 });
+  await bob.client.refused("session.sync", { since: 0 }, "forbidden", "stale_session");
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: signaling that is repeated, out of order, cut off, too large or too fast changes nothing it should not, and a session recovers from a snapshot (RAT-13)`, async (t) => {

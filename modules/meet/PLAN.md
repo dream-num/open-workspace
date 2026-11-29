@@ -39,6 +39,7 @@ Needs: R4's TURN credentials and `transport.restartIce` answer in `modules/rtc`.
 1. `client/call/session.ts` and `device.ts` restart ICE in place, with fresh TURN credentials, when a transport's connection fails or stays disconnected, and set everything up anew only when that does not bring it back ([session.test.ts](client/call/session.test.ts))
 2. `client/call/local.ts` switches the microphone or the camera to another device in the same producer ([local.test.ts](client/call/local.test.ts))
 3. `Room.tsx`: the settings halves and their device menus, the speakers, and a person reconnecting on their tile
+4. [Microphone processing](client/call/noise.ts) uses the browser's reported noise-suppression setting. The desktop lobby and in-call audio menu share the choice. A change that needs a fresh capture keeps the same device and producer. See the [native media browser scenario](../../tests/meet-noise.spec.ts).
 
 Proves: RAT-06 and the page's part of RAT-17 in the unit tests; [calls-network.spec.ts](../../tests/calls-network.spec.ts) is written and has not run.
 
@@ -65,3 +66,9 @@ Proves: RAT-22, RAT-26, for what Meet shows.
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## BP3 meeting attendance
+
+The organizer can turn tracking on or off for each live occurrence from Host controls. In Meetings, Attendance reports lists up to the most recent 100 occurrences. A report opens after the call ends if at least two distinct people attended while tracking was on. HTTP, MCP, CLI and flows use `meet.attendance.get`, `meet.attendance.set` and `meet.attendance.export`. The CSV includes participant ID, name, first arrival and last exit in UTC, plus time present in milliseconds. The page displays times in the reader's selected time zone.
+
+RTC stores each connected device's observed intervals in the same transaction as joining, losing signaling, resuming or leaving. A person on two devices counts once during any overlap. A waiting-room request or a moderator's approval alone gives no attendance. The first enable starts observation at that moment. Older calls with no tracking record remain untracked. The 500-participant media qualification stays in [BP3](https://github.com/dream-num/open-workspace/issues/607).

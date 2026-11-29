@@ -1313,6 +1313,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1490,6 +1493,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1560,6 +1566,9 @@ importers:
       '@open-workspace/meet-server':
         specifier: workspace:*
         version: link:../../modules/meet/server
+      '@open-workspace/minutes-server':
+        specifier: workspace:*
+        version: link:../../modules/minutes/server
       '@open-workspace/models-server':
         specifier: workspace:*
         version: link:../../modules/models/server
@@ -1572,6 +1581,9 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/transcription-server':
+        specifier: workspace:*
+        version: link:../../modules/transcription/server
       '@open-workspace/recording-server':
         specifier: workspace:*
         version: link:../../modules/recording/server

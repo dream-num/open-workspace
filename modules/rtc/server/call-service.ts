@@ -10,6 +10,7 @@ import type { CallAuthority } from "@open-workspace/server-core/call-permissions
 import type { CallOriginRules, Calls, StartCall } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { putTimedEndpoint } from "./attendance.ts";
 import type { CallRecord, EndpointRecord, InvitationRecord, ParticipantRecord, RtcRepository } from "./repository.ts";
 
 const hidden = () => new WorkspaceError("not_found", "This call is unavailable to you.");
@@ -74,7 +75,7 @@ export type AttachMedia = (ctx: ExecutionContext, answer: JoinAnswer) => Promise
 
 export function createCallService(repository: RtcRepository, directory: Pick<Memberships, "of" | "people">,
   events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer,
-  options: { membership?: boolean } = {}): RtcCallService {
+  options: { membership?: boolean; meetingLimit?(): Promise<number> } = {}): RtcCallService {
   const rules = new Map<string, CallOriginRules>();
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
     events.publish(ctx, type, { call: id, ...data }, { subject: id });
@@ -114,7 +115,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   /** One endpoint leaves, and its participant with it when it was their last; a direct call ends with them. */
   async function endpointLeaves(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, e: EndpointRecord, reason: string) {
     const at = now();
-    await store.putEndpoint({ ...e, state: "left", leftAt: at });
+    await putTimedEndpoint(store, c, { ...e, state: "left", leftAt: at });
     await emit(ctx, "rtc.endpoint.changed", c.id, { participant: e.participant, endpoint: e.id, state: "left", reason });
     const p = await store.participant(c.workspace, e.participant);
     const others = (await store.endpoints(c.workspace, c.id)).filter(other => other.participant === e.participant && other.id !== e.id && live(other));
@@ -136,7 +137,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     for (const i of await store.invitations(c.workspace, c.id)) {
       if (i.state === "offered") await closeInvitation(store, ctx, i, reason === "missed" ? "expired" : "cancelled");
     }
-    for (const e of (await store.endpoints(c.workspace, c.id)).filter(live)) await store.putEndpoint({ ...e, state: "left", leftAt: at });
+    for (const e of (await store.endpoints(c.workspace, c.id)).filter(live)) await putTimedEndpoint(store, c, { ...e, state: "left", leftAt: at });
     for (const p of await store.participants(c.workspace, c.id)) {
       if (["admitted", "waiting", "invited"].includes(p.admission)) await store.putParticipant({ ...p, admission: "left", leftAt: at, revision: p.revision + 1 });
     }
@@ -195,22 +196,32 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     });
   }
 
+  async function checkMeetingCapacity(store: RtcRepository, c: CallRecord, participant: string, endpoints: EndpointRecord[]) {
+    if (c.mode !== "meeting") return;
+    const people = new Set(endpoints.filter(live).map(e => e.participant));
+    if (people.has(participant)) return;
+    const limit = await store.readRules(() => options.meetingLimit?.() ?? Promise.resolve(CALL_DEFAULTS.participants));
+    if (people.size >= limit) throw conflict("The meeting is full. A place must open before another person can join.");
+  }
+
   async function takeSeat(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, p: ParticipantRecord, options: JoinCall) {
     const at = now();
     let endpoint = options.endpoint ? await store.endpoint(c.workspace, options.endpoint) : undefined;
     if (options.endpoint && (!endpoint || endpoint.call !== c.id || endpoint.participant !== p.id || !live(endpoint))) throw hidden();
     const mode = options.mode ?? endpoint?.mode ?? "publish";
+    const endpoints = await store.endpoints(c.workspace, c.id);
+    await checkMeetingCapacity(store, c, p.id, endpoints);
     if (mode === "publish") {
-      for (const seat of (await store.endpoints(c.workspace, c.id)).filter(e => e.id !== endpoint?.id && e.participant === p.id && e.mode === "publish" && live(e))) {
+      for (const seat of endpoints.filter(e => e.id !== endpoint?.id && e.participant === p.id && e.mode === "publish" && live(e))) {
         if (!options.handover) throw conflict("Another device publishes for you. Join to listen or hand the call over.");
-        await store.putEndpoint({ ...seat, mode: "listen", connectionEpoch: seat.connectionEpoch + 1 });
+        await putTimedEndpoint(store, c, { ...seat, mode: "listen", connectionEpoch: seat.connectionEpoch + 1 });
       }
     }
     if (endpoint?.state === "reconnecting") await emit(ctx, "rtc.endpoint.changed", c.id, { participant: p.id, endpoint: endpoint.id, state: "connected", reason: "returned" });
     if (endpoint) endpoint = { ...endpoint, mode, state: "connected", seenAt: at, connectionEpoch: endpoint.connectionEpoch + 1 };
     else endpoint = { id: randomUUID(), workspace: c.workspace, call: c.id, participant: p.id, user: ctx.actor.id,
       deviceRef: randomUUID(), clientKind: options.clientKind ?? "page", mode, state: "connected", createdAt: at, seenAt: at, connectionEpoch: 1, protocolVersion: 1 };
-    await store.putEndpoint(endpoint);
+    await putTimedEndpoint(store, c, endpoint);
     return endpoint;
   }
 
@@ -264,7 +275,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const mine = endpoints.filter(e => e.participant === p.id && live(e));
       if (endpointId && !mine.some(e => e.id === endpointId)) throw hidden();
       const removed = mine.filter(e => !endpointId || e.id === endpointId);
-      for (const endpoint of removed) await store.putEndpoint({ ...endpoint, state: "left", leftAt: now() });
+      for (const endpoint of removed) await putTimedEndpoint(store, c, { ...endpoint, state: "left", leftAt: now() });
       if (removed.length === mine.length && p.admission !== "left") {
         await store.putParticipant({ ...p, admission: "left", leftAt: now(), revision: p.revision + 1 });
         await emit(ctx, "rtc.participant.left", id, { participant: p.id, user: p.user });
@@ -298,11 +309,12 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const next = { ...p, role, stopped: { ...p.stopped }, revision: p.revision + 1 };
       if (action === "admit" || action === "deny") {
         if (p.admission !== "waiting") throw conflict("This participant is no longer in the waiting room.");
+        if (action === "admit") await checkMeetingCapacity(store, c, p.id, endpoints);
         next.admission = action === "admit" ? "admitted" : "denied";
       } else if (action === "remove") {
         if (p.admission === "removed") return participantView(p, endpoints);
         next.admission = "removed";
-        for (const e of endpoints.filter(e => e.participant === p.id && live(e))) await store.putEndpoint({ ...e, state: "left", leftAt: now() });
+        for (const e of endpoints.filter(e => e.participant === p.id && live(e))) await putTimedEndpoint(store, c, { ...e, state: "left", leftAt: now() });
       } else {
         if (p.admission !== "admitted") throw conflict("The participant is not admitted to this call.");
         if (stop.every(source => p.stopped[source])) return participantView(p, endpoints);
@@ -446,7 +458,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
           policyChanged = true;
           await store.putParticipant({ ...p, admission: "removed", revision: p.revision + 1 });
           for (const e of (await store.endpoints(ctx.workspace, c.id)).filter(e => e.participant === p.id && live(e))) {
-            await store.putEndpoint({ ...e, state: "left", leftAt: now() });
+            await putTimedEndpoint(store, c, { ...e, state: "left", leftAt: now() });
           }
           const i = (await store.invitations(ctx.workspace, c.id)).find(i => i.invitee === p.user && i.state === "offered");
           if (i) await closeInvitation(store, ctx, i, "cancelled");
@@ -492,7 +504,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         // The notice of this change never came, or came to nobody: the lease's look finds it all the same (RAT-11).
         removed = true;
         await store.putParticipant({ ...p, admission: "removed", revision: p.revision + 1 });
-        for (const e of endpoints.filter(e => e.participant === p.id && live(e))) await store.putEndpoint({ ...e, state: "left", leftAt: now() });
+        for (const e of endpoints.filter(e => e.participant === p.id && live(e))) await putTimedEndpoint(store, c, { ...e, state: "left", leftAt: now() });
         await emit(ctx, "rtc.participant.removed", id, { participant: p.id, user: p.user });
       }
       if (removed) {
@@ -505,7 +517,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     dropped: (workspace, id, endpointId, connectionEpoch) => repository.atomically(async store => {
       const c = await store.call(workspace, id), e = await store.endpoint(workspace, endpointId);
       if (!c || callOver(c.state) || !e || e.call !== id || e.state !== "connected" || e.connectionEpoch !== connectionEpoch) return;
-      await store.putEndpoint({ ...e, state: "reconnecting", seenAt: now() });
+      await putTimedEndpoint(store, c, { ...e, state: "reconnecting", seenAt: now() });
       await store.putCall({ ...c, revision: c.revision + 1 });
       await emit(systemContext(workspace), "rtc.endpoint.changed", id, { participant: e.participant, endpoint: e.id, state: "reconnecting", reason: "connection_lost" });
     }),

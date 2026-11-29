@@ -1,3 +1,5 @@
+import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
+import type { CallAttendance } from "@open-workspace/server-core/calls";
 import { randomInt, randomUUID } from "node:crypto";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
@@ -73,6 +75,7 @@ export interface MessageView { id: string; call: string; author: { id: string; n
 export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts" | "languages">>;
 
 export interface MeetService {
+  attendance(context: ExecutionContext, selection: AttendanceSelection | AttendanceChange): Promise<AttendanceReport>;
   rules: CallOriginRules[];
   appointments: AppointmentMeetings;
   create(context: ExecutionContext, input: MeetingInput): Promise<MeetingView>;
@@ -124,6 +127,7 @@ const AHEAD = 400 * 86_400_000;
 export function createMeetService(options: {
   repository: MeetRepository;
   calls: Calls;
+  attendance?: CallAttendance;
   events?: Events;
   memberships?: Memberships;
   defaults(workspace: string): Promise<{ access: MeetingAccess; guests: boolean }>;
@@ -281,6 +285,12 @@ export function createMeetService(options: {
   }
 
   const service: MeetService = {
+    async attendance(ctx, selection) {
+      const meeting = await find(ctx, { meeting: selection.meeting });
+      if (meeting.host !== ctx.actor.id) throw new WorkspaceError("forbidden", "Only the meeting organizer can manage or read attendance.");
+      if (!options.attendance) throw new WorkspaceError("not_enabled", "Attendance reporting is unavailable on this installation.");
+      return "enabled" in selection ? options.attendance.change(ctx, selection) : options.attendance.get(ctx, selection);
+    },
     rules: [meetingRules, callRules],
     appointments: { async reserve(context, input) {
       const make = await prepare(context, input);
@@ -350,7 +360,7 @@ export function createMeetService(options: {
       if (!meeting) return undefined;
       const occurrence = meeting.end !== undefined ? occurrenceOf(meeting, at) : undefined;
       const scheduled = occurrence?.end ? { start: epochMilliseconds(occurrence.start), end: epochMilliseconds(occurrence.end), timeZone: meeting.timeZone } : undefined;
-      return { organizer: meeting.host, invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host), ...(scheduled ? { scheduled } : {}) };
+      return { organizer: meeting.host, timeZone: meeting.timeZone, invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host), ...(scheduled ? { scheduled } : {}) };
     },
     async callPeople(context, invitees) {
       const people = [...new Set(invitees)].filter((user) => user !== context.actor.id);

@@ -267,6 +267,13 @@ test("BAT-05: space managers set a standing destination, members see it and an a
   await box.fill(text); await box.press("Enter");
   await expect.poll(async () => (await call<{ messages: Message[] }>(member, "chat.message.list", { conversation: destination.id })).messages.filter(post => post.text === text).length).toBe(1);
   await visit(admin, "#/admin/p/chat.overview");
+  const routes = admin.getByRole("group", { name: "Allowed destinations", exact: true });
+  await routes.getByRole("checkbox", { name: "Any target its own audience allows" }).uncheck();
+  const sources = routes.getByRole("combobox", { name: "Source conversation", exact: true });
+  await sources.selectOption(source.id);
+  await expect(sources).toHaveValue(source.id);
+  await expect(sources.locator("option").filter({ hasText: destination.name })).toHaveCount(1);
+  // The source filter is only a local draft. The organization's persisted policy is untouched by this browser.
   const adminRule = admin.getByRole("listitem").filter({ hasText: `${name} → ${destination.name}` });
   await adminRule.getByRole("button", { name: "Pause forwarding" }).click();
   await expect(adminRule).toContainText("Paused");

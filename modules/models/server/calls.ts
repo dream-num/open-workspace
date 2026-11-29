@@ -450,7 +450,7 @@ export function createCalls(options: CallsOptions): Calls {
         if (!check(answer.output)) {
           const detail = `The answer does not fit the schema asked for: ${ajv.errorsText(check.errors)}.`;
           await record(call, candidate, attempt, started, "failed", detail, answer.usage);
-          return { ok: false, outcome: "failed", detail, invalidOutput: true };
+          return { ok: false, outcome: "failed", detail, invalidOutput: answer.finish === "stop" };
         }
       }
       await record(call, candidate, attempt, started, "done", undefined, answer.usage);

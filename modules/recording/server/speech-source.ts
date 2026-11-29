@@ -34,7 +34,7 @@ function microphoneSources(recording: RecordingRecord) {
     const objects = new Map(recording.objects.filter(item => item.track === track.id).map(item => [item.name, item]));
     const parts: RecordedMicrophone[] = [];
     const seen = new Set<number>(), names = new Set<string>();
-    let previousEnd = 0;
+    let previousEnd = 0, missingObject = false;
     for (const segment of track.segments) {
       if (!Number.isSafeInteger(segment.index) || segment.index < 0 || seen.has(segment.index) ||
           !Number.isSafeInteger(segment.startMs) || segment.startMs < previousEnd ||
@@ -49,7 +49,12 @@ function microphoneSources(recording: RecordingRecord) {
       }
       if (!segment.object) continue;
       const object = objects.get(segment.object);
-      if (!object || object.mediaType !== "audio/ogg" || object.size <= 0 || object.size > FILE_LIMIT ||
+      if (!object) {
+        if (!partial) throw new WorkspaceError("unsupported", "A stored microphone segment is missing.");
+        missingObject = true;
+        continue;
+      }
+      if (object.mediaType !== "audio/ogg" || object.size <= 0 || object.size > FILE_LIMIT ||
           object.durationMs <= 0 || segment.endMs - segment.startMs !== object.durationMs || names.has(object.name)) {
         throw new WorkspaceError("unsupported", "A stored microphone segment has unusable timing or audio.");
       }
@@ -64,15 +69,16 @@ function microphoneSources(recording: RecordingRecord) {
       (index === 0 || segment.startMs === all[index - 1].endMs));
     // A ready recording with one original track can retain the muxer's measured codec padding.
     const singleOriginal = !partial && !parts.length && track.segments.length === 1;
-    const joined = object && object.mediaType === "audio/ogg" && object.size > 0 && object.size <= FILE_LIMIT &&
-        object.durationMs > 0 && Number.isSafeInteger(object.durationMs) && first && continuous &&
+    const safeSpan = first && continuous &&
+      track.segments.every((part, index) => index === 0 || part.index === track.segments[index - 1].index + 1) &&
+      !interrupted(recording, track, first.startMs, previousEnd);
+    const joined = !missingObject && safeSpan && object && !names.has(object.name) && object.mediaType === "audio/ogg" && object.size > 0 && object.size <= FILE_LIMIT &&
+        object.durationMs > 0 && object.durationMs <= JOIN_LIMIT_MS && Number.isSafeInteger(object.durationMs) &&
         (singleOriginal || object.durationMs === previousEnd - first.startMs)
       ? { track: track.id, endpoint: track.endpoint, object: object.name, offsetMs: first.startMs, durationMs: object.durationMs } : undefined;
     if (parts.length && parts.length === valid) {
       microphones.push(...parts);
-      if (joined && parts.length > 1 && !names.has(joined.object) && joined.durationMs <= JOIN_LIMIT_MS &&
-          track.segments.every((part, index) => index === 0 || part.index === track.segments[index - 1].index + 1) &&
-          !interrupted(recording, track, joined.offsetMs, previousEnd)) joinedMicrophones.push(joined);
+      if (joined && parts.length > 1) joinedMicrophones.push(joined);
     } else if (joined) {
       microphones.push(joined);
     } else if (partial) {

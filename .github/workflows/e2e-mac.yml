@@ -1,7 +1,7 @@
-name: Qualify a full private media room with a dedicated physical receiver host
+name: Qualify a full private media room with two dedicated physical receiver hosts
 on:
   push:
-    branches: [wp/private-meet-two-cameras-6fd99aa6]
+    branches: [wp/private-meet-two-cameras-three-hosts-6fd99aa6]
 permissions:
   actions: read
   contents: read
@@ -16,10 +16,10 @@ jobs:
         run: |
           set -eu
           case "$GITHUB_JOB:$RUNNER_NAME" in
-            mac:leon_mac|linux:win-univer) ;;
+            mac:leon_mac|linux:win-univer|linux:win1) ;;
             *) echo 'Unexpected physical runner; no connection was opened.' >&2; exit 1 ;;
           esac
-      - name: Wait for both private hardware assignments
+      - name: Wait for all three private hardware assignments
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -27,10 +27,10 @@ jobs:
           set -eu
           for attempt in $(seq 1 180); do
             assigned=$(curl --fail --silent --show-error --max-time 20 --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" | python3 -c 'import json,sys; print(",".join(sorted(j["runner_name"] for j in json.load(sys.stdin)["jobs"] if j["status"]=="in_progress" and j["runner_name"])))')
-            if test "$assigned" = 'leon_mac,win-univer'; then exit 0; fi
+            if test "$assigned" = 'leon_mac,win-univer,win1'; then exit 0; fi
             sleep 20
           done
-          echo 'Both expected private capacity runners were not allocated in the reservation window.' >&2
+          echo 'All three expected private capacity runners were not allocated in the reservation window.' >&2
           exit 1
       - name: Create temporary private endpoint material
         id: stage
@@ -46,10 +46,11 @@ jobs:
           import ipaddress,sys,socket,pathlib
           ip=ipaddress.ip_address(sys.argv[1]); path=pathlib.Path(sys.argv[2])
           assert any(ip in ipaddress.ip_network(prefix) for prefix in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])
-          s1=socket.socket(); s2=socket.socket()
-          s1.bind((str(ip),0)); s2.bind(('127.0.0.1',0))
+          s1=socket.socket(); s2=socket.socket(); s3=socket.socket()
+          s1.bind((str(ip),0)); s2.bind(('127.0.0.1',0)); s3.bind(('127.0.0.1',0))
           (path/'ssh-port').write_text(str(s1.getsockname()[1]))
           (path/'forward-port').write_text(str(s2.getsockname()[1]))
+          (path/'forward-win1').write_text(str(s3.getsockname()[1]))
           PY
           sshport=$(cat "$state/ssh-port")
           forward=$(cat "$state/forward-port")
@@ -70,7 +71,7 @@ jobs:
           X11Forwarding no
           AllowAgentForwarding no
           AllowTcpForwarding remote
-          PermitListen 127.0.0.1:$forward
+          PermitListen 127.0.0.1:$forward 127.0.0.1:$(cat "$state/forward-win1")
           MaxSessions 0
           CONF
           /usr/sbin/sshd -D -e -f "$state/config" </dev/null >"$state/server.log" 2>&1 &
@@ -79,7 +80,7 @@ jobs:
           python3 - "$ip" "$owner" "$state" <<'PY'
           import json,sys,pathlib
           ip,owner,s=sys.argv[1:]; s=pathlib.Path(s)
-          (s/'offer'/'offer.json').write_text(json.dumps(dict(ip=ip,owner=owner,port=int((s/'ssh-port').read_text()),forward=int((s/'forward-port').read_text()),hostKey=' '.join((s/'host.pub').read_text().split()[:2]))))
+          (s/'offer'/'offer.json').write_text(json.dumps(dict(ip=ip,owner=owner,port=int((s/'ssh-port').read_text()),forward=int((s/'forward-port').read_text()),forwardWin1=int((s/'forward-win1').read_text()),hostKey=' '.join((s/'host.pub').read_text().split()[:2]))))
           PY
           echo "offer=$state/offer" >> "$GITHUB_OUTPUT"
       - name: Supply only the temporary public details to the paired private runner
@@ -92,7 +93,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          MEET_PEER_ARTIFACT: private-receiver
+          MEET_PEER_ARTIFACT: private-receiver-win-univer
         run: |
           set -euo pipefail
           mkdir -p "$MEET_PRIVATE_STATE/peer"
@@ -124,6 +125,42 @@ jobs:
            time.sleep(3)
           else: raise SystemExit('The paired runner did not supply its temporary public key in the reservation window.')
           PY
+      - name: Read the second receiver identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEET_PEER_ARTIFACT: private-receiver-win1
+        run: |
+          set -euo pipefail
+          mkdir -p "$MEET_PRIVATE_STATE/peer2"
+          python3 - <<'PY'
+          import io,json,os,pathlib,subprocess,time,zipfile
+          state=pathlib.Path(os.environ['MEET_PRIVATE_STATE']); artifact=os.environ['MEET_PEER_ARTIFACT']
+          repo=os.environ['GITHUB_REPOSITORY']; run=int(os.environ['GITHUB_RUN_ID'])
+          base=f'https://api.github.com/repos/{repo}/actions'
+          # curl strips the GitHub Authorization header on a cross-origin redirect. Keep signed artifact URLs and the token out of diagnostics.
+          headers='header = "Authorization: Bearer '+os.environ['GH_TOKEN']+'"\n'
+          def read(url):
+           result=subprocess.run(['curl','-fLsS','--max-time','8','--config','-','--url',url],capture_output=True,input=headers.encode())
+           if result.returncode: return None
+           return result.stdout
+          for _ in range(36):
+           raw=read(f'{base}/runs/{run}/artifacts')
+           rows=json.loads(raw)['artifacts'] if raw else []
+           item=next((r for r in rows if r['name']==artifact and not r['expired']),None)
+           if item:
+            payload=read(f"{base}/artifacts/{int(item['id'])}/zip")
+            if payload:
+             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+              wanted=('offer.json',) if artifact=='private-director' else ('client.pub','inventory.json')
+              for name in wanted:
+               info=archive.getinfo(name)
+               assert 0<info.file_size<16384
+               (state/'peer2'/name).write_bytes(archive.read(info))
+              break
+           time.sleep(3)
+          else: raise SystemExit('The paired runner did not supply its temporary public key in the reservation window.')
+          PY
       - name: Authorize the dedicated receiver for the SSH loopback forward
         shell: bash
         run: |
@@ -132,9 +169,12 @@ jobs:
           python3 - "$state" <<'PY'
           from pathlib import Path
           import re,sys
-          s=Path(sys.argv[1]); fields=(s/'peer/client.pub').read_text().split()
-          assert len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
-          (s/'authorized_keys').write_text('restrict,port-forwarding '+fields[0]+' '+fields[1]+'\n')
+          s=Path(sys.argv[1]); entries=[]
+          for receiver,port in [('peer','forward-port'),('peer2','forward-win1')]:
+           fields=(s/receiver/'client.pub').read_text().split(); bind=int((s/port).read_text())
+           assert 1024<=bind<=65535 and len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
+           entries.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{bind}" {fields[0]} {fields[1]}')
+          (s/'authorized_keys').write_text('\n'.join(entries)+'\n')
           PY
       - name: Materialize the verified source from the private offline bundle
         shell: bash
@@ -170,18 +210,23 @@ jobs:
           python3 - "$state" <<'PY'
           from pathlib import Path
           import re,sys
-          s=Path(sys.argv[1]); fields=(s/'peer/client.pub').read_text().split()
-          assert len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
-          (s/'authorized_keys').write_text('restrict,port-forwarding '+fields[0]+' '+fields[1]+'\n')
+          s=Path(sys.argv[1]); entries=[]
+          for receiver,port in [('peer','forward-port'),('peer2','forward-win1')]:
+           fields=(s/receiver/'client.pub').read_text().split(); bind=int((s/port).read_text())
+           assert 1024<=bind<=65535 and len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
+           entries.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{bind}" {fields[0]} {fields[1]}')
+          (s/'authorized_keys').write_text('\n'.join(entries)+'\n')
           PY
           ip=$(python3 -c 'import sys,json;print(json.load(open(sys.argv[1]))["ip"])' "$state/offer/offer.json")
-          port=$(cat "$state/forward-port")
+          for portfile in forward-port forward-win1; do
+          port=$(cat "$state/$portfile")
           ready=false
           for attempt in $(seq 1 60); do
             if curl --max-time 2 -fsS "http://127.0.0.1:$port/json/version" >/dev/null 2>&1; then ready=true; break; fi
             sleep 1
           done
           test "$ready" = true || { echo 'The private loopback tunnel did not reach the dedicated receiver browser.' >&2; exit 1; }
+          done
           report="$RUNNER_TEMP/meet-private-hardware-$GITHUB_RUN_ID"
           mkdir -m 700 "$report"
           echo "MEET_PRIVATE_REPORT=$report" >> "$GITHUB_ENV"
@@ -190,34 +235,17 @@ jobs:
           shasum -a 256 < "$MEDIASOUP_WORKER_BIN" | awk '{print $1, "mediasoup-worker"}' >> "$report/digests.txt"
           node -p "require('./services/media/node_modules/mediasoup/package.json').version" > "$report/media-version.txt"
           cp "$state/peer/inventory.json" "$report/receiver-hardware.json"
+          cp "$state/peer2/inventory.json" "$report/win1-hardware.json"
           export MEET_MEDIA_LAN_IP="$ip"
           python3 - "$state" "$port" "$report" <<'PYLOAD'
-          import json,os,pathlib,signal,subprocess,sys,time
-          state=pathlib.Path(sys.argv[1]); remote=int(sys.argv[2]); report=pathlib.Path(sys.argv[3])
-          binary='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-          assert os.access(binary,os.X_OK), 'The separate local receiver needs installed Chrome'
-          profile=state/'local-receiver'
-          profile.mkdir(mode=0o700)
-          flags=['--headless=new','--no-first-run','--disable-background-networking','--disable-sync','--disable-component-update',
-                 '--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows',
-                 '--autoplay-policy=no-user-gesture-required','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+str(profile)]
-          with (state/'local-chrome.log').open('w') as out:
-           browser=subprocess.Popen([binary,*flags,'about:blank'],stdin=subprocess.DEVNULL,stdout=out,stderr=out,start_new_session=True)
-           try:
-            for attempt in range(60):
-             if (profile/'DevToolsActivePort').is_file(): break
-             if browser.poll() is not None: raise RuntimeError('The local receiver could not open an isolated browser profile')
-             time.sleep(.5)
-            local=int((profile/'DevToolsActivePort').read_text().splitlines()[0])
-            assert 1024<=local<=65535 and local!=remote
-            (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publisher':'leon_mac','receiverBrowserOrder':['leon_mac','win-univer']}))
-            for route,size in [('service',32),('service',100),('service',500)]:
-             env=dict(os.environ,MEET_RECEIVER_ROUTE=route,MEET_MEDIA_PROFILE='two-cameras',MEET_RECEIVER_PORTS=f'{local},{remote}',MEET_PEOPLE=str(size),MEET_REPORT=str(report/f'meet-capacity-{route}-{size}.json'))
-             subprocess.run(['node','--test','tests/perf/meet-media-room.mts'],env=env,check=True)
-           finally:
-            try: os.killpg(browser.pid,signal.SIGTERM); browser.wait(timeout=8)
-            except ProcessLookupError: pass
-            except subprocess.TimeoutExpired: os.killpg(browser.pid,signal.SIGKILL); browser.wait(timeout=5)
+          import json,os,pathlib,subprocess,sys,time
+          state=pathlib.Path(sys.argv[1]); report=pathlib.Path(sys.argv[3])
+          first=int((state/'forward-port').read_text()); second=int((state/'forward-win1').read_text())
+          assert first!=second and all(1024<=p<=65535 for p in [first,second])
+          (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publishers':'leon_mac','receiverBrowserOrder':['win-univer','win1']}))
+          for size in [32,100,500]:
+           env=dict(os.environ,MEET_RECEIVER_ROUTE='service',MEET_MEDIA_PROFILE='two-cameras',MEET_RECEIVER_PORTS=f'{first},{second}',MEET_PEOPLE=str(size),MEET_REPORT=str(report/f'meet-capacity-service-{size}.json'))
+           subprocess.run(['node','--test','tests/perf/meet-media-room.mts'],env=env,check=True)
           PYLOAD
       - name: Keep the two-day private performance receipt
         uses: actions/upload-artifact@v4
@@ -251,7 +279,11 @@ jobs:
           rm -rf "$MEET_PRIVATE_STATE"
   linux:
     if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
-    runs-on: [self-hosted, Linux, X64, ow-linux, ow-meet-win-univer]
+    strategy:
+      fail-fast: false
+      matrix:
+        receiver: [1, 2]
+    runs-on: [self-hosted, Linux, X64, ow-linux]
     timeout-minutes: 88
     steps:
       - name: Check the named hardware before pairing
@@ -259,10 +291,10 @@ jobs:
         run: |
           set -eu
           case "$GITHUB_JOB:$RUNNER_NAME" in
-            mac:leon_mac|linux:win-univer) ;;
+            mac:leon_mac|linux:win-univer|linux:win1) ;;
             *) echo 'Unexpected physical runner; no connection was opened.' >&2; exit 1 ;;
           esac
-      - name: Wait for both private hardware assignments
+      - name: Wait for all three private hardware assignments
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -270,17 +302,17 @@ jobs:
           set -eu
           for attempt in $(seq 1 180); do
             assigned=$(curl --fail --silent --show-error --max-time 20 --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" | python3 -c 'import json,sys; print(",".join(sorted(j["runner_name"] for j in json.load(sys.stdin)["jobs"] if j["status"]=="in_progress" and j["runner_name"])))')
-            if test "$assigned" = 'leon_mac,win-univer'; then exit 0; fi
+            if test "$assigned" = 'leon_mac,win-univer,win1'; then exit 0; fi
             sleep 20
           done
-          echo 'Both expected private capacity runners were not allocated in the reservation window.' >&2
+          echo 'All three expected private capacity runners were not allocated in the reservation window.' >&2
           exit 1
       - name: Create temporary private endpoint material
         id: stage
         shell: bash
         run: |
           set -euo pipefail
-          test "$RUNNER_NAME" = win-univer || { echo 'This window was reserved for the stable Linux receiver.' >&2; exit 1; }
+          [[ "$RUNNER_NAME" = win-univer || "$RUNNER_NAME" = win1 ]] || { echo 'This window was reserved for the stable Linux receiver.' >&2; exit 1; }
           umask 077
           state=$(mktemp -d "$RUNNER_TEMP/meet-window.XXXXXX")
           echo "MEET_PRIVATE_STATE=$state" >> "$GITHUB_ENV"
@@ -299,7 +331,7 @@ jobs:
       - name: Supply only the temporary public details to the paired private runner
         uses: actions/upload-artifact@v4
         with:
-          name: private-receiver
+          name: private-receiver-${{ runner.name }}
           path: ${{ steps.stage.outputs.answer }}
           retention-days: 1
       - name: Read the paired runner's public identity
@@ -379,6 +411,7 @@ jobs:
           python3 - "$state" <<'PY'
           import json,os,pathlib,re,sys,socket,subprocess,time,shutil
           s=pathlib.Path(sys.argv[1]); offer=json.loads((s/'peer/offer.json').read_text())
+          if os.environ['RUNNER_NAME']=='win1': offer['forward']=offer['forwardWin1']
           import ipaddress
           ip=ipaddress.ip_address(offer['ip'])
           assert any(ip in ipaddress.ip_network(n) for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])
@@ -399,11 +432,29 @@ jobs:
            else: raise SystemExit('The preflighted dedicated reverse channel was unavailable.')
            try:
             # The director terminates its run-specific sshd session when its baseline/full measurement ends.
-            rc=transport.wait(timeout=21*60)
+            samples=[]; name=(s/'browser-container').read_text().strip(); start=time.monotonic()
+            while transport.poll() is None and time.monotonic()-start<21*60:
+             sample={'s':round(time.monotonic()-start),'load':os.getloadavg()[0]}
+             mem=pathlib.Path('/proc/meminfo').read_text()
+             sample['memAvailableKiB']=int(re.search(r'MemAvailable:\s+(\d+)',mem).group(1))
+             result=subprocess.run(['docker','stats','--no-stream','--format','{{.CPUPerc}} {{.MemUsage}} {{.PIDs}}',name],text=True,capture_output=True,timeout=12)
+             if result.returncode==0: sample['container']=result.stdout.strip()
+             samples.append(sample)
+             (s/'receiver-samples.json').write_text(json.dumps(samples))
+             time.sleep(4)
+            rc=transport.wait(timeout=5)
             if rc not in (0,255): raise SystemExit('The restricted browser connection failed.')
            finally:
             if transport.poll() is None:transport.terminate();transport.wait(timeout=5)
           PY
+      - name: Keep private load samples from this receiver
+        if: always() && env.MEET_PRIVATE_STATE != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: receiver-samples-${{ runner.name }}
+          path: ${{ env.MEET_PRIVATE_STATE }}/receiver-samples.json
+          if-no-files-found: ignore
+          retention-days: 2
       - name: Release this private capacity slot
         if: always()
         shell: bash

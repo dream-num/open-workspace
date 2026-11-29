@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
+import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -11,6 +12,7 @@ interface TracePage {
   root: string;
   port: number;
   loseReply(origin: string, cookie: string, input: object): Promise<void>;
+  attachments(origin: string, cookie: string, subject: string, link: string): Promise<void>;
   inspect(origin: string, cookie: string, mailbox: string, deferred: string, missing: string): Promise<void>;
 }
 interface Delivery {
@@ -23,8 +25,8 @@ interface Delivery {
 
 export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "postgres", url: string, secret: string, deferred = "defer@openworkspace.test", web?: TracePage) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const { capability, mcp, person, server } = await accountsServer(t, {
-    WORKSPACE_MODULES: web ? "organization,authorization,admin,localization,mail" : "organization,admin,mail",
+  const { call, capability, config, mcp, person, server } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,mail" + (web ? ",localization" : ""),
     ...(web && { WORKSPACE_WEB_ROOT: web.root, WORKSPACE_URL: "http://127.0.0.1:" + web.port }),
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -133,6 +135,65 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
   assert.equal(receivedOnce.length, 1);
   assert.equal((await capability("mail.message.send", { mailbox: BOB, send: "grace-hello-1", to: [ALICE], subject: "Other", text: "Hi" }, grace)).status, 409);
 
+  const origin = web ? await server.app.listen({ port: web.port, host: "127.0.0.1" }) : undefined;
+  await t.test("MAT-04: an attached original keeps its file and the sheet card follows the reader's Drive access", async () => {
+    const sheet = await call("POST", routes.files, { kind: "sheet", name: "Support budget", parentId: null }, ada);
+    assert.equal(sheet.status, 201);
+    const id = sheet.body.id as string;
+    const link = `${config.url}/#/file/${id}`;
+    const privateCell = "Only the sheet's reader may see this cell";
+    const tab = { id: "s1", name: "Budget", cellData: { 0: { 0: { v: privateCell } } } };
+    const saved = await call("PUT", routes.fileContent(id), { content: { id, sheetOrder: [tab.id], sheets: { s1: tab } }, preview: privateCell }, ada);
+    assert.equal(saved.status, 200);
+    const subject = "Support handover with original";
+    const gif = "R0lGODlhAQABAIABAP///wAAACwAAAAAAQABAAACAkQBADs=";
+    const illustrated = ["From: technician@openworkspace.test", "Subject: Shipped part", "MIME-Version: 1.0",
+      'Content-Type: multipart/related; boundary="part"', "", "--part", "Content-Type: text/html", "",
+      '<p>Part received<img alt="Part label" src="cid:part-label"></p>', "--part", "Content-Type: image/gif",
+      "Content-ID: <part-label>", "Content-Transfer-Encoding: base64", "", gif, "--part--", ""].join("\r\n");
+    await tool("mail_message_send", { mailbox: SUPPORT, to: [BOB], subject, text: `Support budget\n${link}`, messages: [found[0].id],
+      attachments: [{ name: "part.eml", type: "message/rfc822", content: Buffer.from(illustrated).toString("base64") }] }, ada);
+    const [entry] = await messagesWhenIndexed(() => ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, folder: "inbox", subject }, grace));
+    type Message = {
+      id: string; text: string;
+      cards: { file: string; link: string; access: string; name?: string }[];
+      attachments: { blobId: string; type: string; name: string }[];
+    };
+    const received = { mailbox: BOB, message: entry.id };
+    const read = async () => {
+      const thread = await ok<{ messages: Message[] }>("mail.thread.get", received, grace);
+      const message = thread.messages.find(row => row.id === entry.id);
+      assert.ok(message);
+      return message;
+    };
+    const message = await read();
+    assert.deepEqual(message.cards, [{ file: id, link, access: "restricted" }]);
+    assert.equal(message.text.trim(), `Support budget\n${link}`);
+    assert.deepEqual(message.attachments.map(part => part.name).sort(), ["Help please.eml", "part.eml"]);
+    const raw = await tool<{ content: string }>("mail_message_original_get", received, grace);
+    const mime = Buffer.from(raw.content, "base64").toString();
+    assert.ok(!mime.includes(privateCell) && !mime.includes(Buffer.from(privateCell).toString("base64")));
+    const original = message.attachments.find(part => part.name === "Help please.eml");
+    assert.equal(original?.type, "message/rfc822");
+    const attached = { ...received, attachment: original.blobId };
+    const preview = await tool<{ subject: string; text: string; attachments: { part: string; name: string }[] }>("mail_attachment_preview", attached, grace);
+    assert.deepEqual([preview.subject, preview.text, preview.attachments.map(part => part.name)], ["Help please", "My sheet will not open.", ["screen.txt"]]);
+    const inner = await ok<{ content: string }>("mail.attachment.get", { ...attached, part: preview.attachments[0].part }, grace);
+    assert.equal(inner.content, file);
+    const rich = message.attachments.find(part => part.name === "part.eml");
+    assert.ok(rich);
+    const illustratedPreview = await ok<{ html: string }>("mail.attachment.preview", { ...received, attachment: rich.blobId }, grace);
+    assert.ok(illustratedPreview.html.includes(`data:image/gif;base64,${gif}`));
+    assert.equal((await capability("mail.attachment.preview", attached, ada)).status, 403);
+    await ok("drive.access.grant", { id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada);
+    assert.deepEqual((await read()).cards, [{ file: id, link, access: "open", name: "Support budget", kind: "sheet" }]);
+    assert.equal((await call("GET", routes.file(id), undefined, grace)).status, 200);
+    if (web && origin) await web.attachments(origin, grace.cookie, subject, link);
+    await ok("drive.access.revoke", { id, subject: { kind: "user", id: "grace" } }, ada);
+    assert.deepEqual((await read()).cards, [{ file: id, link, access: "restricted" }]);
+    assert.ok([403, 404].includes((await call("GET", routes.file(id), undefined, grace)).status));
+  });
+
   await t.test("MAIL-023: moving a labelled message to Trash hides it from All Mail until restored", async () => {
     const id = receivedOnce[0].id;
     const target = { mailbox: ALICE, messages: [id] };
@@ -164,7 +225,6 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     const subject = "Local delivery receipt";
     const body = "Only Bob has a mailbox.";
     const input = { mailbox: SUPPORT, send: "shared-delivery-1", to: [BOB, deferred, missing], subject, text: body };
-    const origin = web ? await server.app.listen({ port: web.port, host: "127.0.0.1" }) : undefined;
     if (web && origin) await web.loseReply(origin, ada.cookie, input);
     const sent = await tool<{ messageId: string; state: string; recipients: { address: string; state: string; status: string }[] }>("mail_message_send", input, ada);
     assert.equal(sent.state, "partial");

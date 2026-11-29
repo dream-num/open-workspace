@@ -12,7 +12,7 @@ interface TracePage {
   root: string;
   port: number;
   loseReply(origin: string, cookie: string, input: object): Promise<void>;
-  attachments(origin: string, cookie: string, subject: string, link: string): Promise<void>;
+  attachments(origin: string, cookie: string, subject: string, link: string, revoke: () => Promise<void>): Promise<void>;
   inspect(origin: string, cookie: string, mailbox: string, deferred: string, missing: string): Promise<void>;
 }
 interface Delivery {
@@ -188,8 +188,9 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     await ok("drive.access.grant", { id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada);
     assert.deepEqual((await read()).cards, [{ file: id, link, access: "open", name: "Support budget", kind: "sheet" }]);
     assert.equal((await call("GET", routes.file(id), undefined, grace)).status, 200);
-    if (web && origin) await web.attachments(origin, grace.cookie, subject, link);
-    await ok("drive.access.revoke", { id, subject: { kind: "user", id: "grace" } }, ada);
+    const revoke = async () => { await ok("drive.access.revoke", { id, subject: { kind: "user", id: "grace" } }, ada); };
+    if (web && origin) await web.attachments(origin, grace.cookie, subject, link, revoke);
+    else await revoke();
     assert.deepEqual((await read()).cards, [{ file: id, link, access: "restricted" }]);
     assert.ok([403, 404].includes((await call("GET", routes.file(id), undefined, grace)).status));
   });

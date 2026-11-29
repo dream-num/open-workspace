@@ -31,8 +31,11 @@ WORKSPACE_RTC_MEDIA_URL=http://127.0.0.1:3030 WORKSPACE_RTC_MEDIA_SECRET=… WOR
 | `WORKSPACE_RTC_PORTS` | One port, `44000`: each worker listens on it plus its index, UDP and TCP, through a WebRtcServer. Or a range, `40000-40199`: a port per transport | `44000` |
 | `WORKSPACE_RTC_WORKERS` | How many mediasoup workers | One per CPU core |
 | `WORKSPACE_RTC_CONSUMERS_PER_WORKER` | The most consumers a worker carries before it takes no more: mediasoup's documentation puts a worker at roughly 500 | `500` |
+| `WORKSPACE_RTC_SINGLE_ROUTER_RECEIVERS` | Receiving transports a small call keeps on its publishing router before new listeners can use another local worker. The initial 16-person profile is defined in [RTC-032](../../docs/requirements-rtc-meet.md). | `16` |
 | `WORKSPACE_RTC_NODE` | The node's name in the workspace's records | The host name |
 | `WORKSPACE_RTC_EXIT_ADDRESSES` | Where tracks may be sent to a recorder (R5): IP addresses and IPv4 networks, by commas, such as `127.0.0.1,10.0.4.0/24`, or `none` | `127.0.0.1,::1`, a recorder on this host |
+
+All tracks in a call are published to its first router. Additional receivers are assigned to the least loaded eligible worker. Multiple listeners on the same worker share one loopback forwarding path for each track they request. That path counts against the publishing worker’s consumer budget, including while it is being created, and closes when its last listener leaves. Losing any worker used by a call invalidates its media epoch. Configure enough CPU and measure the actual set of published tracks and subscriptions before raising room capacity.
 
 The control endpoint belongs on a private network: nothing but the workspace should reach it, and the secret is what holds when something else does. The media ports must be open to the people in calls, UDP first and TCP as the fallback. TURN, for networks that allow neither, is the deployment's own and is not part of this service: the workspace gives devices its addresses with short-lived credentials (`WORKSPACE_RTC_TURN_URLS`, `WORKSPACE_RTC_TURN_SECRET`, coturn's `use-auth-secret` with the same `static-auth-secret`), and Admin › Apps › Calls probes it.
 

@@ -107,3 +107,5 @@ Leave them as they are unless a check or the administrator's measurements say ot
 - Unsetting `WORKSPACE_RTC_MEDIA_URL` and restarting takes audio and video away again; calls still ring.
 - `setting:recording.allowed` off for the organization stops new recordings; recordings made stay where they are, under their owners.
 - `setting:recording.transcription` to `off` makes no further transcripts by itself.
+
+The deployment's `setting:rtc.meetingParticipants` (`WORKSPACE_RTC_MEETING_PARTICIPANTS`) limits distinct people per meeting, including reconnecting participants. It defaults to 16. Size it against the number of media workers, the actual publishers and the tracks each listener receives. An extra device of someone already present uses the same place.

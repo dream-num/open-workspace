@@ -40,3 +40,26 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: Meet link
   assert.equal((await app.capability("rtc.call.get", { call }, other)).status, 404);
   assert.equal((await app.capability("rtc.call.join", { call, clientKind: "page" }, other)).status, 404);
 });
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: one person takes the last meeting place and another device keeps its owner's place`, async t => {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const app = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,rtc,meet", WORKSPACE_RTC_MEETING_PARTICIPANTS: "2",
+    ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
+  });
+  if (pg) t.after(() => pg.stop());
+  const members = await Promise.all(["host", "first", "second"].map(id => app.person(id, "member")));
+  const { body: { meeting } } = await app.capability("meet.meeting.create", { access: "trusted" }, members[0]);
+  const join = (person: number, input: object = {}) => app.capability("meet.session.join", { code: meeting.code, ...input }, members[person]);
+  const initial = await join(0);
+  assert.equal(initial.status, 200);
+  const attempts = await Promise.all([join(1), join(2)]);
+  assert.deepEqual(attempts.map(a => a.status).sort(), [200, 409]);
+  const winner = 1 + attempts.findIndex(a => a.status === 200), remaining = 3 - winner;
+  assert.match(attempts[remaining - 1].body.message, /meeting is full/i);
+  assert.equal((await join(0, { mode: "listen" })).status, 200);
+  assert.equal((await join(0, { endpoint: initial.body.join.endpoint })).status, 200);
+  assert.equal((await join(remaining)).status, 409);
+  assert.equal((await app.capability("rtc.call.leave", { call: initial.body.join.call.id, endpoint: attempts[winner - 1].body.join.endpoint }, members[winner])).status, 200);
+  assert.equal((await join(remaining)).status, 200);
+});

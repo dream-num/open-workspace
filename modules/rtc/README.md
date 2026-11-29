@@ -12,3 +12,5 @@ Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery 
 Chat and Meet can share this service. Selecting Meet installs Calls. Selecting Chat alone keeps text chat independent of the call service.
 
 RTC declares grants on `rtc.call` for joining, answering, leaving, participating and hosting. Checking the deployment can reach its configured media and STUN or TURN servers (AGP-024, AGP-025).
+
+An administrator can set the distinct people per meeting with `rtc.meetingParticipants` (default 16). A reconnect or an additional listening device uses the same person’s place. When a meeting is full, another person can join after someone leaves. Capacity depends on the media deployment and subscriptions.

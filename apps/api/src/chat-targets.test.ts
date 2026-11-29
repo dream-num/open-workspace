@@ -140,12 +140,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
     }, [...installed, observer], { outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
     const ada = await ws.person("ada", "owner"), bob = await ws.person("bob", "member");
-    const call = async (id: string, input: object, who = ada) => {
+    const call = async (id: string, input: object, who: Headers = ada) => {
       const result = await ws.capability(id, input, who);
       assert.equal(result.status, 200, id + " " + JSON.stringify(result.body));
       return result.body;
     };
-    const mcp = async (id: string, input: object, who = ada) => {
+    const mcp = async (id: string, input: object, who: Headers = ada) => {
       const result = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, who);
       assert.ok(!result.body.result.isError, JSON.stringify(result.body));
       return JSON.parse(result.body.result.content[0].text);

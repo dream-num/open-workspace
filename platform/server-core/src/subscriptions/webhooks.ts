@@ -246,6 +246,7 @@ async function sendApprovedUpload(outgoing: Outgoing, upload: OutsideUpload): Pr
   const path = join(directory, "bytes");
   try {
     await pipeline(Readable.from(verifiedUpload(upload)), createWriteStream(path, { flags: "wx", mode: 0o600 }));
+    await upload.authorize?.();
     return await requestOnce(outgoing, "POST", true, { path, size: upload.size });
   } finally {
     await rm(directory, { recursive: true, force: true });

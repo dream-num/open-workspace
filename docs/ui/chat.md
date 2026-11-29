@@ -165,6 +165,8 @@ The organization’s file-copy controls are in Admin › Apps › Chat. The targ
 
 ### Automatic forwarding
 
+Admin → Apps → Chat lets an organization administrator select a group conversation or space and bind it to a department. At 1440 × 900 the department selector measured 1062 × 40 CSS pixels. Both native selectors use Chat’s existing 40px field treatment. The desktop acceptance binds a department, revisits Admin and clears the saved selection by keyboard. The measured Google Chat space controls above use a 40px action height. There is no directly measured Google Admin equivalent for this cross-platform routing setting.
+
 **Customize in Flows** opens the rule’s existing source and destination as a private editable Flow. A manager can preview the selected fields, save and activate the revision. Other room members see that the rule is managed in Flows. The [desktop test](../../tests/flows-chat-message.spec.ts) activates an edited quote rule and verifies the receiving room gets only the customer name and quote number. At 1440 × 900, the ordinary settings button met the 36 CSS pixel minimum on SQLite and PostgreSQL. The reference for this Workspace-specific action is the Chat space-settings layout below and the [Studio step panel](flows.md#incoming-chat-messages).
 
 More options → Space settings → Automatic forwarding opens the standing-rule dialog. Managers choose a destination from the shared recipient picker. The settings show the source, one-way direction, source members and any destination membership the viewer may see. Every member sees the active destination beside the member count. Admin → Apps → Google Chat offers the list of rules and lets administrators pause or remove them without entering the conversation.

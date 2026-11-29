@@ -63,6 +63,7 @@ function platforms() {
   const slackTexts: string[] = [];
   const uploads: Buffer[] = [];
   const sharedFiles: { files: { id: string; title: string }[]; initial_comment: string }[] = [];
+  let onSlot: (() => Promise<void>) | undefined;
   let onUpload: (() => Promise<void>) | undefined;
   let inChannel = true, scoped = true;
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
@@ -80,6 +81,7 @@ function platforms() {
       const copy = Buffer.concat(chunks);
       assert.equal(copy.length, upload.size);
       assert.equal(createHash("sha256").update(copy).digest("hex"), upload.sha256);
+      await upload.authorize?.();
       uploads.push(copy);
       if (onUpload) { const run = onUpload; onUpload = undefined; await run(); }
       return answer(200, "OK");
@@ -91,6 +93,7 @@ function platforms() {
         const data = new URLSearchParams(body);
         assert.ok(["Figures.bin", "Orders.univer.json"].includes(data.get("filename") ?? ""));
         const id = `FTEST${uploads.length}`;
+        if (onSlot) { const run = onSlot; onSlot = undefined; await run(); }
         return answer(200, { ok: true, file_id: id, upload_url: `https://files.slack.com/upload/v1/${id}` });
       }
       if (method === "files.completeUploadExternal") { sharedFiles.push(JSON.parse(body)); return answer(200, { ok: true }); }
@@ -122,7 +125,7 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, slackTexts, uploads, sharedFiles, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
+  return { transport, removed, posts, slackTexts, uploads, sharedFiles, afterSlot: (work: () => Promise<void>) => { onSlot = work; }, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -429,6 +432,32 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const existingPosts = stand.posts.length;
       const realExample = (await ok<{ messages: { id: string; text: string }[] }>("chat.message.list", { conversation: ruleSource.id }, bob)).messages.find(entry => entry.text === "BAT-05 old private message")!;
       const proposed = { conversation: ruleSource.id, recipient: operation.recipient, example: "Placeholder text", message: realExample.id };
+      const bind = (department: string | null, expectedDepartment: string | null, who = ada) =>
+        call("chat.admin.department.set", { conversation: ruleSource.id, department, expectedDepartment }, who);
+      const binding = async () => (await ok<{ id: string; department?: string }[]>("chat.admin.conversation.list", {}))
+        .find(room => room.id === ruleSource.id)?.department;
+      const sourcePreview = async () => (await ok<{ destinations: { refusal?: string }[] }>("chat.forward.preview", {
+        conversation: ruleSource.id, message: realExample.id, recipients: [{ recipient: operation.recipient }],
+      }, bob)).destinations[0].refusal;
+      await ok("admin.setting.change", { key: "chat.forward.allowedDepartments", value: ["sales"], expectedVersion: 0 });
+      await ok("admin.setting.change", { key: "chat.forward.outsideScope", value: "groups", expectedVersion: 0 });
+      assert.equal(await sourcePreview(), "policy", "membership in Sales does not bind the source");
+      assert.equal((await bind("sales", null, bob)).status, 403, "the room manager cannot set the organization's binding");
+      assert.equal((await bind("missing-department", null)).status, 404);
+      const ownNotes = await ok<{ id: string }>("chat.conversation.self", {});
+      assert.equal((await call("chat.admin.department.set", { conversation: ownNotes.id, department: "sales", expectedDepartment: null })).status, 400);
+      assert.equal((await bind("sales", null)).status, 200);
+      assert.notEqual((await call("chat.message.list", { conversation: ruleSource.id })).status, 200, "binding gives a nonmember admin no message access");
+      await person("rosa", "member");
+      await ok("chat.member.add", { conversation: ruleSource.id, people: ["rosa"] }, bob);
+      assert.equal(await binding(), "sales", "adding a colleague outside Sales preserves its department");
+      const bindings = await database.work.audit.list({ workspace: "default", capability: "chat.admin.department.set", limit: 30 });
+      assert.ok(bindings.some(row => row.actor.id === "ada" && row.outcome === "done"));
+      assert.equal(await sourcePreview(), undefined);
+      assert.equal((await bind("board", null)).status, 409, "a stale administrator cannot overwrite the department");
+      assert.equal((await bind("board", "sales")).status, 200);
+      assert.equal(await sourcePreview(), "policy");
+      assert.equal((await bind("sales", "board")).status, 200);
       const rulePreview = await mcp("tools/call", { name: "chat_forwardrule_preview", arguments: proposed }, bob);
       assert.deepEqual(JSON.parse(rulePreview.body.result.content[0].text).destinations.map((dest: { text: string }) => dest.text), ["BAT-05 old private message"]);
       assert.equal((await call("chat.forwardrule.preview", proposed, grace)).status, 403);
@@ -487,6 +516,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(await notices(grace), []);
       assert.equal(rulePosts().length, 2);
       await ok("chat.forwardrule.remove", { rule: createdRule.rule.id, expectedVersion: 4 });
+      const departmentAddress = webhookAddresses.teams + "-department";
+      const departmentTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: departmentAddress, conversation: "Department receipts" });
+      await ok("chat.forwardrule.create", { conversation: ruleSource.id, recipient: { kind: "target", id: departmentTarget.id }, operation: "department-only" }, bob);
+      await postForRule("Private pending department message");
+      const acceptedBefore = stand.posts.length;
+      await whileReleasing(async () => { assert.equal((await bind(null, "sales")).status, 200); }, departmentAddress);
+      assert.equal(stand.posts.length, acceptedBefore, "unbinding while the native credential is held sends no outside bytes");
+      assert.equal(await binding(), undefined);
+      assert.equal((await bind("sales", null)).status, 200);
+      const manualInput = { conversation: ruleSource.id, message: realExample.id, recipients: [{ recipient: { kind: "target", id: departmentTarget.id } }] };
+      const manual = await ok<ForwardPreview>("chat.forward.preview", manualInput, bob);
+      const pendingManual = await ok<ForwardReceipt>("chat.message.forward", { ...manualInput, preview: manual.preview, operation: "department-manual" }, bob);
+      await whileReleasing(async () => { assert.equal((await bind(null, "sales")).status, 200); }, departmentAddress);
+      assert.equal(((await tasks.get(pendingManual.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
+      assert.equal(stand.posts.length, acceptedBefore, "an already reviewed manual send observes the binding after credentials return");
+      await ok("admin.setting.change", { key: "chat.forward.outsideScope", value: "all", expectedVersion: 1 });
+      await ok(ops.remove.id, { id: departmentTarget.id });
       // A saved rule-only target stays rule-only when its source cursor hands over to an editable Flow.
       const convertedSource = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Quote approvals", people: ["grace"] }, bob);
       const convertedAddress = webhookAddresses.teams + "-bat-six";
@@ -496,14 +542,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const convert = { rule: converted.rule.id, expectedVersion: 1 };
       const sendQuote = (text: string) => ok<{ id: string }>("chat.message.send", { conversation: convertedSource.id, text }, grace);
       const quotes = () => stand.posts.filter(post => JSON.stringify(post.body).includes("handover-quote")).map(post => JSON.stringify(post.body));
-      async function whileReleasing(change: () => Promise<void>) {
+      async function whileReleasing(change: () => Promise<void>, address = convertedAddress) {
         let entered!: () => void, release!: () => void;
         const holding = new Promise<void>(resolve => { entered = resolve; });
         const released = new Promise<void>(resolve => { release = resolve; });
         const original = secrets.read.bind(secrets);
         const hold = t.mock.method(secrets, "read", async (ref: string) => {
           const value = await original(ref);
-          if (value === convertedAddress) { entered(); await released; }
+          if (value === address) { entered(); await released; }
           return value;
         });
         const work = performRuleWork();
@@ -653,6 +699,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(overSlackLimit.destinations.map(place => place.refusal), ["textLimit", "textLimit"]);
       assert.ok((await ws.capability("chat.message.forward", { ...tooLarge, preview: overSlackLimit.preview, operation: "over-slack-limit" }, grace)).status >= 400);
       assert.equal(stand.uploads.length, 0, "no external bytes were staged for a comment that Slack would truncate");
+      const deptFile = await ok<{ id: string }>("chat.message.send", { conversation: ruleSource.id, text: "Quarterly figures", files: [attachment] }, grace);
+      const deptCopy = { conversation: ruleSource.id, message: deptFile.id, recipients: [{ recipient: { kind: "target", id: channel.id }, copies: [attachment] }] };
+      assert.equal((await bind("sales", null)).status, 200);
+      await ok("admin.setting.change", { key: "chat.forward.outsideScope", value: "groups", expectedVersion: 2 });
+      const deptPreview = await ok<ForwardPreview>("chat.forward.preview", deptCopy, grace);
+      const postFile = await ok<ForwardReceipt>("chat.message.forward", { ...deptCopy, preview: deptPreview.preview, operation: "withdraw-after-slot" }, grace);
+      stand.afterSlot(async () => { assert.equal((await bind(null, "sales")).status, 200); });
+      await flush();
+      assert.equal(((await tasks.get(postFile.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
+      assert.equal(stand.uploads.length, 0, "a slot returned after revocation receives no attachment bytes");
+      assert.equal(stand.sharedFiles.length, 0);
+      await ok("admin.setting.change", { key: "chat.forward.outsideScope", value: "all", expectedVersion: 3 });
       const ready = await inspect();
       assert.deepEqual(ready.destinations.map(view => view.files[0].mode), ["copy", "link"]);
       const sendCopy = (operation: string) => ok<ForwardReceipt>("chat.message.forward", { ...selective, preview: ready.preview, operation }, grace);
@@ -771,6 +829,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.ok(result.body.result && !result.body.result.isError, JSON.stringify(result.body));
         return JSON.parse(result.body.result.content[0].text) as T;
       };
+      const temporary = await ok<{ id: string }>("organization.group.save", { name: "Project office" });
+      assert.deepEqual(await tool("chat.admin.department.set", { conversation: ruleSource.id, department: temporary.id, expectedDepartment: null }),
+        { conversation: ruleSource.id, department: temporary.id });
+      await ok("organization.group.delete", { id: temporary.id });
+      assert.equal(await binding(), undefined, "deleting the department removes its association on both database adapters");
       const overMcp = await tool<AdministeredTarget>(ops.create.id, { platform: "googlechat", connection: "webhook", address: webhookAddresses["googlechat"].replace("AAAATESTSPACE", "AAAASUPPORT"), conversation: "Support" });
       assert.deepEqual(overMcp.can, webhookAbilities);
       stand.removed.add("googlechat");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -67,6 +67,10 @@ test("the same choices are flags and a file, and nothing is asked (SET-001, SUT-
   assert.deepEqual(scripted.features, ["admin", "copilot", "drive", "identity", "mail", "models", "office"]);
   assert.equal(scripted.variables.WORKSPACE_CONFIG_FILE, join(root, "c", DEPLOYMENT_FILE));
   assert.deepEqual(JSON.parse(readFileSync(join(root, "c", DEPLOYMENT_FILE), "utf8")), { "workspace.mcpAdministration": true });
+  const restart = { data: scripted.data, yes: true, env: {}, catalog, modules, io: quiet.io };
+  assert.equal((await prepareStart(restart)).variables.WORKSPACE_CONFIG_FILE, scripted.variables.WORKSPACE_CONFIG_FILE);
+  const env = { WORKSPACE_CONFIG_FILE: join(root, "operator.json") };
+  assert.equal((await prepareStart({ ...restart, env })).variables.WORKSPACE_CONFIG_FILE, undefined, "the operator's explicit file keeps precedence");
   assert.ok(!quiet.said.some((line) => line.endsWith("? ") || line.endsWith(": ")), "nothing was asked");
   // Without a terminal and without flags, every built feature, as pnpm install does in CI.
   const unattended = person([], false);
@@ -74,6 +78,15 @@ test("the same choices are flags and a file, and nothing is asked (SET-001, SUT-
   assert.ok(existsSync(join(root, "d", INSTALLATION_FILE)));
   await assert.rejects(prepareStart({ data: join(root, "e"), features: "office,video", env: {}, catalog, modules, io: quiet.io }), (error: unknown) => error instanceof InstallerError && /video is no feature/.test(error.message));
   await assert.rejects(prepareStart({ data: join(root, "e"), features: "contacts", env: {}, catalog, modules, io: quiet.io }), /planned and not built yet/);
+});
+
+test("a restart keeps a configured deployment link whose target is missing", { skip: process.platform === "win32" }, async (context) => {
+  const data = place(context);
+  const linked = join(data, DEPLOYMENT_FILE);
+  symlinkSync(join(data, "offline-settings.json"), linked);
+  const options = { data, yes: true, env: {}, catalog, modules, io: person([]).io };
+  assert.equal((await prepareStart(options)).variables.WORKSPACE_CONFIG_FILE, linked);
+  assert.equal((await prepareStart({ ...options, env: { WORKSPACE_CONFIG_FILE: "operator.json" } })).variables.WORKSPACE_CONFIG_FILE, undefined);
 });
 
 test("the address people open follows a network address the server listens on, this machine's for every address, and is localhost otherwise", async (context) => {

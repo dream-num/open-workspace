@@ -318,6 +318,7 @@ test("proofreading returns only a complete replacement or an explicit unchanged 
       assert.equal(asked[1].tools, undefined);
       assert.deepEqual(asked[1].output?.required, ["text"]);
       assert.ok(!JSON.stringify(asked[1].messages).includes("unrelated user instruction"));
+      assert.deepEqual(asked[1].messages.filter(message => message.role === "user"), [{ role: "user", content: original }]);
     }
     assert.equal(events.some(event => event.type === "text.delta"), mode === "corrected");
   }

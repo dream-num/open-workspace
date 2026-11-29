@@ -68,3 +68,17 @@ test("a temporary directory outage can retry without exposing Slack's response",
   assert.deepEqual(slackConversations.members!.read(failure), { failed: "unavailable" });
   assert.deepEqual(slackConversations.privateSpeaker!.read(failure, "U123", "T123"), { failed: "unavailable" });
 });
+
+test("a paired receipt belongs to the marked bot post in the requested thread", () => {
+  const { receipt } = slackConversations.pairedText!;
+  const parent = "1700000000.000001", ts = "1700000000.000002", marker = "one-post";
+  const post = { type: "message", ts, user: "UBOT", blocks: [{ type: "rich_text", block_id: marker }] };
+  const read = (item: object, thread?: string) => receipt({ status: 200, body: JSON.stringify({ ok: true, messages: [item] }) }, "UBOT", marker, thread);
+  assert.deepEqual(read(post), { message: ts });
+  assert.deepEqual(read({ ...post, thread_ts: parent }, parent), { message: ts });
+  assert.deepEqual(read({ ...post, user: "UOTHER" }), {});
+  assert.deepEqual(read({ ...post, blocks: [{ type: "rich_text", block_id: "another" }] }), {});
+  assert.deepEqual(read({ ...post, thread_ts: parent }), {});
+  assert.deepEqual(read({ ...post, thread_ts: ts }, ts), {});
+  assert.deepEqual(read(post, parent), {});
+});

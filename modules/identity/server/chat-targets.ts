@@ -201,7 +201,7 @@ export function chatTargets(chat: ChatTargetServices) {
   }
 
   /** Sends a text to a target, as its connection allows, and says why it was not sent (BRG-004). */
-  async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>, pair?: { thread?: string }): Promise<TargetSent & { retryAfterMs?: number; remote?: string }> {
+  async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>, pair?: { thread?: string; marker: string }): Promise<TargetSent & { retryAfterMs?: number; remote?: string }> {
     if (row.connection === "app" && platforms.get(row.platform)?.conversations?.can.post === false) return failure("not_allowed");
     if (row.connection === "webhook") {
       const webhook = platforms.webhook(row.platform);
@@ -233,7 +233,10 @@ export function chatTargets(chat: ChatTargetServices) {
     }
     const installation = row.installation ? await repository.installation(as.workspace, row.installation) : undefined;
     if (!installation || installation.state !== "active" || !row.conversation) return failure("connection_off");
-    const request = sender.connector(installation).answer({ conversation: row.conversation, text, ...(pair?.thread && { thread: pair.thread }) });
+    const paired = platforms.get(row.platform)?.conversations?.pairedText;
+    if (pair && !paired) return failure("not_allowed");
+    const request = pair && paired ? paired.post(row.conversation, text, pair.marker, pair.thread)
+      : sender.connector(installation).answer({ conversation: row.conversation, text });
     if (request.kind === "unsupported") return failure("unknown");
     try {
       const result = await sender.sendNow(installation.id, request, as, undefined, authorize);
@@ -307,8 +310,9 @@ export function chatTargets(chat: ChatTargetServices) {
         return result;
       }
       // A webhook has no way to look up a lost answer. After a worker dies in flight, do not post a second copy.
-      const prior = checkpoint as { delivery?: string; result?: TargetSent; pair?: PairReceipt } | undefined;
-      if (delivery && prior?.delivery === delivery) return finish(prior.result ?? failure("unknown"), prior.pair);
+      const prior = checkpoint as { delivery?: string; result?: TargetSent; pair?: PairReceipt; marker?: string } | undefined;
+      const interrupted = Boolean(delivery && prior?.delivery === delivery);
+      if (interrupted && (prior?.result || !prior?.marker)) return finish(prior?.result ?? failure("unknown"), prior?.pair);
       const row = await targets.get(context.workspace, id);
       if (!row) return finish(failure("removed"));
       if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return finish(failure("not_allowed"));
@@ -316,6 +320,7 @@ export function chatTargets(chat: ChatTargetServices) {
       let files: ChatForwardFile[] | undefined;
       let pair: (PrivateChannelAddress & { root?: string }) | undefined;
       let thread: string | undefined;
+      let marker: string | undefined;
       if (delivery) {
         if (use.flow) {
           if (use.purpose !== "flow" || !await chat.forward?.()?.allowFlow?.(context, id, use, text)) return finish(failure("not_allowed"));
@@ -339,7 +344,9 @@ export function chatTargets(chat: ChatTargetServices) {
             }
           }
         }
-        await saveCheckpoint({ delivery });
+        if (pair && !files?.length) marker = interrupted ? prior?.marker : randomUUID();
+        if (interrupted && !marker) return finish(failure("unknown"));
+        if (!interrupted) await saveCheckpoint({ delivery, ...(marker && { marker }) });
       }
       // A queued decision can change while credentials, upload slots or files are being prepared.
       const authorize = use.flow ? async () => {
@@ -370,8 +377,39 @@ export function chatTargets(chat: ChatTargetServices) {
           throw error;
         }
       } : authorize;
-      const result: TargetSent & { retryAfterMs?: number; remote?: string } = files?.length && confirm
-        ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, confirm, pair ? { thread } : undefined);
+      let result: TargetSent & { retryAfterMs?: number; remote?: string } = interrupted ? failure("unknown") : files?.length && confirm
+        ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, confirm, marker ? { marker, thread } : undefined);
+      if (marker && pair && confirm && !result.sent && (result.why === "unknown" || result.why === "unreachable")) {
+        const lookup = platforms.get(row.platform)?.conversations?.pairedText;
+        const installed = await repository.installation(context.workspace, pair.installation);
+        if (!lookup || !installed?.botUserId || installed.state !== "active") return finish(failure("connection_off"));
+        const bot = installed.botUserId;
+        let cursor: string | undefined;
+        try {
+          for (let page = 0; page < SEARCH_PAGES; page++) {
+            const answer = await sender.ask(installed, lookup.history(pair.conversation, thread, cursor),
+              response => lookup.receipt(response, bot, marker!, thread), confirm);
+            if ("kind" in answer) break;
+            if ("failed" in answer) {
+              if (answer.failed === "unavailable" || answer.failed === "rate_limited") break;
+              return finish(failure(targetFailureOf(answer.failed)));
+            }
+            if (answer.message) {
+              await confirm();
+              result = { sent: true, remote: answer.message };
+              break;
+            }
+            if (!answer.next || answer.next === cursor) break;
+            cursor = answer.next;
+          }
+        } catch (error) {
+          if (isWorkspaceError(error) && error.code === "forbidden") return finish(failure("not_allowed"));
+          if (!(error instanceof RetryLater) && !(isWorkspaceError(error) && ["unavailable", "rate_limited"].includes(error.code))) throw error;
+          if (error instanceof RetryLater && task.attempts < task.maxAttempts) throw error;
+        }
+        // Slack may index the accepted post after the first read. Retries only look for its original marker.
+        if (!result.sent && task.attempts < task.maxAttempts) throw new RetryLater("Waiting for the paired post receipt.", 1000);
+      }
       if (!result.sent && result.why === "rate_limited") {
         if (delivery) await saveCheckpoint({});
         throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);

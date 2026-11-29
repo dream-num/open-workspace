@@ -11,7 +11,7 @@ function post(method: string, body: object): PlatformRequest {
 
 export const slackIdentify = () => post("auth.test", {});
 
-function content(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"] = []) {
+function content(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"] = [], marker?: string) {
   const elements: { type: string; text: string; url?: string }[] = [{ type: "text", text }];
   const fallback = [text];
   for (const link of links) {
@@ -21,7 +21,7 @@ function content(target: PlatformReplyTarget, text: string, links: PlatformAnswe
   return {
     channel: target.conversation,
     text: slackText(fallback.join("\n")),
-    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements }] }],
+    blocks: [{ type: "rich_text", ...(marker && { block_id: marker }), elements: [{ type: "rich_text_section", elements }] }],
     parse: "none", link_names: false,
   };
 }
@@ -38,6 +38,11 @@ function message(target: PlatformReplyTarget, text: string, messageId?: string, 
   return messageId === undefined
     ? post("chat.postMessage", { ...body, thread_ts: target.thread, unfurl_links: false, unfurl_media: false })
     : post("chat.update", { ...body, ts: messageId });
+}
+
+export function slackPairedPost(conversation: string, text: string, marker: string, thread?: string) {
+  return post("chat.postMessage", { ...content({ conversation }, text, [], marker), ...(thread && { thread_ts: thread }),
+    unfurl_links: false, unfurl_media: false });
 }
 
 export function slackAnswer(reply: PlatformAnswer, messageId?: string): PlatformRequest {

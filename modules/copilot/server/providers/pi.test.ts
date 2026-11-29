@@ -293,6 +293,39 @@ test("the title suggestion accepts only one heading after its authorized read", 
   }
 });
 
+test("proofreading returns only a complete replacement or an explicit unchanged result after an authorized passage read", async () => {
+  const original = "The bolts is ready.\nShip Friday.";
+  const corrected = "The bolts are ready.\nShip Friday.";
+  const read = { id: "source", name: "office_doc_read", input: { id: "selected" } };
+  for (const mode of ["corrected", "unchanged", "missing break", "partial", "tool", "clipped", "revoked"]) {
+    const tool: AgentTool = { ...sheetRead, name: read.name, capability: "office.doc.read", execute: async () => ({
+      text: mode === "clipped" ? JSON.stringify(original) + "\n[1 more character not shown]" : JSON.stringify(original), isError: false,
+    }) };
+    const reply = mode === "unchanged" ? original : mode === "missing break" ? "The bolts are ready." : corrected;
+    const { models, asked } = scriptedModels([{ toolCalls: [read] }, { output: { text: reply }, text: "Unverified partial text",
+      finish: mode === "partial" ? "content-filter" : "stop", ...(mode === "tool" && { toolCalls: [{ ...read, id: "another" }] }) }]);
+    const { hooks, events } = recorder();
+    const run = piProvider(models).start({ system: "Organization policy", history: [], prompt: "An unrelated user instruction", use: "copilot.chat", context, maxTurns: 2,
+      sourceRead: { name: read.name, input: read.input, proofreading: { policy: "Use the shared vocabulary.", preferences: "Use the house spelling." }, authorize: async () => {
+        if (mode === "revoked" && asked.length === 2) throw new Error("Editing access withdrawn.");
+      } },
+    }, [tool], hooks);
+    const result = await run.done;
+    assert.equal(result.state, mode === "corrected" || mode === "unchanged" ? "done" : "failed", mode);
+    assert.equal(result.answer, mode === "corrected" ? corrected : "", mode);
+    assert.equal(asked.length, mode === "clipped" ? 1 : 2);
+    if (asked[1]) {
+      assert.equal(asked[1].tools, undefined);
+      assert.deepEqual(asked[1].output?.required, ["text"]);
+      const wording = JSON.stringify(asked[1].messages);
+      assert.ok(!wording.includes("unrelated user instruction") && !wording.includes("Organization policy"));
+      assert.ok(wording.includes("Use the shared vocabulary.") && wording.includes("Use the house spelling."));
+      assert.deepEqual(asked[1].messages.filter(message => message.role === "user"), [{ role: "user", content: original }]);
+    }
+    assert.equal(events.some(event => event.type === "text.delta"), mode === "corrected");
+  }
+});
+
 test("a private proposal is withheld when the person loses access during generation", async () => {
   const read = { id: "selected", name: sheetRead.name, input: { id: "selected" } };
   for (const proposal of ["slideTitle", "chatReply"] as const) {

@@ -940,11 +940,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (input.docAction === "summarizeDriveDocument" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
         throw new WorkspaceError("forbidden", "Select exactly one document and its content in Drive before summarizing it.");
       }
+      if (input.docAction === "proofreadPassage" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
+        throw new WorkspaceError("forbidden", "Select exactly one saved passage to proofread.");
+      }
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
       let bounded: Live["bounded"];
       if (input.slideAction) bounded = selectedSlide(input.slideAction, resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
-      if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved);
+      if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved, input.docAction === "proofreadPassage");
       if (input.chatAction) bounded = chatConversation(input.chatAction, resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
@@ -1050,6 +1053,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           ...(input.chatAction === "summarizeChat" && { quoteChatMessages: true }),
           ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
           ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
+          ...(input.docAction === "proofreadPassage" && { proofreading: { policy: profile.policy?.text, preferences: preferences.value } }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),
           async authorize(readCalls: readonly string[]) {
             const refusal = await checkAction(live, selectedTool, selectedInput);
@@ -1057,6 +1061,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             const actor = acting(live);
             const current = await contexts.resolve(input.context!, actor);
             if (input.slideAction === "suggestSlideTitle") selectedSlide(input.slideAction, current);
+            if (input.docAction === "proofreadPassage") selectedDocument(current, true);
             const ref = selectionRead.resource;
             if (!current.contentRefs.some(entry => entry.capability === selectionRead.capability &&
                 entry.resource.workspace === ref.workspace && entry.resource.type === ref.type && entry.resource.id === ref.id)) {

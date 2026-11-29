@@ -33,10 +33,10 @@ before(async () => {
 });
 after(() => stub.stop());
 beforeEach(() => fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" }));
-const script = (responses: object[], model = "gpt-4.1") =>
-  fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, responses }) });
+const script = (responses: object[], model = "gpt-4.1", port = stub.port) =>
+  fetch(`http://127.0.0.1:${port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, responses }) });
 interface Asked { path: string; tools: string[]; messages: { role: string; content: unknown }[] }
-const asked = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as Asked[]).filter((request) => request.path === "/v1/chat/completions");
+const asked = async (port = stub.port) => ((await (await fetch(`http://127.0.0.1:${port}/stub/requests`)).json()) as Asked[]).filter((request) => request.path === "/v1/chat/completions");
 
 const MODULES = "files,drive,office,admin,organization,authorization,models,modelsfixture,copilot";
 
@@ -68,8 +68,8 @@ async function localServer(context: TestContext, database: Record<string, string
 type Server = Awaited<ReturnType<typeof localServer>>;
 
 /** The stand-in as the organization's chat model, as an administrator connects it in Admin › Apps › AI models. */
-async function connect({ capability }: Pick<Server, "capability">) {
-  const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY });
+async function connect({ capability }: Pick<Server, "capability">, address = stub.url) {
+  const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address, key: KEY });
   assert.equal(made.status, 200, JSON.stringify(made.body));
   assert.equal((await capability("models.connection.test", { id: made.body.id })).body.ok, true);
   assert.equal((await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } })).status, 200);
@@ -982,6 +982,73 @@ copilotScenario("only a current slide editor may request or apply a saved title 
   assert.equal((await cap("copilot.run.start", { ...input, context: { ...surface, surfaceId: "drive:selection" } })).status, 403);
   assert.deepEqual(await asked(), []);
   assert.equal(JSON.parse((await cap("office.slide.read", read)).body), "Private wording to review");
+});
+
+copilotScenario("document proofreading requires an editable saved selection through HTTP and MCP", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  let revokeAtProvider: ((prompt: string) => Promise<void>) | undefined;
+  const model = await startModelStub({ key: KEY, onChat: (prompt: string) => revokeAtProvider?.(prompt) });
+  t.after(() => model.close());
+  await connect({ capability: cap }, model.url);
+  const selected = "One box are ready.", neighbor = "Unselected invoice 98661.";
+  const { id } = (await cap("office.document.create", { kind: "smartdoc", name: "Unloading", text: selected + " " + neighbor })).body;
+  const unit = await site.call("POST", "/workspace-api/files/" + id + "/unit", {}, owner);
+  assert.equal(unit.status, 200, JSON.stringify(unit.body));
+  const { revision } = unit.body;
+  const range = { start: 0, end: selected.length, revision };
+  const content = { resource: fileRef(id), capability: "office.doc.read", input: { id, range }, description: "Untrusted description text" };
+  const surface = envelope("office", "office.smartdoc", [fileRef(id)], { surfaceId: "smartdoc:" + id, selection: range, contentRefs: [content] });
+  const input = { prompt: "Proofread the selected passage", docAction: "proofreadPassage", context: surface };
+  assert.equal((await cap("drive.access.grant", { id, role: "viewer", subject: { kind: "user", id: "viewer" } })).status, 200);
+  const readable = await site.capability("office.doc.read", { id, range }, viewer);
+  assert.equal(readable.status, 200, JSON.stringify(readable.body));
+  assert.equal(JSON.parse(readable.body), selected);
+  assert.equal((await site.capability("copilot.run.start", input, viewer)).status, 403);
+  const program = await site.app("Proofreading assistant", owner);
+  const tool = async (data: object) => {
+    const ask = () => site.mcp("tools/call", { name: "copilot_run_start", arguments: data }, program.headers);
+    const first = (await ask()).body.result;
+    if (!await site.confirm(first.structuredContent, owner)) return first;
+    return (await ask()).body.result;
+  };
+  for (const context of [{ ...surface, surfaceId: "drive:selection" }, { ...surface, providerId: "office.doc" },
+    { ...surface, resources: [fileRef(id), fileRef("absent")] }, { ...surface, contentRefs: [content, content] }]) {
+    assert.equal((await cap("copilot.run.start", { ...input, context })).status, 403);
+    assert.equal((await tool({ ...input, context })).isError, true);
+  }
+  assert.deepEqual(await asked(model.port), []);
+  const corrected = "One box is ready.";
+  await script([{ text: "Guess without reading." }, { text: JSON.stringify({ text: corrected }) }], "gpt-4.1", model.port);
+  const accepted = await tool(input);
+  assert.ok(!accepted.isError, accepted.content[0]?.text);
+  const run = await until({ capability: cap }, JSON.parse(accepted.content[0].text).id, ended);
+  assert.deepEqual([run.state, run.answer], ["done", corrected]);
+  const sent = JSON.stringify(await asked(model.port));
+  assert.ok(sent.includes(selected));
+  assert.ok(!sent.includes(neighbor) && !sent.includes(content.description));
+  assert.equal(JSON.parse((await cap("office.doc.read", { id })).body), selected + " " + neighbor);
+
+  const access = (role: string) => cap("drive.access.grant", { id, role, subject: { kind: "user", id: "viewer" } });
+  assert.equal((await access("editor")).status, 200);
+  let revoked = false;
+  revokeAtProvider = async prompt => {
+    if (prompt !== selected) return;
+    assert.equal((await access("viewer")).status, 200);
+    revoked = true;
+  };
+  await script([{ text: "Guess without reading." }, { text: JSON.stringify({ text: corrected }) }], "gpt-4.1", model.port);
+  const asViewer = { capability: (action: string, args: object) => site.capability(action, args, viewer) };
+  const during = await asViewer.capability("copilot.run.start", input);
+  assert.equal(during.status, 200);
+  const withheld = await until(asViewer, during.body.id, ended);
+  assert.equal(revoked, true, "editing access was removed after the provider received the selected text");
+  assert.deepEqual([withheld.state, withheld.answer], ["failed", ""]);
+  assert.equal(JSON.parse((await asViewer.capability("office.doc.read", { id, range })).body), selected);
 });
 
 copilotScenario("Drive's selected document summary validates the exact source over HTTP and MCP before consulting a model", async (t, db) => {

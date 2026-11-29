@@ -17,7 +17,7 @@ import { answered, stopReading } from "./speech";
 
 /** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
 export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep };
-export interface Turn { title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
+export interface Turn { title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
 export interface Conversation { session?: string; turns: Turn[]; error?: string }
 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
@@ -154,11 +154,11 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
       const context = await captureContext(setup);
       if (action && surfaceGeneration() !== checkedGeneration) return;
       const purpose = action && surfaceAction(action);
-      const passage = action === "suggestRewrite" ? documentPassage(context) : undefined;
+      const passage = action === "suggestRewrite" || action === "proofreadPassage" ? documentPassage(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
       const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), context });
-      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(title && { title }) }] });
+      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }) }] });
       follow(run.id);
     } catch (error) {
       set({ ...state, error: messageOf(error) });
@@ -215,8 +215,11 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
     set({ turns: [] });
   }
 
+  function dismissCorrections(runId: string) {
+    update(runId, turn => turn.proofreading === "review" ? { ...turn, proofreading: "dismissed" } : turn);
+  }
   const dismissError = () => set({ ...state, error: undefined });
-  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, dismissError };
+  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, dismissError, dismissCorrections };
 }
 
 export const conversationStore = createConversationStore("regular");

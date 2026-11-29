@@ -145,7 +145,8 @@ test("two people see and hear each other, share a screen, and devices open only 
     // The settings and mute buttons share one 88px control without overlapping (R4).
     const settings = control(member, "Audio settings");
     const mute = control(member, "Turn on microphone");
-    expect(await box(member.locator(".mc-group").filter({ has: settings }))).toEqual([88, 48]);
+    const audioGroup = member.locator(".mc-controls .mc-group").filter({ has: member.getByRole("button", { name: "Audio settings", exact: true }) });
+    expect(await box(audioGroup)).toEqual([88, 48]);
     expect(await box(settings)).toEqual([40, 48]);
     expect(await box(mute)).toEqual([48, 48]);
     const left = (await settings.boundingBox())!;

@@ -55,6 +55,5 @@ export async function deferredMail(t: TestContext, origin: string, secret: strin
   await set("x:MtaOutboundStrategy/set", { update: { singleton: { route: {
     match: { 0: { if: "rcpt_domain == '" + domain + "'", then: "'fixture-retry'" } }, else: "'local'",
   } } } });
-  await set("x:Action/set", { create: { reload: { "@type": "ReloadSettings" } } });
   return { address: "receiver@" + domain, attempts: () => attempts };
 }

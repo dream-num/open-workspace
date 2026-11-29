@@ -366,7 +366,7 @@ test("space rules expose only fixed destinations, fence changes and recheck sour
   assert.equal(await refusal(create()), "conflict");
 });
 
-test("BAT-05: one outside delivery at a time, with revocation through pending dispatch and encryption", async () => {
+test("BAT-05: one outside delivery at a time, with revocation through pending dispatch and encryption", async t => {
   const target: ChatTarget = { id: "sales", platform: "slack", connection: "webhook", kind: "conversation", display: { platform: "Slack", conversation: "#sales" }, can: { ...webhookAbilities } };
   const queue = new Map<string, { actor: ExecutionContext; use: ChatTargetUse }>();
   const targets: ChatTargets = { mine: async () => [], conversations: async () => [target], people: async () => [], get: async () => [{ ...target, routingVersion: "destination-1" }],
@@ -411,10 +411,15 @@ test("BAT-05: one outside delivery at a time, with revocation through pending di
   const third = [...queue.values()][2];
   assert.deepEqual(await deliveries.resolve(third.actor, target.id, third.use.review!), { text: "After resume" });
   const before = await repository.conversation("acme", room.id);
-  roles.delete("bob"); // The former manager already left the organization while Chat still has its old local membership.
   await repository.putConversation({ ...before!, encrypted: true });
+  const write = repository.atomically.bind(repository);
+  const waiting = t.mock.method(repository, "atomically", <T>(workspace: string, change: (store: typeof repository) => Promise<T>) => {
+    roles.delete("bob"); // The member leaves while the stop is waiting to enter the write transaction.
+    return write(workspace, change);
+  });
   assert.equal(await deliveries.resolve(third.actor, target.id, third.use.review!), undefined);
   assert.equal((await repository.forwardingRule("acme", made.rule.id))?.rule.stopped?.why, "encrypted");
+  waiting.mock.restore();
   const stopped = of("chat.forwardrule.changed").filter(row => (row.data as { state: string }).state === "stopped");
   assert.equal(stopped.length, 1);
   assert.deepEqual(ruleNotices.map(notice => [notice.recipients, notice.body?.id, notice.link]), [[["ada"], "chat.ruleStopped.encrypted", `/#/chat/c/${room.id}`]]);

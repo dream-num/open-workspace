@@ -5,18 +5,19 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { RuleStopReason } from "@open-workspace/core/recipient";
 import { ruleActor, ruleActorId, type ChatForwardReview, type ChatTargets } from "@open-workspace/server-core/chat-targets";
 import { conversationRoute } from "@open-workspace/core/navigation";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Events } from "@open-workspace/server-core/events";
 import type { chatForwarding } from "./forward.ts";
 import { forwardStopReasons } from "./forward-rules.ts";
 import type { ChatProvider } from "./provider.ts";
-import { rolesBefore, systemContext } from "./projection.ts";
+import { systemContext } from "./projection.ts";
 import type { StoredForwardRule, StoredMessage } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
 /** One persisted pending message per rule. Later room activity or a replay cannot overtake its terminal receipt. */
 export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof chatForwarding>, provider: ChatProvider,
-  targets: () => ChatTargets | undefined, events?: Pick<Events, "publish">, now = Date.now, notifications?: Pick<Notifications, "notify">) {
+  targets: () => ChatTargets | undefined, events?: Pick<Events, "publish">, now = Date.now, notifications?: Pick<Notifications, "notify"> & { roles: NonNullable<Memberships["roles"]> }) {
   const repo = chat.repository;
   const system = (row: StoredForwardRule): ExecutionContext => ({ ...systemContext(row.workspace), actor: ruleActor({ id: row.rule.id, name: "Automatic forwarding" }) });
   async function creator(row: StoredForwardRule): Promise<ExecutionContext | undefined> {
@@ -27,7 +28,6 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
     return { ...systemContext(row.workspace), role, actor: { id: user, name: user, kind: "person" }, scopes: ["read", "write"] };
   }
   async function stop(row: StoredForwardRule, why: RuleStopReason) {
-    const roles = notifications && await rolesBefore(repo, chat.rolesOf, row.workspace, [row.rule.source.conversation]);
     await repo.atomically(row.workspace, async store => {
       const live = await store.forwardingRule(row.workspace, row.rule.id);
       if (!live || live.removed || live.version !== row.version || live.rule.state !== "active") return;
@@ -38,10 +38,10 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       live.version += 1;
       delete live.pending;
       await store.putForwardingRule(live);
-      if (notifications && roles) {
+      if (notifications) {
         const candidates = (await store.members(row.workspace, live.rule.source.conversation))
           .filter(member => member.state === "active" && member.role === "manager").map(member => member.user);
-        const active = await roles(row.workspace, candidates);
+        const active = await notifications.roles(row.workspace, candidates);
         const managers = candidates.filter(user => active.has(user) && active.get(user) !== "guest");
         if (managers.length) await notifications.notify(system(live), {
           recipients: managers, app: "chat", category: "forwarding", key: `chat-forwardrule:${live.rule.id}:${live.version}`,

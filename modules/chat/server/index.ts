@@ -120,7 +120,14 @@ export const chat: ServerModule = {
     const rules = chatForwardRules(service, forward, events);
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", ruleStoppedMessages);
-    const deliveries = forwardRuleDeliveries(service, forward, provider, () => services.find(CHAT_TARGETS), events, Date.now, notifications);
+    const memberships = services.find(MEMBERSHIPS);
+    const roles = memberships?.roles?.bind(memberships);
+    const readMembership = memberships?.withTransactionReads?.bind(memberships);
+    const deliveries = forwardRuleDeliveries(service, forward, provider, () => services.find(CHAT_TARGETS), events, Date.now,
+      notifications && roles && readMembership ? {
+        notify: notifications.notify.bind(notifications),
+        roles: (workspace, users) => readMembership(() => roles(workspace, users)),
+      } : undefined);
     services.provide(CHAT_FORWARD_DISPATCH, {
       resolve: (context, target, review) => review.rule ? deliveries.resolve(context, target, review) : forward.resolveDispatch(context, target, review),
       finished: deliveries.finished,

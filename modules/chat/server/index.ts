@@ -158,6 +158,12 @@ export const chat: ServerModule = {
         await deliveries.changed(event.workspace, conversation, rule);
       },
     });
+    events?.subscribe({ name: "chat.pairedRevisions", types: ["chat.message.edited", "chat.message.removed"],
+      async handle(event) {
+        const { conversation, message } = event.data as { conversation: string; message: string };
+        if (await isOn(event.workspace)) await deliveries.revised(event.workspace, conversation, message);
+      },
+    });
     events?.subscribe({ name: "chat.forwardFlowState", types: ["automation.flow.enabled", "automation.flow.disabled"],
       wants: event => Boolean(event.subject?.startsWith("chat-rule-")),
       async handle(event) {

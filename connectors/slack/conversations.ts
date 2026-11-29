@@ -3,7 +3,7 @@ import type { PlatformFailure, PlatformRequest, PlatformResponse } from "@open-w
 import type { ChatConversations, ConversationLink, DescribedConversation, PlatformConversation, PlatformConversations } from "@open-workspace/core/chat-platform-targets";
 import { slackSupport } from "./index.ts";
 import { slackFiles } from "./files.ts";
-import { slackPairedPost, responseData } from "./requests.ts";
+import { slackPairedPost, slackPairedRevision, responseData } from "./requests.ts";
 
 /*
  * A Slack channel as a target (BRG-002, BRG-003). Slack's "Copy link" on a channel gives
@@ -64,6 +64,20 @@ export const slackConversations: ChatConversations = {
   files: slackFiles,
   pairedText: {
     post: slackPairedPost,
+    revise: slackPairedRevision,
+    revised(response, conversation, message, removed) {
+      const result = lookupData(response);
+      if ("failed" in result) {
+        if (result.failed === "unknown" && response.status === 200) {
+          try {
+            const error = JSON.parse(response.body);
+            if (error?.ok === false && error.error === "message_not_found") return { sent: removed };
+          } catch { /* Keep malformed acknowledgements as unknown. */ }
+        }
+        return result;
+      }
+      return result.data.channel === conversation && result.data.ts === message ? { sent: true } : { failed: "unknown" };
+    },
     history: (channel, thread, cursor) => get(thread ? "conversations.replies" : "conversations.history", {
       channel, limit: "100", ...(thread && { ts: thread }), ...(cursor && { cursor }),
     }),

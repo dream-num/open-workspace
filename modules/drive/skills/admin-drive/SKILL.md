@@ -22,11 +22,13 @@ Where things are in Admin: the organization's sharing floors in Admin â€º Apps â
 
 ## Check first
 
-- `capability:admin.setting.list` with scope `organization`: `setting:files.maxUploadMegabytes`, `setting:authorization.shareWithMembers` and the floors `setting:authorization.minimum.collaborators_view`, `setting:authorization.minimum.collaborators_invite`, `setting:authorization.minimum.copy`, `setting:authorization.minimum.take_out` and `setting:authorization.minimum.comment`, each with its value, where it comes from and its version.
+- `capability:admin.setting.list` with scope `organization`: `setting:files.allowSharedDriveCreation`, `setting:files.maxUploadMegabytes`, `setting:authorization.shareWithMembers` and the floors `setting:authorization.minimum.collaborators_view`, `setting:authorization.minimum.collaborators_invite`, `setting:authorization.minimum.copy`, `setting:authorization.minimum.take_out` and `setting:authorization.minimum.comment`, each with its value, where it comes from and its version.
 - A file: `capability:drive.admin.file.search` by a part of its name or its owner (`after` pages on), then `capability:drive.admin.file.get`: what it is and where, who has access and through what, each setting in effect with where it comes from, what an administrator set and what is locked. Looking is recorded, since a name can say a lot: search for what the administrator asked, not around it.
 - Shared drives: `capability:drive.admin.drive.list` (with `includeMemberCounts` to find those without managers) and `capability:drive.admin.drive.get` for one's members, settings and locks.
 
 ## Steps
+
+To stop new shared drives, use `capability:admin.setting.change` with `setting:files.allowSharedDriveCreation` set to false at the version just read. Members keep their existing drives and personal folders. Restore the inherited value to use the deployment default again.
 
 1. **The organization's floors.** Each `authorization.minimum.` setting is the lowest role a file's managers may allow for one act: seeing who has access, adding people, copying content, taking a copy out (downloading, printing, exporting, duplicating), commenting. Files set lower are held to it. `setting:authorization.shareWithMembers` off forbids sharing a file with every member at once. `setting:files.maxUploadMegabytes` is the largest upload; an organization may set it lower than the deployment, never higher. Change each with `capability:admin.setting.change` from its version, after `capability:admin.setting.preview`.
 2. **One file's setting**: `capability:drive.admin.setting.change` with its `id`, the `key` (`collaborators.view`, `collaborators.invite`, `copy`, `take_out`, `comment`), the `value` (a role), the `expectedVersion` read, and a `lock` with a reason that the file's managers read, so that they cannot change it (`null` lifts it). It stays within the folders' ceilings and the organization's floors.

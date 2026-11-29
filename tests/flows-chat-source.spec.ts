@@ -12,8 +12,8 @@ test("BRG-040: a chosen conversation starts its flow only for matching messages"
   const server = await freshServer(CORE + ",files,drive,chat,automation", "embedded", {
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
   });
-  const call = async (id: string, input: object) => {
-    const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input });
+  const call = async (id: string, input: object, headers?: Record<string, string>) => {
+    const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input, headers });
     expect(response.status(), id + " " + (response.ok() ? "" : await response.text())).toBe(200);
     return response.json();
   };
@@ -23,6 +23,26 @@ test("BRG-040: a chosen conversation starts its flow only for matching messages"
     await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toHaveCount(0);
     const room = (name: string) => call("chat.conversation.create", { kind: "space", name, people: [] });
     const orders = await room("Incoming orders"), dispatch = await room("Dispatch"), other = await room("Estimates");
+    // The signed-in sender is the 51st member of this space, beyond the conversation preview.
+    const people = Array.from({ length: 50 }, (_, i) => "order-clerk-" + String(i + 1).padStart(2, "0"));
+    const sender = people[people.length - 1]!;
+    const token = randomBytes(32).toString("hex");
+    const { principal } = await (await page.request.get(server.origin + "/workspace-api/session")).json();
+    const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
+    try {
+      const now = Date.now();
+      for (const id of people) {
+        await db.accounts.putUser({ id, name: id, email: id + "@example.test" }, now, true);
+        await db.organization.putMember(principal.workspace.id, id, "member", "active", principal.user.id, now);
+      }
+      await db.accounts.putSession(createHash("sha256").update(token).digest("hex"), sender, now, now + 120_000);
+    } finally { await db.close(); }
+    await call("chat.member.add", { conversation: orders.id, people });
+    await call("chat.member.add", { conversation: other.id, people: [sender] });
+    const summary = await call("chat.conversation.get", { conversation: orders.id });
+    expect(summary.memberCount).toBe(51);
+    expect(summary.people).toHaveLength(50);
+    expect(summary.people.map((person: { id: string }) => person.id)).not.toContain(sender);
     const flow = await call("automation.flow.create", { definition: {
       document: { dsl: "1.0.0", name: "orders", namespace: "default", title: "Route an order", version: "1.0.0" },
       schedule: { on: { one: { with: { type: "chat.message.created" } } } },
@@ -30,7 +50,17 @@ test("BRG-040: a chosen conversation starts its flow only for matching messages"
     } });
     await page.goto(server.origin + "/#/flows/f/" + flow.id);
     await page.locator(".fl-starter .fl-card").click();
-    await page.getByLabel("Chat conversation", { exact: true }).selectOption({ label: "Incoming orders" });
+    const sourceRoom = page.getByLabel("Chat conversation", { exact: true });
+    const sentBy = page.getByLabel("Sent by");
+    const rosterReads: string[] = [];
+    page.on("request", request => {
+      if (request.url().endsWith("/capabilities/chat.member.list")) rosterReads.push(request.postDataJSON().conversation);
+    });
+    await sourceRoom.selectOption({ label: "Estimates" });
+    await expect(sentBy.getByRole("option", { name: "Ada Lovelace" })).toHaveCount(1);
+    await sourceRoom.selectOption({ label: "Incoming orders" });
+    await sentBy.selectOption({ label: sender });
+    expect(rosterReads).toEqual([orders.id]);
     await page.getByLabel("Message contains").fill("quote");
     const source = await page.getByLabel("Chat conversation", { exact: true }).boundingBox();
     const words = await page.getByLabel("Message contains").boundingBox();
@@ -39,8 +69,8 @@ test("BRG-040: a chosen conversation starts its flow only for matching messages"
     await info.attach("chat-starter-controls", { body: JSON.stringify({ source, words }), contentType: "application/json" });
     await expect.poll(async () => {
       const saved = await call("automation.flow.get", { id: flow.id });
-      return [saved.definition.schedule.on.one.with.data?.conversation, saved.definition.document.metadata?.chatMessage?.contains];
-    }).toEqual([orders.id, "quote"]);
+      return [saved.definition.schedule.on.one.with.data?.conversation, saved.definition.schedule.on.one.with.data?.sender, saved.definition.document.metadata?.chatMessage?.contains];
+    }).toEqual([orders.id, sender, "quote"]);
     const { draftRevision } = await call("automation.flow.get", { id: flow.id });
     const result = await page.request.post(server.origin + "/workspace-api/mcp?toolsets=all", {
       headers: { accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call",
@@ -50,9 +80,11 @@ test("BRG-040: a chosen conversation starts its flow only for matching messages"
     expect(checked.isError).not.toBe(true);
     expect(JSON.parse(checked.content[0].text).findings.filter((finding: { severity: string }) => finding.severity === "error")).toEqual([]);
     await call("automation.flow.turnon", { id: flow.id, revision: draftRevision });
-    for (const [conversation, text] of [[other.id, "Quote for the other space"], [orders.id, "Unrelated note"], [orders.id, "QUOTE 711: private amount 4830"]]) {
-      await call("chat.message.send", { conversation, text });
-    }
+    const headers = { cookie: "ow_session=" + token, origin: server.origin };
+    await call("chat.message.send", { conversation: other.id, text: "Quote for the other space" }, headers);
+    await call("chat.message.send", { conversation: orders.id, text: "Quote from the unselected author" });
+    await call("chat.message.send", { conversation: orders.id, text: "Unrelated note" }, headers);
+    await call("chat.message.send", { conversation: orders.id, text: "QUOTE 711: private amount 4830" }, headers);
     const texts = async () => (await call("chat.message.list", { conversation: dispatch.id })).messages
       .filter((message: { notice?: unknown }) => !message.notice).map((message: { text: string }) => message.text);
     await expect.poll(texts, { timeout: 25_000 }).toEqual(["An order is ready."]);

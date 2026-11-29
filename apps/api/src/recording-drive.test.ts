@@ -20,7 +20,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  * - an invited guest from outside the organization and a member who joined without an invitation cannot;
  * - a recording made outside the meeting's scheduled time is the organizer's alone.
  *
- * Asking the owner for access is not tested: Drive has no access requests yet (docs/design/permissions.md, P1).
+ * A direct link lets an uninvited member ask the file owner for access. Approval and revocation govern later range reads.
  */
 
 const recorderScript = fileURLToPath(new URL("../../../tests/support/recorder.ts", import.meta.url));
@@ -140,7 +140,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
     assert.equal((await ok("drive.file.list", {}, who) as { id: string }[]).some((candidate) => candidate.id === filed.drive!.file), false);
   }
 
-  // The owner shares it afterwards as any Drive file: dee, whom nobody invited, now plays it.
+  // The same private media address is checked again as Drive access changes.
+  const range = () => play(filed, { ...dee, range: "bytes=0-3" });
+  const requestTool = await tool("drive.access.request", { id: filed.drive!.file, role: "viewer" }, dee);
+  assert.ok(!requestTool.isError, JSON.stringify(requestTool.content));
+  const request = JSON.parse(requestTool.content[0].text);
+  assert.equal(request.state, "waiting");
+  assert.equal((await ok("drive.access.request", { id: filed.drive!.file }, dee)).id, request.id);
+  assert.equal((await view(filed.id, dee)).status, 404);
+  assert.equal((await range()).status, 404);
+  assert.equal((await app.capability("workspace.request.decide", { id: request.id, decision: "approve" }, dee)).status, 404);
+  assert.equal((await ok("workspace.request.decide", { id: request.id, decision: "approve" }, ada)).state, "approved");
+  assert.equal((await view(filed.id, dee)).body.you.role, "viewer");
+  assert.equal((await range()).status, 206);
+  assert.equal((await play(filed, cho)).status, 404);
+  await ok("drive.access.revoke", { id: filed.drive!.file, subject: { kind: "user", id: "dee" } }, ada);
+  assert.equal((await range()).status, 404);
+  assert.equal((await tool("recording.recording.get", { recording: filed.id }, dee)).isError, true);
+
+  // The owner can still share the recording explicitly after revoking the approved request.
   await ok("recording.recording.share", { recording: filed.id, user: "dee", role: "viewer" }, ada);
   assert.equal((await play(filed, dee)).status, 200);
 

@@ -23,9 +23,22 @@ open-workspace start --lan-https --data ./workspace-data --port 3443
 
 The first command displays the SHA-256 fingerprint and the path to the public `root.pem`. Check that fingerprint through the installer before importing the public certificate into a device's trusted certificates. In Chrome, open **Settings › Privacy and security › Security › Manage certificates › Local certificates › Installed by you**, then import the certificate under **Trusted Certificates**. Keep the two private key files on the server. Only the public root is needed by another device.
 
+To enroll another desktop, export just the public root as the service account. Check its SHA-256 fingerprint against the one on the server through a separate trusted channel. The extension selects the platform's native format.
+
+```sh
+open-workspace https export --data ./workspace-data --out workspace.cer
+open-workspace https export --data ./workspace-data --out workspace.crt
+open-workspace https export --data ./workspace-data --out workspace.mobileconfig
+```
+
+- **Windows Chrome.** Open the `.cer` file, check its details and choose **Install Certificate › Local Machine › Trusted Root Certification Authorities**. Approve the Windows administrator prompt. To remove it, open **Manage computer certificates**, find that root by thumbprint and remove it.
+- **Ubuntu.** Copy the `.crt` file to `/usr/local/share/ca-certificates/` under a name unique to the installation, then run `sudo update-ca-certificates`. Remove that exact file and run the same command to withdraw trust. [Ubuntu trusted certificates](https://ubuntu.com/server/docs/how-to/security/install-a-root-ca-certificate-in-the-trust-store/)
+- **Fedora.** Copy the `.crt` file to `/etc/pki/ca-trust/source/anchors/` under a unique name and run `sudo update-ca-trust extract`. To withdraw trust, remove that file and run the same command.
+- **macOS.** Open the `.mobileconfig` on a Mac. In **System Settings › General › Device Management**, review the certificate fingerprint and approve installation as an administrator. Remove this profile there to withdraw trust. The profile contains one public certificate. Native SSL policy and profile contents are tested; full system enrollment needs an attended Mac. The browser-only Chrome procedure above has been exercised end to end. [Apple certificate profile](https://developer.apple.com/documentation/devicemanagement/certificateroot)
+
 Open `https://192.168.1.20:3443` in an enrolled browser. The server uses workspace accounts. Its plain HTTP listener stays on loopback for the local service manager. The HTTPS listener accepts requests only on the configured network address and forwards HTTP and WebSocket connections to the same process. The installation can issue TLS server certificates for this IPv4 address. An existing directory keeps its enrolled identity when setup is repeated.
 
-The running LAN listener renews the 90-day certificate during the last third of its validity and applies it to new connections. To rotate it immediately, run `open-workspace https renew --data ./workspace-data` as the service account. Enrolled browsers keep their existing trust. Removing the imported root from the browser removes that installation's trust. Device-wide enrollment, phone profiles and DNS certificate issuance are tracked in [BP1](https://github.com/dream-num/open-workspace/issues/530).
+The running LAN listener renews the 90-day certificate during the last third of its validity and applies it to new connections. To rotate it immediately, run `open-workspace https renew --data ./workspace-data` as the service account. Enrolled browsers keep their existing trust. Removing the imported root from the browser removes that installation's trust. Further device enrollment and DNS certificate qualification are tracked in [BP1](https://github.com/dream-num/open-workspace/issues/530).
 
 For an installed system service, initialize HTTPS for its data directory **as the service account**, then set `WORKSPACE_SERVICE_LAN_HTTPS=true` in the service's private environment file. The deployment JSON file also accepts `workspace.service.lanHttps` as a boolean. The environment takes precedence. Restart the service. It advertises the enrolled origin and keeps its plain backend on loopback. A staged service upgrade keeps the same environment file. It checks on startup and twice daily, and watches for a manually renewed certificate. If renewal fails, the listener keeps its working certificate and reports the failure. Restore the issuer key and its permissions before the current certificate expires. To turn the LAN listener off, set the value to `false` and restart. Browser enrollment uses only the public root above.
 

@@ -21,7 +21,7 @@ if (command === "start" || command.startsWith("--")) {
     },
   });
   if (values.help) {
-    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace https export --out FILE.cer|FILE.crt|FILE.mobileconfig [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
     if (process.env.WORKSPACE_AUTH?.trim() === "local") {
@@ -75,6 +75,14 @@ if (command === "start" || command.startsWith("--")) {
       await announceReady(process.env.WORKSPACE_DATA, release, process.env.HOST ?? "127.0.0.1", Number(process.env.PORT ?? 3010));
     }
   }
+} else if (command === "https" && args[1] === "export") {
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, out: { type: "string" } } });
+  if (!values.out) throw new Error("Supply --out FILE.cer, FILE.crt or FILE.mobileconfig for the device to enroll.");
+  const { readLanAddress } = await import("../runtime/platform/server-core/src/tls/lan.js");
+  const { exportLanRoot } = await import("./lan-enrollment.mjs");
+  const data = dataPath(values.data);
+  const fingerprint = await exportLanRoot(data, await readLanAddress(data), resolve(values.out));
+  console.log("Public enrollment file: " + resolve(values.out) + "\nVerify the installation's SHA-256 fingerprint: " + fingerprint);
 } else if (command === "https" && ["init", "renew"].includes(args[1])) {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, ...(args[1] === "init" ? { ip: { type: "string" } } : {}) } });
   const data = dataPath(values.data);

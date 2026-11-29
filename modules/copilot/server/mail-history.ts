@@ -61,15 +61,21 @@ export function mailHistory({ registry, models, authorization, use }: {
       ] }, context).finally(authorizeMailbox);
       const term = (terms.output as { term?: string } | undefined)?.term?.trim();
       if (terms.finish !== "stop" || !term) throw incomplete();
-      const hits = await registry.execute("mail.message.search", { mailbox: address, folder: "all", text: term, limit }, context, signal) as {
-        mailbox: string; messages: { id: string }[];
+      const matches = async () => {
+        const hits = await registry.execute("mail.message.search", { mailbox: address, folder: "all", text: term, limit }, context, signal) as {
+          mailbox: string; messages: { id: string }[];
+        };
+        if (hits.mailbox !== address) throw changed();
+        return new Set(hits.messages.slice(0, limit).map(hit => hit.id));
       };
-      if (hits.mailbox !== address) throw changed();
       const sources: Source[] = [];
-      for (const id of new Set(hits.messages.slice(0, limit).map(hit => hit.id))) sources.push(await read(id));
+      for (const id of await matches()) sources.push(await read(id));
       const authorizeSources = async () => {
         await authorizeMailbox();
+        // A thread remains readable in Trash. Only messages still matched by All Mail may support an answer.
+        const currentMatches = await matches();
         for (const source of sources) {
+          if (!currentMatches.has(source.id)) throw changed();
           const current = await read(source.id);
           if (source.subject !== current.subject || source.text !== current.text) throw changed();
         }

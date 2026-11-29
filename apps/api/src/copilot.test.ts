@@ -1273,21 +1273,23 @@ for (const app of ["Docs", "Drive"] as const) copilotScenario(app + " reads the 
   assert.equal((await asked(model.port)).length, exchanges.length, "a partial file must never reach the model");
   // Revoke after both actual snapshot reads but before the provider receives any of their contents.
   const loaded = new Set<string>();
-  const bothRead = Promise.withResolvers<void>(), releaseRead = Promise.withResolvers<void>();
+  let readBoth!: () => void, release!: () => void;
+  const bothRead = new Promise<void>(resolve => { readBoth = resolve; });
+  const released = new Promise<void>(resolve => { release = resolve; });
   afterRead = async sourceId => {
     loaded.add(sourceId);
     if (loaded.has(id) && loaded.has(other)) {
       afterRead = undefined;
-      bothRead.resolve();
-      await releaseRead.promise;
+      readBoth();
+      await released;
     }
   };
   const starting = asViewer.capability("copilot.run.start", forSources(id, other));
   try {
-    await bothRead.promise;
+    await bothRead;
     assert.equal((await cap("drive.access.revoke", { id: other, subject })).status, 200);
   } finally {
-    releaseRead.resolve();
+    release();
   }
   const interrupted = await starting;
   assert.equal(interrupted.status, 200);

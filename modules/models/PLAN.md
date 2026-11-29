@@ -60,7 +60,7 @@ Needs: A1, N0.
 1. The preset for a model server of the company's own: an address, a model list, marked private
 2. `services/llm`: node-llama-cpp behind `/v1/chat/completions`, `/v1/embeddings` and `/v1/models`, its own package.json, lockfile and image; `open-workspace add llm`; a catalog of models whose license allows commercial use, fetched with their source, version and license recorded
 
-Proves: AI-08.
+The optional [CPU service](../../services/llm/README.md) verifies separately supplied weights, lists installed models, and serves chat and embeddings. The packaged installer and offline fast-use qualification complete AI-08.
 
 ## V1 server recognition
 

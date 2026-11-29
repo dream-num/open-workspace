@@ -225,7 +225,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       ...look, id: "models.preset.list", acts: [{ act: "read", resource: "models.model" }],
       description: "Lists the kinds of connection to a model provider an administrator can add: each with its id, its name, its address when the preset has one, and whether it needs a key.",
       input: { type: "object", additionalProperties: false, properties: {} },
-      output: { type: "array", items: { type: "object", required: ["id", "name", "key", "description"], properties: { id: { type: "string" }, name: { type: "string" }, address: { type: "string" }, key: { enum: ["required", "optional"] }, description: { type: "string" } } } },
+      output: { type: "array", items: { type: "object", required: ["id", "name", "key", "description"], properties: { id: { type: "string" }, name: { type: "string" }, address: { type: "string" }, private: { type: "boolean" }, key: { enum: ["required", "optional"] }, description: { type: "string" } } } },
     }, (_input, context) => {
       administering(context);
       return presets.map(({ family: _family, ...preset }) => preset);
@@ -269,7 +269,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       const keyRef = await seal(input.key, undefined);
       const connection: ModelConnection = {
         id, name: input.name?.trim() || preset.name, preset: preset.id, ...(address && address !== preset.address ? { address } : {}), ...(keyRef ? { keyRef } : {}),
-        ...(input.region?.trim() ? { region: input.region.trim() } : {}), private: input.private ?? false,
+        ...(input.region?.trim() ? { region: input.region.trim() } : {}), private: input.private ?? preset.private ?? false,
         limits: checkedLimits(input.limits, { concurrency: 4, timeoutMs: 120_000 }), enabled: true, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
       };
       await repository.atomically(async (store) => {

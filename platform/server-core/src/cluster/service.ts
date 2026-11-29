@@ -217,7 +217,7 @@ export function createClusterService(options: ClusterOptions) {
       const roles = [...new Set(input.roles)];
       if (!roles.length || roles.some((role) => !clusterRoles.includes(role))) throw new WorkspaceError("invalid_input", `Name the roles a machine may run with it: ${clusterRoles.join(", ")}.`);
       if (holdsStores(roles) && !shared) {
-        throw new WorkspaceError("precondition_failed", `The roles ${roles.filter((role) => holdsStores([role])).join(", ")} share the database and the object store, and this cluster keeps them on one machine (${options.stores.database}, ${options.stores.objects} storage). Move it to PostgreSQL and an S3-compatible store first; a token for media, recorder, speech or chat works now.`);
+        throw new WorkspaceError("precondition_failed", `The roles ${roles.filter((role) => holdsStores([role])).join(", ")} share the database and the object store, and this cluster keeps them on one machine (${options.stores.database}, ${options.stores.objects} storage). Move it to PostgreSQL and an S3-compatible store first; a token for media, recorder, speech, chat or llm works now.`);
       }
       const at = await now();
       const secret = randomBytes(32).toString("base64url");

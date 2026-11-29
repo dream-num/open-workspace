@@ -1,0 +1,17 @@
+{
+  "name": "@open-workspace/speech-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types main.ts",
+    "test": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test"
+  },
+  "dependencies": {
+    "sherpa-onnx-node": "2.0.3"
+  }
+}

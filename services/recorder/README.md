@@ -9,7 +9,7 @@ The workspace decides who may record, which tracks, and where they may be sent (
 From a checkout with the workspace's development dependencies installed, build the recorder package on its own:
 
 ```sh
-node apps/server/build-recorder.mjs
+node apps/server/build-service.mjs recorder
 npm pack ./services/recorder/dist
 ```
 
@@ -84,3 +84,8 @@ It sends three seconds of Opus over RTP with a second FFmpeg to the ports the re
 - A composed layout of several tracks (RTC-037: shown only once it is delivered).
 - Readiness by FFmpeg's bound socket rather than by a short wait after it started.
 - Capacity measured on the target hardware (RTC-036, R9).
+
+
+## Private one-machine installation
+
+The workspace operator can install the matching recorder tarball with [the server command](../../apps/server/README.md). The server supervises the recorder on loopback and stores its recording files under the workspace data directory. The optional process receives its own signing secret and recording settings. A removed role stops at the next membership heartbeat. Finish active recordings before restarting the workspace.

@@ -119,6 +119,19 @@ function networkAddress(): string | undefined {
   return undefined;
 }
 
+/** The host command that names an administrator and the installed server must agree on the account mode and public address. */
+export function installationAccountSettings(env: NodeJS.ProcessEnv, port?: string, addresses = networkAddress) {
+  // localhost, where passkeys work, unless the server listens on an address of the network, which people then open.
+  const host = env.HOST?.trim();
+  // Listening on every address: the first address of this machine on its network is the one others can reach.
+  const reachable = host === "0.0.0.0" || host === "::" ? addresses() : host;
+  const shown = reachable && !["127.0.0.1", "::1", "localhost", "0.0.0.0", "::"].includes(reachable) ? (reachable.includes(":") ? `[${reachable}]` : reachable) : "localhost";
+  return {
+    WORKSPACE_AUTH: env.WORKSPACE_AUTH?.trim() || "accounts",
+    WORKSPACE_URL: env.WORKSPACE_URL?.trim() || `http://${shown}:${port ?? env.PORT ?? "3010"}`,
+  };
+}
+
 /**
  * Settles the start of an installed server: where data is kept, which features, and the variables that follow from
  * them. Answers the variables to set, each only where the environment does not already say.
@@ -152,14 +165,7 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
     await writeFile(file, `${JSON.stringify(answers.settings, null, 2)}\n`, { mode: 0o600 });
     set("WORKSPACE_CONFIG_FILE", file);
   }
-  // Accounts of the workspace's own, on this machine's loopback address, until the deployment says otherwise.
-  set("WORKSPACE_AUTH", "accounts");
-  // localhost, where passkeys work, unless the server listens on an address of the network, which people then open.
-  const host = env.HOST?.trim();
-  // Listening on every address: the first address of this machine on its network is the one others can reach.
-  const reachable = host === "0.0.0.0" || host === "::" ? (options.addresses ? options.addresses() : networkAddress()) : host;
-  const shown = reachable && !["127.0.0.1", "::1", "localhost", "0.0.0.0", "::"].includes(reachable) ? (reachable.includes(":") ? `[${reachable}]` : reachable) : "localhost";
-  set("WORKSPACE_URL", `http://${shown}:${options.port ?? env.PORT ?? "3010"}`);
+  for (const [key, value] of Object.entries(installationAccountSettings(env, options.port, options.addresses))) set(key, value);
   set("WORKSPACE_MODULES", modulesOf(options.modules, new Set(installation.features)).join(","));
   if (first) io.say(`Installing ${installation.features.length} features in ${data}: ${installation.features.join(", ")}.`);
   return { data, features: installation.features, variables, first };

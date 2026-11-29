@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { request as httpRequest } from "node:http";
+import { test, type TestContext } from "node:test";
+import type { AddressInfo } from "node:net";
+import { functions, history, schema } from "./chat.ts";
+import type { LocalModels } from "./runtime.ts";
+import { serveModels } from "./server.ts";
+
+async function listen(t: TestContext, models: LocalModels, timeoutMs?: number) {
+  const key = randomBytes(32).toString("base64url"), server = serveModels(key, models, timeoutMs);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+  return { url, headers: { authorization: "Bearer " + key, "content-type": "application/json" } };
+}
+
+test("model inputs keep tool results attached to the preceding call and bound native grammar compilation", () => {
+  const call = { role: "assistant", tool_calls: [{ id: "previous", type: "function", function: { name: "weekday", arguments: '{"day":4}' } }] };
+  assert.throws(() => history([call]), /no result/);
+  assert.throws(() => history([call, { role: "tool", tool_call_id: "other", content: "Friday" }]), /preceding call/);
+  const [model] = history([call, { role: "tool", tool_call_id: "previous", content: "Friday" }]);
+  assert.deepEqual(model, { type: "model", response: [{ type: "functionCall", name: "weekday", params: { day: 4 }, result: "Friday" }] });
+  assert.throws(() => functions([{ type: "function", function: { name: "a", parameters: { type: "object", properties: { id: { $ref: "#" } } } } }]), /constraint/);
+  const range = { type: "integer", minimum: 0 };
+  assert.throws(() => schema(range), /numeric/);
+  assert.deepEqual(functions([{ type: "function", function: { name: "read_selected", parameters: {
+    type: "object", properties: { start: range }, required: ["start"] } } }])?.read_selected.params, { type: "object", properties: { start: range }, required: ["start"] });
+  assert.throws(() => schema({ type: ["object"] }), /type/);
+  assert.throws(() => schema(JSON.parse('{"enum":[1e999]}')), /enumeration/);
+  assert.throws(() => schema({ oneOf: Array.from({ length: 200 }, () => ({ type: "integer" })) }), /complex/);
+});
+
+test("the service protects even its model list and releases its only inference slot after cancellation", async t => {
+  const entered = Promise.withResolvers<void>(), exited = Promise.withResolvers<void>();
+  const models: LocalModels = {
+    ids: ["qwen2.5-0.5b-instruct"], async close() {}, async embed() { throw Error("Unexpected embeddings request"); },
+    async chat(_body, signal) { entered.resolve(); await once(signal, "abort"); exited.resolve(); throw Error("Stopped"); },
+  };
+  const { url, headers } = await listen(t, models);
+  assert.equal((await fetch(url + "/models")).status, 401);
+  assert.equal((await (await fetch(url + "/models", { headers })).json()).data[0].id, "qwen2.5-0.5b-instruct");
+  const abort = new AbortController();
+  const call = (body: string, signal?: AbortSignal) => fetch(url + "/chat/completions", { method: "POST", headers, body, signal });
+  const pending = call("{}", abort.signal).catch(() => undefined);
+  await entered.promise;
+  assert.equal((await call("{}")).status, 429);
+  abort.abort();
+  await Promise.all([exited.promise, pending]);
+  assert.equal((await call("[]")).status, 400);
+  assert.equal((await call("x".repeat(1024 * 1024 + 1))).status, 413);
+});
+
+test("a request still sending its body at the absolute deadline releases the inference slot", { timeout: 5000 }, async t => {
+  const unreachable = async (): Promise<never> => { throw Error("Inference must not start"); };
+  const { url, headers } = await listen(t, { ids: [], async close() {}, chat: unreachable, embed: unreachable }, 100);
+  const partial = httpRequest(url + "/chat/completions", { method: "POST", headers });
+  const stopped = once(partial, "error");
+  partial.write("{");
+  const active = setInterval(() => partial.write(" "), 10);
+  try { await stopped; } finally { clearInterval(active); partial.destroy(); }
+  const next = await fetch(url + "/chat/completions", { method: "POST", headers, body: "[]" });
+  assert.equal(next.status, 400);
+});
+
+test("installed CPU models summarize, stream, call a tool and embed with a fresh context per request", {
+  skip: !process.env.WORKSPACE_LLM_DIRECTORY, timeout: 150_000,
+}, async t => {
+  const { localModels } = await import("./runtime.ts");
+  const models = await localModels(process.env.WORKSPACE_LLM_DIRECTORY!);
+  t.after(() => models.close());
+  const { url, headers } = await listen(t, models);
+  const request = async (route: string, body: object) => {
+    const response = await fetch(url + route, { method: "POST", headers, body: JSON.stringify(body) });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response;
+  };
+  const chat = (content: string, options = {}) => request("/chat/completions", { model: "qwen2.5-0.5b-instruct",
+    messages: [{ role: "user", content }], max_tokens: 80, temperature: 0, ...options });
+  const summary = await (await chat("Summarize in one sentence: Lena will deliver the cedar samples on Friday. Include the weekday.")).json();
+  assert.match(summary.choices[0].message.content, /Friday/i);
+  assert.ok(summary.usage.prompt_tokens > 0);
+  const stream = await (await chat("Write exactly this color word: purple.", { stream: true, stream_options: { include_usage: true } })).text();
+  assert.match(stream, /purple/i);
+  assert.match(stream, /"usage":/);
+  assert.match(stream, /data: \[DONE\]/);
+  const json = await (await chat("Reply with an object whose color is purple.", { response_format: { type: "json_schema",
+    json_schema: { name: "color", schema: { type: "object", properties: { color: { type: "string" } }, required: ["color"], additionalProperties: false } } } })).json();
+  assert.equal(JSON.parse(json.choices[0].message.content).color.toLowerCase(), "purple");
+  const tool = await (await chat("Call the lookup_weekday function to look up the weekday for date 2026-01-09. Use the tool.", {
+    tools: [{ type: "function", function: { name: "lookup_weekday", description: "Lookup the weekday of a date; always use this tool to look up dates.",
+      parameters: { type: "object", properties: { date: { type: "string" } }, required: ["date"], additionalProperties: false } } }],
+  })).json();
+  assert.equal(tool.choices[0].finish_reason, "tool_calls");
+  assert.equal(tool.choices[0].message.tool_calls[0].function.name, "lookup_weekday");
+  const vectors = await (await request("/embeddings", { model: "nomic-embed-text-v1.5", input: ["search_query: cedar sample", "search_document: Friday's cedar shipment"] })).json();
+  assert.deepEqual(vectors.data.map((v: { embedding: number[] }) => v.embedding.length), [768, 768]);
+  assert.ok(vectors.data.every((v: { embedding: number[] }) => v.embedding.every(Number.isFinite)));
+});
+
+test("the supervised model process releases its IPC channel after graceful shutdown", {
+  skip: process.platform === "win32" || !process.env.WORKSPACE_LLM_DIRECTORY, timeout: 45_000,
+}, async t => {
+  const child = fork(new URL("./main.ts", import.meta.url), [], { execArgv: [],
+    env: { HOST: "127.0.0.1", PORT: "0", WORKSPACE_LLM_DIRECTORY: process.env.WORKSPACE_LLM_DIRECTORY,
+      WORKSPACE_LLM_SECRET: randomBytes(32).toString("hex") },
+    stdio: ["ignore", "ignore", "ignore", "ipc"] });
+  const closed = once(child, "close");
+  t.after(async () => { child.kill("SIGKILL"); await closed; });
+  const [message] = await once(child, "message", { signal: t.signal });
+  assert.equal(message, "ready");
+  child.kill("SIGTERM");
+  const [code, signal] = await Promise.race([closed, once(AbortSignal.timeout(5000), "abort").then(() => assert.fail("The stopped model process still holds its parent IPC channel."))]);
+  assert.deepEqual([code, signal], [0, null]);
+});

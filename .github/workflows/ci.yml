@@ -129,6 +129,7 @@ jobs:
           # The worker comes prebuilt; without it the install would compile it, which this job has no time for.
           test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
           node --experimental-strip-types --no-warnings=ExperimentalWarning --test service.test.ts mediasoup.test.ts
+          MEDIASOUP_WORKER_BIN="$PWD/node_modules/mediasoup/worker/out/Release/mediasoup-worker" node --test --test-name-pattern="installed media" ../../scripts/service-package.test.mjs
       - run: pnpm build:client
       - run: pnpm test:client
         env:

@@ -55,10 +55,21 @@ async function localServer(context: TestContext) {
   return { data, call, capability, mcp, seen };
 }
 
+test("only explicitly self-hosted connections start private (AI-08)", async (context) => {
+  const { capability } = await localServer(context);
+  const presets = (await capability("models.preset.list")).body as { id: string; private?: boolean }[];
+  assert.deepEqual(presets.filter(preset => preset.private).map(preset => preset.id), ["self-hosted"]);
+  for (const [preset, expected] of [["self-hosted", true], ["openai-compatible", false]] as const) {
+    const response = await capability("models.connection.create", { preset, address: stub.url });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.private, expected);
+  }
+});
+
 test("one connection is added and tested, five defaults are chosen and proposed, and a use works once its feature is turned on; the key is never shown again (AI-01)", async (context) => {
   const { data, call, capability, seen } = await localServer(context);
   const presets = (await capability("models.preset.list")).body as { id: string; key: string }[];
-  assert.deepEqual(presets.map((preset) => preset.id), ["openai", "anthropic", "google", "deepl", "openrouter", "deepseek", "qwen", "openai-compatible"]);
+  assert.deepEqual(presets.map((preset) => preset.id), ["openai", "anthropic", "google", "deepl", "openrouter", "deepseek", "qwen", "openai-compatible", "self-hosted"]);
   // Before anything is connected, the fixture's feature says why it cannot run.
   const before = ((await call("GET", "/workspace-api/capabilities")).body as { id: string; availability: { state: string; reason?: string } }[]).find((entry) => entry.id === "modelsfixture.text.summarize")!;
   assert.deepEqual(before.availability, { state: "not_enabled", reason: "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features." });

@@ -242,7 +242,7 @@ jobs:
             "@open-workspace:registry=" + registry + "/\n//127.0.0.1:4873/:_authToken=" + token + "\n", { mode: 0o600 });
           JS
           npm publish --ignore-scripts --registry http://127.0.0.1:4873 ./*.tgz
-          node verify-install.mjs
+          WORKSPACE_TEST_INSTALLED_CHAT=1 node verify-install.mjs
           installed=$(npm exec --yes --package @open-workspace/server -- which open-workspace)
           prefix=$(dirname "$(dirname "$(dirname "$installed")")")
           node --input-type=module - "$prefix" <<'JS'

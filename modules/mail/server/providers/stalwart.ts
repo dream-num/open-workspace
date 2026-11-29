@@ -6,7 +6,7 @@ import type {
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
 import { nativeVacation } from "./vacation.ts";
-import { sentDateOfJmap } from "../dates.ts";
+import { languagesOf, sentDateOfJmap } from "../dates.ts";
 import { textOfHtml } from "../text.ts";
 
 /*
@@ -55,13 +55,14 @@ type Fetch = typeof fetch;
 
 /** The properties a list shows, and the ones reading a message adds. */
 const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "sentAt", "preview", "keywords", "hasAttachment", "mailboxIds"];
-const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues"];
+const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues", "header:Content-Language"];
 interface JmapAddress { email: string; name?: string | null }
 interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number; cid?: string | null; disposition?: string | null; language?: string[] | null }
 interface JmapEmail {
   id: string; threadId?: string; messageId?: string[] | null; from?: JmapAddress[] | null; to?: JmapAddress[] | null; cc?: JmapAddress[] | null; bcc?: JmapAddress[] | null;
   replyTo?: JmapAddress[] | null; subject?: string | null; receivedAt: string; sentAt?: string | null; preview?: string; keywords?: Record<string, boolean>; hasAttachment?: boolean;
   inReplyTo?: string[] | null; references?: string[] | null; mailboxIds?: Record<string, boolean>; textBody?: JmapPart[]; htmlBody?: JmapPart[]; attachments?: JmapPart[];
+  "header:Content-Language"?: string | null;
   bodyValues?: Record<string, { value: string }>;
 }
 const emails = (list: JmapAddress[] | null | undefined) => (list ?? []).map((entry) => entry.email.toLowerCase());
@@ -311,8 +312,9 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     // E4: the HTML as it is, which the service cleans before it leaves the server (MAIL-060).
     const html = (email.htmlBody ?? []).filter((part) => part.type === "text/html" && part.partId).map((part) => email.bodyValues?.[part.partId!]?.value ?? "").join("\n");
     const known = new Set<MailFolder>(["inbox", "sent", "drafts", "trash"]);
-    // The languages its text parts declare, as JMAP gives each part's Content-Language (G7).
-    const language = [...new Set((email.textBody ?? []).flatMap((part) => part.language ?? []))];
+    const body = [...(email.textBody ?? []), ...(email.htmlBody ?? [])];
+    const declared = languagesOf(email["header:Content-Language"]) ?? [];
+    const language = [...new Set([...declared, ...body.flatMap((part) => part.language ?? [])])];
     return {
       ...summary(email, isLabel), threadId: email.threadId ?? email.id, cc: emails(email.cc), bcc: emails(email.bcc), replyTo: emails(email.replyTo), text,
       attachments: (email.attachments ?? []).filter((part) => part.blobId).map((part) => ({

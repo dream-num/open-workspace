@@ -27,7 +27,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import { holdToConfirmed, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
-import type { MailBindingRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
+import type { ImapFeatures, MailBindingRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
 import type { MailRegions } from "./residency.ts";
 import type { MailSettings } from "./settings.ts";
 
@@ -182,9 +182,12 @@ export function createMail(deps: {
     const placed = deps.regions ? await deps.regions.of(context, kind) : {};
     return declared ? { regional: { ...declared, ...placed } } : {};
   };
-  const abilitiesOf = (kind: MailProviderKind): MailAbilityState[] => kind === "stalwart" ? abilities(true) : mailAbilities.map((ability) => {
+  const abilitiesOf = (kind: MailProviderKind, features?: ImapFeatures): MailAbilityState[] => kind === "stalwart" ? abilities(true) : mailAbilities.map((ability) => {
     const found = deps.providers?.[kind];
-    return found?.abilities[ability] ? { ability, available: true } : { ability, available: false, reason: REASONS[kind]?.[ability] ?? "This provider does not offer it." };
+    const discover = kind === "imap" && (ability === "push" || ability === "drafts" || ability === "archive" || ability === "trash");
+    if (discover && !features) return { ability, available: false, reason: "Use Add another mailbox, choose Other mail (IMAP) and reconnect this address to check its server features." };
+    const supported = discover ? features?.[ability] : found?.abilities[ability];
+    return supported ? { ability, available: true } : { ability, available: false, reason: REASONS[kind]?.[ability] ?? "This provider does not offer it." };
   });
 
   function abilities(on: boolean): MailAbilityState[] {
@@ -258,7 +261,7 @@ export function createMail(deps: {
         address: binding.address, name: binding.name || binding.address, provider: binding.provider, kind,
         // A mailbox Microsoft 365 shares is read and sent as with what Microsoft allows, which it decides at each call; one
         // delegated in Gmail is read and sent from as Gmail lets delegates, which Google is asked about each hour (MAIL-025).
-        rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider), ...await regionalFor(context, binding.provider),
+        rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider, binding.server?.features), ...await regionalFor(context, binding.provider),
         state: binding.state,
       });
     }
@@ -424,7 +427,8 @@ export function createMail(deps: {
   function able<K extends "folders" | "createLabel" | "renameLabel" | "deleteLabel" | "label" | "move" | "saveDraft" | "discardDraft">(mailbox: Mailbox, ability: MailAbility, method: K): NonNullable<MailProvider[K]> {
     const found = providerFor(mailbox.provider);
     const run = found[method];
-    if (!found.abilities[ability] || !run) throw new WorkspaceError("unsupported", `${mailbox.address}: ${reasonOf(mailbox.provider, ability)}`);
+    const unavailable = mailbox.abilities?.find(entry => entry.ability === ability && !entry.available);
+    if (!found.abilities[ability] || unavailable || !run) throw new WorkspaceError("unsupported", `${mailbox.address}: ${unavailable?.reason ?? reasonOf(mailbox.provider, ability)}`);
     return (run as (...args: unknown[]) => unknown).bind(found) as NonNullable<MailProvider[K]>;
   }
   /** A send given an id that already went answers its outcome again, before anything it names is read (MAIL-021). */
@@ -496,7 +500,7 @@ export function createMail(deps: {
   }
 
   /** Watched inboxes (E2): each looked at for new mail while someone keeps watching it, by workspace and address. */
-  interface Watch { context: ExecutionContext; address: string; until: number; known?: Set<string>; newest: number; busy: boolean; timer?: ReturnType<typeof setInterval> }
+  interface Watch { context: ExecutionContext; address: string; until: number; known?: Set<string>; newest: number; busy: boolean; again?: boolean; push?: AbortController; listening?: boolean; reconnectAt?: number; timer?: ReturnType<typeof setInterval> }
   const watches = new Map<string, Watch>();
   /** How long one call of mail.mailbox.watch keeps a mailbox watched; Web Mail calls it again before then. */
   const WATCH_MS = 5 * 60_000;
@@ -505,6 +509,7 @@ export function createMail(deps: {
   function unwatch(key: string) {
     const watch = watches.get(key);
     if (watch?.timer) clearInterval(watch.timer);
+    watch?.push?.abort();
     watches.delete(key);
   }
   /**
@@ -514,15 +519,28 @@ export function createMail(deps: {
    */
   async function look(key: string) {
     const watch = watches.get(key);
-    if (!watch || watch.busy) return;
+    if (!watch) return;
+    if (watch.busy) { watch.again = true; return; }
     if (now() > watch.until) return unwatch(key);
     watch.busy = true;
     try {
       const { mailbox, access } = await use(watch.context, watch.address);
-      const page = await providerFor(mailbox.provider).search(watch.context.workspace, access, { folder: "inbox", limit: 25 });
+      const incoming = providerFor(mailbox.provider);
+      if (!watch.push && incoming.watchInbox && mailbox.abilities?.some(entry => entry.ability === "push" && entry.available)) {
+        const push = new AbortController();
+        watch.push = push;
+        watch.reconnectAt = now() + 25 * 60_000;
+        const changed = () => { if (watches.get(key) === watch && !push.signal.aborted) void look(key); };
+        void incoming.watchInbox(watch.context.workspace, access, push.signal, () => { watch.listening = true; changed(); }, changed)
+          .catch(() => undefined).finally(() => { if (watch.push === push) { watch.listening = false; watch.push = undefined; } });
+      }
+      const page = await incoming.search(watch.context.workspace, access, { folder: "inbox", limit: 25 });
+      if (watches.get(key) !== watch) return;
       if (watch.known) {
         const fresh = page.messages.filter((message) => !watch.known!.has(message.id) && message.receivedAt >= watch.newest);
         if (fresh.length) {
+          await use(watch.context, watch.address);
+          if (watches.get(key) !== watch) return;
           await deps.events?.publish(watch.context, "mail.message.arrived", { mailbox: mailbox.address, messages: fresh.map((message) => message.id) }, { subject: mailbox.address });
         }
       }
@@ -533,6 +551,7 @@ export function createMail(deps: {
       if (error instanceof WorkspaceError && ["forbidden", "not_found", "not_configured", "precondition_failed"].includes(error.code)) unwatch(key);
     } finally {
       watch.busy = false;
+      if (watch.again && watches.get(key) === watch) { watch.again = false; void look(key); }
     }
   }
 
@@ -1110,7 +1129,7 @@ export function createMail(deps: {
     async move(context: ExecutionContext, input: { mailbox: string; messages: string[]; to: MailMove }) {
       const { mailbox, access } = await use(context, input.mailbox);
       const messages = [...new Set(input.messages)];
-      const ability = input.to === "inbox" ? (providerFor(mailbox.provider).abilities.archive ? "archive" : "trash") : input.to;
+      const ability = input.to === "inbox" ? (mailbox.abilities?.find(entry => entry.ability === "archive")?.available ? "archive" : "trash") : input.to;
       await able(mailbox, ability, "move")(context.workspace, access, messages, input.to);
       await deps.events?.publish(context, "mail.message.moved", { mailbox: mailbox.address, messages, to: input.to }, { subject: mailbox.address });
       return { mailbox: mailbox.address, messages, to: input.to };
@@ -1122,13 +1141,17 @@ export function createMail(deps: {
      */
     async watch(context: ExecutionContext, input: { mailbox: string }) {
       const { mailbox } = await use(context, input.mailbox);
-      const key = `${context.workspace}\n${mailbox.address}`;
+      const key = `${context.workspace}\n${mailbox.address}${mailbox.provider === "imap" ? "\n" + context.actor.id : ""}`;
       const until = now() + WATCH_MS;
       const watch = watches.get(key);
       if (watch) Object.assign(watch, { context, until });
       else {
         const made: Watch = { context, address: mailbox.address, until, newest: 0, busy: false };
-        made.timer = setInterval(() => void look(key), LOOK_MS);
+        made.timer = setInterval(() => {
+          if (now() >= made.until) return unwatch(key);
+          if (made.reconnectAt && now() >= made.reconnectAt) made.push?.abort();
+          if (!made.listening) void look(key);
+        }, LOOK_MS);
         made.timer.unref?.();
         watches.set(key, made);
       }

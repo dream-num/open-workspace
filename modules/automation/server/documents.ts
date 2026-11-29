@@ -228,7 +228,7 @@ export function documentCapabilities(options: DocumentOptions) {
     await repository.atomically(async (store) => {
       if (personal) {
         const active = await store.documentFlow(flow.workspace, id);
-        if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalEventsAfter) {
+        if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {
           on = active;
           return;
         }
@@ -236,7 +236,10 @@ export function documentCapabilities(options: DocumentOptions) {
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
       const enabled = await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
-      if (personal) on.personalEventsAfter = enabled.time;
+      if (personal) {
+        on.personalActivation = await events.position(context.workspace, enabled.id);
+        if (!on.personalActivation) throw new WorkspaceError("unavailable", "The personal activation was not recorded.");
+      }
       if (schedule && options.schedules) on = await options.schedules.wait(store, on); else await store.putDocumentFlow(on);
       if (watch) await store.putTableWatch(watch); else await store.removeTableWatch(context.workspace, id);
       await options.judgments?.arm(store, definition, context.workspace, id, revision);

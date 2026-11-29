@@ -76,8 +76,8 @@ export interface DocumentFlow {
    * account an administrator chose (F3), marked by `kind`.
    */
   enabledBy?: RunActor;
-  /** The enabling event's instant. Personal starters accept only events newer than this opt-in. */
-  personalEventsAfter?: string;
+  /** The enabling event’s private outbox sequence. Only later committed events qualify. */
+  personalActivation?: string;
   /** An organization's flow: the administrator who had it run as a service account, and when (F3). */
   service?: { by: { id: string; name: string }; at: number };
   /** The event type the active revision starts on, so that an event finds its flows at once. */
@@ -114,6 +114,8 @@ export interface RunActor { id: string; name: string; kind?: "person" | "agent" 
 
 /** One run of a flow kept as a file. Its state is its own: a run waits, fails and is resumed apart from its tasks. */
 export interface DocumentRun {
+  /** Personal opt-in under which this occurrence was admitted. */
+  personalActivation?: string;
   id: string;
   flow: string;
   workspace: string;

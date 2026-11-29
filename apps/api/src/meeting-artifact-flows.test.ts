@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { FlowDocument } from "@open-workspace/automation-server/flows";
+import { SYSTEM_ACTOR } from "@open-workspace/core/context";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Token } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS, type Notifications } from "@open-workspace/server-core/notifications";
@@ -17,8 +19,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": personal 
   t.after(() => stub.close());
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   let pauseDelivery = true;
+  let queue!: Tasks;
   const modules = installed.map(module => module.manifest.id !== "minutes" ? module : {
     ...module, start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
+      queue = services.get(TASKS);
       const inbox = services.find(NOTIFICATIONS);
       assert.ok(inbox);
       const delivery: Notifications = { ...inbox, async notify(context, notice) {
@@ -83,10 +87,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": personal 
   };
   const before = await transcribe("ada", ada);
   assert.deepEqual(await ok("minutes.summary.find", { transcript: before }), { canGenerate: true });
+  // Both sides will bear exactly this future wall-clock value; the committed outbox sequence decides which runs.
+  const sameInstant = "2040-01-01T00:00:00.000Z";
+  const old = { ...await readyEvent("transcription.transcript.ready", before), id: randomUUID(), correlationid: randomUUID(), time: sameInstant };
+  await app.database.work.outbox.add(old, Date.now());
   await ok("automation.flow.turnon", personal);
   await ok("automation.flow.turnon", { id: docFlow.id, revision: docFlow.draftRevision });
-  const old = await readyEvent("transcription.transcript.ready", before);
-  await app.database.work.outbox.add({ ...old, id: randomUUID(), correlationid: randomUUID() }, Date.now());
+  const delayed = await queue.enqueue("workspace.event.deliver", { event: old.id, subscriber: "automation.documents" },
+    { workspace: "default", actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
+  await t.waitFor(async () => assert.equal((await queue.get(delayed.id))?.state, "done"), { timeout: 10000 });
   const other = await transcribe("bob", bob);
   const mine = await transcribe("ada", ada);
   const find = () => ok("minutes.summary.find", { transcript: mine });
@@ -143,7 +152,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": personal 
   ]) {
     const event = await readyEvent(type, subject);
     if (flow === draft.id) await ok("automation.flow.turnon", personal);
-    await app.database.work.outbox.add({ ...event, id: randomUUID(), correlationid: randomUUID() }, Date.now());
+    await app.database.work.outbox.add({ ...event, id: randomUUID(), correlationid: randomUUID(), time: sameInstant }, Date.now());
     await t.waitFor(async () => {
       const runs = await flowRuns(flow);
       assert.equal(runs.filter((run: { state: string }) => run.state === "done").length, 2, JSON.stringify(runs));

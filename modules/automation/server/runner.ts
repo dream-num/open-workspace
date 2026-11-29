@@ -39,14 +39,13 @@ export const EXECUTE = "automation.run.execute";
 /** Ends a step's wait when its time comes: a `wait` is over, a `listen` or a decision gives up (F3). Defined in durable.ts. */
 export const WAIT_EXPIRE = "automation.wait.expire";
 const DAY = 24 * 60 * 60 * 1000;
-/** The codes trying again cannot change: the run stops at the step and says why. */
-/** An old outbox delivery or queued personal step does not survive a new opt-in. */
-function acceptsPersonalEvent(flow: DocumentFlow | undefined, revision: number, event: EventEnvelope | undefined) {
-  return Boolean(flow?.enabled && flow.activeRevision === revision && flow.enabledBy && event?.actorkind === "person"
-    && (flow.enabledBy.kind ?? "person") === "person" && flow.enabledBy.id === event.actorid
-    && flow.personalEventsAfter && Date.parse(event.time) > Date.parse(flow.personalEventsAfter));
+/** An older queued personal run cannot spend a new activation's consent. */
+function stillPersonal(flow: DocumentFlow | undefined, run: DocumentRun) {
+  return Boolean(flow?.enabled && run.personalActivation && flow.personalActivation === run.personalActivation
+    && flow.activeRevision === run.revision && flow.enabledBy?.id === run.actor.id);
 }
 
+/** The codes trying again cannot change: the run stops at the step and says why. */
 const FINAL = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden", "not_found", "conflict", "precondition_failed", "unsupported", "not_enabled", "not_configured"]);
 
 /** What a person does about a failed step, by the kind of failure (FLW-032). The page says it in the reader's language by `code`. */
@@ -404,8 +403,7 @@ export function startRunner(options: RunnerOptions) {
           if (signal.aborted) throw new WorkspaceError("unavailable", "The run was asked to stop.");
           if (personalEvent) {
             const active = await repository.documentFlow(run.workspace, run.flow);
-            const trigger = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
-            if (!acceptsPersonalEvent(active, run.revision, trigger)) {
+            if (!stillPersonal(active, run)) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
             }
           }
@@ -763,6 +761,7 @@ export function startRunner(options: RunnerOptions) {
   /** Hands an event to the flows kept as files it starts, as their owners (EVT-06: loops and pace are stopped). */
   async function starting(event: EventEnvelope, migratedOnly = false) {
     if ((await options.blocked(event.workspace)).includes(event.type.split(".")[0])) return;
+    let position: string | undefined;
     for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
       if (flow.activeRevision === undefined || !flow.enabledBy) continue;
       const migrated = await repository.isFileBacked(flow.workspace, flow.id);
@@ -771,7 +770,12 @@ export function startRunner(options: RunnerOptions) {
       const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       const personal = revision.definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
-      if (personal && !acceptsPersonalEvent(flow, flow.activeRevision, event)) continue;
+      if (personal) {
+        if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
+          || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;
+        position ??= await events.position(event.workspace, event.id);
+        if (!position || BigInt(position) <= BigInt(flow.personalActivation)) continue;
+      }
       // A flow on a table is started by its watch, which reads the record as its runner (F4; tables.ts), never by the event alone.
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
@@ -780,12 +784,13 @@ export function startRunner(options: RunnerOptions) {
       const at = now();
       const run: DocumentRun = {
         id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
+        ...(personal && { personalActivation: flow.personalActivation }),
         correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
       };
       await repository.atomically(async (store) => {
         if (personal) {
           const active = await store.documentFlow(flow.workspace, flow.id);
-          if (!acceptsPersonalEvent(active, run.revision, event)) return;
+          if (!stillPersonal(active, run)) return;
         }
         let reason: string | undefined;
         if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";

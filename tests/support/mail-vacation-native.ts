@@ -129,6 +129,23 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
     const connectedWeb = connectedRoot ? await webFixture(connectedRoot, readSigned) : undefined;
     const receive = await recipientInbox(url, alice, local.passwords.alice);
     await t.test("MAT-08: connect privately over native IMAP and SMTP and read the independent recipient", subtest => qualifyConnectedImap(subtest, engine, endpoints, client, receive, connectedWeb));
+    await t.test("MAIL-023: an independent sender wakes the native recipient's JMAP event stream", async () => {
+      const stop = new AbortController();
+      const ready = Promise.withResolvers<void>(), arrival = Promise.withResolvers<void>();
+      const stream = client.watchInbox({ address: bob }, AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]), ready.resolve, arrival.resolve);
+      const closed = stream.then(() => { throw new Error("The native mail event stream closed early."); });
+      try {
+        await Promise.race([ready.promise, closed]);
+        const messageId = "push-" + engine + "@openworkspace.test";
+        const sent = await client.send(alice, { send: messageId, messageId, from: alice, to: [bob], subject: "Independent JMAP arrival", text: "Live delivery" });
+        assert.equal(sent.state, "submitted");
+        await Promise.race([arrival.promise, closed]);
+        assert.ok((await client.list(bob, 10)).some(message => message.messageId === messageId));
+      } finally {
+        stop.abort();
+        await closed.catch(() => {});
+      }
+    });
     await t.test("writing rechecks a native shared mailbox and the original program grant", subtest => qualifyWritingAuthority(subtest, engine, url, local.secret));
     await t.test("MAT-02, MAT-03: members use the native shared mailbox and trace delivery outcomes", subtest => qualifySharedMailbox(subtest, engine, url, local.secret, temporary.address, web));
     assert.ok(temporary.attempts() >= 1, "the native queue tried the loopback receiving server");

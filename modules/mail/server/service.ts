@@ -500,7 +500,7 @@ export function createMail(deps: {
   }
 
   /** Watched inboxes (E2): each looked at for new mail while someone keeps watching it, by workspace and address. */
-  interface Watch { context: ExecutionContext; address: string; until: number; known?: Set<string>; newest: number; busy: boolean; again?: boolean; push?: AbortController; listening?: boolean; reconnectAt?: number; timer?: ReturnType<typeof setInterval> }
+  interface Watch { context: ExecutionContext; address: string; until: number; known?: Set<string>; newest: number; busy: boolean; again?: boolean; push?: AbortController; unsupported?: boolean; listening?: boolean; reconnectAt?: number; timer?: ReturnType<typeof setInterval> }
   const watches = new Map<string, Watch>();
   /** How long one call of mail.mailbox.watch keeps a mailbox watched; Web Mail calls it again before then. */
   const WATCH_MS = 5 * 60_000;
@@ -526,12 +526,13 @@ export function createMail(deps: {
     try {
       const { mailbox, access } = await use(watch.context, watch.address);
       const incoming = providerFor(mailbox.provider);
-      if (!watch.push && incoming.watchInbox && mailbox.abilities?.some(entry => entry.ability === "push" && entry.available)) {
+      if (!watch.push && !watch.unsupported && incoming.watchInbox && mailbox.abilities?.some(entry => entry.ability === "push" && entry.available)) {
         const push = new AbortController();
         watch.push = push;
         watch.reconnectAt = now() + 25 * 60_000;
         const changed = () => { if (watches.get(key) === watch && !push.signal.aborted) void look(key); };
-        void incoming.watchInbox(watch.context.workspace, access, push.signal, () => { watch.listening = true; changed(); }, changed)
+        void incoming.watchInbox(watch.context.workspace, access, push.signal, () => { if (!push.signal.aborted && watch.push === push) { watch.listening = true; changed(); } }, changed)
+          .then(result => { if (result === "unsupported" && watch.push === push) watch.unsupported = true; })
           .catch(() => undefined).finally(() => { if (watch.push === push) { watch.listening = false; watch.push = undefined; } });
       }
       const page = await incoming.search(watch.context.workspace, access, { folder: "inbox", limit: 25 });
@@ -1144,8 +1145,16 @@ export function createMail(deps: {
       const key = `${context.workspace}\n${mailbox.address}${mailbox.provider === "imap" ? "\n" + context.actor.id : ""}`;
       const until = now() + WATCH_MS;
       const watch = watches.get(key);
-      if (watch) Object.assign(watch, { context, until });
-      else {
+      if (watch) {
+        if (watch.context.actor.id !== context.actor.id) {
+          // A shared mailbox's JMAP stream uses the current reader's delegated login.
+          watch.push?.abort();
+          watch.push = undefined;
+          watch.listening = false;
+          watch.unsupported = false;
+        }
+        Object.assign(watch, { context, until });
+      } else {
         const made: Watch = { context, address: mailbox.address, until, newest: 0, busy: false };
         made.timer = setInterval(() => {
           if (now() >= made.until) return unwatch(key);

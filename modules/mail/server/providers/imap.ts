@@ -244,7 +244,8 @@ export function imapProvider(credentials: MailCredentials) {
     async watchInbox(workspace, access, signal, listening, changed) {
       return within(workspace, access, async session => {
         const offered = await session.capabilities();
-        if (signal.aborted || !(offered.includes("IDLE") || offered.includes("IMAP4REV2"))) return;
+        if (signal.aborted) return;
+        if (!(offered.includes("IDLE") || offered.includes("IMAP4REV2"))) return "unsupported";
         await session.select("INBOX");
         await session.idle(signal, listening, changed);
       });

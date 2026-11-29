@@ -163,6 +163,8 @@ The desktop message toolbar puts Forward in More options. The popup follows the 
 
 The organization’s file-copy controls are in Admin › Apps › Chat. The target list uses the same platform and conversation names as the recipient picker. The size and target settings each have their own Save action. At 390px viewport width the form fits without horizontal overflow. The browser test attaches the preview and the phone policy screen to the test report.
 
+When a signed message comes from a paired private Slack channel, its person references appear as ordinary text in the conversation, the preview and the forwarded copy. A name is shown only if the app can verify the person in that channel and installation when publishing the message. A hidden or unresolvable reference appears as `@…`. Forwarding this text does not notify the named person. At 1440 × 900 on both databases, the desktop preview measured 405 × 328.75 CSS pixels and the quoted line measured 357 × 20. [Private Slack desktop scenario](../../tests/chat-private-channel.spec.ts)
+
 ### Automatic forwarding
 
 Admin → Apps → Chat lets an organization administrator select a group conversation or space and bind it to a department. At 1440 × 900 the department selector measured 1062 × 40 CSS pixels. Both native selectors use Chat’s existing 40px field treatment. The desktop acceptance binds a department, revisits Admin and clears the saved selection by keyboard. The measured Google Chat space controls above use a 40px action height. There is no directly measured Google Admin equivalent for this cross-platform routing setting.

@@ -112,8 +112,14 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await dialog.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
     await dialog.getByRole("button", { name: "Preview forward" }).click();
     await expect(dialog.getByText("Alex Stone (Slack)", { exact: false }).first()).toBeVisible();
-    await expect(dialog.getByText(shown, { exact: true })).toBeVisible();
-    await info.attach("Plain name in native forward preview", { body: await dialog.screenshot(), contentType: "image/png" });
+    const quote = dialog.getByText(shown, { exact: true });
+    await expect(quote).toBeVisible();
+    const previewImage = info.outputPath("slack-mention-preview.png");
+    await dialog.screenshot({ path: previewImage });
+    await info.attach("Plain name in native forward preview", { path: previewImage, contentType: "image/png" });
+    const measurements = info.outputPath("slack-mention-preview.json");
+    await writeFile(measurements, JSON.stringify({ viewport: page.viewportSize(), dialog: await dialog.boundingBox(), quotedText: await quote.boundingBox() }));
+    await info.attach("Plain name preview geometry", { path: measurements, contentType: "application/json" });
     await dialog.getByRole("button", { name: "Send forward" }).click();
     await expect(dialog.getByRole("status").filter({ hasText: "Delivered" })).toBeVisible();
     const personal = await call("chat.conversation.self", {});

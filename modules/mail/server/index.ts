@@ -1,6 +1,6 @@
 import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
-import { MAILBOX_RESOURCE, mailEvents } from "@open-workspace/mail-contracts";
+import { MAILBOX_RESOURCE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
@@ -14,6 +14,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { MODELS } from "@open-workspace/server-core/models";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -52,7 +53,11 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
+    models: [{ id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
+      description: "Proposes the body of an email from the instructions a writer types." }],
+    aiFeatures: [{ id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
+      description: "Propose email text for review. Only the writer's instructions reach the selected model." }],
     configuration: mailSettings, events: [...mailEvents, vacationChanged, signatureChanged],
   },
   async start(context, services) {
@@ -80,7 +85,7 @@ export const mail: ServerModule = {
     imap = imapProvider(accounts.credentials);
     microsoft = microsoftProvider(accounts.credentials);
     const service = createMail({
-      settings, provider, repository, events, audit, accounts, origin, documents: services.find(DOCUMENTS), regions,
+      settings, provider, repository, events, audit, accounts, origin, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });

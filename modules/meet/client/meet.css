@@ -201,7 +201,8 @@
 /* Panels. */
 .mp section { margin-top: 16px; }
 .mp h3, .mhc h3, .mi h3 { margin: 16px 0 8px !important; font: 500 12px/16px var(--ow-font-family-body); letter-spacing: .1px; color: #444746; text-transform: uppercase; }
-.mp ul { margin: 0; padding: 0; list-style: none; }
+.mp-hands-heading { display: flex; align-items: baseline; justify-content: space-between; }
+.mp ul, .mp ol { margin: 0; padding: 0; list-style: none; }
 .mp-person { display: flex; align-items: center; gap: 12px; min-height: 48px; }
 .mp-person > span { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .mp-person small { color: #444746; font-size: 12px; }

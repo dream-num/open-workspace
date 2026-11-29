@@ -4,8 +4,9 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Check, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronDown, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer } from "@open-workspace/core/call";
+import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { loadMediaDevice } from "./call/device";
 import { audioConstraints, canShareScreen, capture, captureSource, listDevices, videoConstraints, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
@@ -557,6 +558,12 @@ function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean
   const call = snapshot.call.id;
   const waiting = snapshot.participants.filter((entry) => entry.admission === "waiting");
   const inCall = snapshot.participants.filter((entry) => entry.admission === "admitted");
+  const hands = inCall.flatMap(p => p.hand !== undefined && p.handRevision !== undefined
+    ? [{ user: p.user.id, revision: p.handRevision, name: p.user.name, raisedAt: p.hand }] : [])
+    .sort((a, b) => a.raisedAt - b.raisedAt || a.user.localeCompare(b.user));
+  const lower = (items: RaisedHand[]) => act(() => callCapability("rtc.hand.lower", {
+    call, hands: items.map(({ user, revision }) => ({ user, revision })),
+  }));
   const invited = snapshot.invitations.filter((entry) => entry.state === "offered");
   return <div className="mp">
     {may("call.invite") && snapshot.call.mode !== "direct" && <>
@@ -571,6 +578,17 @@ function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean
         <button type="button" className="mp-deny" onClick={() => act(() => callCapability("rtc.participant.admit", { call, participant: entry.id, admit: false }))}>{t("meet.people.deny")}</button>
         <button type="button" className="mp-admit" onClick={() => act(() => callCapability("rtc.participant.admit", { call, participant: entry.id, admit: true }))}>{t("meet.people.admit")}</button>
       </li>)}</ul>
+    </section>}
+    {hands.length > 0 && <section aria-label={t("meet.people.hands")}>
+      <div className="mp-hands-heading">
+        <h3>{t("meet.people.hands")}</h3>
+        {host && hands.length > 1 && <button type="button" className="mp-deny" onClick={() => void lower(hands)}>{t("meet.people.lowerAll")}</button>}
+      </div>
+      <ol>{hands.map(hand => <li key={hand.user} className="mp-person">
+        <Hand size={20}/><span>{hand.name}</span>
+        {host && <button type="button" className="mp-icon" aria-label={t("meet.people.lowerHand", { name: hand.name })}
+          title={t("meet.people.lowerHand", { name: hand.name })} onClick={() => void lower([hand])}><ChevronDown size={20}/></button>}
+      </li>)}</ol>
     </section>}
     <section>
       <h3>{t("meet.people.inCall")}</h3>

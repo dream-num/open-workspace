@@ -349,6 +349,61 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(await notices(grace), []);
       assert.equal(rulePosts().length, 2);
       await ok("chat.forwardrule.remove", { rule: createdRule.rule.id, expectedVersion: 4 });
+      // A saved rule-only target stays rule-only when its source cursor hands over to an editable Flow.
+      const convertedSource = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Quote approvals", people: ["grace"] }, bob);
+      const convertedAddress = webhookAddresses.teams + "-bat-six";
+      const convertedTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: convertedAddress,
+        conversation: "Published quotes", audience: { who: "rules" } });
+      const converted = await ok<RuleReceipt>("chat.forwardrule.create", { conversation: convertedSource.id, recipient: { kind: "target", id: convertedTarget.id }, operation: "original-quote-rule" }, bob);
+      const convert = { rule: converted.rule.id, expectedVersion: 1 };
+      const sendQuote = (text: string) => ok("chat.message.send", { conversation: convertedSource.id, text }, grace);
+      const quotes = () => stand.posts.filter(post => JSON.stringify(post.body).includes("handover-quote")).map(post => JSON.stringify(post.body));
+      async function whileReleasing(change: () => Promise<void>) {
+        let entered!: () => void, release!: () => void;
+        const holding = new Promise<void>(resolve => { entered = resolve; });
+        const released = new Promise<void>(resolve => { release = resolve; });
+        const original = secrets.read.bind(secrets);
+        const hold = t.mock.method(secrets, "read", async (ref: string) => {
+          const value = await original(ref);
+          if (value === convertedAddress) { entered(); await released; }
+          return value;
+        });
+        const work = performRuleWork();
+        try {
+          await Promise.race([holding, work.then(() => { throw new Error("The outgoing job did not reach its credential."); })]);
+          await change();
+        } finally { release(); hold.mock.restore(); await work; }
+      }
+      await sendQuote("handover-quote accepted before transfer");
+      let flow = "";
+      await whileReleasing(async () => {
+        flow = (await ok<{ flow: string }>("chat.forwardrule.customize", convert, bob)).flow;
+        await sendQuote("handover-quote waiting behind the native transport");
+        assert.equal(quotes().length, 0);
+      });
+      await performRuleWork();
+      assert.equal(quotes().length, 2);
+      assert.match(quotes()[0], /accepted before transfer/);
+      assert.match(quotes()[1], /waiting behind the native transport/);
+      const draft = await ok<{ definition: { do: object[] }; draftRevision: number }>("automation.flow.get", { id: flow }, bob);
+      const shaped = { ...draft.definition, do: [draft.definition.do[0], { send: { call: "chat.flowmessage.send:1@default", with: {
+        recipients: [{ kind: "target", id: convertedTarget.id }], text: '${ $context.forward.destinations[0].text | split("|") | .[0] + " / " + .[1] }' } } }] };
+      const saved = await ok<{ draftRevision: number }>("automation.flow.update", { id: flow, expectedRevision: draft.draftRevision, definition: shaped }, bob);
+      await ok("automation.flow.turnon", { id: flow, revision: saved.draftRevision }, bob);
+      await sendQuote("handover-quote Grace|Q-481|private 6800");
+      await performRuleWork();
+      assert.equal(quotes().length, 3);
+      assert.match(quotes()[2], /Grace \/ Q-481/);
+      assert.doesNotMatch(quotes()[2], /private|6800/);
+      await sendQuote("handover-quote refused|Q-482|private 8600");
+      await whileReleasing(async () => {
+        await ok("chat.forwardrule.pause", { rule: converted.rule.id, expectedVersion: 2 });
+        await sendQuote("handover-quote never released|Q-483|private 300");
+      });
+      await performRuleWork();
+      assert.equal(quotes().length, 3, "no bytes leave after an administrator pauses the converted rule during the final credential read");
+      await ok("chat.forwardrule.remove", { rule: converted.rule.id, expectedVersion: 3 });
+      await ok(ops.remove.id, { id: convertedTarget.id });
       // Sending checks the chosen targets again: those the caller may not use are left out.
       const context = (actor: string, role: "member" | "guest") => ({ workspace: "default", role, actor: { id: actor, name: actor, kind: "person" as const }, scopes: ["read" as const], channel: "http" as const, requestId: "check" });
       const checked = await port()!.get(context("bob", "member"), [made.slack.id, made.feishu.id, rules.id, "unknown"], { purpose: "forward" });

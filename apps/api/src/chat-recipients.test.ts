@@ -1,3 +1,7 @@
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
@@ -172,4 +176,60 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(locked.results.some((entry) => entry.kind === "me" && !("unavailable" in entry)));
     assert.ok(locked.results.every((entry) => !("unavailable" in entry)), "nothing outside exists yet, and nothing inside is refused");
   });
+}
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: BAT-06: handing a forwarding rule to Flows sends each position once with the edited fields`,
+    { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
+      const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+      const matrix = await homeserver(t);
+      let events!: Events, tasks!: Tasks;
+      const fixture: ServerModule = {
+        manifest: { id: "handoverfixture", testing: true, version: "1.0.0", platform: PLATFORM_API, requires: [EVENTS, TASKS] },
+        start(_context, services) { events = services.get(EVENTS); tasks = services.get(TASKS); return {}; },
+      };
+      const ws = await accountsServer(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,automation,chat,handoverfixture", WORKSPACE_TESTING: "1",
+        WORKSPACE_WORKER: "off", WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
+        ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+      }, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
+      const manager = await ws.person("ada", "owner"), member = await ws.person("bob", "member");
+      async function call<T>(capability: string, input: object, who = manager) {
+        const answer = await ws.capability(capability, input, who);
+        assert.equal(answer.status, 200, `${capability}: ${JSON.stringify(answer.body)}`);
+        return answer.body as T;
+      }
+      async function drain() {
+        for (let i = 0; i < 16; i++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
+      }
+      const make = (name: string) => call<{ id: string }>("chat.conversation.create", { name, kind: "space", people: ["bob"] });
+      const source = await make("Customer requests"), target = await make("Quotes");
+      const rule = await call<{ rule: { id: string }; version: number }>("chat.forwardrule.create", { conversation: source.id, recipient: { kind: "conversation", id: target.id }, operation: "make-quote-rule" });
+      const request = { rule: rule.rule.id, expectedVersion: rule.version };
+      const post = (text: string) => call("chat.message.send", { conversation: source.id, text }, member);
+      const inbox = async () => (await call<{ messages: { text: string; notice?: unknown }[] }>("chat.message.list", { conversation: target.id })).messages.filter(message => !message.notice).map(message => message.text);
+      assert.notEqual((await ws.capability("chat.forwardrule.customize", request, member)).status, 200);
+      await post("Accepted before the switch");
+      const { flow } = await call<{ flow: string }>("chat.forwardrule.customize", request);
+      const replay = await ws.mcp("tools/call", { name: "chat_forwardrule_customize", arguments: request }, manager);
+      assert.notEqual(replay.body.result.isError, true, JSON.stringify(replay.body));
+      assert.equal(JSON.parse(replay.body.result.content[0].text).flow, flow);
+      await post("First editable Flow message");
+      await drain();
+      assert.deepEqual(await inbox(), ["Accepted before the switch", "First editable Flow message"]);
+      interface FlowView { enabled: boolean; draftRevision: number; definition: { schedule: unknown; do: object[] } }
+      const current = await call<FlowView>("automation.flow.get", { id: flow });
+      assert.equal(current.enabled, true);
+      assert.deepEqual(current.definition.schedule, { on: { one: { with: { type: "chat.forwardrule.message", data: { conversation: source.id, rule: rule.rule.id, flow } } } } });
+      const definition = { ...current.definition, do: [current.definition.do[0], { send: { call: "chat.flowmessage.send:1@default",
+        with: { recipients: [{ kind: "conversation", id: target.id }], text: '${ $context.forward.destinations[0].text | split("|") | .[0] + " / " + .[1] }' } } }] };
+      const saved = await call<FlowView>("automation.flow.update", { id: flow, expectedRevision: current.draftRevision, definition });
+      await call("automation.flow.turnon", { id: flow, revision: saved.draftRevision });
+      await post("Grace|Q-481|private amount 6800");
+      await post("Ada|Q-482|private amount 1300");
+      await drain();
+      assert.deepEqual(await inbox(), ["Accepted before the switch", "First editable Flow message", "Grace / Q-481", "Ada / Q-482"]);
+      const offers = await events.list({ workspace: "default", type: "chat.forwardrule.message", limit: 10 });
+      assert.equal(offers.length, 3);
+      for (const offer of offers) assert.deepEqual(Object.keys(offer.data as object).sort(), ["conversation", "flow", "message", "rule", "sender"]);
+    });
 }

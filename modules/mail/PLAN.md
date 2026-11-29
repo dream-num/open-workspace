@@ -42,6 +42,8 @@ Then, what the first part left: drafts kept in the provider's Drafts (`mail.draf
 
 **Writing a new message.** The [desktop composer scenario](../../tests/mail-writing.spec.ts) covers disabled writing, the program entry point, the exact prompt sent to the model, editing during review, and saving the reviewed draft without sending. The [shared-mailbox test](../../apps/api/src/testing-mail-writing.ts) withdraws sending and delegated model permissions while a request is running or waiting.
 
+For selected-thread summaries, the [private desktop scenario](../../tests/verification/mail/README.md) exercises the approved shared-mailbox read, private Qwen, and ordinary access withdrawal. The Copilot input holds the complete bounded conversation; support for larger threads is tracked in [#778](https://github.com/dream-num/open-workspace/issues/778).
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.

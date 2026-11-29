@@ -70,6 +70,7 @@ function platforms() {
   let inChannel = true, scoped = true;
   let onRoster: (() => Promise<void>) | undefined;
   let sharedRoster = false, boardAuthor = true;
+  let onChannelInfo: (() => Promise<void>) | undefined;
   let onAuthor: (() => void) | undefined;
   let externalGroup: boolean | undefined = false;
   const rosterQueries: string[] = [];
@@ -128,6 +129,7 @@ function platforms() {
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
       if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
       if (method === "conversations.info") {
+        if (onChannelInfo && address.searchParams.get("channel") === "G0BOARD01") await onChannelInfo();
         const channel = channels.find(item => item.id === address.searchParams.get("channel"));
         return answer(200, channel ? { ok: true, channel: { ...channel, is_im: false, is_mpim: false, is_private: channel.id === "G0BOARD01",
           is_archived: false, is_member: inChannel, is_shared: sharedRoster, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
@@ -172,6 +174,11 @@ function platforms() {
     return answer(200, { code: 0 });
   };
   return { transport, removed, posts, slackTexts, slackPosts, uploads, sharedFiles, rosterQueries,
+    duringSecondChannelRead(effect: () => Promise<void>) {
+      let count = 0;
+      onChannelInfo = async () => { if (++count === 2) { onChannelInfo = undefined; await effect(); } };
+      return () => count;
+    },
     limitNextPost() { slackLimit = true; },
     removeBoardAuthorBeforeMatrixPost() {
       let reads = 0;
@@ -334,6 +341,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await flush();
     assert.equal(authorReads(), 2, "withdraw during the final Matrix-facing authorization");
     assert.ok(!(await replies(root.id)).some(item => item.text === "No longer in the private channel"));
+    const beforeRemoval = stand.slackPosts.length;
+    await call("chat.message.send", { conversation: room.id, thread: nativeRoot.id, text: "Blocked if the root disappears" }, reader);
+    const reads = stand.duringSecondChannelRead(async () => { await call("chat.message.remove", { conversation: room.id, message: nativeRoot.id }, reader); });
+    await flush();
+    assert.equal(reads(), 2, "remove the native root during Slack authorization immediately before the post");
+    assert.equal(stand.slackPosts.length, beforeRemoval, "no bytes leave for the removed native thread");
     const logs = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.privateMessage.type, limit: 100 });
     assert.ok(logs.length >= 2);
     for (const logged of logs) assert.deepEqual(Object.keys(logged.data as object).sort(), ["delivery", "installation"]);

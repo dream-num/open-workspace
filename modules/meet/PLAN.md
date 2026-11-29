@@ -59,7 +59,9 @@ Needs: the recording, transcription and minutes modules.
 1. The entry to a meeting's recordings, transcripts and minutes, each with its own state and permission
 2. R5: the meeting's schedule for its recording (`CALL_SCHEDULES`: the host organizes, co-hosts and invitees are invited, the occurrence a time belongs to), and a recording saved in Drive opened from there (`client/RecordingFile.tsx`). Done; `server/service.test.ts`
 
-Proves: RAT-22, RAT-26, for what Meet shows.
+3. R7: the organizer can request private cited notes in the active Recording panel. The in-call request and its private Smart Doc are exercised by the native desktop qualification on both databases.
+
+Proves: RAT-22, RAT-26 and RAT-27 for what Meet shows.
 
 ## Every step
 

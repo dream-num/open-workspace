@@ -113,6 +113,12 @@ R5, 2026-11-25. Not measured: no Google account was opened for this package, so 
 | Not allowed | The button disabled, its title and a line under it giving the reason: the organization's setting, not a host, no recorder, no media service, end-to-end encrypted media | Google hides recording where it is not allowed |
 | A meeting's recordings | In Meeting details, under "Recordings": each recording one may open, its start, its state, a note for a partial one, and an audio player that reads through the workspace | Google links recordings from the Calendar event and plays them in Drive's player, with video |
 
+### Private notes for the active recording
+
+In desktop Chrome at 1440 × 900, the workspace’s Recording panel measured 360 × 804 px, 16 px from the right edge and 8 px from the top. **Request private notes** measured 312 × 48 px and had 24 px of side padding inside the panel. At 1280 × 720 the panel measured 360 × 624 px and the button kept the same dimensions. The panel explains that both configured models process the whole selected recording after it finishes. Confirming shows a status in the same panel. Reopening it during the call keeps that status.
+
+The [Google Meet reference above](#gemini-in-the-call) places its notes control in the top-right toolbar. Google lets hosts choose recipients and can take notes in a meeting without a saved recording. OWS places the request in the existing recording’s panel and gives the resulting transcript and cited Smart Doc to the organizer. The recording indicator stays visible to everyone. [Google Meet Help](https://support.google.com/meet/answer/14754931).
+
 ### Recorded microphone transcript
 
 At a 1440 × 900 desktop viewport, the transcript occupies the recording player's 960 px content column. It shows a request button until the person requests recognition. Each recognized passage has a microphone identifier and a button showing its position on the recording timeline. The button plays the corresponding source track at that point; the displayed language comes from recognition. Reopening a finished transcript makes no new model request. The production browser scenario, `tests/meeting-transcript.spec.ts`, captures the reader and checks access through the signed-in Drive file on SQLite and PostgreSQL. A side-by-side measurement of Google's post-meeting transcript reader is still outstanding.

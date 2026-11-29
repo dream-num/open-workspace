@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { configureMinutes } from "../apps/api/src/minutes.testing.ts";
 import type { RecordingView } from "../platform/core/src/call-artifacts.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
@@ -10,11 +10,20 @@ test.skip(process.env.WORKSPACE_TEST_EXPECT_MEDIA !== "ready" || process.env.WOR
   "Needs a running media service and recorder to capture the browser microphone.");
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 
-// The explicit-request case is qualified with the native recorder on demand, alongside the existing CI case.
-const requested = process.env.WORKSPACE_TEST_RECORDING_NOTES === "requested";
-test(requested ? "RTC-048: an organizer requests private cited notes in a live recording and leaves before filing"
-  : "RTC-040 and RTC-048: a co-host admission starts recording and only the organizer receives the cited Smart Doc", async ({ page: organizer, browser }, info) => {
+const requestedRun = process.env.WORKSPACE_TEST_RECORDING_NOTES === "requested";
+test("RTC-040 and RTC-048: a co-host admission starts recording and only the organizer receives the cited Smart Doc", async ({ page, browser }, info) => {
+  test.skip(requestedRun, "The private qualification selected the in-call request.");
+  await organizerRecording(page, browser, info, false);
+});
+
+test("RTC-048: an organizer requests private cited notes in a live recording and leaves before filing", async ({ page, browser }, info) => {
+  test.skip(!requestedRun, "Run the requested-notes qualification with the native media service and recorder.");
+  await organizerRecording(page, browser, info, true);
+});
+
+async function organizerRecording(organizer: Page, browser: Browser, info: TestInfo, requested: boolean) {
   test.setTimeout(180_000);
+  if (requested) await organizer.setViewportSize({ width: 1440, height: 900 });
   const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models,minutes,office", "embedded", {
     WORKSPACE_RECORDING_ALLOWED: "true", WORKSPACE_RECORDING_TRANSCRIPTION: requested ? "off" : "ready",
   });
@@ -70,6 +79,14 @@ test(requested ? "RTC-048: an organizer requests private cited notes in a live r
     }
     const recordingPanel = (member: Page) => member.locator(".mc-bar-end").getByRole("button", { name: "Recording", exact: true });
     if (requested) {
+      await recordingPanel(organizer).click();
+      const before = organizer.getByRole("complementary", { name: "Recording" });
+      await expect(before.getByRole("button", { name: "Start recording" })).toBeVisible();
+      await expect(before.getByRole("button", { name: "Request private notes" })).toHaveCount(0);
+      const screenshot = info.outputPath("before-recording.png");
+      await before.screenshot({ path: screenshot });
+      await info.attach("before-recording", { path: screenshot, contentType: "image/png" });
+      await recordingPanel(organizer).click();
       await recordingPanel(starter).click();
       await starter.getByRole("button", { name: "Start recording" }).click();
       await starter.getByRole("dialog").getByRole("button", { name: "Start", exact: true }).click();
@@ -164,4 +181,4 @@ test(requested ? "RTC-048: an organizer requests private cited notes in a live r
     await server.stop();
     await speech.close();
   }
-});
+}

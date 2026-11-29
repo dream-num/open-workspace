@@ -126,6 +126,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           ...((proposal || mailSummary) && { output: proposal === "slideTitle" ? slideTitle : replyBody }),
           ...(!needsSource && !compose && !proposal && !mailSummary && { onText: add }),
         }, task.context);
+        if (proposal && answer.finish !== "stop") throw new Error("The model did not complete the proposed wording.");
         if (mailSummary) {
           const body = answer.output;
           if (answer.toolCalls.length || answer.finish !== "stop" || !body || typeof body !== "object" || !("text" in body) ||
@@ -139,10 +140,11 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           }
           await source.authorize(reads);
           add(title.title.trim());
-        } else if (proposal === "chatReply") {
+        } else if (source && proposal === "chatReply") {
           if (answer.toolCalls.length) throw new Error("The model returned a tool call instead of a Chat reply.");
           const body = answer.output;
           requireReplyBody(body);
+          await source.authorize(reads);
           add(body.text);
         } else if (!needsSource && !compose && !text && answer.text) add(answer.text);
         let calls = answer.toolCalls;

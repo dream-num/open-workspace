@@ -162,7 +162,8 @@ In desktop Docs and Smart Docs, a saved editable selection offers three suggesti
 
 In desktop Sheets, **Explain the selected cells** reads the current range. **Summarize this sheet** reads the active tab. Both keep the existing positions and appearance in the panel.
 
-
 **Proofread the selected passage** shows plain text for the author's review. **Apply corrections** requires the same saved selection and edit permission. **Dismiss corrections** keeps the original wording and hides the proposal when the panel is reopened. An unchanged result says **No corrections suggested.** Google Docs offers Change and Ignore controls in its spelling and grammar check. [Google Docs Editors Help](https://support.google.com/docs/answer/57859?hl=en)
 
-At a 1440 × 747 desktop viewport, the Docs panel measured 412 × 687 px with a 378 × 40 px apply control. In Smart Docs the panel measured 360 × 747 px and the control 327 × 38 px. The desktop fixture attaches both screenshots and measurements. [Proofreading scenario](../../tests/doc-proofreading.spec.ts)
+At a 1440 × 747 desktop viewport, the Docs panel measured 412 × 687 px with a 378 × 40 px apply control. In Smart Docs the panel measured 360 × 747 px and the control 327 × 38 px. The desktop fixture attaches the cropped panels and measurements. [Proofreading scenario](../../tests/doc-proofreading.spec.ts)
+
+On SQLite and PostgreSQL, the private Qwen2.5-0.5B-Instruct Q4_K_M model corrected one subject–verb disagreement, corrected a misspelling in a different sentence and returned no change for an already correct sentence. All three runs left the original text intact until the author chose to apply a correction. [Private model qualification](../../tests/verification/office/private-slide-title.mts)

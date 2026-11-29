@@ -334,8 +334,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": signed sp
   assert.ok(stored);
   assert.ok(stored.marks.some(mark => mark.kind === "epoch" && mark.epoch === 2));
   for (const source of [microphone, other]) {
-    const capture = stored.tracks.find(entry => entry.sourceTrack === source)!;
-    assert.ok(capture.object, "the original microphone remains available");
+    const capture: RecordingView["tracks"][number] | undefined = stored.tracks.find(entry => entry.sourceTrack === source);
+    assert.ok(capture?.object, "the original microphone remains available");
     assert.equal(stored.objects.filter(object => object.track === capture.id && object.speech).length, 0);
   }
   assert.ok(stored.objects.some(object => object.speech && object.track === stored.tracks.find(entry => entry.sourceTrack === fresh)?.id),

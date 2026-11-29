@@ -12,7 +12,9 @@ import { removeTestDirectory } from "@open-workspace/database/testing/directory"
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario } from "./copilot-testing.ts";
-import { compose } from "./server.ts";
+import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { compose, installed } from "./server.ts";
 import { accountsServer, kindGrant, turnOnWithDefaults } from "./testing.ts";
 
 /*
@@ -1185,8 +1187,22 @@ copilotScenario("Drive's selected document summary validates the exact source ov
   assert.equal((await asked()).length, exchanges.length);
 });
 
-copilotScenario("Docs reads the chosen source documents and withholds the answer when a source is withdrawn", async (t, db) => {
-  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded" });
+for (const app of ["Docs", "Drive"] as const) copilotScenario(app + " reads the chosen source documents and withholds the answer when a source is withdrawn", async (t, db) => {
+  let afterRead: ((id: string) => Promise<void>) | undefined;
+  const observer: ServerModule = {
+    manifest: { id: "sourcereader", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [DOCUMENTS], optional: [EDITOR_SNAPSHOTS] },
+    start(_host, services) {
+      const snapshots = services.find(EDITOR_SNAPSHOTS) ?? services.get(DOCUMENTS);
+      const read = snapshots.read.bind(snapshots);
+      t.mock.method(snapshots, "read", async (...args: Parameters<typeof read>) => {
+        const saved = await read(...args);
+        await afterRead?.(args[1]);
+        return saved;
+      });
+      return {};
+    },
+  };
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",sourcereader", WORKSPACE_WORKER: "embedded" }, [...installed, observer]);
   const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
   await site.database.accounts.addAdministrator("owner@example.com", Date.now());
   await site.database.accounts.claimAdministrator("owner@example.com", "owner");
@@ -1201,8 +1217,10 @@ copilotScenario("Docs reads the chosen source documents and withholds the answer
   const { id: other } = (await cap("office.document.create", { kind: "smartdoc", name: "Order", text: "x".repeat(17_000) + "Dispatch reference 8619" })).body;
   const { id: privateId } = (await cap("office.document.create", { kind: "doc", name: "Personal", text: "Unselected private number 3094" })).body;
   const subject = { kind: "user", id: "viewer" };
+  const source = (id: string) => ({ resource: fileRef(id), capability: "office.doc.read", input: { id }, description: "Selected document" });
   const forSources = (...ids: string[]) => ({ prompt: "Compare the two files.", docAction: "referenceDocuments",
-    context: envelope("office", "office.doc", ids.map(fileRef), { surfaceId: "doc:" + id }) });
+    context: app === "Docs" ? envelope("office", "office.doc", ids.map(fileRef), { surfaceId: "doc:" + id })
+      : envelope("drive", "drive.documents", ids.map(fileRef), { surfaceId: "drive:selection", contentRefs: ids.map(source) }) });
   assert.equal((await cap("drive.access.grant", { id, role: "viewer", subject })).status, 200);
   assert.equal((await asViewer.capability("copilot.run.start", forSources(id, other))).status, 403);
   assert.equal((await cap("drive.access.grant", { id: other, role: "viewer", subject })).status, 200);
@@ -1212,6 +1230,25 @@ copilotScenario("Docs reads the chosen source documents and withholds the answer
     const first = (await call()).body.result;
     return await site.confirm(first.structuredContent, owner) ? (await call()).body.result : first;
   };
+  if (app === "Drive") {
+    const input = forSources(id, other);
+    const { context } = input;
+    const folder = (await cap("drive.folder.create", { name: "Sources" })).body.id;
+    const invalid = [
+      forSources(id), forSources(id, id), forSources(id, folder), forSources(...Array(21).fill(id)),
+      { ...input, docAction: undefined }, { ...input, docAction: "summarizeDriveDocument" },
+      { ...input, context: { ...context, surfaceId: "doc:" + id } },
+      { ...input, context: { ...context, contentRefs: [source(id)] } },
+      { ...input, context: { ...context, contentRefs: [source(id), source(other), source(privateId)] } },
+      { ...input, context: { ...context, contentRefs: [source(id), source(privateId)] } },
+      { ...input, context: { ...context, contentRefs: [source(id), { ...source(other), input: { id: other, range: { start: 0, end: 4 } } }] } },
+      { ...input, context: { ...context, resources: [fileRef(id), { ...fileRef(other), workspace: "another" }] } },
+    ];
+    for (const attempt of invalid) {
+      assert.ok((await cap("copilot.run.start", attempt)).status >= 400);
+      assert.equal((await invoke(attempt)).isError, true);
+    }
+  }
   assert.equal((await invoke(forSources(id, other, "missing-file"))).isError, true);
   assert.equal((await asViewer.capability("copilot.run.start", forSources(id, other, privateId))).status, 403);
   assert.deepEqual(await asked(model.port), []);
@@ -1234,6 +1271,32 @@ copilotScenario("Docs reads the chosen source documents and withholds the answer
   assert.deepEqual([incomplete.state, incomplete.answer], ["failed", ""]);
   assert.match(incomplete.error!, /too long/);
   assert.equal((await asked(model.port)).length, exchanges.length, "a partial file must never reach the model");
+  // Revoke after both actual snapshot reads but before the provider receives any of their contents.
+  const loaded = new Set<string>();
+  let readBoth!: () => void, release!: () => void;
+  const bothRead = new Promise<void>(resolve => { readBoth = resolve; });
+  const released = new Promise<void>(resolve => { release = resolve; });
+  afterRead = async sourceId => {
+    loaded.add(sourceId);
+    if (loaded.has(id) && loaded.has(other)) {
+      afterRead = undefined;
+      readBoth();
+      await released;
+    }
+  };
+  const starting = asViewer.capability("copilot.run.start", forSources(id, other));
+  try {
+    await bothRead;
+    assert.equal((await cap("drive.access.revoke", { id: other, subject })).status, 200);
+  } finally {
+    release();
+  }
+  const interrupted = await starting;
+  assert.equal(interrupted.status, 200);
+  const interruptedView = await until(asViewer, interrupted.body.id, ended);
+  assert.deepEqual([interruptedView.state, interruptedView.answer], ["failed", ""]);
+  assert.equal((await asked(model.port)).length, exchanges.length, "no selected text is sent after an access change");
+  assert.equal((await cap("drive.access.grant", { id: other, role: "viewer", subject })).status, 200);
   let revoked = false;
   withdraw = async () => {
     assert.equal((await cap("drive.access.revoke", { id: other, subject })).status, 200);

@@ -15,6 +15,9 @@ import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 /** The version of the envelope. A reader refuses one it does not know rather than guess at it. */
 export const CONTEXT_PROTOCOL = 1;
 
+/** The most resources and corresponding content references that one surface may describe. */
+export const CONTEXT_MAX_RESOURCES = 20;
+
 /**
  * The provider of an app that has none of its own: the frame says which app and page are open and nothing of what is
  * in them, so a reader can say plainly that it does not see the app's content (COP-03, SAT-04).
@@ -73,13 +76,13 @@ export const contextEnvelopeSchema: JsonSchema & { type: "object" } = {
     workspaceId: { type: "string", minLength: 1, maxLength: 200 },
     moduleId: { type: "string", pattern: "^[a-z][a-z0-9]*$" },
     surfaceId: { type: "string", minLength: 1, maxLength: 300 },
-    resources: { type: "array", maxItems: 20, items: resourceRefSchema },
+    resources: { type: "array", maxItems: CONTEXT_MAX_RESOURCES, items: resourceRefSchema },
     selection: { description: "The selection, in the provider's own shape." },
     viewState: { description: "What the surface shows, in the provider's own shape." },
     revision: { type: "string", maxLength: 100 },
     capturedAt: { type: "number", minimum: 0 },
     contentRefs: {
-      type: "array", maxItems: 20,
+      type: "array", maxItems: CONTEXT_MAX_RESOURCES,
       items: {
         type: "object", required: ["resource", "capability", "input", "description"], additionalProperties: false,
         properties: {

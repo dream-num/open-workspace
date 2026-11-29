@@ -21,7 +21,13 @@ In Workspace, select one Doc or Smart Doc in Drive, open the assistant, and choo
 
 On 2026-11-29, desktop Chrome at 1440×747 CSS pixels showed the Workspace panel at (1080, 0), 360×747. With the test document “Warehouse opening” selected, its source label at (1097, 64) measured 257.69×30. The summary suggestion at (1097, 450) measured 259.58×38. The [desktop scenario](../../tests/drive-selected-document.spec.ts) measures these controls while the selected file is visible in the list.
 
-The Google Drive measurements above cover opening Ask Gemini from the header. Google also documents selecting files as sources for questions and summaries. Workspace currently supports one native text document for this shortcut. [Google Drive source and summary workflow](https://support.google.com/drive/answer/14217860?hl=en)
+The Google Drive measurements above cover opening Ask Gemini from the header. Google also documents selecting files as sources for questions and summaries. The single-file shortcut summarizes the selected native text document. [Google Drive source and summary workflow](https://support.google.com/drive/answer/14217860?hl=en)
+
+### Asking about several documents selected in Drive
+
+Select two or more Docs or Smart Docs in the file list. In the panel, open the source count to review each filename, then enter a question or choose **Compare the selected documents**. Changing the selection changes the source list for the next question. Including a folder or selecting more than 20 files shows the supported range. The reader can adjust the selection before sending.
+
+Desktop Chrome at 1440 × 747 CSS pixels on SQLite and PostgreSQL kept the file list visible alongside the 360 px panel. With two example documents, the source disclosure label at (1110, 71) measured 256.66 × 16 px. With the list expanded, the comparison suggestion at (1097, 488) measured 254.83 × 38 px. The desktop scenario attaches both the one-file and multiple-file screenshots. Google Drive also supports questions across a group of selected sources. [Google Drive Help](https://support.google.com/drive/answer/16963068?hl=en&co=GENIE.Platform%3DDesktop)
 
 ## Gemini in Docs, measured on 2026-11-23
 

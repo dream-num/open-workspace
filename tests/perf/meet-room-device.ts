@@ -1,4 +1,5 @@
 import { Device, type types } from "mediasoup-client";
+import { candidatesFor, selectedOffer, type RouteProfile } from "./meet-network-path.ts";
 import { hasVideoCounters } from "./meet-video-sample.ts";
 import { videoConstraints } from "../../modules/meet/client/call/devices.ts";
 import type { SignalingMethod, SignalingPayloads } from "@open-workspace/core/call-signaling";
@@ -7,7 +8,8 @@ declare function signal<M extends SignalingMethod>(person: number, method: M, in
 
 const audio = new AudioContext();
 interface CameraReceiver { consumer: types.Consumer; element: HTMLVideoElement; playbackFailed: boolean }
-interface Published { audio: string; camera?: string }
+interface Published { audio: string; camera?: string; port: number }
+const issuedCandidates = new WeakMap<types.Transport, types.IceCandidate[]>();
 const listeners = new Map<number, { consumer: types.Consumer; transport: types.Transport; analyser: AnalyserNode; element: HTMLMediaElement; camera?: CameraReceiver }>();
 const owned: types.Transport[] = [];
 let sender: { transport: types.Transport; producer: types.Producer; camera?: types.Producer } | undefined;
@@ -21,32 +23,34 @@ async function capabilitiesOf(routerRtpCapabilities: types.RtpCapabilities) {
   return device;
 }
 
-async function connect(person: number, capabilities: types.RtpCapabilities, direction: "send" | "recv") {
+async function connect(person: number, capabilities: types.RtpCapabilities, direction: "send" | "recv", route: RouteProfile) {
   const device = await (probed ??= capabilitiesOf(capabilities));
   const { transport: description } = await signal(person, "transport.create", {
     direction, ...(direction === "recv" ? { rtpCapabilities: device.recvRtpCapabilities } : {}),
   });
-  const options = description as unknown as types.TransportOptions;
+  const issued = description as unknown as types.TransportOptions;
+  const options = { ...issued, iceCandidates: candidatesFor(issued.iceCandidates, route) };
   const transport = direction === "send" ? device.createSendTransport(options) : device.createRecvTransport(options);
+  issuedCandidates.set(transport, options.iceCandidates);
   owned.push(transport);
   transport.on("connect", ({ dtlsParameters }, done, failed) => {
     signal(person, "transport.connect", { transport: transport.id, dtlsParameters }).then(done, failed);
   });
-  return { transport, port: description.iceCandidates[0].port };
+  return { transport, port: options.iceCandidates[0].port };
 }
 
-export async function publish(capabilities: types.RtpCapabilities, includeCamera: boolean): Promise<Published> {
+export async function publish(capabilities: types.RtpCapabilities, includeCamera: boolean, route: RouteProfile): Promise<Published> {
   // The injected WAV loops on Chrome's native capture device independently of renderer/Web Audio scheduling.
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     video: includeCamera && videoConstraints() });
-  const { transport } = await connect(0, capabilities, "send");
+  const { transport, port } = await connect(0, capabilities, "send", route);
   transport.on("produce", ({ kind, rtpParameters }, done, failed) => {
     signal(0, "producer.create", { transport: transport.id, source: kind === "video" ? "camera" : "microphone", rtpParameters }).then(({ producer }) => done({ id: producer }), failed);
   });
   const producer = await transport.produce({ track: stream.getAudioTracks()[0] });
   const camera = includeCamera ? await transport.produce({ track: stream.getVideoTracks()[0] }) : undefined;
   sender = { transport, producer, camera };
-  return { audio: producer.id, ...(camera && { camera: camera.id }) };
+  return { audio: producer.id, port, ...(camera && { camera: camera.id }) };
 }
 
 const videoSeries = new WeakMap<types.Consumer | types.Producer, { id: string; generation: number }>();
@@ -95,9 +99,9 @@ export async function publisherSample() {
       capture: { width: capture?.width, height: capture?.height, frameRate: capture?.frameRate } } }) };
 }
 
-export async function listen(person: number, capabilities: types.RtpCapabilities, published: Published) {
+export async function listen(person: number, capabilities: types.RtpCapabilities, published: Published, route: RouteProfile) {
   await audio.resume();
-  const { transport, port } = await connect(person, capabilities, "recv");
+  const { transport, port } = await connect(person, capabilities, "recv", route);
   async function receive(producer: string) {
     const { consumer: view } = await signal(person, "consumer.create", { producer, transport: transport.id });
     return transport.consume({ id: view.id, producerId: producer, kind: view.kind, rtpParameters: view.rtpParameters as types.RtpParameters });
@@ -155,7 +159,9 @@ const measuredPairs = new Map<number, string>();
 /** Keep candidate IDs and addresses inside each browser. Consent checks can temporarily report the selected pair as in progress. */
 export async function mediaPaths(expectedAddress: string, boundary?: "before" | "after") {
   const deadline = performance.now() + 8_000;
-  return Promise.all([...listeners].map(async ([person, { transport }]) => {
+  const transports = [...listeners].map(([person, entry]) => ({ person, transport: entry.transport }));
+  if (sender) transports.push({ person: 0, transport: sender.transport });
+  return Promise.all(transports.map(async ({ person, transport }) => {
     let initialPair = measuredPairs.get(person);
     for (;;) {
       const stats = await transport.getStats();
@@ -167,7 +173,7 @@ export async function mediaPaths(expectedAddress: string, boundary?: "before" | 
         measuredPairs.set(person, pair.id);
       }
       const path = { person, pairState: pair?.state ?? "unavailable", protocol: remote?.protocol ?? "unavailable",
-        matchesAddress: Boolean(remote && remote.address === expectedAddress), port: remote?.port,
+        matchesAddress: Boolean(remote && remote.address === expectedAddress), matchesOffer: selectedOffer(issuedCandidates.get(transport) ?? [], remote, expectedAddress), port: remote?.port,
         samePair: Boolean(pair && initialPair === pair.id), connection: transport.connectionState };
       if (!boundary || performance.now() >= deadline || (initialPair && pair && !path.samePair)
         || (path.samePair && path.pairState === "succeeded" && path.connection === "connected")) return path;

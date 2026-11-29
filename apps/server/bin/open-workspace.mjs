@@ -85,7 +85,7 @@ if (command === "start" || command.startsWith("--")) {
     console.log("Public certificate: " + join(directory, "root.pem") + "\nSHA-256: " + fingerprint + "\nServer certificate and key: " + join(directory, "server.pem"));
   } else {
     await renewLanHttps(data);
-    console.log("Local HTTPS certificate renewed. Reload the TLS listener to use it.");
+    console.log("Local HTTPS certificate renewed. A running LAN listener reloads it automatically.");
   }
 } else if (command === "license" && args[1] === "set") {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, file: { type: "string" } } });

@@ -1,6 +1,7 @@
 name: Meet media capacity
 on:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
     paths:
       - .github/workflows/meet-capacity.yml
       - tests/perf/meet-media-room.mts
@@ -12,6 +13,7 @@ on:
       - platform/core/src/call*.ts
       - platform/server-core/src/call*.ts
       - platform/database/src/**/rtc.ts
+      - "!**/*.md"
   workflow_dispatch:
     inputs:
       host:
@@ -27,11 +29,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: meet-capacity-${{ github.event.pull_request.number || github.ref }}
+  group: meet-capacity-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   media:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.base))
     runs-on: ${{ inputs.host || 'ubuntu-24.04' }}
     timeout-minutes: 40
     steps:

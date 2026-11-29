@@ -78,6 +78,8 @@ pnpm test:e2e
 
 `pnpm check` type-checks the page and the server and verifies the import boundaries below; `pnpm test:unit` runs the server's own tests with Node's test runner; `pnpm build` ends by checking the size of the script every visit starts with.
 
+Draft pull requests and components targeting another branch run documentation and static checks. Mark a pull request ready for review against `main` to run the database and browser suites, plus the installer and media checks selected by its changed files. Retargeting a ready pull request to `main` also starts these checks. Documentation-only changes keep their existing link and parity checks. Scheduled and manually requested qualifications remain available.
+
 ## Structure
 
 The workspace is a platform with apps installed on it. `platform/client-core/src` is what every app builds on: the file model and storage, the router, the shell, the editor shell, covers and the UI components. Each app is the `client/` folder of a module, with a manifest, and `apps/web/src/apps/index.ts` lists the installed ones. The server is put together the same way: `apps/api/src/server.ts` lists the `server/` side of the modules, each with a manifest that names what it needs and what it provides, and `platform/server-core/src` starts them in that order. `WORKSPACE_MODULES` chooses which of them a server loads. `platform/core/src/api.ts` describes what the two sides say to each other. Every way into the server asks one place who the caller is, and the modules offer their tools to MCP clients at `POST /workspace-api/mcp` (see [docs/guides/mcp.md](docs/guides/mcp.md)). To add an app or a server module, see [docs/guides/extending.md](docs/guides/extending.md).

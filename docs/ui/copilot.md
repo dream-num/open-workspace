@@ -60,6 +60,8 @@ OWS uses the existing Slides suggestion list for **Summarize this slide**. The a
 
 In the collaborative Slides editor, **Suggest a clearer slide title** opens a plain-text proposal for the active slide’s saved title. **Replace slide title** applies it while the slide and revision match. A later edit requires a fresh suggestion. In desktop Chrome at 1440×747 the panel measured 412×687px and the replacement button measured 378×40px. The shortcut is available for an editable title placeholder containing plain text. With the private Qwen 2.5 0.5B model, the original “This is the plan for the reopening of the East Bridge on Friday” became “East Bridge Reopens on Friday” in one run.
 
+With one native Slides text box selected, **Rewrite this text box for clarity** opens a plain-text preview of its proposed paragraphs. **Replace selected text** commits the words with the original styles. In Chrome at 1440×747, the panel measured 412×687px and the replacement button 378×40px. Google also starts from the selected text box and asks the writer to replace the content after review. [Google Slides desktop reference](https://support.google.com/docs/answer/16488002)
+
 ## Shared Copilot layout (C1, measured on 2026-11-22)
 
 At 1440×900, light theme. Where a value is Gemini's, it is the measure above; where Gemini's side panel is not measured, the value is chosen and says so.
@@ -173,3 +175,16 @@ On SQLite and PostgreSQL, the private Qwen2.5-0.5B-Instruct Q4_K_M model correct
 Google Docs offers Sources → Add from Drive and allows several files in a question. In Workspace the Sources disclosure sits above the existing composer. Searching and selecting documents uses the panel’s existing 14 px text, 20 px line height and 16 px side margins. Its labels remain keyboard accessible. The picker lists readable Docs and Smart Docs files. The open document is always included. A selection that exceeds the combined reading allowance is refused before a model call. [Google Docs source selection](https://support.google.com/docs/answer/14206696)
 
 Desktop Chrome qualification used the production build at 1440 × 900 CSS pixels on SQLite and PostgreSQL. Both native editors selected a file of the other document kind, showed two completed Office reads and displayed the resulting answer.
+
+
+## Chat and its attached documents
+
+In the open conversation or thread, **Summarize with attached Docs** appears among the existing Chat suggestions. At a 1440 × 900 px viewport the desktop panel measured 360 × 900 px and the suggestion measured 234.5 × 38 px. The desktop test captures the suggestion and its answer. [Desktop Chat scenario](../../tests/chat-assistant.spec.ts)
+
+Google Chat documents a conversation summary and a separate summary action under eligible shared files. Workspace offers a combined summary for native Docs and Smart Docs. Other attachment formats remain open in the Business Plus matrix. [Google Chat Help](https://support.google.com/chat/answer/15345722)
+
+## Accepting a document summary
+
+Google Docs lets a writer preview, accept, discard and refresh a summary block. Workspace offers these actions from the existing editor side panel and inserts the accepted paragraph into the native main body at the selected paragraph. A refreshed proposal leaves the accepted wording intact until the author accepts it. If an editor edits, removes or merges the accepted paragraph, refresh stops. [Google Docs desktop workflow](https://support.google.com/docs/answer/15628121)
+
+At 1440 × 900 CSS pixels, the Docs panel measured 412 × 840 px and **Accept summary** measured 378 × 40 px. The Smart Docs panel measured 360 × 900 px and its button measured 327 × 38 px. The browser scenario captures the proposal and accepted body for both formats. [Desktop summary scenario](../../tests/doc-inline-summary.spec.ts)

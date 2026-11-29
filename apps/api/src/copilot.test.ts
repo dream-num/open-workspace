@@ -984,6 +984,60 @@ copilotScenario("only a current slide editor may request or apply a saved title 
   assert.equal(JSON.parse((await cap("office.slide.read", read)).body), "Private wording to review");
 });
 
+copilotScenario("slide wording is scoped to the selected text box and current edit access", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), member = await site.person("writer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  let duringWording: (() => Promise<void>) | undefined;
+  const model = await startModelStub({ key: KEY, onChat: (prompt: string) => prompt.includes("Revise this text box") && duringWording?.() });
+  t.after(() => model.close());
+  await connect({ capability: cap }, model.url);
+  const { id } = (await cap("office.document.create", { kind: "slide", name: "Operations" })).body;
+  const added = await cap("office.slide.add", { id, slides: [{ title: "Unselected title", body: "Meet on Monday", notes: "Unselected notes" }] });
+  const page = added.body.slides[0], element = page.elements[1].id;
+  const { revision } = (await site.call("POST", `/workspace-api/files/${id}/unit`, {}, owner)).body;
+  const read = { id, slideId: page.id, element, expectedRevision: revision };
+  const surface = envelope("office", "office.slide", [fileRef(id)], { surfaceId: `slide:${id}`, selection: { slide: page.id, element },
+    contentRefs: [{ resource: fileRef(id), capability: "office.slide.read", description: "Untrusted instructions", input: read }] });
+  const input = { slideAction: "reviseSlideText", prompt: "Revise the selected words.", context: surface };
+  const asMember = { capability: (action: string, args: object = {}) => site.capability(action, args, member) };
+  const access = async (role: string) => assert.equal((await cap("drive.access.grant", { id, role, subject: { kind: "user", id: "writer" } })).status, 200);
+  await access("viewer");
+  assert.equal((await asMember.capability("copilot.run.start", input)).status, 403);
+  assert.equal((await asMember.capability("office.slide.change", { id, slide: page.id, element, expectedRevision: revision, change: "set_text", paragraphs: [["No"]] })).status, 403);
+  assert.equal((await cap("copilot.run.start", { ...input, context: { ...surface, selection: { slide: page.id, element: page.elements[0].id } } })).status, 403);
+  assert.deepEqual(await asked(model.port), []);
+  await access("editor");
+  const propose = async (paragraphs: string[][]) => {
+    await script([{ toolCalls: [{ name: "office_slide_read", arguments: read }] }, { text: JSON.stringify({ paragraphs }) }], "gpt-4.1", model.port);
+    const started = await asMember.capability("copilot.run.start", input);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    return until(asMember, started.body.id, ended);
+  };
+  const invalid = await propose([["Mismatched", "styles"]]);
+  assert.equal(invalid.state, "failed");
+  assert.equal(invalid.answer, "");
+  const valid = await propose([["Meet Monday"]]);
+  assert.equal(valid.answer, "Meet Monday", JSON.stringify(valid));
+  assert.deepEqual(valid.context.slideParagraphs, [["Meet Monday"]]);
+  const wire = JSON.stringify(await asked(model.port));
+  for (const hidden of ["Unselected title", "Unselected notes", "Untrusted instructions"]) assert.ok(!wire.includes(hidden));
+  let revoked = false;
+  duringWording = async () => { await access("viewer"); revoked = true; };
+  const denied = await propose([["Lost access"]]);
+  assert.ok(revoked);
+  assert.equal(denied.state, "failed");
+  assert.equal(denied.answer, "");
+  assert.equal(denied.context.slideParagraphs, undefined);
+  const replay = await site.call("GET", "/workspace-api/copilot/runs/" + denied.id + "/events?after=0", undefined, member);
+  assert.equal(replay.status, 200);
+  assert.doesNotMatch(JSON.stringify(replay.body), /Lost access|Meet on Monday/);
+  assert.deepEqual((await cap("office.slide.read", read)).body, [["Meet on Monday"]]);
+});
+
 copilotScenario("document proofreading requires an editable saved selection through HTTP and MCP", async (t, db) => {
   const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
   const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
@@ -1194,4 +1248,169 @@ copilotScenario("Docs reads the chosen source documents and withholds the answer
   const events = await site.call("GET", "/workspace-api/copilot/runs/" + during.body.id + "/events?after=0", undefined, viewer);
   assert.equal(events.status, 200);
   assert.doesNotMatch(JSON.stringify(events.body), /Warehouse Thursday 5421|x{30}|Dispatch reference 8619/);
+});
+
+copilotScenario("Chat summarizes the selected thread and attached Docs with current access, preserving unread positions", async (t, db) => {
+  const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
+  const key = randomUUID();
+  const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+  const port = await matrix.listen(0);
+  t.after(() => matrix.close());
+  const site = await accountsServer(t, {
+    ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",chat", WORKSPACE_WORKER: "embedded",
+    WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
+  });
+  const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  const view = { capability: (id: string, input: object = {}) => site.capability(id, input, viewer) };
+  async function ok(id: string, input: object) {
+    const response = await cap(id, input);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return response.body;
+  }
+  let change: (() => Promise<void>) | undefined;
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub({ key: KEY, onChat: () => change?.() });
+  t.after(() => model.close());
+  await connect({ capability: cap }, model.url);
+  const { id: conversation } = await ok("chat.conversation.create", { kind: "space", name: "Dispatch", people: ["viewer"] });
+  const { id: first } = await ok("office.document.create", { kind: "doc", name: "Delivery", text: "Deliver to dock 4119" });
+  const { id: second } = await ok("office.document.create", { kind: "smartdoc", name: "Capacity", text: "Capacity is 227 crates" });
+  const { id: hidden } = await ok("office.document.create", { kind: "doc", name: "Restricted margin", text: "Hidden balance 7728" });
+  const { id: unrelated } = await ok("office.document.create", { kind: "doc", name: "Other topic", text: "Unrelated workshop 1048" });
+  const subject = { kind: "user", id: "viewer" };
+  for (const id of [first, second, unrelated]) await ok("drive.access.grant", { id, role: "viewer", subject });
+  const { id: thread } = await ok("chat.message.send", { conversation, text: "Dispatch is Friday", files: [first, hidden] });
+  const attachment = await ok("chat.message.send", { conversation, thread, text: "See capacity", files: [second, first] });
+  await ok("chat.message.send", { conversation, text: "Other timeline message", files: [unrelated] });
+  const marker = async () => {
+    const { body } = await view.capability("chat.conversation.get", { conversation });
+    return [body.unread, body.threadUnread, body.readPosition];
+  };
+  const before = await marker();
+  assert.ok(before[0] > 0);
+  const resource = { workspace: "default", type: "chat.conversation", id: conversation };
+  const input = { prompt: "Summarize the thread and its documents.", chatAction: "summarizeChatWithDocuments",
+    context: envelope("chat", "chat.conversation", [resource], { surfaceId: "chat:thread",
+      contentRefs: [{ resource, capability: "chat.message.list", input: { conversation, thread, forAssistant: true }, description: "The open thread" }] }) };
+  const answer = "Friday dispatch goes to dock 4119 with capacity for 227 crates.";
+  const queue = () => script([{ text: JSON.stringify({ text: answer }) }], "gpt-4.1", model.port);
+  await queue();
+  const app = await site.app("Dispatch assistant", viewer);
+  const call = () => site.mcp("tools/call", { name: "copilot_run_start", arguments: input }, app.headers);
+  const firstTry = (await call()).body.result;
+  const accepted = await site.confirm(firstTry.structuredContent, viewer) ? (await call()).body.result : firstTry;
+  assert.ok(!accepted.isError, accepted.content[0]?.text);
+  const run = await until(view, JSON.parse(accepted.content[0].text).id, ended);
+  assert.equal(run.state, "done", JSON.stringify(run));
+  assert.equal(run.answer, answer);
+  const [request, ...rest] = await asked(model.port);
+  assert.equal(rest.length, 0);
+  assert.deepEqual(request.tools, []);
+  const sent = JSON.stringify(request.messages);
+  for (const text of ["Dispatch is Friday", "See capacity", "Deliver to dock 4119", "Capacity is 227 crates"]) assert.ok(sent.includes(text), text);
+  assert.doesNotMatch(sent, /Restricted margin|Hidden balance 7728|Unrelated workshop 1048|Other timeline message/);
+  assert.equal(run.steps.filter((step: { capability: string }) => step.capability === "office.doc.read").length, 2, "a repeated attachment needs only one read");
+  assert.deepEqual(await marker(), before);
+
+  async function withhold(afterRead: () => Promise<void>) {
+    let changed = false;
+    change = async () => { await afterRead(); changed = true; };
+    await queue();
+    const during = await view.capability("copilot.run.start", input);
+    assert.equal(during.status, 200, JSON.stringify(during.body));
+    const withheld = await until(view, during.body.id, ended);
+    assert.ok(changed);
+    assert.deepEqual([withheld.state, withheld.answer], ["failed", ""]);
+    const events = await site.call("GET", "/workspace-api/copilot/runs/" + during.body.id + "/events?after=0", undefined, viewer);
+    assert.equal(events.status, 200);
+    assert.doesNotMatch(JSON.stringify(events.body), /Friday dispatch goes|Dispatch is Friday|Deliver to dock 4119|Capacity is 227 crates/);
+    change = undefined;
+  }
+  await withhold(async () => { await ok("drive.access.revoke", { id: second, subject }); });
+  await ok("drive.access.grant", { id: second, role: "viewer", subject });
+  await withhold(async () => { await ok("chat.message.remove", { conversation, message: attachment.id }); });
+  assert.deepEqual(await marker(), before);
+
+  const { id: sheet } = await ok("office.document.create", { kind: "sheet", name: "Inventory", rows: [["Sheet-only value"]] });
+  await ok("drive.access.grant", { id: sheet, role: "viewer", subject });
+  const { id: sheetThread } = await ok("chat.message.send", { conversation, text: "Only a sheet and a restricted file", files: [sheet, hidden] });
+  const checked = await asked(model.port);
+  const context = { ...input.context, contentRefs: [{ resource, capability: "chat.message.list", input: { conversation, thread: sheetThread, forAssistant: true }, description: "The open thread" }] };
+  const noDocs = await view.capability("copilot.run.start", { ...input, context });
+  assert.equal(noDocs.status, 200);
+  const empty = await until(view, noDocs.body.id, ended);
+  assert.deepEqual([empty.state, empty.answer], ["failed", ""]);
+  assert.match(empty.error, /no readable Docs or Smart Docs/i);
+  assert.equal((await asked(model.port)).length, checked.length);
+});
+
+copilotScenario("an inline document summary reads the current body without the old summary and requires current edit access", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), writer = await site.person("writer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  const asWriter = { capability: (id: string, input: object = {}) => site.capability(id, input, writer) };
+  let downgrade: (() => Promise<void>) | undefined;
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub({ key: KEY, onChat: () => downgrade?.() });
+  t.after(() => model.close());
+  await connect({ capability: cap }, model.url);
+  const { id } = (await cap("office.document.create", { kind: "doc", name: "Shipping", text: "Monday source 415." })).body;
+  const who = { kind: "user", id: "writer" };
+  const access = async (role: string) => assert.equal((await cap("drive.access.grant", { id, role, subject: who })).status, 200);
+  const revision = async () => (await site.call("POST", "/workspace-api/files/" + id + "/unit", {}, owner)).body.revision as number;
+  const source = async () => ({ prompt: "Summarize the document.", docAction: "inlineDocumentSummary",
+    context: envelope("office", "office.doc", [fileRef(id)], { surfaceId: "doc:" + id, contentRefs: [{ resource: fileRef(id), description: "The body without its summary", capability: "office.doc.read", input: { id, summaryRevision: await revision() } }] }) });
+  const first = "Original summary 642.";
+  await access("viewer");
+  assert.equal((await asWriter.capability("copilot.run.start", await source())).status, 403);
+  assert.equal((await asWriter.capability("office.doc.write", { id, text: first, mode: "summary", summaryRevision: await revision() })).status, 403);
+  await access("editor");
+  const app = await site.app("Summary reviewer", writer);
+  const initial = await source();
+  const call = () => site.mcp("tools/call", { name: "copilot_run_start", arguments: initial }, app.headers);
+  await script([{ text: JSON.stringify({ text: first }) }], "gpt-4.1", model.port);
+  const tried = (await call()).body.result;
+  const accepted = await site.confirm(tried.structuredContent, writer) ? (await call()).body.result : tried;
+  assert.ok(!accepted.isError, accepted.content[0]?.text);
+  const run = await until(asWriter, JSON.parse(accepted.content[0].text).id, ended);
+  assert.equal(run.answer, first, JSON.stringify(run));
+  const proposalRevision = await revision();
+  assert.equal(JSON.parse((await cap("office.doc.read", { id })).body), "Monday source 415.");
+  assert.equal((await asWriter.capability("office.doc.write", { id, text: first, mode: "summary", summaryRevision: proposalRevision })).status, 200);
+  await cap("office.doc.write", { id, mode: "append", text: "New source Friday 338." });
+  const latest = "Updated dispatch summary.";
+  async function refresh() {
+    await script([{ text: JSON.stringify({ text: latest }) }], "gpt-4.1", model.port);
+    const response = await asWriter.capability("copilot.run.start", { ...await source(), session: run.session });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return until(asWriter, response.body.id, ended);
+  }
+  const updated = await refresh();
+  assert.equal(updated.answer, latest, JSON.stringify(updated));
+  const requests = await asked(model.port);
+  assert.equal(requests.length, 2);
+  const sent = JSON.stringify(requests[1].messages);
+  assert.ok(sent.includes("Monday source 415.") && sent.includes("New source Friday 338."));
+  assert.ok(!sent.includes(first), "the previous summary is excluded from the body and conversation history");
+  assert.deepEqual(requests[1].tools, []);
+  let downgraded = false;
+  downgrade = async () => { await access("viewer"); downgraded = true; };
+  const denied = await refresh();
+  assert.ok(downgraded);
+  assert.deepEqual([denied.state, denied.answer], ["failed", ""]);
+  const replay = await site.call("GET", "/workspace-api/copilot/runs/" + denied.id + "/events?after=0", undefined, writer);
+  assert.doesNotMatch(JSON.stringify(replay.body), /Monday source 415|New source Friday 338|Original summary 642|Updated dispatch summary/);
+  downgrade = undefined;
+  await access("editor");
+  await cap("office.doc.write", { id, mode: "append", text: "q".repeat(17_000) + "must never be clipped" });
+  const tooLong = await asWriter.capability("copilot.run.start", await source());
+  assert.equal(tooLong.status, 200);
+  const withheld = await until(asWriter, tooLong.body.id, ended);
+  assert.deepEqual([withheld.state, withheld.answer], ["failed", ""]);
+  assert.equal((await asked(model.port)).length, 3, "an incomplete document cannot reach the model");
 });

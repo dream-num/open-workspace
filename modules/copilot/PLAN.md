@@ -2,7 +2,7 @@
 
 Docs and Smart Docs offer a summary, a rewrite proposal or reviewed spelling and grammar corrections for an acknowledged selection. The server gives the chosen model only that passage read. The author can replace the matching saved selection with the reviewed plain text; a changed selection or revision requires a fresh proposal.
 
-Slides editors can request wording for the plain-text title of the active slide. The model must read the title at the saved revision. Only the author’s **Replace slide title** action writes it, subject to current edit permission and the same revision.
+Slides editors can request wording for the plain-text title of the active slide. The model must read the title at the saved revision. Only the author’s **Replace slide title** action writes it, subject to current edit permission and the same revision. With a text box selected, **Rewrite this text box for clarity** reads just that element. The exact proposed paragraphs appear together. **Replace selected text** applies their reviewed spans to the same element.
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
@@ -203,6 +203,8 @@ Copilot provides `AGENT_RUNS` for an author's Chat mention and for AP8's own-too
 
 `apps/api/src/mentioned-tool.test.ts` exercises real Automation tasks and Copilot runs over HTTP and MCP on SQLite and PostgreSQL (AGP-AT-08). `server/mention-runs.test.ts` checks which connection supplied tool data, a prompt-only answer and an incomplete report. The API suite checks that a second member sees the waiting state while the question and personal result stay private. Automation owns parking the task on a question, reattaching after the answer and deciding which readers may see the result. AP3's confirmations (AGP-031) own approval delivery across processes.
 
+- [x] Propose, discard, insert and refresh one reviewed main-body summary in a native Doc or Smart Doc (COP-03, COP-09). [Desktop scenario](../../tests/doc-inline-summary.spec.ts)
+
 ## AP2.1 One decision for every way in
 
 The policy provider supplies the deciding rule and level for the registry. Runs and proposals use that decision. A confirmed inside-agent call carries the fingerprint of the input the person approved.
@@ -214,5 +216,7 @@ For an outside app reading or changing its person's existing agent, Copilot look
 The two Sheets reading shortcuts limit the configured model to the active tab or selected A1 range. Workbook inventory and write tools stay outside these calls.
 
 - [x] Summarize the unread timeline and followed thread replies of one selected Chat Home conversation. Chat supplies the reader's unread subset to the existing bounded summary flow.
+
+- [x] Read one selected Chat timeline and its accessible native Docs and Smart Docs attachments for a combined summary, preserving read markers. The API tests change access and remove an attached message while the model is responding.
 
 The Docs panel's Sources control includes other readable Docs and Smart Docs files in a question (COP-03, COP-09). The selected documents are read through the ordinary Office capability, and access to every source is checked again before the answer. The HTTP, MCP and desktop cases are in [copilot.test.ts](../../apps/api/src/copilot.test.ts) and [copilot.spec.ts](../../tests/copilot.spec.ts).

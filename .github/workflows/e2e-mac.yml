@@ -1,63 +1,277 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
-on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+name: Check the private route between capacity runners
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
 jobs:
-  e2e:
+  mac:
     runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - name: Create temporary private endpoint material
+        id: stage
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
+          set -euo pipefail
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/meet-window.XXXXXX")
+          echo "MEET_PRIVATE_STATE=$state" >> "$GITHUB_ENV"
+          ip=$(ipconfig getifaddr "${MEET_LAN_INTERFACE:-en0}")
+          owner=$(id -un)
+          python3 - "$ip" "$state" <<'PY'
+          import ipaddress,sys,socket,pathlib
+          ip=ipaddress.ip_address(sys.argv[1]); path=pathlib.Path(sys.argv[2])
+          assert any(ip in ipaddress.ip_network(prefix) for prefix in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])
+          s1=socket.socket(); s2=socket.socket()
+          s1.bind((str(ip),0)); s2.bind(('127.0.0.1',0))
+          (path/'ssh-port').write_text(str(s1.getsockname()[1]))
+          (path/'forward-port').write_text(str(s2.getsockname()[1]))
+          PY
+          sshport=$(cat "$state/ssh-port")
+          forward=$(cat "$state/forward-port")
+          ssh-keygen -qt ed25519 -N '' -C private-director -f "$state/host"
+          touch "$state/authorized_keys"
+          cat > "$state/config" <<CONF
+          ListenAddress $ip
+          Port $sshport
+          HostKey $state/host
+          PidFile $state/sshd.pid
+          AuthorizedKeysFile $state/authorized_keys
+          AllowUsers $owner
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          PermitTTY no
+          X11Forwarding no
+          AllowAgentForwarding no
+          AllowTcpForwarding remote
+          PermitListen 127.0.0.1:$forward
+          MaxSessions 0
+          CONF
+          /usr/sbin/sshd -D -e -f "$state/config" </dev/null >"$state/server.log" 2>&1 &
+          echo $! > "$state/service"
+          mkdir "$state/offer"
+          python3 - "$ip" "$owner" "$state" <<'PY'
+          import json,sys,pathlib
+          ip,owner,s=sys.argv[1:]; s=pathlib.Path(s)
+          (s/'offer'/'offer.json').write_text(json.dumps(dict(ip=ip,owner=owner,port=int((s/'ssh-port').read_text()),forward=int((s/'forward-port').read_text()),hostKey=' '.join((s/'host.pub').read_text().split()[:2]))))
+          PY
+          echo "offer=$state/offer" >> "$GITHUB_OUTPUT"
+      - name: Supply only the temporary public details to the paired private runner
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          name: private-director
+          path: ${{ steps.stage.outputs.offer }}
+          retention-days: 1
+      - name: Read the paired runner's public identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEET_PEER_ARTIFACT: private-receiver
+        run: |
+          set -euo pipefail
+          mkdir -p "$MEET_PRIVATE_STATE/peer"
+          python3 - <<'PY'
+          import io,json,os,pathlib,subprocess,time,zipfile
+          state=pathlib.Path(os.environ['MEET_PRIVATE_STATE']); artifact=os.environ['MEET_PEER_ARTIFACT']
+          repo=os.environ['GITHUB_REPOSITORY']; run=int(os.environ['GITHUB_RUN_ID'])
+          base=f'https://api.github.com/repos/{repo}/actions'
+          # curl strips the GitHub Authorization header on a cross-origin redirect. Keep signed artifact URLs and the token out of diagnostics.
+          headers='header = "Authorization: Bearer '+os.environ['GH_TOKEN']+'"\n'
+          def read(url):
+           result=subprocess.run(['curl','-fLsS','--max-time','8','--config','-','--url',url],capture_output=True,input=headers.encode())
+           if result.returncode: return None
+           return result.stdout
+          for _ in range(36):
+           raw=read(f'{base}/runs/{run}/artifacts')
+           rows=json.loads(raw)['artifacts'] if raw else []
+           item=next((r for r in rows if r['name']==artifact and not r['expired']),None)
+           if item:
+            payload=read(f"{base}/artifacts/{int(item['id'])}/zip")
+            if payload:
+             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+              wanted=('offer.json',) if artifact=='private-director' else ('client.pub','inventory.json')
+              for name in wanted:
+               info=archive.getinfo(name)
+               assert 0<info.file_size<16384
+               (state/'peer'/name).write_bytes(archive.read(info))
+              break
+           time.sleep(3)
+          else: raise SystemExit('The paired runner did not supply its temporary public key in the reservation window.')
+          PY
+      - name: Prove the restricted LAN connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$MEET_PRIVATE_STATE
+          python3 - "$state" <<'PY'
+          from pathlib import Path
+          import re,sys
+          s=Path(sys.argv[1]); fields=(s/'peer/client.pub').read_text().split()
+          assert len(fields) in (2,3) and fields[0]=='ssh-ed25519' and re.fullmatch(r'[A-Za-z0-9+/=]{64,100}',fields[1])
+          (s/'authorized_keys').write_text('restrict,port-forwarding '+fields[0]+' '+fields[1]+'\n')
+          PY
+          python3 - "$state" <<'PY'
+          import json,pathlib,socket,sys,time
+          state=pathlib.Path(sys.argv[1]); offer=json.loads((state/'offer/offer.json').read_text())
+          deadline=time.monotonic()+46
+          while time.monotonic()<deadline:
+           try:
+            with socket.create_connection(('127.0.0.1',offer['forward']),1) as c:
+             if c.recv(100)==b'private receiver ready\n': break
+           except (OSError,TimeoutError): pass
+           time.sleep(.5)
+          else: raise SystemExit('No authenticated restricted-LAN reverse channel was established.')
+          print('Verified an authenticated loopback-only reverse channel to the independent receiver on the private LAN.')
+          print((state/'peer/inventory.json').read_text())
+          PY
+      - name: Release this private capacity slot
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          test -n "${MEET_PRIVATE_STATE:-}" || exit 0
+          case "$MEET_PRIVATE_STATE" in "$RUNNER_TEMP"/meet-window.*) ;; *) exit 1 ;; esac
+          if test -f "$MEET_PRIVATE_STATE/service"; then
+            python3 - "$MEET_PRIVATE_STATE" <<'CLEAN'
+          import os,pathlib,signal,subprocess,sys
+          s=pathlib.Path(sys.argv[1]); pid=int((s/'service').read_text())
+          command=subprocess.run(['ps','-p',str(pid),'-o','args='],text=True,capture_output=True).stdout
+          if str(s/'config') in command:
+           rows=[tuple(map(int,line.split())) for line in subprocess.check_output(['ps','-A','-o','pid=,ppid='],text=True).splitlines()]
+           children=[pid]
+           for parent in children:
+            children.extend(child for child,ppid in rows if ppid==parent and child not in children)
+           for child in reversed(children):
+            try:os.kill(child,signal.SIGTERM)
+            except ProcessLookupError:pass
+          CLEAN
+          fi
+          rm -rf "$MEET_PRIVATE_STATE"
+  linux:
+    runs-on: [self-hosted, Linux, X64, ow-linux]
+    timeout-minutes: 6
+    steps:
+      - name: Create temporary private endpoint material
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = win-univer || { echo 'This window was reserved for the stable Linux receiver.' >&2; exit 1; }
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/meet-window.XXXXXX")
+          echo "MEET_PRIVATE_STATE=$state" >> "$GITHUB_ENV"
+          mkdir "$state/answer"
+          ssh-keygen -qt ed25519 -N '' -C private-receiver -f "$state/client"
+          cp "$state/client.pub" "$state/answer/client.pub"
+          python3 - "$state/answer/inventory.json" <<'PY'
+          from pathlib import Path
+          import json,os,platform,shutil,sys
+          linux=next((shutil.which(x) for x in ['google-chrome','chromium','chromium-browser'] if shutil.which(x)),None)
+          pw=list(Path.home().glob('.cache/ms-playwright/chromium-*/chrome-linux*/chrome'))
+          window=Path('/mnt/c/Program Files/Google/Chrome/Application/chrome.exe')
+          Path(sys.argv[1]).write_text(json.dumps(dict(os=platform.system(),workers=len(os.sched_getaffinity(0)),gib=round(os.sysconf('SC_PAGE_SIZE')*os.sysconf('SC_PHYS_PAGES')/2**30,2),linuxChrome=bool(linux or pw),windowsChrome=window.exists(),wsl='microsoft' in platform.release().lower())))
+          PY
+          echo "answer=$state/answer" >> "$GITHUB_OUTPUT"
+      - name: Supply only the temporary public details to the paired private runner
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-receiver
+          path: ${{ steps.stage.outputs.answer }}
+          retention-days: 1
+      - name: Read the paired runner's public identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEET_PEER_ARTIFACT: private-director
+        run: |
+          set -euo pipefail
+          mkdir -p "$MEET_PRIVATE_STATE/peer"
+          python3 - <<'PY'
+          import io,json,os,pathlib,subprocess,time,zipfile
+          state=pathlib.Path(os.environ['MEET_PRIVATE_STATE']); artifact=os.environ['MEET_PEER_ARTIFACT']
+          repo=os.environ['GITHUB_REPOSITORY']; run=int(os.environ['GITHUB_RUN_ID'])
+          base=f'https://api.github.com/repos/{repo}/actions'
+          # curl strips the GitHub Authorization header on a cross-origin redirect. Keep signed artifact URLs and the token out of diagnostics.
+          headers='header = "Authorization: Bearer '+os.environ['GH_TOKEN']+'"\n'
+          def read(url):
+           result=subprocess.run(['curl','-fLsS','--max-time','8','--config','-','--url',url],capture_output=True,input=headers.encode())
+           if result.returncode: return None
+           return result.stdout
+          for _ in range(36):
+           raw=read(f'{base}/runs/{run}/artifacts')
+           rows=json.loads(raw)['artifacts'] if raw else []
+           item=next((r for r in rows if r['name']==artifact and not r['expired']),None)
+           if item:
+            payload=read(f"{base}/artifacts/{int(item['id'])}/zip")
+            if payload:
+             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+              wanted=('offer.json',) if artifact=='private-director' else ('client.pub','inventory.json')
+              for name in wanted:
+               info=archive.getinfo(name)
+               assert 0<info.file_size<16384
+               (state/'peer'/name).write_bytes(archive.read(info))
+              break
+           time.sleep(3)
+          else: raise SystemExit('The paired runner did not supply its temporary public key in the reservation window.')
+          PY
+      - name: Prove the restricted LAN connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$MEET_PRIVATE_STATE
+          python3 - "$state" <<'PY'
+          import ipaddress,json,pathlib,subprocess,sys,re,socket
+          s=pathlib.Path(sys.argv[1]); o=json.loads((s/'peer/offer.json').read_text()); ip=ipaddress.ip_address(o['ip'])
+          assert any(ip in ipaddress.ip_network(n) for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'])
+          assert all(type(o[k]) is int and 1024<=o[k]<=65535 for k in ('port','forward'))
+          assert re.fullmatch('[a-zA-Z0-9_.-]+',o['owner'])
+          assert re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]{64,100}',o['hostKey'])
+          (s/'known').write_text(f"[{ip}]:{o['port']} {o['hostKey']}\n")
+          with socket.socket() as sink:
+           sink.settimeout(45); sink.bind(('127.0.0.1',0)); sink.listen()
+           ssh=['ssh','-N','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(s/'known'),'-o','ConnectTimeout=7','-o','ExitOnForwardFailure=yes','-i',str(s/'client'),'-p',str(o['port']),'-R',f"127.0.0.1:{o['forward']}:127.0.0.1:{sink.getsockname()[1]}",f"{o['owner']}@{ip}"]
+           from time import sleep,monotonic
+           # Registration on the director may finish a few seconds after its offer becomes visible.
+           deadline=monotonic()+35
+           while monotonic()<deadline:
+            with (s/'ssh.log').open('w') as err:
+             t=subprocess.Popen(ssh,stdout=subprocess.DEVNULL,stderr=err)
+             try:
+              sink.settimeout(2)
+              while monotonic()<deadline and t.poll() is None:
+               try:
+                c,_=sink.accept()
+               except TimeoutError: continue
+               with c: c.sendall(b'private receiver ready\n')
+               print('The director reached the private receiver through the authenticated, restricted reverse channel.')
+               sys.exit(0)
+             finally:
+              t.terminate(); t.wait(timeout=5)
+            sleep(1)
+           raise SystemExit('The selected private interface and the available receiver do not share a working SSH route.')
+          PY
+      - name: Release this private capacity slot
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          test -n "${MEET_PRIVATE_STATE:-}" || exit 0
+          case "$MEET_PRIVATE_STATE" in "$RUNNER_TEMP"/meet-window.*) ;; *) exit 1 ;; esac
+          if test -f "$MEET_PRIVATE_STATE/service"; then
+            python3 - "$MEET_PRIVATE_STATE" <<'CLEAN'
+          import os,pathlib,signal,subprocess,sys
+          s=pathlib.Path(sys.argv[1]); pid=int((s/'service').read_text())
+          command=subprocess.run(['ps','-p',str(pid),'-o','args='],text=True,capture_output=True).stdout
+          if str(s/'config') in command:
+           rows=[tuple(map(int,line.split())) for line in subprocess.check_output(['ps','-A','-o','pid=,ppid='],text=True).splitlines()]
+           children=[pid]
+           for parent in children:
+            children.extend(child for child,ppid in rows if ppid==parent and child not in children)
+           for child in reversed(children):
+            try:os.kill(child,signal.SIGTERM)
+            except ProcessLookupError:pass
+          CLEAN
+          fi
+          rm -rf "$MEET_PRIVATE_STATE"

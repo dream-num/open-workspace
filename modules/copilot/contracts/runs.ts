@@ -176,7 +176,7 @@ export const mailActions = ["summarizeConversation", "draftReply"] as const;
 export type MailAction = typeof mailActions[number];
 
 /** Chat shortcuts read only the chosen timeline or thread. A reply stays with its author until they choose to send it. */
-export const chatActions = ["summarizeChat", "summarizeUnreadChat", "draftChatReply"] as const;
+export const chatActions = ["summarizeChat", "summarizeUnreadChat", "summarizeChatWithDocuments", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
 
 export const slideActions = ["summarizeSlide", "suggestSlideTitle"] as const;

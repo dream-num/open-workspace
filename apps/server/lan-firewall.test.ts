@@ -48,7 +48,7 @@ test("only the site's verified HTTPS port and its enrolled, reachable media UDP 
 test("firewalld renews only the acquired runtime rules, and preserves pre-existing and concurrently added rules", async () => {
   const tcp = { ...lan, ports: "18443", protocol: "tcp" };
   const udp = { ...lan, ports: "24018-24020", protocol: "udp" };
-  let now = 0, priority = 17999;
+  let now = 0, priority = 17999, members = "eth0", fallback = "public", sources = "";
   const rules = new Set<string>(), removed: string[] = [];
   const permanent = 'rule priority="18000" family="ipv4" source address="192.168.64.0/24" destination address="' + ip + '" port port="18443" protocol="tcp" accept';
   rules.add(permanent);
@@ -56,7 +56,10 @@ test("firewalld renews only the acquired runtime rules, and preserves pre-existi
   const leases = firewalldLeases({ now: () => now, priority: () => ++priority, async run(args: string[]) {
     const ok = { status: 0, stdout: "", stderr: "" };
     if (args[0] === "--get-zone-of-interface=eth0") return { ...ok, stdout: "internal" };
+    if (args[0] === "--get-default-zone") return { ...ok, stdout: fallback };
     assert.equal(args[0], "--zone=internal");
+    if (args[1] === "--list-interfaces") return { ...ok, stdout: members };
+    if (args[1] === "--list-sources") return { ...ok, stdout: sources };
     const [action, ...rest] = args[1].split("=");
     const text = rest.join("=");
     if (action === "--query-rich-rule") return { ...ok, status: rules.has(text) ? 0 : 1 };
@@ -80,5 +83,14 @@ test("firewalld renews only the acquired runtime rules, and preserves pre-existi
   assert.equal(rules.size, 3);
   assert.equal(removed.length, 2);
   await leases.clear();
+  assert.deepEqual([...rules], [permanent, concurrent]);
+  members = "eth0 eth1";
+  await assert.rejects(leases.sync([tcp]), /exclusive/);
+  members = "eth0";
+  fallback = "internal";
+  await assert.rejects(leases.sync([tcp]), /exclusive/);
+  fallback = "public";
+  sources = "192.168.32.0/24";
+  await assert.rejects(leases.sync([tcp]), /exclusive/);
   assert.deepEqual([...rules], [permanent, concurrent]);
 });

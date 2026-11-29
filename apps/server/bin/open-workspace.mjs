@@ -146,7 +146,7 @@ if (command === "start" || command.startsWith("--")) {
     const stopped = new AbortController();
     process.once("SIGTERM", () => stopped.abort());
     process.once("SIGINT", () => stopped.abort());
-    await watchFirewall(current, stopped.signal, () => console.error("The private firewall rules could not be refreshed."));
+    await watchFirewall(current, stopped.signal, () => console.error("Private firewall admission is paused. Check the enrolled HTTPS address, active firewalld and the interface’s exclusive non-default zone."));
   }
 } else if (command === "https" && ["init", "renew"].includes(args[1])) {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, ...(args[1] === "init" ? { ip: { type: "string" } } : {}) } });

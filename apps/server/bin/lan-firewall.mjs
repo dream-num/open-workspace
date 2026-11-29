@@ -99,16 +99,23 @@ export function firewalldLeases({ run = firewall, now = Date.now, priority = () 
   }
   async function zoneOf(name) {
     const active = await run(["--get-zone-of-interface=" + name]);
-    if (active.status === 0 && /^[\w-]+$/.test(active.stdout)) return active.stdout;
-    if (active.stdout !== "no zone") throw new Error("Cannot identify the active firewalld zone.");
+    if (active.stdout === "no zone") throw new Error("The enrolled LAN needs an explicitly assigned firewalld zone.");
+    if (active.status !== 0 || !/^[\w-]+$/.test(active.stdout)) throw new Error("Cannot identify the active firewalld zone.");
+    const zone = active.stdout;
     const fallback = await command(["--get-default-zone"]);
-    if (!/^[\w-]+$/.test(fallback.stdout)) throw new Error("Cannot identify the default firewalld zone.");
-    return fallback.stdout;
+    const interfaces = await command(["--zone=" + zone, "--list-interfaces"]);
+    const sources = await command(["--zone=" + zone, "--list-sources"]);
+    // Rich rules match a zone, not a NIC. Implicit interfaces and source-based zones may admit other ingress.
+    if (fallback.stdout === zone || interfaces.stdout !== name || sources.stdout !== "") {
+      throw new Error("The enrolled LAN needs an exclusive non-default firewalld zone without source bindings.");
+    }
+    return zone;
   }
   async function sync(endpoints) {
-    const wanted = new Map();
+    const wanted = new Map(), zones = new Map();
     for (const endpoint of endpoints) {
-      const zone = await zoneOf(endpoint.name);
+      if (!zones.has(endpoint.name)) zones.set(endpoint.name, await zoneOf(endpoint.name));
+      const zone = zones.get(endpoint.name);
       const selection = 'source address="' + endpoint.subnet + '" destination address="' + endpoint.ip +
         '" port port="' + endpoint.ports + '" protocol="' + endpoint.protocol + '" accept';
       wanted.set(zone + " " + selection, { zone, selection });

@@ -1,6 +1,7 @@
+import { prepareSpeechWindows } from "./speech-windows.ts";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { recorderObjects } from "./objects.ts";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MediaRtpCodec, MediaRtpParameters, MediaSrtpParameters } from "@open-workspace/core/media-service";
@@ -55,7 +56,7 @@ interface Run { startNumber: number; startedMs: number; ended?: "stopped" | "cut
 interface Track {
   trackId: string; kind: "audio" | "video"; state: RecorderTrack["state"]; port: number; reason?: string;
   codec?: MediaRtpCodec; container?: (typeof containers)[string]; sdp?: string; process?: ChildProcess; starting?: Promise<void>; stopping?: Promise<void>;
-  firstPacketMs?: number; endMs?: number; runs: Run[]; interrupted: number;
+  prepareSpeech?: boolean; firstPacketMs?: number; endMs?: number; runs: Run[]; interrupted: number;
 }
 interface Session {
   recordingId: string; workspace: string; mode: string; openedAt: number; state: RecorderSession["state"]; stoppedMs?: number;
@@ -64,6 +65,7 @@ interface Session {
 
 export function createRecorder(options: RecorderOptions) {
   const now = options.now ?? Date.now;
+  const objectOf = recorderObjects(options.ffprobe);
   const bootId = randomUUID();
   const sessions = new Map<string, Session>();
   const operations = new Map<string, { method: string; answer: unknown }>();
@@ -173,29 +175,6 @@ export function createRecorder(options: RecorderOptions) {
     return track.stopping;
   }
 
-  async function probe(path: string): Promise<{ playable: boolean; durationMs: number }> {
-    return new Promise((resolve) => {
-      const child = spawn(options.ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path], { stdio: ["ignore", "pipe", "ignore"] });
-      const parts: Buffer[] = [];
-      child.stdout.on("data", (chunk: Buffer) => parts.push(chunk));
-      child.once("error", () => resolve({ playable: false, durationMs: 0 }));
-      child.once("exit", (code) => {
-        try {
-          const found = JSON.parse(Buffer.concat(parts).toString()) as { format?: { duration?: string }; streams?: unknown[] };
-          const durationMs = Math.round(Number(found.format?.duration ?? 0) * 1000);
-          resolve({ playable: code === 0 && (found.streams?.length ?? 0) > 0 && durationMs > 0, durationMs });
-        } catch { resolve({ playable: false, durationMs: 0 }); }
-      });
-    });
-  }
-  async function objectOf(folder: string, name: string, mediaType: string): Promise<RecorderObject> {
-    const path = join(folder, name);
-    const { playable, durationMs } = await probe(path);
-    const hash = createHash("sha256");
-    let size = 0;
-    for await (const chunk of createReadStream(path)) { hash.update(chunk as Buffer); size += (chunk as Buffer).length; }
-    return { name, mediaType, size, sha256: hash.digest("hex"), durationMs, playable };
-  }
   async function joinSegments(folder: string, inputs: string[], output: string, format: string) {
     const list = join(folder, `${output}.list`);
     await writeFile(list, inputs.map((name) => `file '${join(folder, name).replaceAll("'", "'\\''")}'`).join("\n"));
@@ -242,7 +221,10 @@ export function createRecorder(options: RecorderOptions) {
           if (!output.playable) { muxError = "The joined file does not play."; output = undefined; }
         }
       }
-      tracks.push({ trackId: track.trackId, kind: track.kind, ...(track.codec ? { codec: { mimeType: String(track.codec.mimeType), clockRate: Number(track.codec.clockRate),
+      const continuous = segments.length > 0 && segments.every((part, index) => part.state === "valid" && (index === 0 || part.startMs === segments[index - 1].endMs));
+      const speechWindows = track.prepareSpeech && continuous && output
+        ? await prepareSpeechWindows(options.ffmpeg, session.folder, output, objectOf).catch(() => undefined) : undefined;
+      tracks.push({ trackId: track.trackId, kind: track.kind, ...(speechWindows?.entries.length && { speechWindows }), ...(track.codec ? { codec: { mimeType: String(track.codec.mimeType), clockRate: Number(track.codec.clockRate),
         ...(typeof track.codec.channels === "number" ? { channels: track.codec.channels } : {}) } } : {}),
         ...(track.firstPacketMs !== undefined ? { firstPacketMs: track.firstPacketMs } : {}), segments, ...(output ? { output } : {}), ...(muxError ? { muxError } : {}) });
     }
@@ -292,7 +274,7 @@ export function createRecorder(options: RecorderOptions) {
         let track = session.tracks.get(trackId);
         if (!track) {
           if ([...sessions.values()].reduce((sum, other) => sum + other.tracks.size, 0) >= options.capacity.tracks) throw new RecorderRefusal("capacity", "This recorder receives as many tracks as it may.");
-          track = { trackId, kind: request.kind === "video" ? "video" : "audio", state: "allocated", port: port(), runs: [], interrupted: 0 };
+          track = { trackId, kind: request.kind === "video" ? "video" : "audio", state: "allocated", prepareSpeech: request.kind === "audio" && request.prepareSpeech === true, port: port(), runs: [], interrupted: 0 };
           session.tracks.set(trackId, track);
         }
         return { target: { ip: options.receiveIp, port: track.port, rtcpPort: track.port + 1 } };
@@ -368,7 +350,8 @@ export function createRecorder(options: RecorderOptions) {
     objectPath(recordingId: string, name: string): string | undefined {
       const session = sessions.get(recordingId);
       if (!session?.manifest || session.discarding) return undefined;
-      const named = session.manifest.tracks.some((track) => track.output?.name === name || track.segments.some((segment) => segment.object?.name === name));
+      const named = session.manifest.tracks.some((track) => track.output?.name === name || track.segments.some((segment) => segment.object?.name === name) ||
+        track.speechWindows?.entries.some(window => window.object.name === name));
       return named && !name.includes("/") ? join(session.folder, name) : undefined;
     },
     async close() { for (const session of sessions.values()) await stopAll(session); },

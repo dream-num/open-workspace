@@ -383,7 +383,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   /** Gives one track its exit (RTC-038): an address from the recorder, checked, an exit there, the recorder ready, then media. */
   async function connect(recording: RecordingRecord, track: TrackRecord, client: RecorderClient): Promise<Partial<TrackRecord> & { state: TrackRecord["state"] }> {
     if (!exits) throw new WorkspaceError("not_configured", "Calls are not installed.");
-    const { target } = await client.call("track.add", { operationId: stableId("recorder.add", recording.id, track.id), recordingId: recording.id, trackId: track.id, kind: track.kind });
+    const { target } = await client.call("track.add", { operationId: stableId("recorder.add", recording.id, track.id), recordingId: recording.id, trackId: track.id, kind: track.kind, ...(track.source === "microphone" && { prepareSpeech: true }) });
     // The address comes from the recorder and from nobody else, and only one this deployment allows is used (RAT-19).
     const allowed = await configuration.value<string[]>("recording.exitAddresses") ?? [];
     if (!exitAddressAllowed(target.ip, allowed)) {
@@ -472,13 +472,19 @@ export function createRecordings(options: RecordingServiceOptions) {
           if (part.state === "valid" && part.object?.playable && part.object.name !== track.output?.name) objects.push(part.object);
         }
       }
-      for (const object of objects) {
+      const windows = microphone && track.output ? track.speechWindows?.entries ?? [] : [];
+      const prepared = new Map(windows.map((window, index) => [window.object.name, { ...window, index }]));
+      for (const object of [...objects, ...windows.map(window => window.object)]) {
         signal.throwIfAborted();
         const stored = await keep(client, recording, object, track.trackId).catch((error: unknown) => {
           log(error, "Keeping a recorded object failed");
           return undefined;
         });
-        if (stored) kept.push(stored);
+        if (stored) {
+          const window = prepared.get(object.name);
+          if (window && track.output && track.speechWindows) stored.speech = { startMs: window.startMs, original: track.output.sha256, index: window.index, count: windows.length, sourceDurationMs: track.speechWindows.durationMs };
+          kept.push(stored);
+        }
       }
     }
     const result = await conclude(recording, final.manifest, kept);
@@ -548,7 +554,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     let complete = recording.tracks.length > 0;
     const tracks: TrackRecord[] = recording.tracks.map((track) => {
       const result: RecorderTrackResult | undefined = results.get(track.id);
-      const object = kept.find((stored) => stored.track === track.id);
+      const object = kept.find((stored) => stored.track === track.id && !stored.speech);
       const storedNames = new Set(kept.filter(stored => stored.track === track.id).map(stored => stored.name));
       const segmented = !result?.output || (track.source === "microphone" && track.kind === "audio" && result.segments.length > 1);
       const segments = (result?.segments ?? []).map(segment => {
@@ -619,7 +625,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       encryption: "transport",
       tracks: recording.tracks.map(({ exit: _exit, exitOperation: _operation, resumed: _resumed, paused: _paused, ...track }): RecordingTrack => track),
       marks: recording.marks,
-      objects: recording.objects.map(({ key: _key, ...object }): RecordingObject => object),
+      objects: recording.objects.filter(object => !object.speech).map(({ key: _key, ...object }): RecordingObject => object),
       ...(recording.task ? { task: recording.task } : {}), ...(recording.transcription ? { transcription: recording.transcription } : {}),
       ...(recording.drive ? { drive: { file: recording.drive.file, owner: recording.drive.owner, scheduled: recording.drive.scheduled } } : {}),
       you,
@@ -677,14 +683,14 @@ export function createRecordings(options: RecordingServiceOptions) {
   /** The object a player or a download reads, after the right to it is asked again now (RTC-041): never a lasting address. */
   async function object(context: ExecutionContext, id: string, name: string, download: boolean) {
     const recording = await usable(context, id, download ? "recording.export" : "recording.read");
-    const stored = recording.objects.find((candidate) => candidate.name === name);
+    const stored = recording.objects.find((candidate) => candidate.name === name && !candidate.speech);
     if (!stored || !blobs) throw notFound();
     return { stored, blobs };
   }
 
   async function exportOf(context: ExecutionContext, id: string, name?: string) {
     const recording = await usable(context, id, "recording.export");
-    const chosen = recording.objects.filter((candidate) => !name || candidate.name === name);
+    const chosen = recording.objects.filter((candidate) => !candidate.speech && (!name || candidate.name === name));
     if (!chosen.length) throw new WorkspaceError(recording.state === "finalizing" ? "conflict" : "not_found", recording.state === "finalizing" ? "This recording is still being finished." : "This recording has no such object.");
     return { recording: recording.id, objects: chosen.map(({ key: _key, ...object }) => ({ ...object, url: playbackRoute(recording.id, object.name) + "?download=1" })) };
   }

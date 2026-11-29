@@ -122,7 +122,7 @@ export interface RecorderTrackResult {
   /** The track's valid segments muxed into one file, gaps kept as gaps. Absent when muxing failed, with why. */
   output?: RecorderObject;
   /** Lossless, overlapping speech inputs on the original joined microphone clock. */
-  speechWindows?: { startMs: number; object: RecorderObject }[];
+  speechWindows?: { durationMs: number; entries: { startMs: number; object: RecorderObject }[] };
   muxError?: string;
 }
 export interface RecorderManifest {

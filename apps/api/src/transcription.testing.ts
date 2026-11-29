@@ -26,8 +26,8 @@ export async function finishedRecording(db: WorkspaceDatabase, data: string, own
   return { id, digest };
 }
 
-export async function configureSpeech(call: Parameters<typeof turnOnWithDefaults>[0], endpoint: { url: string; key: string; model?: string }) {
-  const made = await call("models.connection.create", { preset: "openai-compatible", name: "Speech fixture", address: endpoint.url, key: endpoint.key });
+export async function configureSpeech(call: Parameters<typeof turnOnWithDefaults>[0], endpoint: { url: string; key: string; model?: string; private?: boolean }) {
+  const made = await call("models.connection.create", { preset: "openai-compatible", name: "Speech fixture", address: endpoint.url, key: endpoint.key, private: endpoint.private ?? false });
   if (made.status !== 200) throw new Error(made.body.message);
   const checked = await call("models.connection.test", { id: made.body.id });
   if (!checked.body.ok) throw new Error("The test speech endpoint must be reachable.");

@@ -54,7 +54,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the recor
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
   const { id: recording } = await finishedRecording(app.database, app.data, "ada", "default", { audio, durationMs });
   const call = (id: string, args: object) => app.capability(id, args, owner);
-  await configureSpeech(call, { url: "http://127.0.0.1:" + address.port + "/v1", key, model });
+  const connection = await configureSpeech(call, { url: "http://127.0.0.1:" + address.port + "/v1", key, model, private: true });
+  const descriptors = await call("models.connection.list", {});
+  assert.equal(descriptors.status, 200);
+  assert.equal(descriptors.body.find((item: { id: string }) => item.id === connection)?.private, true);
   const create = "transcription.transcript.create", get = "transcription.transcript.get";
   assert.notEqual((await app.capability(create, { recording }, other)).status, 200);
   assert.equal(received.length, 0);

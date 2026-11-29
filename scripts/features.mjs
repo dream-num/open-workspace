@@ -20,6 +20,8 @@ import { existsSync, openSync, readdirSync, readFileSync, writeFileSync } from "
 import { join } from "node:path";
 import { ReadStream, WriteStream } from "node:tty";
 import { fileURLToPath } from "node:url";
+import { installerLanguage } from "../apps/cli/src/installer-messages.ts";
+import { featureMenuMessages } from "./feature-menu-messages.ts";
 
 export const SELECTION_FILE = "workspace.features.json";
 const byOrder = (left, right) => left.order - right.order || left.id.localeCompare(right.id);
@@ -128,18 +130,8 @@ export function installedFeatures(root, env = process.env) {
 
 // The list in the terminal.
 
-const chinese = /^zh/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale);
-const text = chinese ? {
-  title: "选择这个工作区要安装的功能", core: "必装", optional: "可选（默认全部安装）",
-  keys: "↑↓ 移动 · 空格 选择/取消 · a 全选/全不选 · 回车 确认 · Esc 保持原样", planned: "规划中", needs: "需要",
-  kept: "未作更改。", summary: (count, total) => `已安装 ${count}/${total} 项功能。之后可用 pnpm features 修改。`,
-} : {
-  title: "Choose the features of this workspace", core: "Always installed", optional: "Optional (all installed unless left out)",
-  keys: "↑↓ move · space choose · a all or none · enter confirm · esc keep as it was", planned: "planned", needs: "needs",
-  kept: "Nothing changed.", summary: (count, total) => `${count} of ${total} features installed. Change them with pnpm features.`,
-};
-const nameOf = (feature) => (chinese && feature.translations["zh-CN"]?.name) || feature.name;
-const descriptionOf = (feature) => (chinese && feature.translations["zh-CN"]?.description) || feature.description;
+const environmentLocale = () => process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale;
+const featureText = (feature, language, field) => feature.translations[language]?.[field] || feature[field];
 
 /** Columns a string takes in a terminal: two for the wide characters of Chinese, Japanese and Korean. */
 function columns(value) {
@@ -180,7 +172,10 @@ function terminal() {
 }
 
 /** Asks with a list of check boxes. Answers the new choice, or undefined when the person kept the old one. */
-export function choose(features, selected, { stdin, stdout } = process) {
+export function choose(features, selected, { stdin, stdout } = process, locale = environmentLocale()) {
+  const language = installerLanguage(locale);
+  const text = featureMenuMessages[language];
+  const nameOf = feature => featureText(feature, language, "name");
   const optional = features.filter((feature) => !feature.core);
   const core = features.filter((feature) => feature.core);
   let chosen = new Set(selected);
@@ -198,7 +193,7 @@ export function choose(features, selected, { stdin, stdout } = process) {
         const needs = feature.requires.filter((id) => !features.find((other) => other.id === id).core);
         const tail = [feature.planned ? text.planned : "", needs.length ? `${text.needs} ${needs.map((id) => nameOf(features.find((other) => other.id === id))).join(", ")}` : ""].filter(Boolean).join(" · ");
         // Six columns go to the pointer and the box.
-        const words = fit(`${nameOf(feature)}${tail ? ` (${tail})` : ""} — ${descriptionOf(feature)}`, width - 6);
+        const words = fit(`${nameOf(feature)}${tail ? ` (${tail})` : ""} — ${featureText(feature, language, "description")}`, width - 6);
         return `${here ? "\x1b[36m›\x1b[39m" : " "} ${chosen.has(feature.id) ? "\x1b[32m[x]\x1b[39m" : "[ ]"} ${here ? `\x1b[1m${words}\x1b[22m` : words}`;
       }),
       dim(fit(text.keys, width)),
@@ -237,6 +232,8 @@ export function choose(features, selected, { stdin, stdout } = process) {
 }
 
 async function main(argv) {
+  const language = installerLanguage(environmentLocale());
+  const text = featureMenuMessages[language];
   const root = fileURLToPath(new URL("..", import.meta.url));
   const option = (name) => { const at = argv.indexOf(`--${name}`); return at >= 0 ? argv[at + 1] ?? "" : undefined; };
   const features = loadFeatures(root);
@@ -247,7 +244,7 @@ async function main(argv) {
     ? undefined : terminal();
   const ask = async () => {
     try {
-      return await choose(features, current.selected, asking);
+      return await choose(features, current.selected, asking, language);
     } finally {
       asking.close();
     }
@@ -277,7 +274,7 @@ async function main(argv) {
   const installed = next ?? current.selected;
   if (argv.includes("--list")) {
     for (const feature of features) {
-      console.log(`${installed.has(feature.id) ? "[x]" : "[ ]"} ${feature.id.padEnd(14)} ${nameOf(feature)}${feature.core ? ` (${text.core})` : ""}${feature.planned ? ` (${text.planned})` : ""}`);
+      console.log(`${installed.has(feature.id) ? "[x]" : "[ ]"} ${feature.id.padEnd(14)} ${featureText(feature, language, "name")}${feature.core ? ` (${text.core})` : ""}${feature.planned ? ` (${text.planned})` : ""}`);
     }
   }
   // The lists the server and the page are put together from follow the choice.
@@ -285,7 +282,7 @@ async function main(argv) {
   writeModuleLists(root, { quiet: true });
   console.log(text.summary(installed.size, features.length));
   if (installed.has("office") && !argv.includes("--install")) {
-    console.log(chinese ? "可选的文件封面服务（默认关闭）：" : "Optional file cover service (off by default):");
+    console.log(text.covers);
     console.log("  WORKSPACE_COVERS_URL=http://covers:3020 docker compose --profile covers up -d");
   }
 }

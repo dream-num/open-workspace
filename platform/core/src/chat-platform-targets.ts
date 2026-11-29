@@ -153,7 +153,14 @@ export interface ChatConversations {
   accepts(conversation: string): boolean;
   /** The request to read a conversation, which every app target is read with before it is added. */
   describe(conversation: string): PlatformRequest;
-  described(response: PlatformResponse): DescribedConversation | PlatformFailure;
+  described(response: PlatformResponse, requested?: string): DescribedConversation | PlatformFailure;
+  /** A source governed by several explicitly configured company workspaces and the linked speaker's channel permission. */
+  mentionAccess?: {
+    workspaceSetting: string;
+    includes(setting: string, workspace: string): boolean;
+    member(conversation: string, speaker: string): PlatformRequest;
+    checked(response: PlatformResponse): { visible: boolean } | PlatformFailure;
+  };
   /** Where the app may list conversations: the request for one page of them. */
   list?(cursor?: string): PlatformRequest;
   listed?(response: PlatformResponse): PlatformConversations | PlatformFailure;

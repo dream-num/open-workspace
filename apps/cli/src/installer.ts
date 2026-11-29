@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { installerLanguage, installerMessages } from "./installer-messages.ts";
 
 /*
  * The installer's choices (FR1, SET-001; ../DESIGN.md, "The installer's choices"). `open-workspace start` on a data
@@ -58,11 +59,12 @@ export function complete(features: Feature[], chosen: Iterable<string>): Set<str
 export const proposed = (features: Feature[]) => complete(features, features.filter((feature) => !feature.planned).map((feature) => feature.id));
 
 /** The ids a choice names, refused with the features there are when one is no feature. */
-export function named(features: Feature[], given: string[]): Set<string> {
+export function named(features: Feature[], given: string[], locale = "en-US"): Set<string> {
+  const words = installerMessages[installerLanguage(locale)];
   const unknown = given.filter((id) => !features.some((feature) => feature.id === id));
-  if (unknown.length) throw new InstallerError(`${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} no feature. There are ${features.filter((feature) => !feature.planned).map((feature) => feature.id).join(", ")}.`);
+  if (unknown.length) throw new InstallerError(words.unknown(unknown, features.filter(feature => !feature.planned).map(feature => feature.id)));
   const planned = given.filter((id) => features.find((feature) => feature.id === id)?.planned);
-  if (planned.length) throw new InstallerError(`${planned.join(", ")} ${planned.length === 1 ? "is" : "are"} planned and not built yet.`);
+  if (planned.length) throw new InstallerError(words.planned(planned));
   return complete(features, given);
 }
 
@@ -73,22 +75,24 @@ export function modulesOf(entries: ServerEntry[], chosen: Set<string>): string[]
 
 export class InstallerError extends Error {}
 
-const chinese = (locale: string) => /^zh/i.test(locale);
-const nameOf = (feature: Feature, locale: string) => (chinese(locale) && feature.translations["zh-CN"]?.name) || feature.name;
-
 /** Asks which features, with the core fixed and what the list proposes ticked: numbers toggle, Enter confirms. */
-export async function chooseFeatures(features: Feature[], io: InstallerIo, locale = "en"): Promise<Set<string>> {
+export async function chooseFeatures(features: Feature[], io: InstallerIo, locale = "en-US"): Promise<Set<string>> {
+  const language = installerLanguage(locale), words = installerMessages[language];
+  const nameOf = (feature: Feature) => feature.translations[language]?.name || feature.name;
   const optional = features.filter((feature) => !feature.core && !feature.planned).sort((left, right) => left.order - right.order);
   let chosen = proposed(features);
   for (;;) {
-    io.say("Choose the features of this workspace. The core is always installed: " + features.filter((feature) => feature.core).map((feature) => nameOf(feature, locale)).join(", ") + ".");
-    optional.forEach((feature, index) => io.say(`  ${String(index + 1).padStart(2)}. [${chosen.has(feature.id) ? "x" : " "}] ${nameOf(feature, locale)}: ${feature.description}`));
-    const answer = (await io.ask("Type the numbers to tick or untick, separated by spaces, or press Enter to install these: ")).trim();
+    io.say(words.core(features.filter(feature => feature.core).map(nameOf)));
+    optional.forEach((feature, index) => {
+      const description = feature.translations[language]?.description || feature.description;
+      io.say(`  ${String(index + 1).padStart(2)}. [${chosen.has(feature.id) ? "x" : " "}] ${words.option(nameOf(feature), description)}`);
+    });
+    const answer = (await io.ask(words.choose)).trim();
     if (!answer) return chosen;
     const next = new Set(chosen);
     for (const word of answer.split(/[\s,]+/)) {
       const feature = optional[Number(word) - 1];
-      if (!feature) { io.say(`${word} is not one of the numbers.`); continue; }
+      if (!feature) { io.say(words.invalid(word)); continue; }
       if (next.has(feature.id)) {
         next.delete(feature.id);
         // What needs it goes with it.
@@ -107,6 +111,8 @@ export interface StartOptions {
   modules: ServerEntry[];
   io: InstallerIo;
   locale?: string;
+  /** The suggested directory on this machine, supplied separately from an administrator’s explicit choice. */
+  defaultData?: string;
   /** This machine's address on its network, where HOST listens on every address; the first external IPv4 when absent. */
   addresses?(): string | undefined;
 }
@@ -138,12 +144,14 @@ export function installationAccountSettings(env: NodeJS.ProcessEnv, port?: strin
  */
 export async function prepareStart(options: StartOptions): Promise<{ data: string; features: string[]; variables: Record<string, string>; first: boolean }> {
   const { env, catalog, io } = options;
+  const locale = options.locale ?? (env.LC_ALL || env.LC_MESSAGES || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale);
+  const words = installerMessages[installerLanguage(locale)];
   const answers: Answers = options.answers ? JSON.parse(await readFile(resolve(options.answers), "utf8")) as Answers : {};
   const scripted = Boolean(options.answers || options.features || options.yes);
   let data = options.data ?? answers.data ?? env.WORKSPACE_DATA;
-  const fallback = join(homedir(), ".open-workspace");
+  const fallback = options.defaultData ?? join(homedir(), ".open-workspace");
   if (!data && io.interactive && !scripted && !existsSync(join(fallback, INSTALLATION_FILE))) {
-    data = (await io.ask(`Where should the workspace keep its data? [${fallback}] `)).trim() || fallback;
+    data = (await io.ask(words.data(fallback))).trim() || fallback;
   }
   data = resolve(data || fallback);
   const kept = join(data, INSTALLATION_FILE);
@@ -151,8 +159,8 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
   const first = !installation;
   const given = options.features?.split(",").map((id) => id.trim()).filter(Boolean) ?? answers.features;
   if (given || !installation) {
-    const chosen = given ? named(catalog, given)
-      : io.interactive && !scripted ? await chooseFeatures(catalog, io, options.locale)
+    const chosen = given ? named(catalog, given, locale)
+      : io.interactive && !scripted ? await chooseFeatures(catalog, io, locale)
       : proposed(catalog);
     installation = { features: [...chosen].sort(), chosenAt: io.now() };
     await mkdir(data, { recursive: true });
@@ -167,7 +175,7 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
   }
   for (const [key, value] of Object.entries(installationAccountSettings(env, options.port, options.addresses))) set(key, value);
   set("WORKSPACE_MODULES", modulesOf(options.modules, new Set(installation.features)).join(","));
-  if (first) io.say(`Installing ${installation.features.length} features in ${data}: ${installation.features.join(", ")}.`);
+  if (first) io.say(words.installing(installation.features, data));
   return { data, features: installation.features, variables, first };
 }
 

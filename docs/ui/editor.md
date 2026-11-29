@@ -86,9 +86,13 @@ Someone who may only view sees a "View only" pill after the move button, 28px hi
 
 ## On a phone
 
+Docs, Smart Docs and Sheets expose the pinned SDK's compact editing history bar. The workspace still draws its own desktop toolbar. The SDK requires both `header` and `toolbar` on its mobile workbench before it displays the registered history actions. The preset integration test verifies these flags and the original desktop registration. Phone-sized and physical interaction for this correction remains to be qualified.
+
 The PDF editor uses the SDK’s own phone workbench. It opens an editable file in the page overview. Tapping a page opens continuous editing; the preview button returns to the thumbnails. A reader opens the SDK’s read-only viewer. The zoom menu offers printing when the file permits it. The [reference guide](references.md) explains why the SDK provides the visual reference for PDF.
 
 The other editors keep one row above the SDK's mobile interface, and the shell's version history button is not drawn there. A spreadsheet opens its edit history from the SDK's own mobile controls; Docs, Slides, Smart tables and Whiteboards have no mobile part for it in Univer 1.6.0 and offer none on a phone ([design/clients.md](../design/clients.md#1-form-factors-in-the-page)). Not measured: the SDK's mobile history panel was not captured at 390×844 for this step.
+
+**Feature availability on phones** opens from the editor's More actions menu or from desktop Help. The dialog lists only the current editor's missing mobile controls and explains why they are unavailable. Sheets lists cell notes, pivot charts and slicers. Docs and Smart Docs list references, the table of contents, structured fields and version history. Slides lists version history, Smart tables lists comments and version history, and Whiteboards lists ink, board LaTeX and version history. PDF has no such entry. This is information about the installed Univer editor and uses the workspace's existing dialog. At 1440×900 in production Chrome on 2026-11-29, the Sheets dialog capture was 406×274 pixels and its Close button was 40 CSS pixels high. SQLite and PostgreSQL produced the same capture. The Google apps do not list the mobile controls of an installed Univer SDK. The actual mobile features still depend on [Univer's phone interfaces](../design/clients.md#1-form-factors-in-the-page).
 
 Chromium measured a synthetic blank PDF in the light theme on 2026-11-23. Dimensions and positions below are CSS pixels from the Open Workspace production build.
 
@@ -208,13 +212,38 @@ What the page does with Chinese, Japanese, Korean and Arabic text, as built with
 | A right-to-left interface | Sides are named logically in the stylesheets of the shell, the editor shell and Drive, so the layout turns; the arrows for back, into a folder and into a submenu are mirrored and no other icon. Not offered to anyone yet, and not looked at on a screen |
 | The editors' content | Univer's. Its rendering does not follow a right-to-left direction in the release in use ([decision 0009](../decisions/0009-globalization-baseline.md)); that and the editors' font menu come with G6 |
 
+The [offline font qualification](../parity/release-languages.md#offline-fonts-and-reconnection) records the actual desktop platform fonts for five scripts in Drive and the same-tab recovery of a deployment font.
+
 ## A draft kept on a conflict
 
 EN1 (ENT-001, ENT-002). When a save is refused because the file moved on, keeps failing, or the editor meets a conflict with changes the server had not taken, a dialog over the editor says why and where the changes are: "Your changes are kept as a draft" once the server has them, "Your changes could not be saved" while the tab still holds them, for a protected file (kept nowhere) and without a server. It offers Compare (a table of Where, In the file now and In your draft: cells of a sheet as `Sheet1!A3`, paragraphs of a document as `¶ 2`), Download my changes (disabled with the reason when the file's settings do not let the person download it), Keep mine as a copy (a new file "<name> (my changes)" next to the original, which opens), Later and Keep theirs. A draft found when the file opens is offered in a bar under the toolbar with Review and Discard.
 
 The dialog uses the shell's own dialog, buttons and table styles (`platform/client-core/src/ui/ui.css`, `.draft-*` and `.editor-draft`). It was not compared with a Google screen: Google Docs and Sheets show no such dialog for a conflict, since their own collaboration never refuses an edit, and no capture was made in the batch that built it.
 
-
 ### Other people in the open file
 
 The native collaboration client supplies the authorized room’s connected members. Beside the editor actions the first other person’s 32 px portrait opens the list of names with 24 px portraits. This control is absent in a file opened alone. Browser acceptance for SUT-08 uses two independent sessions and records the open list on the inviter’s screen.
+
+## Native editor language downloads
+
+At 1440 × 900, a fresh installed Chrome context opened each row through the production Sheets mount. The private build includes Sheets and Docs. The table counts dedicated locale entry files identified in that build’s Vite manifest and their HTTP response body sizes before and after browser decompression. Shared JavaScript chunks and other assets are outside these figures. Each sheet opened its cell menu and displayed its native Copy command.
+
+| Requested | Native SDK language | Locale bytes before opening | Selected locale files | Selected response bytes | Decoded bytes | Other locale bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| English | English | 0 | 17 | 80,230 | 426,213 | 0 |
+| Simplified Chinese | Simplified Chinese | 0 | 18 | 88,569 | 389,057 | 0 |
+| Japanese | Japanese | 0 | 18 | 94,847 | 493,896 | 0 |
+| Traditional Chinese | Traditional Chinese | 0 | 18 | 90,111 | 386,799 | 0 |
+| Korean | Korean | 0 | 18 | 88,782 | 454,029 | 0 |
+| French | French | 0 | 18 | 112,627 | 620,295 | 0 |
+| Spanish | Spanish | 0 | 18 | 88,741 | 467,590 | 0 |
+| German | German | 0 | 18 | 117,154 | 615,032 | 0 |
+| Brazilian Portuguese | Brazilian Portuguese | 0 | 18 | 106,770 | 573,705 | 0 |
+| Arabic | Arabic | 0 | 18 | 118,241 | 727,473 | 0 |
+| Italian | English fallback | 0 | 17 | 80,230 | 426,213 | 0 |
+
+The Arabic Copy control had computed direction RTL and a width of 59.33 px. The first glyph began at x=252.20 and the last at x=239.53. The entire menu control lay within the viewport, from x=217.67 to 277.00. The supported SDK language and the content direction of an individual spreadsheet remain separate settings.
+
+The same build mounted a German, Brazilian Portuguese and Arabic document in three new contexts. Each loaded the selected native toolbar and exactly one off-language file, the English structured-field dictionary. The toolbar returned each package’s localized Bold label. The structured-field control returned Content Control in all three.
+
+Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles only the real Sheets and Docs entries. The application translation and release evidence is recorded in the [workspace language inventory](../parity/release-languages.md).

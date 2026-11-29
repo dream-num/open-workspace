@@ -1,12 +1,33 @@
 import { expect, test } from "@playwright/test";
 import { preferences, resetOrganizationLanguage, resetPreferences } from "./support/localization";
-import { SERVER, startEmpty } from "./support/workspace";
+import { row, SERVER, startEmpty, tool } from "./support/workspace";
 
 test.beforeEach(startEmpty);
 test.beforeEach(resetOrganizationLanguage);
 test.beforeEach(resetPreferences);
 test.afterEach(resetPreferences);
 test.afterEach(resetOrganizationLanguage);
+
+test("Drive selection counts follow the saved format region in the same interface language (GAT-09)", async ({ page, request }) => {
+  await tool(request, "office_document_create", { kind: "doc", name: "Regional format check" });
+  const saveAndSelectFile = async (expected: string) => {
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("status")).toHaveText("Preferences saved.");
+    await page.goto("/#/files");
+    await page.getByRole("radio", { name: "List layout" }).click();
+    await row(page, "Regional format check").click();
+    await expect(page.getByRole("toolbar")).toContainText(expected);
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
+  };
+  await page.goto("/#/settings");
+  const region = page.getByLabel("Format region", { exact: true });
+  await region.selectOption("");
+  await page.getByRole("textbox", { name: "Custom format region (BCP 47)" }).fill("en-US-u-nu-arab");
+  await saveAndSelectFile("\u0661 selected");
+  await page.goto("/#/settings");
+  await region.selectOption("de-DE");
+  await saveAndSelectFile("1 selected");
+});
 
 test("saves independent language, format and zone preferences, and follows the device only when selected (GAT-01, GAT-07)", async ({ browser, page, request }) => {
   const { preferences: initial } = await preferences(request);

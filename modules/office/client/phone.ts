@@ -1,5 +1,6 @@
 import type { Plugin, PluginCtor, Univer } from "@univerjs/core";
 import type { IPreset, IPresetPlugin } from "@univerjs/presets";
+import { UniverUIPlugin } from "@univerjs/ui";
 import type { FormFactor } from "@open-workspace/client-core/form-factor";
 
 /*
@@ -46,7 +47,10 @@ function swapEntry(phone: PhonePlugins, entry: IPresetPlugin): IPresetPlugin | u
   const [plugin, config] = Array.isArray(entry) ? entry : [entry, undefined];
   const chosen = swap(phone, plugin);
   if (!chosen) return undefined;
-  return Array.isArray(entry) ? [chosen, config] as IPresetPlugin : chosen;
+  if (!Array.isArray(entry)) return chosen;
+  // Docs and Sheets hide the desktop ribbon because the shell draws it. The native compact history needs both flags.
+  if (plugin.pluginName === UniverUIPlugin.pluginName) return [chosen, { ...config, header: true, toolbar: true }];
+  return [chosen, config] as IPresetPlugin;
 }
 
 /** Presets with each plugin swapped for its mobile part, the way Univer's own examples switch a preset to mobile. */

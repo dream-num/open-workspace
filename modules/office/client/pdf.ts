@@ -35,6 +35,38 @@ const localePacks = {
     import("@univerjs/design/locale/zh-CN"), import("@univerjs/ui/locale/zh-CN"), import("@univerjs/docs-ui/locale/zh-CN"),
     import("@univerjs-pro/pdfs-ui/locale/zh-CN"), import("@univerjs-pro/pdfs-print/locale/zh-CN"),
   ]),
+  "ja-JP": () => Promise.all([
+    import("@univerjs/design/locale/ja-JP"), import("@univerjs/ui/locale/ja-JP"), import("@univerjs/docs-ui/locale/ja-JP"),
+    import("@univerjs-pro/pdfs-ui/locale/ja-JP"), import("@univerjs-pro/pdfs-print/locale/ja-JP"),
+  ]),
+  "zh-TW": () => Promise.all([
+    import("@univerjs/design/locale/zh-TW"), import("@univerjs/ui/locale/zh-TW"), import("@univerjs/docs-ui/locale/zh-TW"),
+    import("@univerjs-pro/pdfs-ui/locale/zh-TW"), import("@univerjs-pro/pdfs-print/locale/zh-TW"),
+  ]),
+  "ko-KR": () => Promise.all([
+    import("@univerjs/design/locale/ko-KR"), import("@univerjs/ui/locale/ko-KR"), import("@univerjs/docs-ui/locale/ko-KR"),
+    import("@univerjs-pro/pdfs-ui/locale/ko-KR"), import("@univerjs-pro/pdfs-print/locale/ko-KR"),
+  ]),
+  "fr-FR": () => Promise.all([
+    import("@univerjs/design/locale/fr-FR"), import("@univerjs/ui/locale/fr-FR"), import("@univerjs/docs-ui/locale/fr-FR"),
+    import("@univerjs-pro/pdfs-ui/locale/fr-FR"), import("@univerjs-pro/pdfs-print/locale/fr-FR"),
+  ]),
+  "es-ES": () => Promise.all([
+    import("@univerjs/design/locale/es-ES"), import("@univerjs/ui/locale/es-ES"), import("@univerjs/docs-ui/locale/es-ES"),
+    import("@univerjs-pro/pdfs-ui/locale/es-ES"), import("@univerjs-pro/pdfs-print/locale/es-ES"),
+  ]),
+  "de-DE": () => Promise.all([
+    import("@univerjs/design/locale/de-DE"), import("@univerjs/ui/locale/de-DE"), import("@univerjs/docs-ui/locale/de-DE"),
+    import("@univerjs-pro/pdfs-ui/locale/de-DE"), import("@univerjs-pro/pdfs-print/locale/de-DE"),
+  ]),
+  "pt-BR": () => Promise.all([
+    import("@univerjs/design/locale/pt-BR"), import("@univerjs/ui/locale/pt-BR"), import("@univerjs/docs-ui/locale/pt-BR"),
+    import("@univerjs-pro/pdfs-ui/locale/pt-BR"), import("@univerjs-pro/pdfs-print/locale/pt-BR"),
+  ]),
+  "ar-SA": () => Promise.all([
+    import("@univerjs/design/locale/ar-SA"), import("@univerjs/ui/locale/ar-SA"), import("@univerjs/docs-ui/locale/ar-SA"),
+    import("@univerjs-pro/pdfs-ui/locale/ar-SA"), import("@univerjs-pro/pdfs-print/locale/ar-SA"),
+  ]),
 };
 
 export interface PdfSession extends EditorSession {
@@ -172,7 +204,7 @@ export function menus(session: PdfSession): MenuGroup<Context>[] {
       "separator",
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },
-    helpMenu(session),
+    helpMenu(session, false),
   ];
 }
 

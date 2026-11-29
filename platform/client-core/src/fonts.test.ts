@@ -27,11 +27,13 @@ const standIn = {
 const warn = console.warn;
 test.after(() => { console.warn = warn; });
 
-interface Page { inline: Map<string, string>; styles: Map<string, { textContent: string }>; requests: string[]; warnings: unknown[][]; dataset: Record<string, string> }
+interface Page { inline: Map<string, string>; styles: Map<string, { textContent: string }>; requests: string[]; warnings: unknown[][]; dataset: Record<string, string>; reconnect(): void }
 
 /** A page as the module sees one: the root's inline style, the head's style elements, the meta tag and what was fetched. */
 function page(options: { meta?: string; manifest?: unknown; status?: number; languages?: string[] } = {}): Page {
-  const state: Page = { inline: new Map(), styles: new Map(), requests: [], warnings: [], dataset: {} };
+  const online: (() => void)[] = [];
+  const state: Page = { inline: new Map(), styles: new Map(), requests: [], warnings: [], dataset: {},
+    reconnect: () => online.forEach(listener => listener()) };
   const root = {
     dataset: state.dataset,
     style: { setProperty: (name: string, value: string) => void state.inline.set(name, value), removeProperty: (name: string) => void state.inline.delete(name) },
@@ -44,7 +46,7 @@ function page(options: { meta?: string; manifest?: unknown; status?: number; lan
     createElement: () => ({ id: "", textContent: "", remove(this: { id: string }) { state.styles.delete(this.id); } }),
     querySelector: (selector: string) => (selector === "meta[name=\"workspace-fonts\"]" && options.meta !== undefined ? { content: options.meta } : null),
   });
-  set("window", { location: { origin: "https://workspace.example" }, addEventListener() {} });
+  set("window", { location: { origin: "https://workspace.example" }, addEventListener(event: string, listener: () => void) { if (event === "online") online.push(listener); } });
   // What the stylesheets give when nothing is set on the element itself, as the cascade would.
   set("getComputedStyle", () => ({ getPropertyValue: (name: string) => state.inline.get(name) ?? pack[name] ?? "" }));
   set("navigator", { languages: options.languages ?? ["en-US"] });
@@ -173,4 +175,50 @@ test("GLB-043: nothing is fetched without the tag, from another origin, or kept 
   await settle();
   assert.equal(missing.styles.size, 0);
   assert.deepEqual(missing.warnings, []);
+});
+
+test("a restored deployment font manifest is read once after reconnecting and reports the recovered state", async () => {
+  const endpoint = { meta: "/fonts/manifest.json", status: 503, manifest: standIn };
+  const state = page(endpoint), fonts = await load("reconnect");
+  await fonts.showFonts("zh-CN");
+  await fonts.showFonts("ar-SA");
+  assert.equal(state.requests.length, 1);
+  const failure = fonts.fontState();
+
+  endpoint.status = 200;
+  state.reconnect();
+  state.reconnect();
+  await fonts.showFonts("ar-SA");
+  assert.equal(state.requests.length, 2);
+  assert.equal(failure.manifest, "unavailable");
+  assert.equal(fonts.fontState().manifest, "ready");
+  assert.equal(fonts.fontState().sets.length, standIn.sets.length);
+  state.reconnect();
+  await settle();
+  assert.equal(state.requests.length, 2);
+});
+
+test("an online event during a font request retries only a late failure", async () => {
+  for (const firstStatus of [503, 200]) {
+    const endpoint = { meta: "/fonts/manifest.json", status: firstStatus, manifest: standIn };
+    const state = page(endpoint), fonts = await load("late-" + firstStatus);
+    const send = globalThis.fetch;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    globalThis.fetch = async (...args) => {
+      const response = await send(...args);
+      if (state.requests.length === 1) await gate;
+      return response;
+    };
+    const initial = fonts.showFonts("zh-CN");
+    state.reconnect();
+    state.reconnect();
+    assert.equal(state.requests.length, 1);
+    endpoint.status = 200;
+    release();
+    await initial;
+    await settle();
+    assert.equal(state.requests.length, firstStatus === 503 ? 2 : 1);
+    assert.equal(fonts.fontState().manifest, "ready");
+  }
 });

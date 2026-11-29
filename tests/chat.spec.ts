@@ -51,6 +51,36 @@ test("AT-20: without a message server Chat says it is not set up, and the files 
   await expect(page.getByRole("navigation", { name: "Drive" })).toBeVisible();
 });
 
+test("GAT-24: confirming an input-method candidate keeps the Chat draft until the next Enter", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Composition ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  await box.focus();
+  const input = await ada.context().newCDPSession(ada);
+  try {
+    const recipientMessages = async () => (await call<{ messages: Message[] }>(grace, "chat.message.list", { conversation: room.id })).messages.map(m => m.text);
+    const delivered = await recipientMessages();
+    for (const [candidate, committed] of [["にほん", "日本"], ["zhongwen", "中文"], ["한", "한국어"]]) {
+      await input.send("Input.imeSetComposition", { text: candidate, selectionStart: candidate.length, selectionEnd: candidate.length });
+      await expect(box).toHaveValue(candidate);
+      await input.send("Input.insertText", { text: committed });
+      // The input method may finish composition before its confirming Enter, which still reports key code 229.
+      const confirming = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 };
+      await input.send("Input.dispatchKeyEvent", { ...confirming, type: "rawKeyDown" });
+      await input.send("Input.dispatchKeyEvent", { ...confirming, type: "keyUp" });
+      await expect(box).toHaveValue(committed);
+      expect(await recipientMessages()).toEqual(delivered);
+      await box.press("Enter");
+      await expect(message(timeline(ada), committed)).toBeVisible();
+      delivered.push(committed);
+      await expect.poll(recipientMessages).toEqual(delivered);
+    }
+  } finally {
+    await input.detach();
+  }
+});
+
 test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone's width keeps the timeline's place", async () => {
   test.setTimeout(180_000);
   const [, ada, grace] = accounts;

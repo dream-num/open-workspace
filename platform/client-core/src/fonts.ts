@@ -15,7 +15,7 @@ import { TOKENS_CHANGED } from "./brand.ts";
  * A deployment's fonts come from two places, and never from another origin:
  * - the application that builds the page registers the sets it bundles (`registerFonts`), files and all;
  * - a deployment names a manifest beside its page with `<meta name="workspace-fonts" content="fonts/manifest.json">`,
- *   which is fetched once from the page's own origin. Without the tag nothing is asked for.
+ *   which is fetched from the page's own origin and retried on reconnect after failure. Without a tag, no request is made.
  * Sets of scripts nobody has needed yet are not declared to the browser, so a set without `unicodeRange` is not
  * fetched for a page that shows no character of its script.
  */
@@ -33,6 +33,8 @@ const seen = new Set<ScriptCode>();
 let packStacks: Map<string, string> | undefined;
 let language: LocaleTag | undefined;
 let pending: Promise<void> | undefined;
+let manifestState: "loading" | "ready" | "unavailable" | undefined;
+let onlineDuringLoad = false;
 let scheduled = false;
 
 const merged = (): FontManifest => ({ version: 1, sets: registered.flatMap(({ manifest }) => manifest.sets) });
@@ -83,9 +85,21 @@ function schedule() {
   if (typeof queueMicrotask === "function") queueMicrotask(apply); else void Promise.resolve().then(apply);
 }
 
+function reconnect() {
+  if (manifestState === "loading") {
+    onlineDuringLoad = true;
+  } else if (manifestState === "unavailable" && language) {
+    pending = undefined;
+    void showFonts(language);
+  }
+}
+
 // A brand may change the stacks under the families put into them (brand.ts): they are read again, from what the
 // root element has now.
-if (typeof window !== "undefined") window.addEventListener(TOKENS_CHANGED, () => { packStacks = undefined; schedule(); });
+if (typeof window !== "undefined") {
+  window.addEventListener(TOKENS_CHANGED, () => { packStacks = undefined; schedule(); });
+  window.addEventListener("online", reconnect);
+}
 
 /**
  * Adds a deployment's sets. `base` is where their files lie, on the page's own origin: the directory of the
@@ -119,14 +133,22 @@ export function showFonts(locale: LocaleTag): Promise<void> {
   schedule();
   pending ??= (async () => {
     const address = typeof document === "undefined" ? undefined : declaredManifest();
-    if (!address) return;
+    if (!address) { manifestState = undefined; return; }
+    manifestState = "loading";
     try {
-      const answer = await fetch(address, { credentials: "same-origin" });
-      if (!answer.ok) return;
-      registerFonts(await answer.json(), new URL(".", address).pathname);
+      const answer = await fetch(address, { credentials: "same-origin", mode: "same-origin" });
+      if (!answer.ok) { manifestState = "unavailable"; return; }
+      registerFonts(await answer.json(), new URL(".", answer.url || address).pathname);
+      manifestState = "ready";
     } catch (error) {
+      manifestState = "unavailable";
       // A page is never held back, or broken, by its fonts: it keeps the system's and says why in the console.
       console.warn("The deployment's font manifest was not used.", error);
+    } finally {
+      // Going online can precede the old connection's rejection. Coalesce those events into one retry after failure.
+      const retry = onlineDuringLoad && manifestState === "unavailable";
+      onlineDuringLoad = false;
+      if (retry) reconnect();
     }
   })();
   return pending;
@@ -146,6 +168,6 @@ export function needFontsFor(text: string) {
 
 /** What is in force, for the tests and for an operations view: the scripts in order and the sets with their versions. */
 export function fontState() {
-  return { scripts: scriptOrder(languages(), [...seen]), sets: merged().sets.map(({ family, scripts, version, license }) => ({ family, scripts, version, license })) };
+  return { ...(manifestState && { manifest: manifestState }), scripts: scriptOrder(languages(), [...seen]), sets: merged().sets.map(({ family, scripts, version, license }) => ({ family, scripts, version, license })) };
 }
 if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "openWorkspaceFonts", { value: { state: fontState }, configurable: true });

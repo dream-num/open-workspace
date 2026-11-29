@@ -14,7 +14,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Owns
 
-- Compiling and formatting ICU messages (FormatJS `intl-messageformat`), and refusing a message whose syntax or placeholders are wrong
+- Compiling and formatting ICU messages (FormatJS `intl-messageformat`), and refusing a message whose syntax or placeholders are wrong. Plural and ordinal choices follow the language of the catalog entry. Numbers, dates and times inside it follow the reader’s formatting preferences
 - Negotiating a language within a supported list, and the fallback chains that keep the script
 - Formatting by an explicit format locale and time zone, never by the runtime's defaults
 - The time adapter: the five kinds of time and their conversions with Temporal's semantics, `IClock`, and the rules of the time zones as a value that is passed

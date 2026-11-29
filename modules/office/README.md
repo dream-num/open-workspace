@@ -40,7 +40,7 @@ Document tools declare their acts on the Drive file. Queued submission declares 
 | --- | --- | --- |
 | Done | Editors, import and export, covers, tools for sheets and documents | done |
 | T1 | Presentation, smart table and whiteboard content tools; export into Drive | done ([acceptance and handoff](T1-acceptance.md), [#157](https://github.com/dream-num/open-workspace/pull/157)) |
-| MW2 | PDF page overview, editing tools and printing on a phone; Sheets' version history on a phone | in progress. The features left out on a phone ([design/clients.md](../../docs/design/clients.md#1-form-factors-in-the-page)) have no mobile part in Univer 1.6.0 or 1.6.1; `client/phone.test.ts` names the one an upgrade brings ([#64](https://github.com/dream-num/open-workspace/issues/64)). |
+| MW2 | PDF page overview, editing tools and printing on a phone; Sheets' version history on a phone | in progress. Help and More actions explain why [these controls](../../docs/design/clients.md#1-form-factors-in-the-page) are unavailable on phones. The affected packages still lack mobile exports in Univer 1.6.2; `client/phone.test.ts` names the one an upgrade brings ([#64](https://github.com/dream-num/open-workspace/issues/64)). |
 | T5 | Queued conversion and document tools, standalone worker recovery and optional covers | done ([acceptance](T5-acceptance.md)) |
 | W5c | Editors follow the file's capabilities through the SDK's permission points (AT-05) | done, with W8 |
 | W8 | Editors and tools write through collaboration; restore after restart (AT-08, AT-09) | done |
@@ -63,5 +63,8 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - A menu entry is Available, Disabled with the reason, or Absent, by `docs/ui/README.md`
 - The server runs no code a client sends
 
-
 In a live native editor the header identifies the other people currently connected to this file. One person in several tabs appears once. Closing the last connection removes that person. The list comes from the SDK room and clears offline.
+
+## Native editor language packs
+
+The per-editor and collaboration loaders use the installed en-US, zh-CN, zh-TW, ja-JP, ko-KR, fr-FR, es-ES, de-DE, pt-BR and ar-SA SDK exports when a client requests one of these languages. In German, Brazilian Portuguese and Arabic, Docs loads the English structured-field controls alongside its native language packs. Other native editor language requests fall back to en-US. The workspace’s language catalog and picker are qualified separately. [Measured Sheets downloads](../../docs/ui/editor.md#native-editor-language-downloads) and the [release inventory](../../docs/parity/release-languages.md) give the exact scope.

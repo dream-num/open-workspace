@@ -37,7 +37,7 @@ if (command === "start" || command.startsWith("--")) {
     const { featureCatalog, featureOf, installed } = await import("../runtime/apps/api/src/modules.js");
     const prepared = await prepareStart({
       data: values.data, features: values.features, yes: values.yes, answers: values.answers,
-      port: values.port, env: process.env, catalog: featureCatalog, io: nodeIo(), locale: process.env.LANG ?? "",
+      port: values.port, env: process.env, catalog: featureCatalog, io: nodeIo(),
       modules: installed.map(module => ({ id: module.manifest.id, feature: featureOf[module.manifest.id], testing: module.manifest.testing, planned: module.manifest.state === "planned" })),
     });
     const configuredUrl = process.env.WORKSPACE_URL?.trim();

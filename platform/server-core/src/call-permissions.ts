@@ -35,6 +35,10 @@ export interface RtcPermissions {
 export const RTC_PERMISSIONS = token<RtcPermissions>("rtc.permissions", "current call permissions and scoped join grants");
 export const JOIN_GRANT_USES = token<Pick<IdempotencyRepository, "claim">>("rtc.grant-uses", "durable one-use join grant claims");
 
+/** An admitted Meet host has usable media. The optional recording module applies its policy as that host. */
+export const MEETING_CAPTURE = token<{ hostJoined(context: ExecutionContext, call: string): Promise<void> }>(
+  "recording.meeting-capture", "organization-controlled recording on host admission");
+
 export const artifactTypes = ["recording.recording", "transcription.transcript", "minutes.summary"] as const;
 export type ArtifactType = typeof artifactTypes[number];
 export interface ArtifactPlacement {
@@ -125,6 +129,11 @@ export const RECORDING_SPEECH_SOURCE = token<RecordingSpeechSource>("recording.s
 
 /** The current private transcript, as its ordinary reader can open it, including the underlying recording check. */
 export interface MeetingTranscriptSource {
+  /** Pass only the original organizer's delegation; a later consumer must recheck the source and revision. */
+  automatic?: {
+    onReady(listener: (context: ExecutionContext, transcript: string, revision: number) => Promise<void>): void;
+    eligible(context: ExecutionContext, transcript: string, revision: number): Promise<boolean>;
+  };
   read(context: ExecutionContext, id: string, revision?: number): Promise<{ transcript: Transcript; call: string; clock?: RecordingClock }>;
 }
 export const MEETING_TRANSCRIPT_SOURCE = token<MeetingTranscriptSource>("transcription.source", "readable transcript with original recording timestamps");

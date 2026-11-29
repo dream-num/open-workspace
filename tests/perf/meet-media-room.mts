@@ -13,6 +13,7 @@ import { chromium } from "@playwright/test";
 import { build } from "vite";
 import { accountsServer } from "../../apps/api/src/testing.ts";
 import { permittedProtocol } from "./meet-network-path.ts";
+import { roomCapacity } from "./meet-room-capacity.ts";
 import { videoDelta } from "./meet-video-sample.ts";
 import { openSignaling } from "../../modules/meet/client/call/signaling.ts";
 import { createMediasoupEngine } from "../../services/media/mediasoup.ts";
@@ -55,12 +56,13 @@ function microphoneWav() {
 }
 
 test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: 25 * 60_000 }, async t => {
-  const people = Number(process.env.MEET_PEOPLE ?? "8"), workersCount = 2;
+  const people = Number(process.env.MEET_PEOPLE ?? "8");
   assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
   const selection = process.env.MEET_MEDIA_PROFILE ?? "audio";
   assert.ok(["audio", "camera", "two-cameras"].includes(selection), "Select an audio, camera or two-camera capacity profile");
   const camera = selection !== "audio";
   const senders = selection === "two-cameras" ? 2 : 1;
+  const { workerCount, singleRouterReceivers, directConsumers } = roomCapacity(people, selection);
   const route = process.env.MEET_RECEIVER_ROUTE ?? "strict-udp";
   assert.ok(["strict-udp", "service", "udp-only"].includes(route), "Select a supported native network profile");
   // Remote browsers run on dedicated hosts. Their control channels are authenticated tunnels terminating on loopback.
@@ -89,8 +91,9 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     finally { await rm(directory, { recursive: true, force: true }); }
   });
   const secret = randomBytes(32).toString("hex");
-  const media = createMediaService({ engine: await createMediasoupEngine({ workers: workersCount, listenIp, ports: 44000 + Math.floor(Math.random() * 2000) }),
-    nodeId: "capacity", singleRouterReceivers: Math.min(16, people - 2) });
+  const firstPort = 44000 + Math.floor(Math.random() * 2000);
+  const media = createMediaService({ engine: await createMediasoupEngine({ workers: workerCount, listenIp, ports: firstPort }),
+    nodeId: "capacity", singleRouterReceivers });
   const service = serveMedia({ service: media, secret });
   const mediaPort = await service.listen(0, "127.0.0.1");
   t.after(() => service.close());
@@ -183,11 +186,12 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     }
   }
   const ports = [...new Set(receiverPorts.values())].sort((a, b) => a - b);
-  assert.equal(ports.length, 2, "real ICE candidates came from both native workers");
+  assert.deepEqual(ports, Array.from({ length: workerCount }, (_, index) => firstPort + index), "receivers used every configured native worker port");
   const joinMs = Math.round(performance.now() - starting), describe = await media.handle("node.describe", {});
   assert.equal(describe.rooms, 1);
-  if (senders === 1) assert.equal(describe.consumers, people * (camera ? 2 : 1), "each source has one consumer per listener and one sender-side pipe");
-  else assert.ok(describe.consumers >= 3 * (people - 2) + 4, "listeners subscribe to a microphone and both cameras, and presenters subscribe to each other");
+  assert.deepEqual(describe.capacity, { workers: workerCount, consumersPerWorker: 500 });
+  if (senders === 1) assert.equal(describe.consumers, directConsumers + (camera ? 2 : 1), "each source has one consumer per listener and one sender-side pipe");
+  else assert.ok(describe.consumers >= directConsumers, "listeners subscribe to a microphone and both cameras, and presenters subscribe to each other");
   const full = await request(people, "meet.session.join", { code: meeting.code });
   assert.equal(full.status, 409);
   assert.match(full.body.message, /meeting is full/i);
@@ -202,9 +206,10 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const sampleSources = () => Promise.all(pages.slice(0, senders).map(page => page.evaluate(() => meetingFixture.publisherSample())));
   const sourcesBefore = await sampleSources();
   const firstWorkers = workers(), measured = performance.now();
-  assert.equal(firstWorkers.length, workersCount);
+  assert.equal(firstWorkers.length, workerCount);
   await pause(5000);
   const after = await sample(), elapsed = performance.now() - measured, endWorkers = workers();
+  assert.deepEqual(new Set(endWorkers.map(w => w.pid)), new Set(firstWorkers.map(w => w.pid)), "the same native workers survived the sample");
   const sourcesAfter = await sampleSources();
   // Read ICE after the measured window. A failed receiver must still produce evidence and leave the room.
   const paths = await pathsAt(controls.length ? "after" : undefined);
@@ -258,6 +263,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     node: process.version, browser: sourceBrowser.version(),
     receiverBrowsers: receiverBrowsers.map((browser, index) => ({ version: browser.version(), receivers: receipts.filter(r => hostOf(r.person) === index).length })),
     hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.length,
+    consumers: describe.consumers, consumersPerWorker: describe.capacity.consumersPerWorker,
     sampleMs: Math.round(elapsed), rtpBitsPerSecond: Math.round(receipts.reduce((sum, r) => sum + r.bytes, 0) * 8000 / elapsed),
     workerCpuPercent: endWorkers.map(w => Math.round(100_000 * (w.seconds - firstWorkers.find(p => p.pid === w.pid).seconds) / elapsed)), workerRssKiB: endWorkers.map(w => w.rssKiB),
     joined: entered.length, maxJoinMs: Math.max(...entered), receiversWithTones: receipts.filter(r => r.twoTones).length, receipts };

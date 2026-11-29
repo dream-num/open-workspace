@@ -7,8 +7,11 @@ import { createInterface } from "node:readline";
 import { text } from "node:stream/consumers";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { FileSource } from "@univerjs-pro/collaboration-file-service";
 import type { ClusterView, EnableReport, NodeView } from "@open-workspace/core/cluster";
 import { localBlobStores, openBlobStores } from "@open-workspace/connector-storage";
+import { openPostgres } from "@open-workspace/database/postgres/database";
+import { workspaceMigrations } from "@open-workspace/database/schema";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { readConfig } from "@open-workspace/server-core/config";
@@ -23,10 +26,12 @@ import { accountsServer, PAGE, suiteDirectories, type Headers } from "./testing.
  * machine joins it (CL-13's share). Through the capability, the running server checks the stores and moves as it next
  * starts; on the command line, with the server stopped, the move is made at once. The stores are a PostgreSQL of the
  * tests, the S3 stand-in (tests/support/s3-server.mjs) and the RESP stand-in for Valkey (tests/support/resp-server.mjs).
- * A sheet cataloged before conversion can be opened and edited through either node afterward. Live broadcasts across
- * collab nodes require a multi-node Univer license; collaboration-nodes.test.ts exercises that branch when available.
+ * With native SDK transfer, the two editors also reopen a populated sheet and its embedded file. The scenario uses
+ * the real S3 gateway when WORKSPACE_TEST_S3_ENDPOINT is set. Live broadcasts across collab nodes require a
+ * multi-node Univer license; collaboration-nodes.test.ts exercises that branch when available.
  */
 
+const nativeTransfer = "transferSQLiteCollaboration" in await import("@univerjs-pro/collaboration-database-postgres");
 const MODULES = "organization,authorization,admin";
 const s3Path = fileURLToPath(new URL("../../../tests/support/s3-server.mjs", import.meta.url));
 const respPath = fileURLToPath(new URL("../../../tests/support/resp-server.mjs", import.meta.url));
@@ -57,9 +62,9 @@ const freePort = () => new Promise<number>((resolve, reject) => {
 const directory = suiteDirectories("workspace-enable-");
 
 /** A one-machine installation with people, an administrator and a file in its data directory. */
-async function alone(t: TestContext, modules = MODULES) {
+async function alone(t: TestContext, modules = MODULES, settings: Record<string, string> = {}) {
   const data = directory("alone-");
-  const app = await accountsServer(t, { WORKSPACE_DATA: data, WORKSPACE_MODULES: modules, WORKSPACE_TESTING: "1" });
+  const app = await accountsServer(t, { WORKSPACE_DATA: data, WORKSPACE_MODULES: modules, WORKSPACE_TESTING: "1", ...settings });
   const hedy = await app.person("hedy", "owner", "default", 3_600_000);
   await app.database.accounts.addAdministrator("olga@example.com", Date.now());
   const olga = await app.person("olga", "admin", "default", 3_600_000);
@@ -73,20 +78,88 @@ async function alone(t: TestContext, modules = MODULES) {
   return { app, data, hedy, olga, grace };
 }
 
-test("CL-13: two editors keep their access and edits on a cataloged sheet after cluster conversion", async (t) => {
+test("cluster conversion refuses a destination claimed during the object copy", async t => {
+  const pg = await startTestPostgres();
+  t.after(() => pg.stop());
+  const url = await pg.database();
+  const target = await openPostgres(url, workspaceMigrations);
+  t.after(() => target.close());
+  const { startS3StandIn } = await import(pathToFileURL(s3Path).href);
+  let claimed = false;
+  const port = await startS3StandIn({ async beforeRequest(_method: string, path: string) {
+    if (claimed || !path.includes("report-1")) return;
+    await target.pool.query("INSERT INTO workspaces(id, name, created_at, created_by) VALUES ('outside', 'Another installation', 1, 'system')");
+    claimed = true;
+  } });
+  t.after(() => port.close());
+  const destination = new URL(objects("change-during-copy"));
+  destination.searchParams.set("endpoint", port.url);
+  const { app, data, olga } = await alone(t);
+  const scheduled = await app.capability("workspace.cluster.enable", { database: url, objects: destination.href, bus: valkey!.url }, olga);
+  assert.equal(scheduled.status, 200);
+  await app.server.close();
+  const said: string[] = [];
+  assert.equal(await enablePending(app.config, { version, features, log: line => said.push(line) }), false);
+  assert.ok(claimed);
+  assert.match(said.join("\n"), /now holds another workspace/);
+  assert.equal(readNodeFile(data), undefined);
+  assert.equal((await target.pool.query("SELECT name FROM workspaces WHERE id = 'outside'")).rows[0].name, "Another installation");
+});
+
+async function populateLocalSheet(app: Awaited<ReturnType<typeof accountsServer>>, id: string, owner: Headers) {
+  const content = { id, sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Budget", cellData: { 3: { 0: { v: "Stored in the snapshot" } } } } } };
+  const saved = await app.call("PUT", `/workspace-api/files/${id}/content`, { content, preview: "Stored in the snapshot" }, owner);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const bytes = Buffer.from([0, 12, 127, 128, 255]);
+  const form = new FormData();
+  form.set("file", new Blob([bytes], { type: "application/octet-stream" }), "budget.bin");
+  const address = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const upload = await fetch(`${address}/universer-api/stream/file/upload?source=${FileSource.UnitEmbedded}&assign=${encodeURIComponent(id)}`, {
+    method: "POST", headers: { ...owner, connection: "close" }, body: form,
+  });
+  assert.equal(upload.status, 200);
+  const { FileId: fileID } = await upload.json() as { FileId: string };
+  assert.ok(fileID);
+  const written = await app.capability("office.sheet.write", { id, cell: "B3", rows: [["Before conversion", fileID]] }, owner);
+  assert.equal(written.status, 200, JSON.stringify(written.body));
+  const sdk = await app.database.collaboration();
+  const ctx = { userID: "hedy", customData: {}, request: { unitID: id } };
+  const unit = await sdk.database.getUnit(ctx, id);
+  const snapshot = await sdk.database.getSnapshot(ctx, id);
+  const blockID = snapshot?.workbook?.blockMeta.s1?.blocks[0];
+  assert.ok(blockID);
+  const block = await sdk.database.getSheetBlock(ctx, id, blockID);
+  assert.ok(block?.data.length);
+  const record = await sdk.files.get(fileID, { ...ctx, request: { fileID } });
+  assert.ok(unit && unit.headRevision > 0);
+  assert.ok(record && record.assign === id && record.source === FileSource.UnitEmbedded && record.size === bytes.length);
+  return { fileID, bytes, ctx, record, unit, sdk, blockID, block };
+}
+
+test(nativeTransfer
+  ? "CL-13: two editors open a migrated native sheet and its embedded attachment from another machine"
+  : "CL-13: two editors keep their access and edits on a cataloged sheet after cluster conversion", async (t) => {
   const pg = await startTestPostgres();
   t.after(() => pg.stop());
   const modules = MODULES + ",files,drive,exchange,office";
-  const { app, data, hedy, olga, grace } = await alone(t, modules);
+  const { app, data, hedy, olga, grace } = await alone(t, modules, nativeTransfer ? { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" } : {});
   const alan = await app.person("alan", "member", "default", 3_600_000);
   const made = await app.call("POST", "/workspace-api/files", { kind: "sheet", name: "Quarterly budget", parentId: null }, hedy);
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const id = made.body.id;
   assert.equal((await app.capability("drive.access.grant", { id, subject: { kind: "user", id: "grace" }, role: "editor" }, hedy)).status, 200);
+  const native = nativeTransfer ? await populateLocalSheet(app, id, hedy) : undefined;
   const before = (await app.capability("workspace.cluster.get", {}, olga)).body as ClusterView;
   assert.deepEqual([before.stores.database, before.stores.objects, before.stores.shared, before.nodes], ["sqlite", "local", false, []]);
   const address = `127.0.0.1:${await freePort()}`;
-  const input = { database: await pg.database(), objects: objects(`enable-${Date.now()}`), bus: valkey!.url, address, name: "first" };
+  const destination = new URL(objects(`enable-${Date.now()}`));
+  if (native && process.env.WORKSPACE_TEST_S3_ENDPOINT) {
+    destination.hostname = process.env.WORKSPACE_TEST_S3_BUCKET ?? "workspace";
+    destination.username = process.env.WORKSPACE_TEST_S3_ACCESS_KEY_ID ?? "workspace";
+    destination.password = process.env.WORKSPACE_TEST_S3_SECRET_ACCESS_KEY ?? "workspace-test-only";
+    destination.searchParams.set("endpoint", process.env.WORKSPACE_TEST_S3_ENDPOINT);
+  }
+  const input = { database: await pg.database(), objects: destination.href, bus: valkey!.url, address, name: "first" };
 
   // Only the deployment's administrators; a target that names no bus is refused with what to name.
   assert.equal((await app.capability("workspace.cluster.enable", { ...input, check: true }, grace)).status, 403);
@@ -101,7 +174,7 @@ test("CL-13: two editors keep their access and edits on a cataloged sheet after 
   const checked = (await app.capability("workspace.cluster.enable", { ...input, check: true }, olga)).body as EnableReport;
   assert.equal(checked.state, "checked");
   assert.deepEqual(checked.checks.map((check) => [check.store, check.ok]), [["settings", true], ["database", true], ["objects", true], ["bus", true], ["documents", true]]);
-  assert.ok(!JSON.stringify(checked).includes("stand-in-secret") && !JSON.stringify(checked).includes(input.database), "the answer names no secret");
+  assert.ok(!JSON.stringify(checked).includes(decodeURIComponent(destination.password)) && !JSON.stringify(checked).includes(input.database), "the answer names no secret");
   assert.equal(existsSync(pendingPath(data)), false);
 
   // Over MCP, where the organization opened administration to apps (decision 0024), as every cluster capability.
@@ -117,7 +190,7 @@ test("CL-13: two editors keep their access and edits on a cataloged sheet after 
   assert.equal(scheduled.status, 200, JSON.stringify(scheduled.body));
   assert.equal((scheduled.body as EnableReport).state, "scheduled");
   assert.ok(existsSync(pendingPath(data)));
-  assert.ok(!readFileSync(pendingPath(data), "utf8").includes("stand-in-secret"), "kept sealed");
+  assert.ok(!readFileSync(pendingPath(data), "utf8").includes(decodeURIComponent(destination.password)), "kept sealed");
   const events = ((await app.capability("admin.event.list", { limit: 50 }, hedy)).body as { type: string }[]).map((event) => event.type);
   assert.ok(events.includes("workspace.cluster.enable.scheduled"));
   assert.equal((await app.capability("workspace.cluster.get", {}, olga)).body.stores.database, "sqlite");
@@ -140,7 +213,7 @@ test("CL-13: two editors keep their access and edits on a cataloged sheet after 
   assert.deepEqual(cluster.nodes.map((node) => [node.name, node.state, node.reachable]), [["first", "active", true]]);
   assert.equal((await first.capability("workspace.cluster.get", {}, grace)).status, 403, "grace is there, and still no administrator");
   // Every file is there, in the object store.
-  const stores = openBlobStores(first.config.storage, data).stores;
+  const { stores, objects: sharedObjects } = openBlobStores(first.config.storage, data);
   t.after(() => stores.close());
   const read: Buffer[] = [];
   for await (const chunk of await stores.area("blobs").read("report-1")) read.push(chunk as Buffer);
@@ -162,6 +235,22 @@ test("CL-13: two editors keep their access and edits on a cataloged sheet after 
   assert.equal(joined.given.environment.WORKSPACE_BUS, valkey!.url);
   const second = await accountsServer(t, { ...settings, WORKSPACE_DATA: secondData });
   assert.equal((await second.capability("workspace.cluster.get", {}, olga)).status, 200, "signed in on the second machine too");
+  if (native) {
+    const { fileID, bytes, ctx, unit, record } = native;
+    assert.equal(existsSync(join(secondData, "files", fileID)), false);
+    const target = await second.database.collaboration(sharedObjects);
+    assert.deepEqual(await target.database.getUnit(ctx, id), unit);
+    assert.deepEqual(await target.database.getSheetBlock(ctx, id, native.blockID), native.block);
+    assert.deepEqual(await target.files.get(fileID, { ...ctx, request: { fileID } }), record);
+    const opened = await second.call("POST", `/workspace-api/files/${id}/unit`, {}, grace);
+    assert.equal(opened.status, 200, JSON.stringify(opened.body));
+    const read = await second.capability("office.sheet.read", { id, range: "B3:C3" }, grace);
+    assert.deepEqual(read.body.values, [["Before conversion", fileID]]);
+    const origin = await second.server.app.listen({ host: "127.0.0.1", port: 0 });
+    const downloaded = await fetch(`${origin}/universer-api/file/${fileID}/download`, { headers: { ...grace, connection: "close" } });
+    assert.equal(downloaded.status, 200);
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes);
+  }
   const roster = (await first.capability("workspace.cluster.get", {}, olga)).body as ClusterView;
   assert.deepEqual(roster.nodes.map((node: NodeView) => [node.name, node.reachable]), [["first", true], ["second", true]]);
 
@@ -181,9 +270,14 @@ test("CL-13: two editors keep their access and edits on a cataloged sheet after 
   assert.deepEqual((await first.capability("office.sheet.read", range, hedy)).body.values, [["Opening"], ["Closing"]]);
   await first.server.close();
   assert.deepEqual((await second.capability("office.sheet.read", range, grace)).body.values, [["Opening"], ["Closing"]]);
+  if (native) {
+    assert.deepEqual(await native.sdk.database.getUnit(native.ctx, id), native.unit);
+    assert.deepEqual(await native.sdk.database.getSheetBlock(native.ctx, id, native.blockID), native.block);
+    assert.deepEqual(readFileSync(join(data, "files", native.fileID)), native.bytes);
+  }
 });
 
-test("CL-13: a populated local Office sheet remains editable when conversion cannot preserve its revisions", async (t) => {
+test("CL-13: a populated local Office sheet remains editable when conversion cannot preserve its revisions", { skip: nativeTransfer }, async (t) => {
   const pg = await startTestPostgres();
   t.after(() => pg.stop());
   const modules = MODULES + ",files,drive,exchange,office";
@@ -210,7 +304,7 @@ test("CL-13: a populated local Office sheet remains editable when conversion can
   assert.deepEqual((await app.capability("office.sheet.read", { id, range: "A1:B2" }, owner)).body.values, [["Before conversion", 37], [null, 41]]);
 });
 
-test("CL-13: a local SDK file alone stops cluster check and conversion and leaves the source available", async t => {
+test("CL-13: a local SDK file alone stops cluster check and conversion and leaves the source available", { skip: nativeTransfer }, async t => {
   const pg = await startTestPostgres();
   t.after(() => pg.stop());
   const { app, data, olga } = await alone(t, MODULES + ",files,drive,exchange,office");

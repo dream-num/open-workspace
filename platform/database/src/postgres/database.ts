@@ -72,6 +72,8 @@ function translated(error: unknown): unknown {
 export type Queryable = Pick<pg.Pool, "query">;
 
 export interface PostgresOptions {
+  /** An offline import checks the destination under the migration lock before creating or upgrading any schema. */
+  beforeMigrate?: (client: pg.PoolClient) => Promise<void>;
   /** The connections this process keeps, at most. */
   max?: number;
   /** A read replica's address, for the reads repositories name as ones that may be late. */
@@ -202,6 +204,7 @@ export async function openPostgres(url: string, migrations: Migration[], options
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock($1)", [MIGRATING]);
+      await options.beforeMigrate?.(client);
       await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)");
       const applied = new Set((await client.query<{ id: number }>("SELECT id FROM schema_migrations")).rows.map((row) => row.id));
       for (const step of [...migrations].sort((left, right) => left.id - right.id)) {

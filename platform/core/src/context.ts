@@ -71,6 +71,8 @@ export interface ExecutionContext {
    * with the same input answers what the first call answered, without doing it again.
    */
   idempotencyKey?: string;
+  /** Supplied by the flow runner only. A step may check its real file and the subject of the event which started it. */
+  flowStep?: { file: string; event?: { type: string; subject?: string } };
   /** Set when the work belongs to a long-running task. */
   taskId?: string;
   /**

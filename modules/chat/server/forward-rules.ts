@@ -1,7 +1,7 @@
 import type { ForwardRuleFlows } from "@open-workspace/server-core/forward-rule-flows";
 import { forwardRuleChanged } from "@open-workspace/chat-contracts";
 import { createHash, randomUUID } from "node:crypto";
-import type { ForwardRuleView } from "@open-workspace/chat-contracts";
+import type { ForwardPreview, ForwardRuleView } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -64,6 +64,17 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       return { ...view, destinations };
     }));
     return { rules, ...(rows.length > limit && { next: shown.at(-1)!.rule.id }) };
+  }
+  async function preview(context: ExecutionContext, conversation: string, recipient: RuleRecipient, example: string, message?: string): Promise<ForwardPreview> {
+    const room = await manager(repo, context, conversation);
+    const destination = await place(context, conversation, recipient, Boolean(room.encrypted));
+    if (message) {
+      const plan = await forward.plan(context, { conversation, message, recipients: [{ recipient }] }, false, "rule");
+      return { preview: plan.preview, destinations: plan.destinations.map(entry => entry.shown) };
+    }
+    const fits = forward.textFits(destination, example);
+    return { preview: createHash("sha256").update(JSON.stringify([conversation, destination.key, example])).digest("hex"),
+      destinations: [{ recipient, name: destination.name, text: fits ? example : "", files: [], ...(!fits && { refusal: "textLimit" as const }) }] };
   }
   async function create(context: ExecutionContext, conversation: string, recipient: RuleRecipient, operation: string) {
     const original = await manager(repo, context, conversation);
@@ -186,5 +197,5 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       return { flow };
     });
   }
-  return { list, create, update, customize };
+  return { list, preview, create, update, customize };
 }

@@ -1,3 +1,4 @@
+import { chatFlowSend } from "@open-workspace/core/recipient";
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter } from "@open-workspace/automation-contracts";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
@@ -77,6 +78,7 @@ export function stepTitle(fn: string) {
 /** A step's words for a person: an AI step by its own name (Extract, Decide), any other by its capability's. */
 export function stepName(fn: string, t: (id: string) => string) {
   const id = fn.split(":")[0];
+  if (id === chatFlowSend) return t("flows.chatMessage.send");
   if (id === decisionSteps.ask.id) return t("flows.step.ask");
   // The steps of tables and of agents (F4) by their own names.
   if (id === tableSteps.find.id) return t("flows.step.findRecords");

@@ -1,4 +1,5 @@
 import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
+import { flowMessages } from "./flow-messages.ts";
 import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
 import { ruleStoppedMessages } from "./forward-rule-notices.ts";
 import { chatForwardRules } from "./forward-rules.ts";
@@ -137,7 +138,9 @@ export const chat: ServerModule = {
         notify: notifications.notify.bind(notifications),
         roles: (workspace, users) => readMembership(() => roles(workspace, users)),
       } : undefined, flowPort);
+    const flowMessage = flowMessages({ chat: service, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), forward, targets: () => services.find(CHAT_TARGETS) });
     services.provide(CHAT_FORWARD_DISPATCH, {
+      allowFlow: flowMessage.allowFlow,
       resolve: (context, target, review) => review.rule ? deliveries.resolve(context, target, review) : forward.resolveDispatch(context, target, review),
       finished: deliveries.finished,
     });
@@ -181,7 +184,7 @@ export const chat: ServerModule = {
       retention.unref();
     }
     return {
-      capabilities: chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }),
+      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

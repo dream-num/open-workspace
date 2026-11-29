@@ -1,5 +1,15 @@
 // The Flows app's messages in English, their source (ICU MessageFormat).
 export default {
+  "flows.chatMessage.send": "Send message",
+  "flows.chatMessage.recipients": "Recipients",
+  "flows.chatMessage.memberField": "Add a member ID from an earlier field",
+  "flows.chatMessage.text": "Message text",
+  "flows.chatMessage.example": "Example values for the input and previous steps (JSON)",
+  "flows.chatMessage.exampleError": "Enter example values for the selected message and recipient fields.",
+  "flows.chatMessage.preview": "Preview message",
+  "flows.chatMessage.apply": "Use this message",
+  "flows.chatMessage.shared": "A shared flow must name a fixed recipient or a member from its data.",
+  "flows.chatMessage.unavailable": "This destination cannot receive this message.",
   "flows.activity.allFlows": "All flows",
   "flows.activity.allStates": "Any state",
   "flows.activity.as": "Ran as",

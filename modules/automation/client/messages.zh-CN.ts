@@ -1,5 +1,15 @@
 // The Flows app's messages in Chinese (Simplified), translated from messages.ts.
 export default {
+  "flows.chatMessage.send": "发送消息",
+  "flows.chatMessage.recipients": "收件人",
+  "flows.chatMessage.memberField": "从前面步骤的字段添加成员 ID",
+  "flows.chatMessage.text": "消息正文",
+  "flows.chatMessage.example": "输入和前面步骤的示例值（JSON）",
+  "flows.chatMessage.exampleError": "请为选中的消息和收件人字段填写示例值。",
+  "flows.chatMessage.preview": "预览消息",
+  "flows.chatMessage.apply": "使用这条消息",
+  "flows.chatMessage.shared": "共享流程必须指定固定收件人或数据中的成员。",
+  "flows.chatMessage.unavailable": "此收件人无法接收这条消息。",
   "flows.activity.allFlows": "所有流程",
   "flows.activity.allStates": "任意状态",
   "flows.activity.as": "运行身份",

@@ -26,10 +26,13 @@ export function minutesDocumentTool(files: MinutesDocuments, source: () => Meeti
   async function read(context: ExecutionContext, request: MinutesDocumentRequest) {
     const current = source();
     if (!current) throw new WorkspaceError("unavailable", "Meeting minutes is unavailable.");
-    const exportable = await registry.check("minutes.summary.export", { summary: request.summary }, context);
-    if (exportable.refusal) throw new WorkspaceError(exportable.refusal.code, exportable.refusal.message, exportable.refusal);
     const allowed = await registry.check("office.document.create", { kind: "doc", name }, context);
     if (allowed.refusal) throw new WorkspaceError(allowed.refusal.code, allowed.refusal.message, allowed.refusal);
+    const exportable = await registry.check("minutes.summary.export", { summary: request.summary }, context);
+    if (exportable.refusal?.code === "not_found") {
+      throw new WorkspaceError("not_found", exportable.refusal.message, { ...exportable.refusal, detail: { fields: ["summary"] } });
+    }
+    if (exportable.refusal) throw new WorkspaceError(exportable.refusal.code, exportable.refusal.message, exportable.refusal);
     return current.read(context, request);
   }
   async function visible(context: ExecutionContext, file?: string) {

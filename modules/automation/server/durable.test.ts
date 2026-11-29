@@ -309,13 +309,14 @@ test("a future event target is checked at runtime while a missing literal or a d
   const registry = createRegistry();
   const target = { type: "string" };
   let denied = false;
+  let fields: string[] | undefined;
   registry.register([{ definition: { id: "notes.note.edit", version: 1, module: "notes", kind: "command", description: "Correct one note.",
     input: { type: "object", properties: { id: target }, required: ["id"] }, output: { type: "object" },
     acts: [{ act: "edit", resource: "test.fixture", target: "id" }], channels: ["http", "automation"], requires: { scopes: ["write"] },
     effect: "write", execution: "inline", idempotent: true, openWorld: false },
     check: async input => {
       if (denied) throw new WorkspaceError("forbidden", "Editing notes is disabled.");
-      if ((input as { id: string }).id !== "mine") throw new WorkspaceError("not_found", "The note is unavailable.");
+      if ((input as { id: string }).id !== "mine") throw new WorkspaceError("not_found", "The note is unavailable.", { detail: fields && { fields } });
       return [];
     }, run: async () => ({}) }]);
   const check = async (id: string) => (await verifyFlow({
@@ -330,6 +331,12 @@ test("a future event target is checked at runtime while a missing literal or a d
     assert.ok((await check(literal)).some(finding => finding.code === "step_not_found" && finding.severity === "error"));
   }
   assert.deepEqual((await check("mine")).filter(finding => finding.severity === "error"), []);
+  fields = ["id"];
+  assert.ok((await check("${ $workflow.input[0].data.id }")).some(finding => finding.code === "runtime_target"));
+  for (const ambiguous of [[], ["aDifferentField"], ["id", "aDifferentField"]]) {
+    fields = ambiguous;
+    assert.ok((await check("${ $workflow.input[0].data.id }")).some(finding => finding.code === "step_not_found"));
+  }
   denied = true;
   assert.ok((await check("${ $workflow.input[0].data.id }")).some(finding => finding.code === "step_forbidden" && finding.severity === "error"));
 });

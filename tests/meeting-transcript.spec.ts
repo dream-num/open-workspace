@@ -67,12 +67,18 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     const search = panel.getByRole("search", { name: "Find in transcript" });
     const query = search.getByRole("searchbox");
     const submit = search.getByRole("button", { name: "Search", exact: true });
-    await query.fill("unheard");
-    await submit.click();
+    async function find(words: string) {
+      await query.fill(words);
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith("/capabilities/transcription.transcript.search") && response.request().method() === "POST"),
+        submit.click(),
+      ]);
+      expect(response.ok()).toBe(true);
+    }
+    await find("unheard");
     await expect(panel.getByText("No matching passages.")).toBeVisible();
     await expect(seek).toHaveCount(0);
-    await query.fill("SHORT");
-    await submit.click();
+    await find("SHORT");
     await expect(seek).toBeVisible();
     await expect(panel.getByText("A short meeting.")).toBeVisible();
     await seek.click();
@@ -81,17 +87,15 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await panel.getByRole("button", { name: "Correct passage" }).click();
     await panel.getByLabel("Passage text").fill("Revised résumé.");
     await panel.getByRole("button", { name: "Save changes" }).click();
-    await expect(panel.getByText("Revised résumé.")).toBeVisible();
-    await query.fill("resume");
-    await submit.click();
+    await expect(panel.getByRole("button", { name: "Previous revision" })).toBeVisible();
+    await expect(panel.getByText("Revised résumé.")).toHaveAttribute("lang", "en");
+    await find("resume");
     await expect(panel.getByText("Revised résumé.")).toBeVisible();
     await panel.getByRole("button", { name: "Previous revision" }).click();
     await expect(query).toHaveValue("");
-    await query.fill("resume");
-    await submit.click();
+    await find("resume");
     await expect(panel.getByText("No matching passages.")).toBeVisible();
-    await query.fill("meeting");
-    await submit.click();
+    await find("meeting");
     await expect(panel.getByText("A short meeting.")).toBeVisible();
     expect(await requests()).toHaveLength(1);
     const bounds = await panel.boundingBox();

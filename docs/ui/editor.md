@@ -90,6 +90,8 @@ The PDF editor uses the SDK’s own phone workbench. It opens an editable file i
 
 The other editors keep one row above the SDK's mobile interface, and the shell's version history button is not drawn there. A spreadsheet opens its edit history from the SDK's own mobile controls; Docs, Slides, Smart tables and Whiteboards have no mobile part for it in Univer 1.6.0 and offer none on a phone ([design/clients.md](../design/clients.md#1-form-factors-in-the-page)). Not measured: the SDK's mobile history panel was not captured at 390×844 for this step.
 
+**Feature availability on phones** opens from the editor's More actions menu or from desktop Help. The dialog lists only the current editor's missing mobile controls and explains why they are unavailable. Sheets lists cell notes, pivot charts and slicers. Docs and Smart Docs list references, the table of contents, structured fields and version history. Slides lists version history, Smart tables lists comments and version history, and Whiteboards lists ink, board LaTeX and version history. PDF has no such entry. This is information about the installed Univer editor and uses the workspace's existing dialog. The actual mobile features still depend on [Univer's phone interfaces](../design/clients.md#1-form-factors-in-the-page).
+
 Chromium measured a synthetic blank PDF in the light theme on 2026-11-23. Dimensions and positions below are CSS pixels from the Open Workspace production build.
 
 | Viewport | Element | Position and dimensions |

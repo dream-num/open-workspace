@@ -209,6 +209,7 @@ export default {
   "office.menu.format.wrapping": "换行",
   "office.menu.help": "帮助",
   "office.menu.help.docs": "Univer 文档",
+  "office.menu.help.phoneFeatures": "手机上的功能支持情况",
   "office.menu.help.shortcuts": "键盘快捷键",
   "office.menu.insert": "插入",
   "office.menu.insert.audio": "音频",

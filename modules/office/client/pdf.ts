@@ -204,7 +204,7 @@ export function menus(session: PdfSession): MenuGroup<Context>[] {
       "separator",
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },
-    helpMenu(session),
+    helpMenu(session, false),
   ];
 }
 

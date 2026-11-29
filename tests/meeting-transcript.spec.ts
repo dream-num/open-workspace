@@ -22,6 +22,9 @@ test("a recording owner requests a private transcript and jumps to the recorded 
       return { status: res.status(), body: await res.json() };
     };
     await configureSpeech(capability, stub);
+    const response = { text: "A short meeting.", language: "en", duration: 0.12,
+      segments: [{ type: "transcript.text.segment", id: "0", start: 0.01, end: 0.08, text: "A short meeting.", speaker: "private-provider-label" }] };
+    expect((await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "whisper-1", responses: [{ transcript: response }] } })).ok()).toBe(true);
     // The fixture persisted the finished recorder output while setup was open. A fresh document reads the Drive catalog.
     await page.goto("about:blank");
     await page.goto(server.origin + "/#/file/" + id);
@@ -33,6 +36,8 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await panel.getByRole("button", { name: "Generate transcript" }).click();
     await expect(panel.getByText("Transcription complete")).toBeVisible();
     await expect(panel.getByText("Microphone room-mic")).toBeVisible();
+    await expect(panel.getByText("Estimated voice 1")).toBeVisible();
+    await expect(panel.getByText("private-provider-label")).toHaveCount(0);
     await expect(panel.getByText("A short meeting.")).toHaveAttribute("lang", "en");
     const downloaded = page.waitForEvent("download");
     await panel.getByRole("button", { name: "Download subtitles" }).click();

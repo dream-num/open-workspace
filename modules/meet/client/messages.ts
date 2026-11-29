@@ -210,6 +210,7 @@ export default {
   "meet.transcript.title": "Transcript",
   "meet.transcript.destination": "Your organization’s speech model will process this recording’s microphones.",
   "meet.transcript.generate": "Generate transcript",
+  "meet.transcript.estimatedVoice": "Estimated voice {voice}",
   "meet.transcript.endpoint": "Microphone {endpoint}",
   "meet.transcript.silence": "No speech was recognized.",
   "meet.transcript.state.queued": "Waiting for transcription",

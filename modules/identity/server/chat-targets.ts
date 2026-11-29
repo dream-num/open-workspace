@@ -253,15 +253,8 @@ export function chatTargets(chat: ChatTargetServices) {
         if ("kind" in slot) return failure("unknown");
         if ("failed" in slot) return failure(targetFailureOf(slot.failed));
         await authorize();
-        async function* authorizedBytes() {
-          let first = true;
-          for await (const part of await file.open()) {
-            if (first) { await authorize(); first = false; }
-            yield part;
-          }
-        }
         const uploaded = await transport({ method: "POST", url: slot.url, headers: { "content-type": "application/octet-stream" }, body: "",
-          upload: { size: file.size, sha256: file.sha256, bytes: authorizedBytes() }, timeoutMs: ATTEMPT_TIMEOUT });
+          upload: { size: file.size, sha256: file.sha256, bytes: await file.open(), authorize }, timeoutMs: ATTEMPT_TIMEOUT });
         if (uploaded.status !== 200) return failure(uploaded.status === 429 ? "rate_limited" : "unreachable");
         staged.push({ id: slot.id, title: file.name });
       }

@@ -81,6 +81,7 @@ function platforms() {
       const copy = Buffer.concat(chunks);
       assert.equal(copy.length, upload.size);
       assert.equal(createHash("sha256").update(copy).digest("hex"), upload.sha256);
+      await upload.authorize?.();
       uploads.push(copy);
       if (onUpload) { const run = onUpload; onUpload = undefined; await run(); }
       return answer(200, "OK");

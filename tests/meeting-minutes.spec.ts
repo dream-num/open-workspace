@@ -97,7 +97,9 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await openDoc.click();
     await expect(page).toHaveTitle(/Meeting minutes/);
     await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
-    await test.info().attach("private-minutes-smart-doc", { body: await page.screenshot(), contentType: "image/png" });
+    const smartDoc = test.info().outputPath("private-minutes-smart-doc.png");
+    await page.screenshot({ path: smartDoc });
+    await test.info().attach("private-minutes-smart-doc", { path: smartDoc, contentType: "image/png" });
     await page.goBack();
     await expect(openDoc).toHaveAttribute("href", link!);
     expect(await generations()).toBe(1);

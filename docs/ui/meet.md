@@ -133,6 +133,8 @@ A signed-in person opens a recording, generates its transcript and then chooses 
 
 An editor can revise one point and download the current draft as Markdown. In production desktop Chrome on both databases, the downloaded file retained the cited recording interval and showed typed markup as literal text. Reopening the recording showed the saved edit. In the same 960px reader, **Create private Doc** copies the current minutes revision and its cited recording times. **Open minutes document** opened the native Docs canvas in production desktop Chrome with both SQLite and PostgreSQL. Returning to the reader kept the same link without another model call.
 
+### Notes
+
 On November 29, 2026, desktop Chrome at 100% zoom displayed an organizer-provided Google Meet document with separate Notes and Transcript tabs. The Notes tab placed the date above the meeting title, followed by links to the meeting records and bold Summary and Details headings. The toolbar showed 12 pt for normal text. This example had too little supported speech for generated notes, so it supplied no next-steps layout to measure. [Google Meet's notes guide](https://support.google.com/meet/answer/14754931?hl=en)
 
 OWS opens an editable, pageless Univer Smart Doc from the private recording reader. Supported decisions and topics appear under Summary, proposed actions under Next steps, each with its transcript revision and original time range. The source recording and transcript remain in the permission-checked Meet reader. The desktop test uses a synthetic meeting for its Smart Doc capture.

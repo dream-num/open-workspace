@@ -176,6 +176,14 @@ jobs:
            entries.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{bind}" {fields[0]} {fields[1]}')
           (s/'authorized_keys').write_text('\n'.join(entries)+'\n')
           PY
+          mkdir "$state/accepted"
+          printf 'Both named receiver identities were registered.\n' > "$state/accepted/ready"
+      - name: Acknowledge both enrolled physical receivers
+        uses: actions/upload-artifact@v4
+        with:
+          name: director-accepted
+          path: ${{ env.MEET_PRIVATE_STATE }}/accepted/ready
+          retention-days: 1
       - name: Materialize the verified source from the private offline bundle
         shell: bash
         run: |
@@ -425,6 +433,17 @@ jobs:
           name: private-receiver-${{ runner.name }}
           path: ${{ steps.stage.outputs.answer }}
           retention-days: 1
+      - name: Wait until the director has registered both public identities
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for try in $(seq 1 100); do
+            if curl --silent --fail --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" | python3 -c 'import json,sys; sys.exit(not any(row["name"]=="director-accepted" and not row["expired"] for row in json.load(sys.stdin)["artifacts"]))'; then exit 0; fi
+            sleep 3
+          done
+          exit 1
       - name: Prove the restricted LAN connection
         shell: bash
         run: |

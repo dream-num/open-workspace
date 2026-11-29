@@ -74,6 +74,15 @@ export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResu
 
 export function meetingTranscripts(repository: TranscriptRepository, source: RecordingSpeechSource, permissions: ArtifactPermissions,
   models: ModelService, tasks: Tasks, events: Events, region?: RegionPolicyService) {
+  let ready: ((context: ExecutionContext, transcript: string, revision: number) => Promise<void>) | undefined;
+  const automaticSource = {
+    onReady(listener: NonNullable<typeof ready>) { ready = listener; },
+    async eligible(context: ExecutionContext, transcript: string, revision: number) {
+      const row = await repository.get(context.workspace, transcript);
+      return !!row && row.owner === context.actor.id && row.state === "ready" && row.revision === revision &&
+        await source.automatic?.revision(context, row.recordingRef.id) === row.sourceRevision;
+    },
+  };
   const publish = (context: ExecutionContext, row: TranscriptRecord) => events.publish(context,
     row.state === "ready" ? "transcription.transcript.ready" : "transcription.transcript.changed",
     { transcript: row.id, state: row.state, revision: row.revision }, { subject: row.id });
@@ -180,5 +189,10 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     await commit(row, { ...row, revision: row.revision + 1, state: "ready" });
     return { transcript: id };
   }
-  return { create, find, read, get: async (context: ExecutionContext, id: string, revision?: number) => (await read(context, id, revision)).transcript, process };
+  async function notifyOrganizer(context: ExecutionContext, transcript: string) {
+    if (!ready) return;
+    const row = await repository.get(context.workspace, transcript);
+    if (row && await automaticSource.eligible(context, transcript, row.revision)) await ready(context, transcript, row.revision);
+  }
+  return { create, find, read, notifyOrganizer, automatic: automaticSource, get: async (context: ExecutionContext, id: string, revision?: number) => (await read(context, id, revision)).transcript, process };
 }

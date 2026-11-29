@@ -367,3 +367,12 @@ test("a speech model that fails is not answered for: the next model of the use r
   assert.deepEqual((await repository.usage("default", { limit: 10 })).sort((left, right) => left.attempt - right.attempt).map((record) => [record.attempt, record.model, record.outcome]),
     [[0, "tts-1", "failed"], [1, "tts-1-hd", "done"]]);
 });
+
+
+test("a changed source stops a queued text prompt before either provider receives it", async () => {
+  const { service } = await setUp();
+  const before = [await asked("gpt-4.1"), await asked("gpt-4.1-mini")];
+  await assert.rejects(service.generate({ use: "minutes.summary", messages: [{ role: "user", content: "A private opening." }],
+    authorize: async () => { throw new WorkspaceError("forbidden", "The shared source changed."); } }, context), { code: "forbidden" });
+  assert.deepEqual([await asked("gpt-4.1"), await asked("gpt-4.1-mini")], before);
+});

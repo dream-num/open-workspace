@@ -217,7 +217,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Calendar assistant for scheduling | [Google](https://support.google.com/calendar/answer/16690875) | Calendar / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Calendar assistant for scheduling | [Google](https://support.google.com/calendar/answer/16690875) | Calendar / AI models | calendar.scheduling.suggest | calendar-scheduling.spec.ts :: the Calendar assistant suggests only a common opening and waits for the organizer to save | partial | A configured model suggests a time on a chosen date for two people, respecting both calendars and working hours. Group scheduling, multiple suggestions and rescheduling existing events remain open. |
 
 ### AI features — Chat
 

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Calendar appointment schedule and public booking contracts",
-  "exports": { "./booking": "./booking.ts" },
+  "exports": { "./booking": "./booking.ts",
+    "./scheduling": "./scheduling.ts" },
   "dependencies": { "@open-workspace/core": "workspace:*" }
 }

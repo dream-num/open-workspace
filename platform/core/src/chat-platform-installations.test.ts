@@ -11,8 +11,14 @@ test("AP8 publishes the platform administration names through the capability and
   assert.ok(capabilities.every(id => CAPABILITY_ID.test(id)));
 
   const events = Object.values(chatPlatformEvents).map(event => event.type);
-  assert.deepEqual(events, ["identity.platform.installation.changed", "identity.platform.connection.changed", "identity.platform.ownmention.received", "identity.platform.mention.received"]);
+  assert.deepEqual(events, ["identity.platform.installation.changed", "identity.platform.connection.changed",
+    "identity.platform.privatechannel.received", "identity.platform.ownmention.received", "identity.platform.mention.received"]);
   assert.ok(events.every(type => EVENT_TYPE.test(type)));
+
+  const receipt = chatPlatformEvents.privateMessage.data;
+  assert.deepEqual(Object.keys(receipt.properties), ["installation", "delivery"]);
+  assert.deepEqual(receipt.required, ["installation", "delivery"]);
+  assert.equal(receipt.additionalProperties, false);
 });
 
 test("the link contracts scope personal actions to the caller and expose only link metadata", () => {

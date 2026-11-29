@@ -77,7 +77,10 @@ test("Slack maps refusals to fixed reasons and keeps error text private", () => 
   ]) {
     assert.deepEqual(slackSent({ status: 200, body }), { failed: "unknown" });
   }
-  assert.deepEqual(slackSent({ status: 500, body: '{"ok":true,"ts":"1.234"}' }), { failed: "unknown" });
+  for (const status of [500, 502, 599]) {
+    assert.deepEqual(slackSent({ status, body: '{"ok":true,"ts":"1.234"}' }), { failed: "unknown" });
+  }
+  assert.deepEqual(slackSent({ status: 400, body: "private rejection" }), { failed: "unknown" });
   assert.deepEqual(slackSent({ status: 401, body: '{"ok":false,"error":"invalid_auth"}' }), { failed: "unknown" });
 });
 

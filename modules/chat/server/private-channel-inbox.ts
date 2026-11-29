@@ -57,19 +57,23 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
         const live = await active(workspace, address, message.sentAt);
         if (live?.row.rule.id !== row.rule.id || live.row.version !== row.version || live.route !== route || root && await parent() !== root) throw new WorkspaceError("forbidden", "The incoming channel pairing changed.");
       };
-      async function author() {
-        const found = await privateChannel!(context, target.id, route, authorize, message.speaker.user, binding.installationRevision);
-        if (!found?.name || found.installation !== address.installation || found.conversation !== address.conversation)
+      async function display() {
+        const found = await privateChannel!(context, target.id, route, authorize, {
+          speaker: message.speaker.user, installationRevision: binding.installationRevision, text: message.text, textLimit: MESSAGE_LIMIT,
+        });
+        if (!found?.name || found.text === undefined || found.installation !== address.installation || found.conversation !== address.conversation)
           throw new WorkspaceError("forbidden", "The incoming channel or its author is no longer authorized.");
-        return found.name;
+        return { name: found.name, text: found.text };
       }
       try {
-        const named = await author();
+        const shown = await display();
+        if (shown.text.length > MESSAGE_LIMIT) return;
         const sent = await provider.send(workspace, room.room!, "rule:" + row.rule.id, {
-          id, ...(root && { root }), text: message.text, mentions: [], everyone: false, files: [],
-          app: { connector: "rule:" + row.rule.id, requester: row.rule.createdBy, name: named + " (Slack)", platform: "slack" },
+          id, ...(root && { root }), text: shown.text, mentions: [], everyone: false, files: [],
+          app: { connector: "rule:" + row.rule.id, requester: row.rule.createdBy, name: shown.name + " (Slack)", platform: "slack" },
         }, id, async () => {
-          if (await author() !== named) throw new WorkspaceError("forbidden", "The original author changed before delivery.");
+          const current = await display();
+          if (current.name !== shown.name || current.text !== shown.text) throw new WorkspaceError("forbidden", "The private message presentation changed before delivery.");
         });
         if (sent.message.id !== id || sent.message.root !== root || sent.message.app?.platform !== "slack" || sent.message.app.connector !== "rule:" + row.rule.id) {
           throw new WorkspaceError("conflict", "The private channel delivery does not match its original receipt.");

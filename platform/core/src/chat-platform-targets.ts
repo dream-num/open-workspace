@@ -140,8 +140,9 @@ export interface ChatConversations {
   /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
   fits?(text: string): boolean;
   files?: ConversationFiles;
-  /** One page of the authenticated app's visible conversation members. No unrequested profile lookup. */
+  /** Presentation of the speaker and literal person references from a private conversation. */
   privateSpeaker?: {
+    personReferences?(text: string): { user: string; start: number; end: number }[];
     get(user: string): PlatformRequest;
     read(response: PlatformResponse, user: string, team: string): { name: string } | PlatformFailure;
   };

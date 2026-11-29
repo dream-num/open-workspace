@@ -1,3 +1,4 @@
+import { ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatFlowSend, chatFlowSource } from "@open-workspace/core/recipient";
 import { useId, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowStarter, FlowTask } from "@open-workspace/automation-contracts";
@@ -9,7 +10,7 @@ import { connectionStepIds } from "@open-workspace/automation-contracts/connecti
 import { durationParts } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
-import { chatMessageCreated, chatStarter, validChatFilter } from "@open-workspace/automation-contracts/chat";
+import { chatMessageCreated, chatStarter, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
@@ -679,6 +680,27 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
   </>;
 }
 
+function MentionStarterFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
+  const t = useT(), id = useId();
+  const sources = useLoaded(api.mentionSources, []);
+  const selected = ownMentionSource(definition);
+  const change = (target: string, contains: string) => onChange({ ...definition, document: { ...definition.document,
+    metadata: { ...definition.document.metadata, ownMention: { target, ...(contains && { contains }) } } } });
+  return <>
+    <div className="fl-field"><label htmlFor={id}>{t("flows.chat.linkedConversation")}</label>
+      <select id={id} value={selected?.target ?? ""} onChange={e => change(e.target.value, "")}>
+        <option value="">{t("flows.chat.chooseLinked")}</option>
+        {sources.value?.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
+      </select>
+      <p className="fl-field-hint">{t("flows.chat.ownMentionsOnly")}</p>
+    </div>
+    <div className="fl-field"><label htmlFor={id + "-words"}>{t("flows.chat.contains")}</label>
+      <input id={id + "-words"} maxLength={512} disabled={!selected} value={selected?.contains ?? ""}
+        onChange={e => change(selected?.target ?? "", e.target.value)}/>
+    </div>
+  </>;
+}
+
 function StarterPanel({ definition, starters, editable, onChange, findings }: PanelProps) {
   const t = useT();
   const schedule = definition.schedule as { cron?: string; on?: { one?: { with?: Record<string, unknown> } } } | undefined;
@@ -691,7 +713,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
   const input = definition.input?.schema?.document as Schema | undefined;
   const fields = Object.entries((input?.properties ?? {}) as Record<string, Schema>);
   const required = (input?.required ?? []) as string[];
-  const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule") || finding.pointer?.startsWith(`/document/metadata/${AGENT_STARTER_KEY}`) || finding.pointer?.startsWith("/document/metadata/chatMessage"));
+  const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule") || finding.pointer?.startsWith(`/document/metadata/${AGENT_STARTER_KEY}`) || finding.pointer?.startsWith("/document/metadata/chatMessage") || finding.pointer?.startsWith("/document/metadata/ownMention"));
   const setInput = (properties: [string, Schema][], needed: string[]) => onChange({
     ...definition, input: { schema: { format: "json", document: { type: "object", properties: Object.fromEntries(properties), required: needed.filter((name) => properties.some(([key]) => key === name)) } } },
   });
@@ -705,7 +727,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         <select id="fl-starter" value={type ?? ""} onChange={(event) => {
           const next = { ...definition };
           // Only the agent starter keeps a condition beside the events it watches.
-          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
+          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
           next.document = { ...definition.document, metadata };
           if (event.target.value === JUDGED) {
             next.schedule = { on: { any: [] } };
@@ -718,7 +740,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
           <option value={JUDGED}>{t("flows.starter.agent")}</option>
           {timed && <option value={TIMED} disabled>{t("flows.starter.schedule")}</option>}
           {modules.map((module) => <optgroup key={module} label={module}>
-            {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type === chatMessageCreated ? t("flows.chat.receives") : entry.type}</option>)}
+            {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type === chatMessageCreated ? t("flows.chat.receives") : entry.type === ownMentionReceived ? t("flows.chat.ownMention") : entry.type}</option>)}
           </optgroup>)}
         </select>
         {starter && <p className="fl-field-hint">{starter.description}</p>}
@@ -735,7 +757,8 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         }}/>
       </div>}
       {type === chatMessageCreated && <ChatStarterFields definition={definition} onChange={onChange}/>}
-      {starter && type !== TABLE_RECORD_ADDED && type !== chatMessageCreated && <div className="fl-object">
+      {type === ownMentionReceived && <MentionStarterFields definition={definition} onChange={onChange}/>}
+      {starter && type !== TABLE_RECORD_ADDED && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.panel.filterLead")}</p>
         {Object.entries(((starter.data as Schema).properties ?? {}) as Record<string, Schema>).filter(([, schema]) => ["string", "number", "boolean"].some((kind) => typesOf(schema).includes(kind))).map(([field]) => {
           const data = (filter?.data ?? {}) as Record<string, unknown>;

@@ -1,5 +1,6 @@
+import { ownMentionCapabilities, ownMentionReceived, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
 import type { FlowDocument, FlowFinding } from "@open-workspace/automation-contracts";
-import { chatStarter, validChatFilter } from "@open-workspace/automation-contracts/chat";
+import { chatStarter, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -21,6 +22,14 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
   }
   return {
     async verify(context: ExecutionContext, definition: FlowDocument): Promise<FlowFinding[]> {
+      const scheduled = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : undefined;
+      if (scheduled === ownMentionReceived) {
+        const selected = ownMentionSource(definition);
+        const sources = await registry.execute(ownMentionCapabilities.list.id, {}, context) as OwnMentionSource[];
+        if (selected && sources.some(source => source.id === selected.target)) return [];
+        return [{ severity: "error", code: "mention_source", message: "Choose a named app conversation linked to your account.",
+          fix: "Connect your own chat account and select an available source.", pointer: "/document/metadata/ownMention" }];
+      }
       const source = chatStarter(definition);
       if (!source) return [];
       const finding = (code: string, message: string, fix: string, pointer = "/schedule/on/one/with/data/conversation"): FlowFinding[] =>
@@ -40,6 +49,19 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
       return [];
     },
     async accepts(context: ExecutionContext, definition: FlowDocument, event: EventEnvelope): Promise<boolean> {
+      if (event.type === ownMentionReceived) {
+        const selected = ownMentionSource(definition);
+        if (!selected || context.actor.kind !== "person" || event.actorid !== context.actor.id || event.subject !== context.actor.id) return false;
+        const role = (await memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
+        if (!role || role === "guest") return false;
+        try {
+          const result = await registry.execute(ownMentionCapabilities.match.id, { ...selected, event: event.id }, { ...context, role }) as { matched: boolean };
+          return result.matched;
+        } catch (problem) {
+          if (unavailable(problem)) return false;
+          throw problem;
+        }
+      }
       const source = chatStarter(definition);
       if (!source) return true;
       const data = event.data as { conversation?: string; message?: string };

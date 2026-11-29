@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
 import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarget, type TargetSent } from "@open-workspace/core/chat-platform-targets";
-import { chatPlatformCapabilities as installations } from "@open-workspace/core/chat-platform-installations";
+import { mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
+import { routes } from "@open-workspace/core/api";
+import { chatPlatformCapabilities as installations, ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
 import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testing";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -122,6 +124,92 @@ function platforms() {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: BRG-040 personal Slack mentions start the selected Flow once and lose authority on unlink`,
+    { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const stand = platforms();
+    let events!: Events, tasks!: Tasks;
+    const observer: ServerModule = {
+      manifest: { id: "mentionsourcefixture", platform: 1, version: "1.0.0", testing: true, requires: [EVENTS, TASKS] },
+      start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); return {}; },
+    };
+    const ws = await accountsServer(t, {
+      WORKSPACE_URL: "https://workspace.test", WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "off",
+      WORKSPACE_MODULES: "organization,authorization,files,drive,automation,chat,slack,chatwebhooks,mentionsourcefixture",
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
+    }, [...installed, observer], { outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    const ada = await ws.person("ada", "owner"), bob = await ws.person("bob", "member");
+    const call = async (id: string, input: object, who = ada) => {
+      const result = await ws.capability(id, input, who);
+      assert.equal(result.status, 200, id + " " + JSON.stringify(result.body));
+      return result.body;
+    };
+    const mcp = async (id: string, input: object, who = ada) => {
+      const result = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, who);
+      assert.ok(!result.body.result.isError, JSON.stringify(result.body));
+      return JSON.parse(result.body.result.content[0].text);
+    };
+    const made = await call(installations.create.id, { platform: "slack", installation: "T0UNIVER" });
+    const local = made.installation.id;
+    await call(installations.update.id, { id: local, credentials: { botToken: BOT_TOKEN, signingSecret: testSecret } });
+    const source = await call(ops.create.id, { platform: "slack", connection: "app", installation: local, conversationId: "C0SALES01" });
+    const other = await call(ops.create.id, { platform: "slack", connection: "app", installation: local, conversationId: "C0SUPPORT" });
+    const dest = await call(ops.create.id, { platform: "teams", connection: "webhook", address: webhookAddresses.teams, conversation: "Dispatch" });
+    const list = ownMentionCapabilities.list.id, match = ownMentionCapabilities.match.id;
+    assert.deepEqual(await call(list, {}), []);
+    const speaker = { platform: "slack", workspace: "T0UNIVER", user: "U0ADA" };
+    const token = randomBytes(32).toString("base64url"), hash = createHash("sha256").update(token).digest("hex");
+    await ws.database.chatPlatforms.issueLinkAddress(hash, { organization: "default", speaker, expiresAt: Date.now() + 60_000 });
+    await ws.database.platformGrants.bindAddress(hash, local);
+    const offered = await ws.call("POST", routes.platformLinkRequest, { token }, ada);
+    assert.equal(offered.status, 200);
+    const grant = await ws.call("POST", routes.platformLinkConfirm, { token, selected: [{ index: 0, duration: "P1D" }] }, { ...ada, "if-match": String(offered.headers.etag) });
+    assert.equal(grant.status, 204);
+    assert.deepEqual((await mcp(list, {})).map((s: { id: string }) => s.id).sort(), [source.id, other.id].sort());
+    assert.deepEqual(await call(list, {}, bob), []);
+    const definition = { document: { dsl: "1.0.0", namespace: "default", name: "my-mentions", version: "1.0.0", metadata: { ownMention: { target: source.id, contains: "quote" } } },
+      schedule: { on: { one: { with: { type: ownMentionReceived } } } },
+      do: [{ notify: { call: "chat.flowmessage.send:1@default", with: { text: "Quote arrived", recipients: [{ kind: "target", id: dest.id }] } } }] };
+    const flow = await call("automation.flow.create", { definition });
+    await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+    const post = async (eventId: string, words: string, channel = "C0SALES01", type = "app_mention") => {
+      const body = JSON.stringify({ ...mention, team_id: speaker.workspace, event_id: eventId,
+        event: { ...mention.event, type, user_team: speaker.workspace, user: speaker.user, text: "<@U0BOT> " + words, channel } });
+      const signedMessage = signed(body, String(Math.floor(Date.now() / 1000)));
+      const answer = await ws.call("POST", new URL(made.requestUrl).pathname, body, { "content-type": "application/json", ...signedMessage.headers as Headers });
+      assert.equal(answer.status, 200);
+    };
+    await post("outside-filter", "unrelated");
+    await post("outside-room", "QUOTE hidden", "C0SUPPORT");
+    await post("outside-ordinary", "QUOTE ordinary", "C0SALES01", "message");
+    await post("outside-match", "QUOTE private amount 4830");
+    await post("outside-match", "QUOTE private amount 4830");
+    const entries = await events.list({ workspace: "default", type: ownMentionReceived, limit: 10 });
+    assert.equal(entries.length, 3);
+    const hits = [];
+    for (const event of entries) {
+      assert.deepEqual(Object.keys(event.data as object), ["receipt"]);
+      const input = { target: source.id, event: event.id, contains: "quote" };
+      if ((await mcp(match, input)).matched) hits.push(input);
+      assert.deepEqual(await call(match, input, bob), { matched: false });
+    }
+    assert.equal(hits.length, 1);
+    const posts = () => stand.posts.filter(post => JSON.stringify(post.body).includes("Quote arrived"));
+    // A signed mention also starts the personal agent. Keep pumping the queue until this independent Flow reaches its target.
+    await t.waitFor(async () => { await events.dispatch(); await tasks.tick(); assert.equal(posts().length, 1); }, { interval: 15, timeout: 10_000 });
+    assert.ok(!JSON.stringify(posts()).includes("4830"));
+    const runs = await call("automation.run.list", { format: "document", flow: flow.id });
+    assert.equal(runs.length, 1);
+    const run = await call("automation.run.get", { id: runs[0].id });
+    assert.ok(!/4830|U0ADA|delegation/.test(JSON.stringify(run)));
+    await post("queued-before-revocation", "quote withdrawn");
+    await call("identity.platform.link.remove", { speaker });
+    for (let pass = 0; pass < 3; pass++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
+    assert.deepEqual(await mcp(list, {}), []);
+    assert.deepEqual(await mcp(match, hits[0]), { matched: false });
+    assert.equal(posts().length, 1);
+  });
+
   test(`${engine}: BAT-01, BAT-02 and BAT-04 to BAT-08: native forwarding, private flow fields, previews, outside delivery and target administration over HTTP and MCP`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;

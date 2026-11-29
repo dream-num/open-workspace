@@ -66,7 +66,9 @@ export function chatForwarding(deps: ForwardDeps) {
       const direct = await chat.repository.direct(context.workspace, directKey(me, ref.id));
       if (!direct || direct.deletedAt) {
         if (!registry?.definitions().some(cap => cap.id === peopleCapabilities.get.id)) return blocked("unavailable");
-        const cards = await registry.execute(peopleCapabilities.get.id, { ids: [ref.id] }, context) as { people: DirectoryEntry[] };
+        // A directory lookup is already a read; a flow preview applies only to the enclosing send.
+        const { preview: _preview, idempotencyKey: _key, ...reader } = context;
+        const cards = await registry.execute(peopleCapabilities.get.id, { ids: [ref.id] }, reader) as { people: DirectoryEntry[] };
         if (!cards.people.some(person => person.kind === "person" && person.id === ref.id)) return blocked("unavailable");
         const rules = await deps.settings.guests(context.workspace);
         const role = (await chat.rolesOf(context.workspace, [ref.id])).get(ref.id);

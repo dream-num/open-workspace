@@ -986,7 +986,7 @@ export function createChat(deps: ChatDeps) {
       return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
     },
 
-    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }, forwardedAudience?: string[]) {
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post, including a guest in a space that allows them.
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
@@ -1005,7 +1005,7 @@ export function createChat(deps: ChatDeps) {
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
       const message: ProviderMessage = { id, ...draft, ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
-      const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
+      const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, authorize);
       await projectOwn(context, conversation, sent);
       return service.message(context, { conversation: conversation.id, message: id });
     },

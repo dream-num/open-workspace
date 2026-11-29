@@ -114,7 +114,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         // One part is answered directly. A longer thread reserves its last available call for the combined answer.
         const material = conversationSummary ? source.summarizeConversation!(Math.max(1, budget - 1)) : undefined;
         modelCalls += material && material.parts.length > 1 ? material.parts.length + 1 : 1;
-        const answer = material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material) : await models.generate({
+        const answer = material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material, source?.quoteChatMessages) : await models.generate({
           ...request,
           ...(offered.length && !proposal && !conversationSummary && { tools: offered }),
           ...(proposal && { output: proposal === "slideTitle" ? slideTitle : replyBody }),

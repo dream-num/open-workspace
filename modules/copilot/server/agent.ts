@@ -67,6 +67,7 @@ export interface AgentTask {
     /** The selection produces a piece of text for the person to review before applying it. */
     proposal?: "chatReply" | "slideTitle";
     /** Summarize the approved conversation in chronological order within the remaining model calls. */
+    quoteChatMessages?: boolean;
     summarizeConversation?(available: number): { parts: readonly string[]; limit: number };
   };
   /** How many model calls the run may make. */

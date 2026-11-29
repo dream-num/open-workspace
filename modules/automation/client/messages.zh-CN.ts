@@ -306,6 +306,8 @@ export default {
   "flows.chat.conversation": "聊天会话",
   "flows.chat.anyRoom": "我能阅读的所有会话",
   "flows.chat.self": "我的个人会话",
+  "flows.chat.pairedSlack": "已配对的 Slack 频道",
+  "flows.chat.unavailableChannel": "不可用的 Slack 频道",
   "flows.chat.sender": "发送者",
   "flows.chat.contains": "消息包含",
   "flows.chat.mention": "提及此应用",

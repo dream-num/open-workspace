@@ -79,7 +79,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     const child = (Date.now() / 1000 + 0.001).toFixed(6);
     await deliver("EvBR9Reply", child, "Please use the east entrance.", parent);
     await deliver("EvBR9", parent, "The private shipment arrives on Friday.");
-    const post = page.locator(".ch-message").filter({ hasText: "The private shipment arrives on Friday." });
+    const post = page.getByRole("log", { name: "Messages", exact: true }).getByRole("article").filter({ hasText: "The private shipment arrives on Friday." });
     await expect(post.getByText("Alex Stone (Slack)", { exact: true })).toBeVisible();
     await expect(post.getByRole("link", { name: /Alex Stone/ })).toHaveCount(0);
     const author = post.getByText("Alex Stone (Slack)", { exact: true });
@@ -99,7 +99,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await draft.press("Enter");
     await expect(thread.getByText("We will meet you there.", { exact: true })).toBeVisible();
     await info.attach("Paired private thread", { body: await thread.screenshot(), contentType: "image/png" });
-    await thread.getByRole("button", { name: "Close thread" }).click();
+    await thread.getByRole("link", { name: "Close thread" }).click();
     await expect(post.getByRole("link", { name: /2 replies/ })).toBeVisible();
     await post.hover();
     await post.getByRole("button", { name: "More options" }).click();

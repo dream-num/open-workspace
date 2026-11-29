@@ -101,6 +101,13 @@ async function invoke(name, body) {
   return json;
 }
 
+const checkChat = process.env.WORKSPACE_TEST_INSTALLED_CHAT === "1";
+let chatAddress, chatRoom, chatMessage;
+async function addChat(chatPort) {
+  const args = ["add", "chat", "--data", data, "--port", String(chatPort)];
+  if (process.env.WORKSPACE_TEST_TUWUNEL_ARCHIVE) args.push("--archive", process.env.WORKSPACE_TEST_TUWUNEL_ARCHIVE);
+  await promisify(execFile)(executable ? process.execPath : "npx", executable ? [executable, ...args] : ["--yes", "@open-workspace/server", ...args], { cwd: data, env: process.env });
+}
 let stop;
 try {
   // A fresh OIDC installation can name one administrator using just the installed package.
@@ -112,7 +119,24 @@ try {
   assert.match((await admin("first@example.com")).stdout, /verified by the provider/);
   await assert.rejects(admin("second@example.com"), error => /has an administrator already/.test(error.stderr));
 
+  if (checkChat) {
+    const listen = createServer();
+    await new Promise(resolve => listen.listen(0, "127.0.0.1", resolve));
+    const chatPort = listen.address().port;
+    await new Promise(resolve => listen.close(resolve));
+    chatAddress = "http://127.0.0.1:" + chatPort;
+    await addChat(chatPort);
+    await addChat(chatPort);
+  }
   stop = await start();
+  if (checkChat) {
+    assert.equal((await fetch(chatAddress + "/_matrix/client/versions")).status, 200);
+    const logins = await (await fetch(chatAddress + "/_matrix/client/v3/login")).json();
+    assert.ok(logins.flows.some(({ type }) => type === "org.matrix.login.jwt"));
+    chatRoom = (await invoke("chat.conversation.self", {})).id;
+    chatMessage = await invoke("chat.message.send", { conversation: chatRoom, text: "A retained message in the private homeserver" });
+    assert.equal(chatMessage.text, "A retained message in the private homeserver");
+  }
   for (const entry of ["", "picker", "editor"]) {
     const page = await fetch(address + (entry ? "/embed/" + entry + "/" : "/"));
     assert.equal(page.status, 200);
@@ -137,6 +161,22 @@ try {
   const saved = (await invoke("drive.file.list", {})).find(entry => entry.id === file.id);
   assert.equal(saved?.name, file.name);
   assert.deepEqual(await readFile(keyPath), key);
+  if (checkChat) {
+    const timeline = await invoke("chat.message.list", { conversation: chatRoom });
+    assert.deepEqual(timeline.messages.filter(message => message.id === chatMessage.id).map(message => message.text), [chatMessage.text]);
+    const nodes = (await invoke("workspace.cluster.get", {})).nodes.filter(node => node.roles.length === 1 && node.roles[0] === "chat");
+    assert.equal(nodes.length, 1);
+    await invoke("workspace.cluster.node.remove", { id: nodes[0].id });
+    const end = Date.now() + 30_000;
+    let listening = true;
+    while (listening && Date.now() < end) {
+      listening = await fetch(chatAddress + "/_matrix/client/versions", { signal: AbortSignal.timeout(1000) }).then(() => true, () => false);
+      if (listening) await wait(200);
+    }
+    assert.equal(listening, false, "The removed Chat node must stop serving Matrix.");
+    assert.ok((await invoke("drive.file.list", {})).some(entry => entry.id === file.id));
+    console.log("Private Chat installation, signed-in send, retained message after restart and independent node removal passed.");
+  }
   await stop();
   // A new browser signs in with the account the set-up made, and finds what was kept.
   sessionCookie = undefined;

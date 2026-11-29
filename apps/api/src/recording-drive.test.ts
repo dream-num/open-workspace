@@ -94,11 +94,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
   }
 
   const now = Date.now();
-  const { meeting } = await ok("meet.meeting.create", { title: "Design review", start: now - 60_000, end: now + 3_600_000, invitees: ["bob", "cho"], cohosts: ["eve"], access: "trusted", guests: true }, ada);
+  const { meeting } = await ok("meet.meeting.create", { title: "Design review", timeZone: "Europe/Paris", start: now - 60_000, end: now + 3_600_000, invitees: ["bob", "cho"], cohosts: ["eve"], access: "trusted", guests: true }, ada);
   const filed = await record(meeting, eve, [eve, bob, cho, dee]);
 
   // The organizer finds it in their Drive, in Meet Recordings, and owns it.
   assert.ok(["ready", "partial"].includes(filed.state), filed.state);
+  assert.equal((await app.database.recordings.get("default", filed.id))?.originTimeZone, "Europe/Paris");
   assert.deepEqual(filed.drive, { file: filed.id, owner: "ada", scheduled: true });
   assert.deepEqual(filed.you, { role: "owner", read: true, export: true, share: true, delete: true });
   const files = await ok("drive.file.list", {}, ada) as { id: string; name: string; kind: string; parentId: string | null; mine: boolean }[];

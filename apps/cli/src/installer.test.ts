@@ -36,7 +36,7 @@ test("the first start asks where data is kept and which features, with the core 
   const data = join(place(context), "workspace");
   // Data where the person says, then the AI models unticked (the fourth), which takes Copilot with it.
   const { io, said } = person([data, "4", ""]);
-  const started = await prepareStart({ env: {}, catalog, modules, io });
+  const started = await prepareStart({ defaultData: join(data, "suggested"), locale: "en-US", env: {}, catalog, modules, io });
   assert.equal(started.data, data);
   assert.equal(started.first, true);
   assert.deepEqual(started.features, ["admin", "drive", "identity", "mail", "office"]);
@@ -87,4 +87,31 @@ test("the address people open follows a network address the server listens on, t
 
 test("a module of no feature is the platform's and always loads; fixtures and planned modules never do", () => {
   assert.deepEqual(modulesOf(modules, new Set(["admin", "drive"])), ["admin", "files", "drive", "platformwork"]);
+});
+
+
+test("the first-run terminal uses the messages locale for all choices and keeps feature IDs in answers", async (context) => {
+  const root = place(context), data = join(root, "chosen");
+  const translated = [feature("drive", { core: true, translations: { "zh-CN": { name: "云端硬盘" } } }),
+    feature("office", { translations: { "zh-CN": { name: "办公套件", description: "编辑文件。" } } }), feature("mail")];
+  const chinese = person([data, "99", ""]);
+  const env = { LANG: "en_US.UTF-8", LC_MESSAGES: "zh_CN.UTF-8" };
+  const run = await prepareStart({ defaultData: join(root, "suggested"), env, catalog: translated, modules, io: chinese.io });
+  assert.deepEqual(run.features, ["drive", "mail", "office"]);
+  assert.ok(chinese.said[0].includes("工作区数据保存在哪里？"));
+  assert.ok(chinese.said.some(line => line.includes("核心功能会自动安装：云端硬盘")));
+  assert.ok(chinese.said.some(line => line.includes("办公套件：编辑文件。")));
+  assert.ok(chinese.said.some(line => line.includes("Mail：The mail.")));
+  assert.ok(chinese.said.some(line => line.includes("输入编号以选中或取消选中")));
+  assert.ok(chinese.said.includes("列表中没有编号 99，请输入列表中的编号。"));
+  assert.equal(chinese.said.at(-1), `正在将 3 项功能安装到 ${data}：drive、mail、office。`);
+  assert.deepEqual(JSON.parse(readFileSync(join(data, INSTALLATION_FILE), "utf8")).features, run.features);
+  await assert.rejects(prepareStart({ data, features: "unknown", env, catalog: translated, modules, io: chinese.io }), /没有这些功能：unknown/);
+
+  for (const setting of ["C", "en_US.UTF-8", "zh_TW.UTF-8", "zh-Hant-CN"]) {
+    const english = person([""]);
+    await prepareStart({ data: join(root, setting), env: { ...env, LC_ALL: setting }, catalog: translated, modules, io: english.io });
+    assert.match(english.said[0], /^Choose the features .* Drive\./);
+    assert.ok(english.said.some(line => line.includes("Office: The office.")));
+  }
 });

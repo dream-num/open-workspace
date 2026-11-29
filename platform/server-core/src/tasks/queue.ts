@@ -414,16 +414,20 @@ export function createTasks(options: TaskOptions): Tasks {
       if (free <= 0) continue;
       const taken = await repository.atomically(async (store) => {
         const at = now();
-        const due = await store.due(queue.name, at, free * 4 + 8);
         const running = await store.running(queue.name, at);
+        const saturated = new Set(Object.keys(running).filter(workspace => running[workspace] >= queue.organizationShare));
         const chosen: TaskRecord[] = [];
-        for (const task of due) {
-          if (chosen.length >= free) break;
-          if ((running[task.workspace] ?? 0) >= queue.organizationShare) continue;
-          const owner = `${worker}:${randomUUID()}`;
-          await store.take(task.id, owner, at, at + leaseMs);
-          running[task.workspace] = (running[task.workspace] ?? 0) + 1;
-          chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
+        while (chosen.length < free) {
+          const due = await store.due(queue.name, at, free - chosen.length, [...saturated]);
+          if (!due.length) break;
+          for (const task of due) {
+            if (saturated.has(task.workspace)) continue;
+            const owner = `${worker}:${randomUUID()}`;
+            await store.take(task.id, owner, at, at + leaseMs);
+            running[task.workspace] = (running[task.workspace] ?? 0) + 1;
+            if (running[task.workspace] >= queue.organizationShare) saturated.add(task.workspace);
+            chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
+          }
         }
         return chosen;
       });

@@ -25,7 +25,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
   const ahead = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'queued' AND run_after <= ?
     AND (priority < ? OR (priority = ? AND (created_at < ? OR (created_at = ? AND id < ?))))`);
   const due = sql(`SELECT * FROM tasks WHERE queue = ? AND ((state IN (${WAITING}) AND run_after <= ?) OR (state = 'running' AND lease_until < ?))
-    ORDER BY priority, created_at, id LIMIT ?`);
+    AND workspace_id NOT IN (SELECT value FROM json_each(?)) ORDER BY priority, created_at, id LIMIT ?`);
   const running = sql("SELECT workspace_id, COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'running' AND lease_until >= ? GROUP BY workspace_id");
   const take = sql("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = ?, lease_until = ?, started_at = COALESCE(started_at, ?), waiting_for = NULL WHERE id = ?");
   const checkpoint = sql("UPDATE tasks SET checkpoint = ? WHERE id = ? AND state = 'running' AND lease_owner = ? AND lease_until >= ? AND cancel_requested = 0");
@@ -64,7 +64,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
       const priority = task.priority === "interactive" ? 0 : 1;
       return (ahead.get(task.queue, task.runAfter, priority, priority, task.createdAt, task.createdAt, task.id) as { n: number }).n;
     },
-    due: (queue, now, limit) => (due.all(queue, now, now, limit) as TaskRow[]).map(taskRow),
+    due: (queue, now, limit, saturated = []) => (due.all(queue, now, now, JSON.stringify(saturated), limit) as TaskRow[]).map(taskRow),
     running: (queue, now) => Object.fromEntries((running.all(queue, now) as { workspace_id: string; n: number }[]).map((row) => [row.workspace_id, row.n])),
     take: (id, owner, now, leaseUntil) => void take.run(owner, leaseUntil, now, id),
     saveCheckpoint: (id, owner, now, value) => checkpoint.run(json(value), id, owner, now).changes > 0,

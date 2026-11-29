@@ -75,7 +75,7 @@ export interface TaskRepository {
    * Tasks of a queue that may be taken at `now`, in the order they are due: interactive before batch, then oldest
    * first. That is a task waiting its turn whose time has come, and a running one whose lease ran out.
    */
-  due(queue: string, now: number, limit: number): Promise<TaskRecord[]>;
+  due(queue: string, now: number, limit: number, saturated?: readonly string[]): Promise<TaskRecord[]>;
   /** How many of a queue's tasks run now, under a lease that holds, by organization. */
   running(queue: string, now: number): Promise<Record<string, number>>;
   /** Takes a task for `owner`: running, one more attempt, the lease until `leaseUntil`. */

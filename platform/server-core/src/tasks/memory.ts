@@ -31,8 +31,9 @@ export function memoryTasks(): TaskRepository {
     async ahead(task) {
       return [...tasks.values()].filter((entry) => entry.queue === task.queue && entry.state === "queued" && entry.runAfter <= task.runAfter && order(entry, task) < 0).length;
     },
-    async due(queue, now, limit) {
-      return [...tasks.values()].filter((task) => task.queue === queue
+    async due(queue, now, limit, saturated = []) {
+      const excluded = new Set(saturated);
+      return [...tasks.values()].filter((task) => task.queue === queue && !excluded.has(task.workspace)
         && ((waitingStates.includes(task.state) && task.runAfter <= now) || (task.state === "running" && (task.leaseUntil ?? 0) < now)))
         .sort(order).slice(0, limit).map(copy);
     },

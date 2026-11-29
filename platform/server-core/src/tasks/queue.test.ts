@@ -47,7 +47,7 @@ test("one organization's tasks wait while another's run, past its share", async 
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   tasks.define(kind(async (_input, { context }) => { running.push(context.workspace); await gate; }));
-  for (let index = 0; index < 3; index++) await tasks.enqueue("test.thing.do", {}, ada);
+  for (let index = 0; index < 20; index++) await tasks.enqueue("test.thing.do", {}, ada);
   await tasks.enqueue("test.thing.do", {}, grace);
   await tasks.tick();
   assert.deepEqual(running.sort(), ["acme", "globex"]);

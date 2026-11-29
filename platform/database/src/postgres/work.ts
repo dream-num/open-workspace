@@ -50,8 +50,8 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       return count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state = 'queued' AND run_after <= $2
         AND (priority < $3 OR (priority = $3 AND (created_at < $4 OR (created_at = $4 AND id < $5))))`, [task.queue, task.runAfter, priority, task.createdAt, task.id]);
     },
-    due: (on, queue, now, limit) => rows(on, `SELECT * FROM tasks WHERE queue = $1 AND ((state IN (${WAITING}) AND run_after <= $2) OR (state = 'running' AND lease_until < $2))
-      ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit]),
+    due: (on, queue, now, limit, saturated = []) => rows(on, `SELECT * FROM tasks WHERE queue = $1 AND ((state IN (${WAITING}) AND run_after <= $2) OR (state = 'running' AND lease_until < $2))
+      AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit, saturated]),
     async running(on, queue, now) {
       const found = await on.query<{ workspace_id: string; n: number }>(
         "SELECT workspace_id, COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until >= $2 GROUP BY workspace_id", [queue, now]);

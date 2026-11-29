@@ -68,7 +68,13 @@ export const transcription: ServerModule = {
       definition: { ...read, ...searchTranscript, acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
         description: "Find passages in one finished transcript revision in timeline order. Search words in the recognized language. Matching passages preserve their words, segment IDs and microphone time anchors. Each page requires current access to this transcript and the recording." },
       retainResult: false,
-      async run(input, context) { return matchingPassages(await service.get(context, input.transcript, input.revision), input); },
+      async run(input, context, signal) {
+        const source = await service.get(context, input.transcript, input.revision);
+        return matchingPassages(source, input, async () => {
+          await permissions.artifact(context, { workspace: context.workspace, type: "transcription.transcript", id: source.id }, "transcript.read");
+          await permissions.artifact(context, source.recordingRef, "recording.read");
+        }, signal);
+      },
     };
     const authorizeExport = (context: ExecutionContext, transcript: string) =>
       permissions.artifact(context, { workspace: context.workspace, type: "transcription.transcript", id: transcript }, "transcript.export");

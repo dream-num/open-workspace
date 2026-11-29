@@ -108,7 +108,10 @@ test("the organizer and an invitee play a filed recording, and an uninvited coll
     await host.getByRole("button", { name: "Let Grace Hopper open it" }).click();
     await expect(host.getByRole("main").getByRole("status")).toHaveText("Approved");
     await visit(grace, link);
-    await expect(grace.getByLabel("Play the recording")).toBeVisible();
+    const player = grace.getByLabel("Play the recording");
+    await expect(player).toBeVisible();
+    await player.evaluate((element: HTMLMediaElement) => element.play());
+    await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThan(0);
     const played = await range();
     expect(played.status()).toBe(206);
     expect(await played.body()).toHaveLength(4);

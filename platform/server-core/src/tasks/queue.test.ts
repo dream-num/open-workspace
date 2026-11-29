@@ -50,8 +50,9 @@ test("an owning module wakes the original principal's parked task exactly once",
   advance(86_400_000);
   await tasks.tick();
   assert.deepEqual(seen, []);
-  await tasks.wake(task.id);
-  await tasks.wake(task.id);
+  assert.equal(await tasks.wake(task.id, "A different decision."), false);
+  await tasks.wake(task.id, "The source to finish.");
+  await tasks.wake(task.id, "The source to finish.");
   await tasks.tick();
   await tasks.idle();
   assert.deepEqual(seen, ["ada"]);

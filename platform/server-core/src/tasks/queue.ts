@@ -147,7 +147,7 @@ export interface Tasks {
   /** Puts a failed or cancelled task back in its queue. */
   retry(id: string): Promise<TaskView | undefined>;
   /** Lets a task that waits for a decision go on now (AP3). Answers whether it was waiting. */
-  wake(id: string): Promise<boolean>;
+  wake(id: string, expectedReason?: string): Promise<boolean>;
   stats(): Promise<QueueStats[]>;
   /** One pass of the worker: takes what the queues let it and starts it. */
   tick(): Promise<void>;
@@ -566,8 +566,11 @@ export function createTasks(options: TaskOptions): Tasks {
       if (after && timer) soon();
       return after && view(after);
     },
-    async wake(id) {
-      const woken = await repository.wake(id, now());
+    async wake(id, expectedReason) {
+      const woken = expectedReason === undefined ? await repository.wake(id, now()) : await repository.atomically(async store => {
+        const task = await store.get(id);
+        return task?.waitingFor === expectedReason && await store.wake(id, now());
+      });
       if (woken && timer) soon();
       return woken;
     },

@@ -64,3 +64,26 @@ jobs:
           print('Kernel entries readable in exact time window:', any(line and 'No entries' not in line for line in lines))
           print('Kernel OOM lines in window:',len(oom), 'including the owned container ID:',sum(any(i in line for i in safe_ids) for line in oom))
           PY
+
+      - name: Release the abandoned receiver after its counters are recorded
+        shell: bash
+        run: |
+          set -eu
+          test "$RUNNER_NAME" = win1
+          name=meet-receiver-46281773122-1
+          if test "$(docker inspect --format '{{index .Config.Labels "ows-meet-window"}}' "$name" 2>/dev/null || true)" = 46281773122-1; then
+            docker stop --time 5 "$name" >/dev/null
+            echo 'Stopped the container belonging to the interrupted meeting.'
+          fi
+          python3 - <<'PY'
+          import os, pathlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP']).resolve()
+          for folder in root.glob('meet-window.*'):
+              marker=folder/'browser-container'
+              if folder.is_symlink() or marker.is_symlink() or not marker.is_file() or marker.stat().st_size>120: continue
+              if marker.read_text().strip()!='meet-receiver-46281773122-1': continue
+              for filename in ('client','client.pub','known'):
+                  path=folder/filename
+                  if path.is_file() and not path.is_symlink(): path.unlink()
+              print('Released this receiver’s temporary connection identity. Existing counters are retained.')
+          PY

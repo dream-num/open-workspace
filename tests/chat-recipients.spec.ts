@@ -266,7 +266,30 @@ test("BAT-05: space managers set a standing destination, members see it and an a
   const box = manager.getByRole("textbox", { name: "Message", exact: true });
   await box.fill(text); await box.press("Enter");
   await expect.poll(async () => (await call<{ messages: Message[] }>(member, "chat.message.list", { conversation: destination.id })).messages.filter(post => post.text === text).length).toBe(1);
+  const department = await call<{ id: string }>(admin, "organization.group.save", { name: name + " department" });
   await visit(admin, "#/admin/p/chat.overview");
+  const binding = admin.getByRole("group", { name: "Conversation department", exact: true });
+  const sourcePicker = binding.getByRole("combobox", { name: "Group conversation or space" });
+  const departmentPicker = binding.getByRole("combobox", { name: "Department", exact: true });
+  const storedDepartment = async () => (await call<{ id: string; department?: string }[]>(admin, "chat.admin.conversation.list", {})).find(room => room.id === source.id)?.department;
+  try {
+    await sourcePicker.selectOption(source.id);
+    await expect(departmentPicker).toHaveValue("");
+    await departmentPicker.selectOption(department.id);
+    await expect.poll(storedDepartment).toBe(department.id);
+    await admin.reload();
+    await sourcePicker.selectOption(source.id);
+    await expect(departmentPicker).toHaveValue(department.id);
+    await info.attach("Conversation department", { body: await binding.screenshot(), contentType: "image/png" });
+    const bounds = await departmentPicker.boundingBox();
+    expect(bounds!.height).toBeGreaterThanOrEqual(24);
+    await info.attach("Department control bounds", { body: JSON.stringify(bounds), contentType: "application/json" });
+    await departmentPicker.focus();
+    await departmentPicker.press("Home");
+    await expect.poll(storedDepartment).toBeUndefined();
+  } finally {
+    await call(admin, "organization.group.delete", { id: department.id });
+  }
   const routes = admin.getByRole("group", { name: "Allowed destinations", exact: true });
   await routes.getByRole("checkbox", { name: "Any target its own audience allows" }).uncheck();
   const sources = routes.getByRole("combobox", { name: "Source conversation", exact: true });

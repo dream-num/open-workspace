@@ -17,7 +17,8 @@ function scriptedModels(answers: (Partial<GenerateResult> & { delayMs?: number }
   const asked: GenerateInput[] = [];
   const service = {
     async generate(input: GenerateInput) {
-      asked.push(structuredClone({ ...input, onText: undefined, signal: undefined }));
+      await input.authorize?.();
+      asked.push(structuredClone({ ...input, onText: undefined, signal: undefined, authorize: undefined }));
       const next = answers.shift() ?? { text: "Nothing more." };
       for (const piece of (next.text ?? "").match(/.{1,5}/gs) ?? []) {
         if (input.signal?.aborted) throw new Error("The call was stopped.");
@@ -53,7 +54,7 @@ test("a selected-source shortcut withholds guesses, runs the authorized read and
     const { models, asked } = scriptedModels([{ text: "An ungrounded guess." }, { text: "Grounded in the selected rows." }]);
     const { hooks, events, after } = recorder(() => allowed ? { allow: true } : { allow: false, outcome: "refused", reason: "The source was removed." });
     const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat",
-      sourceRead: { name: sheetRead.name, input: { id: "selected" } }, maxTurns: 4, context }, [sheetRead], hooks);
+      sourceRead: { name: sheetRead.name, input: { id: "selected" }, authorize: async () => {} }, maxTurns: 4, context }, [sheetRead], hooks);
     const result = await run.done;
     assert.equal(events.some(e => "delta" in e && e.delta.includes("guess")), false);
     assert.doesNotMatch(JSON.stringify(events), /ungrounded/);
@@ -71,10 +72,31 @@ test("an Office shortcut that reaches its turn limit before a successful read ha
   const { models } = scriptedModels([{ text: "A guess" }]);
   const { hooks } = recorder(() => ({ allow: false, outcome: "refused", reason: "No access" }));
   const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat",
-    sourceRead: { name: sheetRead.name, input: { id: "selected" } }, maxTurns: 1, context }, [sheetRead], hooks);
+    sourceRead: { name: sheetRead.name, input: { id: "selected" }, authorize: async () => {} }, maxTurns: 1, context }, [sheetRead], hooks);
   const result = await run.done;
   assert.equal(result.state, "failed");
   assert.equal(result.answer, "");
+});
+
+test("a grant withdrawn while a provider waits stops the selected words from reaching it", async () => {
+  let resume!: () => void, pending!: () => void;
+  const waiting = new Promise<void>(resolve => { pending = resolve; });
+  const released = new Promise<void>(resolve => { resume = resolve; });
+  const { models, asked } = scriptedModels([{ toolCalls: [{ id: "read", name: sheetRead.name, input: { id: "selected" } }] }, { text: "An answer." }]);
+  let submissions = 0, mayRead = true;
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat",
+    sourceRead: { name: sheetRead.name, input: { id: "selected" }, async authorize() {
+      if (++submissions === 2) { pending(); await released; }
+      if (!mayRead) throw Error("The source is no longer readable.");
+    } }, maxTurns: 4, context }, [sheetRead], recorder().hooks);
+  await waiting;
+  mayRead = false;
+  resume();
+  const result = await run.done;
+  assert.equal(result.state, "failed");
+  assert.equal(result.answer, "");
+  assert.equal(asked.length, 1);
+  assert.doesNotMatch(JSON.stringify(asked), /"values":/);
 });
 
 test("pi answers through the models module: the use, the conversation and the tools go to generate, the text streams back", async () => {

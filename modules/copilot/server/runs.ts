@@ -1030,6 +1030,17 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const selectionRead = (input.docAction || input.sheetAction || input.slideAction) && resolved?.contentRefs[0];
         const sourceRead = bounded && selectionRead ? {
           name: toolName(selectionRead.capability), input: bounded.check(selectionRead.capability, selectionRead.input),
+          async authorize() {
+            const actor = acting(live);
+            const current = await contexts.resolve(input.context!, actor);
+            const ref = selectionRead.resource;
+            if (!current.contentRefs.some(entry => entry.capability === selectionRead.capability &&
+                entry.resource.workspace === ref.workspace && entry.resource.type === ref.type && entry.resource.id === ref.id)) {
+              throw new WorkspaceError("forbidden", "The selected content is no longer available to this assistant.");
+            }
+            const rule = await registry.agentDecision(actor, { id: selectionRead.capability, effect: "none" });
+            if (rule.decision === "forbidden") throw new WorkspaceError("forbidden", rule.because);
+          },
         } : undefined;
         if (sourceRead && !tools.some(tool => tool.name === sourceRead.name)) throw new WorkspaceError("forbidden", "The selected content is unavailable to the assistant.");
         live.agent = provider.start({ system, ...(sourceRead && { sourceRead }), history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));

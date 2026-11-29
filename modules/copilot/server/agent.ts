@@ -58,7 +58,7 @@ export interface AgentTask {
   /** The use of a model the run asks for. */
   use: string;
   /** An explicit editor shortcut needs this authorized read before publishing an answer. */
-  sourceRead?: { name: string; input: Record<string, unknown> };
+  sourceRead?: { name: string; input: Record<string, unknown>; authorize(): Promise<void> };
   /** How many model calls the run may make. */
   maxTurns: number;
   /** Whose run it is, for the model calls. */

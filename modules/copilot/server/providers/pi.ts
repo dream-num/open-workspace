@@ -79,7 +79,7 @@ export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "
         const needsSource = source && !transcript.messages.some(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError);
         if (needsSource && requestedSource) throw new Error("The selected content could not be read. Select it again and retry.");
         const answer = await models.generate({
-          use: task.use, messages: modelMessages(transcript.messages), ...(tools.length ? { tools } : {}), priority: "interactive",
+          use: task.use, messages: modelMessages(transcript.messages), ...(source && { authorize: source.authorize }), ...(tools.length ? { tools } : {}), priority: "interactive",
           ...(options?.signal ? { signal: options.signal } : {}), ...(needsSource ? {} : { onText: add }),
         }, task.context);
         // A model that did not stream gives its text at the end.

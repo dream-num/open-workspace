@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -78,6 +78,15 @@ test("the same choices are flags and a file, and nothing is asked (SET-001, SUT-
   assert.ok(existsSync(join(root, "d", INSTALLATION_FILE)));
   await assert.rejects(prepareStart({ data: join(root, "e"), features: "office,video", env: {}, catalog, modules, io: quiet.io }), (error: unknown) => error instanceof InstallerError && /video is no feature/.test(error.message));
   await assert.rejects(prepareStart({ data: join(root, "e"), features: "contacts", env: {}, catalog, modules, io: quiet.io }), /planned and not built yet/);
+});
+
+test("a restart keeps a configured deployment link whose target is missing", { skip: process.platform === "win32" }, async (context) => {
+  const data = place(context);
+  const linked = join(data, DEPLOYMENT_FILE);
+  symlinkSync(join(data, "offline-settings.json"), linked);
+  const options = { data, yes: true, env: {}, catalog, modules, io: person([]).io };
+  assert.equal((await prepareStart(options)).variables.WORKSPACE_CONFIG_FILE, linked);
+  assert.equal((await prepareStart({ ...options, env: { WORKSPACE_CONFIG_FILE: "operator.json" } })).variables.WORKSPACE_CONFIG_FILE, undefined);
 });
 
 test("the address people open follows a network address the server listens on, this machine's for every address, and is localhost otherwise", async (context) => {

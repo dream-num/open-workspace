@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
@@ -172,7 +172,8 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
   if (answers.settings && Object.keys(answers.settings).length) {
     await writeFile(deployment, `${JSON.stringify(answers.settings, null, 2)}\n`, { mode: 0o600 });
   }
-  if (existsSync(deployment)) set("WORKSPACE_CONFIG_FILE", deployment);
+  // A broken settings link must reach the configuration reader and stop startup.
+  if (!env.WORKSPACE_CONFIG_FILE?.trim() && lstatSync(deployment, { throwIfNoEntry: false })) variables.WORKSPACE_CONFIG_FILE = deployment;
   for (const [key, value] of Object.entries(installationAccountSettings(env, options.port, options.addresses))) set(key, value);
   set("WORKSPACE_MODULES", modulesOf(options.modules, new Set(installation.features)).join(","));
   if (first) io.say(words.installing(installation.features, data));

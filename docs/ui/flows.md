@@ -229,3 +229,8 @@ Built with WA4 on 2026-11-25: the starter "When my agent decides", the step "Ask
 | What the agent decided | Under the starter's panel, a list headed "What your agent decided": each decision in words with its time, the reasons as a hint line, when it runs and how many sources it read; 8 px between entries, a 1 px line of `outline-variant` under each | The panel's hint lines above; the interface pack's tokens |
 | Ask my agent | A card named so, as every step's; in its panel, the task and the tools as the form made from its schema, and "Shape of the answer" as a JSON text area with its hint | The step cards and the connections' JSON field above |
 
+## Personal meeting minutes
+
+Under Better meetings, Google Workspace Studio offers “Send me summaries & action items after meetings”. In the workspace, “Draft minutes when my meeting transcript is ready” and “Keep a private Doc of my meeting minutes” are independent templates. “Use the template” opens the new flow with its switch off. Turning it on authorizes future ready events for the signed-in person. The second flow puts one link in that person's notification bell. Opening it shows the native Doc and the cited transcript passages.
+
+At 1440 × 900 in production desktop Chrome, both cards measured 254 px wide, the template buttons 36 px high and the editor switches 36 px high on both SQLite and PostgreSQL. The reference above records Studio's 40 px “Turn on” control. `tests/meeting-artifact-flows.spec.ts` captures the template chooser, notification and measurements with the same scenario on either database.

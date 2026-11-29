@@ -194,6 +194,21 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
   }
 });
 
+test("a substantive revision remains selectable when the final mail part only acknowledges it", async () => {
+  const excerpts = ["Cargo is blankets.", "Pickup moved to Thursday.", "Acknowledged."];
+  const read = { id: "read", name: sheetRead.name, input: { id: "thread" } };
+  const { models, asked } = scriptedModels([{ toolCalls: [read] },
+    ...excerpts.map(text => ({ output: { context: text, latest: text } })), { output: { context: 0, latest: 1 } }]);
+  const parts = excerpts.map(text => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader", text }] }));
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 5,
+    sourceRead: { name: sheetRead.name, input: read.input, authorize: async () => {},
+      summarizeMail: () => ({ parts, limit: 16_000 }) },
+  }, [sheetRead], recorder().hooks);
+  assert.equal((await run.done).answer, "Cargo is blankets. Pickup moved to Thursday.");
+  assert.equal(asked.length, 5);
+  assert.match(JSON.stringify(asked.at(-1)?.messages), /Acknowledged/);
+});
+
 test("a personal Chat draft with an empty body or a further tool call has nothing to insert", async () => {
   const read = { id: "read", name: sheetRead.name, input: { id: "selected" } };
   for (const invalid of [{ output: { text: " " } }, { output: { text: "Unreviewed." }, toolCalls: [{ ...read, id: "extra" }] }]) {

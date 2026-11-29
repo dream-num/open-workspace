@@ -73,14 +73,15 @@ export async function writeMailSummary(models: Pick<ModelService, "generate">, r
     }
     notes.push([...new Set(quoted)]);
   }
-  const earlier = [...new Set(notes.slice(0, -1).flat())], latest = notes[notes.length - 1];
-  const entries = (items: string[]) => items.map((text, index) => ({ index, text }));
-  const ordered = JSON.stringify({ context: entries(earlier), latest: entries(latest) });
+  const candidates = notes.flatMap((quotes, index) => quotes.map(text => ({ part: index + 1, text })));
+  const recentFirst = [...candidates].sort((a, b) => b.part - a.part);
+  const evidence = candidates.map((quote, context) => ({ ...quote, context, latest: recentFirst.indexOf(quote) }));
+  const ordered = JSON.stringify(evidence);
   if (ordered.length > limit) throw new Error("The evidence for this conversation exceeds the summary input budget.");
-  const indexField = (items: string[]) => items.length <= 64 ? { type: "integer", enum: items.map((_, i) => i) } : { type: "integer" };
-  const result = await write("The following JSON contains ordered notes from every part of the conversation. Return the index of an earlier quote explaining the topic as context and the index of the newest decision from the final notes as latest. Use each index in its own list.", ordered, pair(indexField(earlier), indexField(latest)));
+  const indexField = evidence.length <= 64 ? { type: "integer", enum: evidence.map(item => item.context) } : { type: "integer" };
+  const result = await write("The following JSON contains ordered notes from every part of the conversation. Choose the context number for a quote explaining the topic and the latest number for the newest substantive decision. Lower latest numbers come from more recent parts. Skip signatures and later acknowledgements that add no decision. Use the number from the corresponding field.", ordered, pair(indexField, indexField));
   const chosen = completed(result);
   if (!("context" in chosen) || !("latest" in chosen) || typeof chosen.context !== "number" || typeof chosen.latest !== "number" ||
-      !Object.hasOwn(earlier, chosen.context) || !Object.hasOwn(latest, chosen.latest)) throw new Error("The final summary does not match the evidence from the conversation.");
-  return { ...result, output: { text: [...new Set([earlier[chosen.context], latest[chosen.latest]])].join(" ") } };
+      !Object.hasOwn(candidates, chosen.context) || !Object.hasOwn(recentFirst, chosen.latest)) throw new Error("The final summary does not match the evidence from the conversation.");
+  return { ...result, output: { text: [...new Set([candidates[chosen.context].text, recentFirst[chosen.latest].text])].join(" ") } };
 }

@@ -11,7 +11,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { ruleActorId, type ChatForwardDispatch, type ChatForwardFile, type ChatForwardReview, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
@@ -35,6 +35,7 @@ import chinese from "./messages.zh-CN.ts";
  */
 
 export interface ChatTargetServices extends ChatPlatformServices {
+  registry?: Pick<CapabilityRegistry, "check">;
   targets: ChatTargetRepository;
   forward?(): ChatForwardDispatch | undefined;
   audit?: AuditRepository;

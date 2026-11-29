@@ -161,6 +161,12 @@ export const ownMentionCapabilities = {
     description: "Lists the names of connected app conversations where your own verified mentions can start a saved Flow.",
     input: object({}), output: { type: "array", items: source },
   },
+  get: {
+    ...personal, id: "identity.platform.mentionsource.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "chat.target", target: "target" }],
+    description: "Reads one named connected conversation available as a personal mention source under your current account and grants.",
+    input: object({ target: id }), output: source,
+  },
   match: {
     ...personal, id: "identity.platform.mentionsource.match", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "chat.target", target: "target" }],

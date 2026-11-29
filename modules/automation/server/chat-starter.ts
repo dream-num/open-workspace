@@ -1,4 +1,4 @@
-import { ownMentionCapabilities, ownMentionReceived, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
+import { ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import type { FlowDocument, FlowFinding } from "@open-workspace/automation-contracts";
 import { chatStarter, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -25,8 +25,10 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
       const scheduled = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : undefined;
       if (scheduled === ownMentionReceived) {
         const selected = ownMentionSource(definition);
-        const sources = await registry.execute(ownMentionCapabilities.list.id, {}, context) as OwnMentionSource[];
-        if (selected && sources.some(source => source.id === selected.target)) return [];
+        if (selected) {
+          try { await registry.execute(ownMentionCapabilities.get.id, { target: selected.target }, context); return []; }
+          catch (problem) { if (!unavailable(problem)) throw problem; }
+        }
         return [{ severity: "error", code: "mention_source", message: "Choose a named app conversation linked to your account.",
           fix: "Connect your own chat account and select an available source.", pointer: "/document/metadata/ownMention" }];
       }

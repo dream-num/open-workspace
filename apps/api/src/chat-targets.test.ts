@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
 import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarget, type TargetSent } from "@open-workspace/core/chat-platform-targets";
 import { mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
+import { authorizationDetailType } from "@open-workspace/core/grant";
 import { routes } from "@open-workspace/core/api";
 import { chatPlatformCapabilities as installations, ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
@@ -128,10 +129,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const stand = platforms();
-    let events!: Events, tasks!: Tasks;
+    let events!: Events, tasks!: Tasks, secrets!: SecretStore;
     const observer: ServerModule = {
-      manifest: { id: "mentionsourcefixture", platform: 1, version: "1.0.0", testing: true, requires: [EVENTS, TASKS] },
-      start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); return {}; },
+      manifest: { id: "mentionsourcefixture", platform: 1, version: "1.0.0", testing: true, requires: [EVENTS, TASKS, SECRETS] },
+      start(_, services) { events = services.get(EVENTS); tasks = services.get(TASKS); secrets = services.get(SECRETS); return {}; },
     };
     const ws = await accountsServer(t, {
       WORKSPACE_URL: "https://workspace.test", WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "off",
@@ -167,6 +168,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(grant.status, 204);
     assert.deepEqual((await mcp(list, {})).map((s: { id: string }) => s.id).sort(), [source.id, other.id].sort());
     assert.deepEqual(await call(list, {}, bob), []);
+    const program = await ws.app("Read one linked conversation", ada, { scope: "read", items: [
+      { type: authorizationDetailType, actions: ["read"], resource: { kind: "identity.account" } },
+      { type: authorizationDetailType, actions: ["read"], resource: { kind: "chat.target", id: source.id } },
+    ] });
+    assert.deepEqual((await mcp(list, {}, program.headers)).map((entry: { id: string }) => entry.id), [source.id]);
+    assert.equal((await call(ownMentionCapabilities.get.id, { target: source.id }, program.headers)).id, source.id);
+    assert.notEqual((await ws.capability(ownMentionCapabilities.get.id, { target: other.id }, program.headers)).status, 200);
     const definition = { document: { dsl: "1.0.0", namespace: "default", name: "my-mentions", version: "1.0.0", metadata: { ownMention: { target: source.id, contains: "quote" } } },
       schedule: { on: { one: { with: { type: ownMentionReceived } } } },
       do: [{ notify: { call: "chat.flowmessage.send:1@default", with: { text: "Quote arrived", recipients: [{ kind: "target", id: dest.id }] } } }] };
@@ -202,9 +210,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(runs.length, 1);
     const run = await call("automation.run.get", { id: runs[0].id });
     assert.ok(!/4830|U0ADA|delegation/.test(JSON.stringify(run)));
-    await post("queued-before-revocation", "quote withdrawn");
-    await call("identity.platform.link.remove", { speaker });
-    for (let pass = 0; pass < 3; pass++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
+    let waiting = false, resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    const read = secrets.read.bind(secrets);
+    const held = t.mock.method(secrets, "read", async (id: string) => {
+      const value = await read(id);
+      if (value === webhookAddresses.teams) { waiting = true; await gate; }
+      return value;
+    });
+    try {
+      await post("queued-before-revocation", "quote withdrawn");
+      await t.waitFor(async () => { await events.dispatch(); await tasks.tick(); assert.ok(waiting); }, { interval: 15, timeout: 10_000 });
+      await call("identity.platform.link.remove", { speaker });
+    } finally { resume(); held.mock.restore(); }
+    await t.waitFor(async () => {
+      await tasks.tick();
+      const sends = (await tasks.list({ workspace: "default", limit: 200 })).filter(task => task.kind === "identity.platform.target.send");
+      assert.ok(sends.some(task => (task.output as { why?: string } | undefined)?.why === "not_allowed"));
+    }, { interval: 15, timeout: 10_000 });
     assert.deepEqual(await mcp(list, {}), []);
     assert.deepEqual(await mcp(match, hits[0]), { matched: false });
     assert.equal(posts().length, 1);

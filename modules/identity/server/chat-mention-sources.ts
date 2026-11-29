@@ -1,5 +1,6 @@
 import { chatPlatformEvents, ownMentionCapabilities, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { targetName } from "@open-workspace/core/recipient";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ChatTargets } from "@open-workspace/server-core/chat-targets";
@@ -14,7 +15,7 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, targets: Cha
     if (role && role !== "guest") return { ...as, role };
   }
 
-  const list: Capability = { definition: ownMentionCapabilities.list, async run(_, as) {
+  async function sources(as: ExecutionContext, targetId?: string) {
     const reader = await member(as);
     if (!reader) return [];
     const links = (await chat.repository.links(as.workspace, as.actor.id)).filter(link => link.revokedAt === undefined);
@@ -26,12 +27,24 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, targets: Cha
         if ((await currentMentionLink(chat, row, link.speaker, chat.now()))?.account === as.actor.id) { active.add(row.id); break; }
       }
     }
-    const ids = (await chat.targets.list(as.workspace)).filter(row => row.connection === "app" && row.installation && active.has(row.installation)).map(row => row.id);
+    const rows = targetId ? [await chat.targets.get(as.workspace, targetId)].filter(row => row !== undefined) : await chat.targets.list(as.workspace);
+    const ids = rows.filter(row => row.connection === "app" && row.installation && active.has(row.installation)).map(row => row.id);
     const found: OwnMentionSource[] = [];
     for (const target of await targets.get(reader, ids, { purpose: "flow" })) {
-      if ("can" in target && target.can.mentions) found.push({ id: target.id, platform: target.display.platform, name: targetName(target.display) });
+      if (!("can" in target) || !target.can.mentions) continue;
+      if (!targetId && (as.delegation || as.actor.agent)) {
+        const access = await chat.registry?.check(ownMentionCapabilities.get.id, { target: target.id }, as);
+        if (!access || access.refusal) continue;
+      }
+      found.push({ id: target.id, platform: target.display.platform, name: targetName(target.display) });
     }
     return found;
+  }
+  const list: Capability = { definition: ownMentionCapabilities.list, run: (_, as) => sources(as) };
+  const get: Capability<{ target: string }> = { definition: ownMentionCapabilities.get, async run({ target }, as) {
+    const [source] = await sources(as, target);
+    if (!source) throw new WorkspaceError("not_found", "This linked app conversation is unavailable.");
+    return source;
   } };
 
   const match: Capability<{ target: string; event: string; contains?: string }> = { definition: ownMentionCapabilities.match, async run(input, as) {
@@ -59,5 +72,5 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, targets: Cha
     if (!(await targets.get(reader, [row.id], { purpose: "flow" })).length) return denied;
     return { matched: !input.contains || mention.text.toLowerCase().includes(input.contains.toLowerCase()) };
   } };
-  return [list, match as unknown as Capability];
+  return [list, get as unknown as Capability, match as unknown as Capability];
 }

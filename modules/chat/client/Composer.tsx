@@ -6,6 +6,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { createFile } from "@open-workspace/client-core/storage";
+import { composing as isComposing } from "@open-workspace/client-core/text";
 import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
@@ -289,7 +290,7 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // While the microphone listens, Enter and Escape end the listening and are the voice input's: it has taken the key already.
-    if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+    if (isComposing(event) || event.defaultPrevented) return;
     if (mention && options.length) {
       const count = options.length;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -306,7 +307,7 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
       if (event.key === "Escape") { setMention(undefined); return; }
     }
     if (event.key === "Escape" && editing) { onCancelEdit(); return; }
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void submit();
     }

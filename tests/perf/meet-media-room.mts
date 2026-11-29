@@ -55,6 +55,9 @@ function microphoneWav() {
 test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: 25 * 60_000 }, async t => {
   const people = Number(process.env.MEET_PEOPLE ?? "8"), workersCount = 2;
   assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
+  const selection = process.env.MEET_MEDIA_PROFILE ?? "audio";
+  assert.ok(["audio", "camera"].includes(selection), "Select the audio or camera capacity profile");
+  const camera = selection === "camera";
   // Remote browsers run on dedicated hosts. Their control channels are authenticated tunnels terminating on loopback.
   const controls = (process.env.MEET_RECEIVER_PORTS || "").split(",").filter(Boolean).map(Number);
   const listenIp = process.env.MEET_MEDIA_LAN_IP || "127.0.0.1";
@@ -143,7 +146,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     clients.set(person, channel);
     const { routerRtpCapabilities } = await channel.request("session.open", { grant: join.grant });
     const page = pages[groupOf(person)];
-    if (person === 0) producer = await page.evaluate(caps => meetingFixture.publish(caps), routerRtpCapabilities);
+    if (person === 0) producer = await page.evaluate(([caps, video]) => meetingFixture.publish(caps, video), [routerRtpCapabilities, camera]);
     else receiverPorts.set(person, await page.evaluate(([id, caps, track]) => meetingFixture.listen(id, caps, track), [person, routerRtpCapabilities, producer]));
     entered.push(Math.round(performance.now() - begin));
     progress.join++;
@@ -163,7 +166,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const ports = [...new Set(receiverPorts.values())].sort((a, b) => a - b);
   assert.equal(ports.length, 2, "real ICE candidates came from both native workers");
   const joinMs = Math.round(performance.now() - starting), describe = await media.handle("node.describe", {});
-  assert.equal(describe.rooms, 1); assert.equal(describe.consumers, people, "one consumer per listener and one sender-side pipe");
+  assert.equal(describe.rooms, 1); assert.equal(describe.consumers, people * (camera ? 2 : 1), "each source has one consumer per listener and one sender-side pipe");
   const full = await request(people, "meet.session.join", { code: meeting.code });
   assert.equal(full.status, 409);
   assert.match(full.body.message, /meeting is full/i);
@@ -190,7 +193,11 @@ test("distinct signed-in people join one Meet room and receive the same patterne
         openingMatched: opening?.protocol === "udp" && opening.matchesAddress && opening.port === receiverPorts.get(row.person), samePair: path?.samePair }),
       connectionBefore: initial.connection, connectionAfter: row.connection, pairState: path?.pairState ?? "unavailable",
       protocol: path?.protocol ?? "unavailable", matchesMediaAddress: path?.matchesAddress ?? false,
-      packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones };
+      packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones,
+      ...(camera && { camera: { framesDecoded: row.camera.frames - initial.camera.frames,
+        sampleMs: row.camera.timestamp - initial.camera.timestamp,
+        packets: row.camera.packets - initial.camera.packets, bytes: row.camera.bytes - initial.camera.bytes,
+        width: row.camera.width, height: row.camera.height, codec: row.camera.codec, playing: row.camera.playing } }) };
   });
   progress.phase = "leaving";
   const stopped = performance.now();
@@ -202,7 +209,10 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   progress.phase = "finished";
   const report = { people, extraJoinStatus: full.status, senders: 1, receivers: receipts.length, callEpoch: epoch, left: progress.leave, joinMs, leaveMs: Math.round(performance.now() - stopped),
     publisher: { before: sourceBefore, after: sourceAfter },
-    profile: "One two-tone Opus publisher, one selected audio track per receiver, " + (controls.length ? "private LAN" : "loopback") + " UDP",
+    profile: (camera ? "One microphone and camera publisher, both tracks selected by every receiver, " : "One two-tone Opus publisher, one selected audio track per receiver, ")
+      + (controls.length ? "private LAN" : "loopback") + " UDP",
+    ...(camera && { cameraReceivers: receipts.filter(row => row.camera.framesDecoded > 0 && row.camera.playing).length,
+      cameraRtpBitsPerSecond: Math.round(receipts.reduce((sum, row) => sum + row.camera.bytes, 0) * 8000 / elapsed) }),
     node: process.version, browser: sourceBrowser.version(),
     receiverBrowsers: receiverBrowsers.map((browser, index) => ({ version: browser.version(), receivers: receipts.filter(r => hostOf(r.person) === index).length })),
     hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.length,
@@ -221,6 +231,14 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       "Every receiver must use its assigned native worker on the private media interface over a connected UDP candidate pair");
   }
   assert.ok(sourceAfter.bytes > sourceBefore.bytes && sourceAfter.packets > sourceBefore.packets, "the publishing browser sent new RTP during the final window");
+  if (camera) {
+    assert.ok(sourceAfter.camera.trackState === "live" && sourceAfter.camera.frames > sourceBefore.camera.frames
+      && sourceAfter.camera.packets > sourceBefore.camera.packets && sourceAfter.camera.bytes > sourceBefore.camera.bytes,
+      "the camera captured, encoded and sent fresh video during the same window");
+    assert.ok(receipts.every(row => row.camera.framesDecoded > 0 && row.camera.sampleMs > 0 && row.camera.packets > 0 && row.camera.bytes > 0
+      && row.camera.width > 0 && row.camera.height > 0 && row.camera.playing),
+      "every receiver must play a native camera tile and receive and decode fresh video in the common window");
+  }
   assert.equal(receipts.length, people - 1);
   assert.ok(receipts.every(row => row.packets > 0 && row.bytes > 0 && row.twoTones), "each person decoded both source frequencies and received fresh RTP during the same final window");
 });

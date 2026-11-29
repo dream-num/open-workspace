@@ -1,12 +1,15 @@
 import { Device, type types } from "mediasoup-client";
+import { videoConstraints } from "../../modules/meet/client/call/devices.ts";
 import type { SignalingMethod, SignalingPayloads } from "@open-workspace/core/call-signaling";
 
 declare function signal<M extends SignalingMethod>(person: number, method: M, input: SignalingPayloads[M]["request"]): Promise<SignalingPayloads[M]["result"]>;
 
 const audio = new AudioContext();
-const listeners = new Map<number, { consumer: types.Consumer; transport: types.Transport; analyser: AnalyserNode; element: HTMLAudioElement }>();
+interface CameraReceiver { consumer: types.Consumer; element: HTMLVideoElement; playbackFailed: boolean }
+interface Published { audio: string; camera?: string }
+const listeners = new Map<number, { consumer: types.Consumer; transport: types.Transport; analyser: AnalyserNode; element: HTMLMediaElement; camera?: CameraReceiver }>();
 const owned: types.Transport[] = [];
-let sender: { transport: types.Transport; producer: types.Producer } | undefined;
+let sender: { transport: types.Transport; producer: types.Producer; camera?: types.Producer } | undefined;
 
 // Each page uses one browser and one router capability set; the Device only probes codec support.
 // Every signed-in endpoint still creates its own native WebRTC transport, DTLS connection and decoder.
@@ -31,16 +34,28 @@ async function connect(person: number, capabilities: types.RtpCapabilities, dire
   return { transport, port: description.iceCandidates[0].port };
 }
 
-export async function publish(capabilities: types.RtpCapabilities) {
+export async function publish(capabilities: types.RtpCapabilities, includeCamera: boolean): Promise<Published> {
   // The injected WAV loops on Chrome's native capture device independently of renderer/Web Audio scheduling.
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    video: includeCamera && videoConstraints() });
   const { transport } = await connect(0, capabilities, "send");
-  transport.on("produce", ({ rtpParameters }, done, failed) => {
-    signal(0, "producer.create", { transport: transport.id, source: "microphone", rtpParameters }).then(({ producer }) => done({ id: producer }), failed);
+  transport.on("produce", ({ kind, rtpParameters }, done, failed) => {
+    signal(0, "producer.create", { transport: transport.id, source: kind === "video" ? "camera" : "microphone", rtpParameters }).then(({ producer }) => done({ id: producer }), failed);
   });
   const producer = await transport.produce({ track: stream.getAudioTracks()[0] });
-  sender = { transport, producer };
-  return producer.id;
+  const camera = includeCamera ? await transport.produce({ track: stream.getVideoTracks()[0] }) : undefined;
+  sender = { transport, producer, camera };
+  return { audio: producer.id, ...(camera && { camera: camera.id }) };
+}
+
+async function videoSample(track: types.Producer | types.Consumer, direction: "outbound" | "inbound") {
+  const stats = await track.getStats();
+  const row = [...stats.values()].find(entry => entry.type === direction + "-rtp" && entry.kind === "video");
+  return { packets: Number((direction === "inbound" ? row?.packetsReceived : row?.packetsSent) ?? 0),
+    bytes: Number((direction === "inbound" ? row?.bytesReceived : row?.bytesSent) ?? 0),
+    frames: Number((direction === "inbound" ? row?.framesDecoded : row?.framesEncoded) ?? 0),
+    width: Number(row?.frameWidth ?? 0), height: Number(row?.frameHeight ?? 0), timestamp: Number(row?.timestamp ?? 0),
+    codec: row?.codecId ? stats.get(row.codecId)?.mimeType : undefined };
 }
 
 /** Source telemetry distinguishes an interrupted capture/transport from a subscriber forwarding failure. */
@@ -49,31 +64,53 @@ export async function publisherSample() {
   const report = await sender.producer.getStats();
   const outbound = [...report.values()].find(row => row.type === "outbound-rtp" && row.kind === "audio");
   const source = [...report.values()].find(row => row.type === "media-source" && row.kind === "audio");
+  const capture = sender.camera?.track?.getSettings();
   return { packets: Number(outbound?.packetsSent ?? 0), bytes: Number(outbound?.bytesSent ?? 0), energy: Number(source?.totalAudioEnergy ?? 0),
-    trackState: sender.producer.track?.readyState, connection: sender.transport.connectionState };
+    trackState: sender.producer.track?.readyState, connection: sender.transport.connectionState,
+    ...(sender.camera && { camera: { ...await videoSample(sender.camera, "outbound"), trackState: sender.camera.track?.readyState,
+      capture: { width: capture?.width, height: capture?.height, frameRate: capture?.frameRate } } }) };
 }
 
-export async function listen(person: number, capabilities: types.RtpCapabilities, producer: string) {
+export async function listen(person: number, capabilities: types.RtpCapabilities, published: Published) {
   await audio.resume();
   const { transport, port } = await connect(person, capabilities, "recv");
-  const { consumer: view } = await signal(person, "consumer.create", { producer, transport: transport.id });
-  const consumer = await transport.consume({ id: view.id, producerId: producer, kind: view.kind, rtpParameters: view.rtpParameters as types.RtpParameters });
+  async function receive(producer: string) {
+    const { consumer: view } = await signal(person, "consumer.create", { producer, transport: transport.id });
+    return transport.consume({ id: view.id, producerId: producer, kind: view.kind, rtpParameters: view.rtpParameters as types.RtpParameters });
+  }
+  const consumer = await receive(published.audio);
   const stream = new MediaStream([consumer.track]);
-  const element = document.createElement("audio");
+  let camera: CameraReceiver | undefined;
+  if (published.camera) {
+    const video = document.createElement("video");
+    video.playsInline = true;
+    video.muted = true;
+    video.style.width = "12vw";
+    document.body.append(video);
+    camera = { consumer: await receive(published.camera), element: video, playbackFailed: false };
+    stream.addTrack(camera.consumer.track);
+  }
+  const element = camera?.element ?? document.createElement("audio");
   element.srcObject = stream;
   element.volume = 0;
-  await element.play();
+  if (!camera) await element.play();
   const analyser = audio.createAnalyser();
   analyser.fftSize = 2048;
   audio.createMediaStreamSource(stream).connect(analyser);
-  listeners.set(person, { consumer, transport, analyser, element });
-  await signal(person, "consumer.resume", { consumer: view.id });
+  listeners.set(person, { consumer, transport, analyser, element, camera });
+  await signal(person, "consumer.resume", { consumer: consumer.id });
+  if (camera) {
+    await signal(person, "consumer.resume", { consumer: camera.consumer.id });
+    const tile = camera;
+    // One stalled decoder must not prevent the other people joining or their measurements being retained.
+    void element.play().catch(() => { tile.playbackFailed = true; });
+  }
   return port;
 }
 
 export async function sample(only?: number) {
   const group = [...listeners].filter(([person]) => only === undefined || person === only);
-  return Promise.all(group.map(async ([person, { consumer, transport, analyser }]) => {
+  return Promise.all(group.map(async ([person, { consumer, transport, analyser, camera }]) => {
     const report = await consumer.getStats();
     const inbound = [...report.values()].find(row => row.type === "inbound-rtp" && row.kind === "audio");
     const levels = new Float32Array(analyser.frequencyBinCount);
@@ -84,6 +121,7 @@ export async function sample(only?: number) {
     };
     const background = db(730);
     return { person, connection: transport.connectionState, packets: Number(inbound?.packetsReceived ?? 0), bytes: Number(inbound?.bytesReceived ?? 0),
+      ...(camera && { camera: { ...await videoSample(camera.consumer, "inbound"), playing: !camera.playbackFailed && !camera.element.paused && camera.element.videoWidth > 0 } }),
       twoTones: db(440) > -60 && db(990) > -60 && Math.min(db(440), db(990)) > background + 10 };
   }));
 }

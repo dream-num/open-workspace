@@ -437,6 +437,8 @@ export type StoredMentionTask = MentionTask & {
 };
 
 export interface AutomationRepository {
+  /** Only the selected flow revision can participate in the originating rule's commit. */
+  withTransactionReads?<T>(read: () => Promise<T>): Promise<T>;
   /** At most one task per source message and connector in an organization, including concurrent deliveries. */
   addMentionTask(task: StoredMentionTask): Promise<boolean>;
   mentionTask(workspace: string, id: string): Promise<StoredMentionTask | undefined>;

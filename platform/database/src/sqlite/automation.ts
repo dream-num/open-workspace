@@ -7,7 +7,7 @@ import {
   connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, type ConnectorRow, type ConnectorLinkRow,
   type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow, type AgentWatchRow,
 } from "../schema/automation.ts";
-import { repositoryOf, type SqliteDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAutomation(database: SqliteDatabase): AutomationRepository {
   const sql = (text: string) => database.prepare(text);
@@ -99,7 +99,7 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const addConnectorLink = sql(`INSERT INTO automation_connector_links (${connectorLinkColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
   const changeConnectorLink = sql("UPDATE automation_connector_links SET person_id = ?, state_hash = ?, changed_at = ?, version = ?, body = ? WHERE workspace_id = ? AND id = ? AND version = ?");
   const removeConnectorLink = sql("DELETE FROM automation_connector_links WHERE workspace_id = ? AND id = ?");
-  return repositoryOf<AutomationRepository>(database, {
+  const store = repositoryOf<AutomationRepository>(database, {
     addMentionTask: (task) => addMentionTask.run(...mentionTaskValues(task)).changes > 0,
     mentionTask(workspace, id) {
       const row = mentionTask.get(workspace, id) as MentionTaskRow | undefined;
@@ -231,5 +231,6 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     runsSince: (flowId, since) => (runsSince.get(flowId, since) as { n: number }).n,
     runs: (workspace, { flow: flowId, limit }) => (database.prepare(`SELECT * FROM automation_runs WHERE workspace_id = ? ${flowId ? "AND flow_id = ?" : ""} ORDER BY at DESC, id DESC LIMIT ?`)
       .all(...(flowId ? [workspace, flowId, limit] : [workspace, limit])) as RunRow[]).map(runRow),
-  });
+  }, { readJoins: ["documentFlow"] });
+  return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

@@ -317,18 +317,19 @@ export interface DocumentFlowRow {
   enabled_by: string | null; starter_event: string | null; paused: string | null; failing: string | null; schedule: string | null;
 }
 export const documentFlowValues = (flow: DocumentFlow) => [flow.id, flow.workspace, flow.name, JSON.stringify(flow.owner), flow.createdAt, flow.enabled ? 1 : 0,
-  flow.activeRevision ?? null, json(flow.enabledBy ? { ...flow.enabledBy, ...(flow.service ? { service: flow.service } : {}) } : undefined), flow.starterEvent ?? null, json(flow.paused), json(flow.failing), json(flow.schedule)];
+  flow.activeRevision ?? null, json(flow.enabledBy ? { ...flow.enabledBy, ...(flow.personalEventsAfter && { personalEventsAfter: flow.personalEventsAfter }), ...(flow.service ? { service: flow.service } : {}) } : undefined), flow.starterEvent ?? null, json(flow.paused), json(flow.failing), json(flow.schedule)];
 export const documentFlowRow = (row: DocumentFlowRow): DocumentFlow => {
   const activeRevision = number(row.active_revision);
   // An organization's flow keeps who had it run as a service account beside the account (F3).
-  const { service, ...enabledBy } = parsed<NonNullable<DocumentFlow["enabledBy"]> & { service?: DocumentFlow["service"] }>(row.enabled_by) ?? {} as { service?: DocumentFlow["service"] };
+  type Activation = { service?: DocumentFlow["service"]; personalEventsAfter?: string };
+  const { service, personalEventsAfter, ...enabledBy } = parsed<NonNullable<DocumentFlow["enabledBy"]> & Activation>(row.enabled_by) ?? {} as Activation;
   const paused = parsed<DocumentFlow["paused"]>(row.paused);
   const failing = parsed<DocumentFlow["failing"]>(row.failing);
   const schedule = parsed<DocumentFlow["schedule"]>(row.schedule ?? null);
   return {
     id: row.id, workspace: row.workspace_id, name: row.name, owner: JSON.parse(row.owner), createdAt: Number(row.created_at), enabled: Boolean(row.enabled),
     ...(activeRevision !== undefined ? { activeRevision } : {}), ...(row.enabled_by !== null ? { enabledBy: enabledBy as NonNullable<DocumentFlow["enabledBy"]> } : {}), ...(service ? { service } : {}), ...(row.starter_event !== null ? { starterEvent: row.starter_event } : {}),
-    ...(paused ? { paused } : {}), ...(failing ? { failing } : {}), ...(schedule ? { schedule } : {}),
+    ...(personalEventsAfter && { personalEventsAfter }), ...(paused ? { paused } : {}), ...(failing ? { failing } : {}), ...(schedule ? { schedule } : {}),
   };
 };
 

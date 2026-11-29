@@ -111,7 +111,7 @@ export const searchTranscript = {
   id: "transcription.transcript.search",
   input: { type: "object", properties: {
     transcript: { ...id, maxLength: 256 }, revision: { type: "integer", minimum: 1 },
-    query: { type: "string", minLength: 1, maxLength: 500 }, cursor: { type: "string", maxLength: 1024 }, limit: { type: "integer", minimum: 1, maximum: 50 },
+    query: { type: "string", minLength: 1, maxLength: 500 }, cursor: { type: "string", minLength: 1, maxLength: 1024 }, limit: { type: "integer", minimum: 1, maximum: 50 },
   }, required: ["transcript", "revision", "query"], additionalProperties: false },
   output: object({ revision: number, segments: transcriptSegments, nextCursor: id }, ["revision", "segments"]),
 } as const;

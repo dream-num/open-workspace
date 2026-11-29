@@ -10,7 +10,7 @@ export interface SpeechSegment { start: number; end: number; text: string }
 export interface Recognition { text: string; language: string; duration: number; segments: SpeechSegment[] }
 export type Recognize = (file: File, signal: AbortSignal) => Promise<Recognition>;
 
-/** A fixed input demuxer and a pipe-only decoder keep uploaded recordings self-contained. */
+/** A fixed input demuxer and pipe-only source keep uploaded recordings self-contained. */
 async function samplesOf(file: File, ffmpeg: string, signal: AbortSignal) {
   const bytes = Buffer.from(await file.arrayBuffer());
   let format: string;
@@ -21,7 +21,10 @@ async function samplesOf(file: File, ffmpeg: string, signal: AbortSignal) {
   else throw new Error("Unsupported recording.");
   signal.throwIfAborted();
   const pcm = await new Promise<Buffer>((resolve, reject) => {
-    const proc = execFile(ffmpeg, ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "pipe", "-f", format, "-i", "pipe:0",
+    // Ordinary MP4 files store their sample table at the end. FFmpeg's temporary seek cache only reads our input pipe.
+    const input = format === "mov" ? ["-protocol_whitelist", "cache,pipe", "-read_ahead_limit", "-1", "-enable_drefs", "0", "-f", "mov", "-i", "cache:pipe:0"]
+      : ["-protocol_whitelist", "pipe", "-f", format, "-i", "pipe:0"];
+    const proc = execFile(ffmpeg, ["-nostdin", "-v", "error", "-xerror", ...input,
       "-map", "0:a:0", "-ac", "1", "-ar", String(rate), "-f", "s16le", "pipe:1"],
     { encoding: "buffer", maxBuffer: rate * 2 * 1800, timeout: 120_000, signal, killSignal: "SIGKILL" },
     (error, result) => error ? reject(new Error("The recording could not be decoded within the service limits.")) : resolve(result));

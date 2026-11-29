@@ -1,6 +1,6 @@
 # Private speech recognition
 
-The optional service transcribes an English recording entirely on the machine where the operator installed its CPU model. Admin can list the model through an OpenAI-compatible connection and select it for voice input or meeting transcription. All requests require the connection's bearer key. The service keeps audio and transcripts in memory only.
+The optional service transcribes an English recording entirely on the machine where the operator installed its CPU model. Admin can list the model through an OpenAI-compatible connection and select it for voice input or meeting transcription. All requests require the connection's bearer key. Recordings and transcripts are discarded after the request. To read conventional MP4 files, FFmpeg uses its private temporary seek cache over the bounded input pipe. It unlinks the cache on opening where the OS allows it, otherwise on close.
 
 The main workspace install carries no recognition runtime or weights. The separate service uses Node 24, the platform-specific sherpa-onnx 2.0.3 native addon and an operator-installed FFmpeg. Install the optional service's dependencies in this directory:
 
@@ -14,4 +14,4 @@ Set `WORKSPACE_SPEECH_MODEL_DIRECTORY` to that directory and `WORKSPACE_SPEECH_S
 
 The service accepts one WAV, Ogg, WebM or MP4 recording at a time, up to 25 MiB and 30 minutes of decoded audio. Queued callers can retry a busy response. Longer recordings must be split at the source. It returns English text and the model's speech segments in seconds. It labels the speaker unknown. A meeting can separately identify an individual microphone. This model returns text after capture ends; streaming, other languages, speaker separation on a mixed track and evaluation on representative meeting recordings remain open in [R6](https://github.com/dream-num/open-workspace/issues/46).
 
-`pnpm test` checks discovery, key validation, limits and the transcription endpoint. With the model and its `test_wavs` directory configured, it also recognizes upstream speech as WAV and as an Opus recording whose second speaker begins after 32 seconds.
+`pnpm test` checks discovery, key validation, limits and the transcription endpoint. With the model and its `test_wavs` directory configured, it also recognizes upstream speech as WAV, as an Opus recording whose second passage begins after 32 seconds, and as a conventional AAC MP4 with its sample table at the end.

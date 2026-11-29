@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { model, whisper, type Recognize } from "./recognizer.ts";
@@ -80,4 +81,21 @@ test("a recorded Opus microphone keeps later words and their speech times across
   assert.match(result.text, /lovely child/i);
   const later = result.segments.find((part: { text: string }) => /as a direct consequence/i.test(part.text));
   assert.ok(later && later.start >= 31 && later.start < 34 && later.end <= result.duration);
+});
+
+
+test("a conventional AAC MP4 can seek back after its final sample table without reading an external file", { skip: !directory }, async t => {
+  const temporary = await mkdtemp(join(tmpdir(), "ows-speech-mp4-"));
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";
+  const recording = join(temporary, "voice.m4a");
+  await promisify(execFile)(ffmpeg, ["-v", "error", "-stream_loop", "3", "-i", join(directory!, "test_wavs", "1.wav"), "-c:a", "aac", recording]);
+  const file = await readFile(recording);
+  assert.ok(file.length > 65536 && file.indexOf("mdat") < file.indexOf("moov"));
+  const service = await setup(t, await whisper(directory!, ffmpeg));
+  const response = await service.transcribe(new Blob([file], { type: "audio/mp4" }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.match(result.text, /lovely child/i);
+  assert.ok(result.duration > 60 && result.segments.some((part: { start: number }) => part.start > 45));
 });

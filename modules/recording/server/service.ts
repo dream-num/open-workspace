@@ -289,7 +289,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   }
 
   async function fail(recording: RecordingRecord, reason: string) {
-    const next: RecordingRecord = { ...recording, state: "failed", reason, endedAt: now(), revision: recording.revision + 1, updatedAt: now() };
+    const next: RecordingRecord = { ...recording, state: "failed", transcription: undefined, reason, endedAt: now(), revision: recording.revision + 1, updatedAt: now() };
     await repository.atomically(async (store) => {
       if (!await changed(store, next, recording.revision)) return;
       await events.publish(system(recording.workspace), "recording.recording.failed", { recording: recording.id, call: recording.call, state: "failed", reason, revision: next.revision }, { subject: recording.id });
@@ -401,7 +401,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       const captured = recording.state !== "requested";
       const next: RecordingRecord = {
         ...recording, state: captured ? "finalizing" : "failed", reason, stoppedAt: at, revision: recording.revision + 1, updatedAt: at,
-        ...(captured ? { durationMs: elapsed } : { endedAt: at }),
+        ...(captured ? { durationMs: elapsed } : { endedAt: at, transcription: undefined }),
         tracks: recording.tracks.map((track) => track.state === "receiving" || track.state === "pending" ? { ...track, state: track.state === "pending" ? "failed" : "ended", endMs: elapsed,
           ...(track.state === "pending" ? { reason: "The recording stopped before this track reached the recorder." } : {}) } : track),
         marks: captured ? [...recording.marks, { atMs: elapsed, kind: "stopped", detail: reason }] : recording.marks,

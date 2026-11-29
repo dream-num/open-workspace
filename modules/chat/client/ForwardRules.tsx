@@ -1,4 +1,4 @@
-import { forwardRuleChanged, forwardingRules, type ConversationView, type ForwardRuleView } from "@open-workspace/chat-contracts";
+import { forwardRuleChanged, forwardingRules, type ChatMessage, type ConversationView, type ForwardPreview, type ForwardRuleView } from "@open-workspace/chat-contracts";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -72,6 +72,12 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
   const [selection, choose] = useState<{ person: Recipient; operation: string }>();
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const [examples, setExamples] = useState<ChatMessage[]>([]);
+  const [message, selectMessage] = useState("");
+  const [example, setExample] = useState(() => t("chat.rules.exampleText"));
+  const [review, setReview] = useState<{ key: string; value: ForwardPreview }>();
+  const reviewKey = JSON.stringify([room.id, selection?.operation, message, example]);
+  const shown = review?.key === reviewKey ? review.value.destinations[0] : undefined;
   const running = useRef(false);
   const manager = room.role === "manager";
   useEffect(() => {
@@ -80,9 +86,28 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
     void chatApi.members(room.id).then(members => { if (active) setPeople(members.map(member => member.name)); }, error => { if (active) setProblem(errorText(error)); });
     return () => { active = false; };
   }, [open, room.id, room.memberCount]);
+  useEffect(() => {
+    if (!open || !manager) return;
+    let active = true;
+    void chatApi.messages({ conversation: room.id, limit: 20 }).then(page => {
+      if (active) setExamples(page.messages.filter(entry => !entry.notice && !entry.removed && !entry.unavailable).reverse());
+    }, failure => { if (active) setProblem(errorText(failure)); });
+    return () => { active = false; };
+  }, [open, manager, room.id]);
+  useEffect(() => {
+    const person = selection?.person;
+    if (!open || !manager || !person?.id || person.kind === "me" || !example.trim() && !message) return;
+    let active = true;
+    setProblem("");
+    void callCapability<ForwardPreview>(forwardingRules.preview.id, { conversation: room.id, recipient: { kind: person.kind, id: person.id },
+      example: example.trim() || t("chat.rules.exampleText"), ...(message && { message }) }).then(value => {
+      if (active) setReview({ key: reviewKey, value });
+    }, failure => { if (active) setProblem(errorText(failure)); });
+    return () => { active = false; };
+  }, [open, manager, reviewKey]);
   async function enable() {
     const person = selection?.person;
-    if (running.current || !selection || !person?.id || person.kind === "me") return;
+    if (running.current || !selection || !shown || shown.refusal || !person?.id || person.kind === "me") return;
     running.current = true; setBusy(true); setProblem("");
     try { await callCapability(forwardingRules.create.id, { conversation: room.id, recipient: { kind: person.kind, id: person.id }, operation: selection.operation }); choose(undefined); reload(); }
     catch (failure) { setProblem(errorText(failure)); }
@@ -98,7 +123,17 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
       <RuleRows rows={rows} manager={manager} reload={reload}/>
       {manager && <><RecipientPicker label={t("chat.rules.target")} placeholder={t("chat.rules.target")} purpose="rule" from={room.id} disabled={busy} chosen={selection ? [selection.person] : []}
         onPick={person => choose({ person, operation: messageId() })} onRemove={() => choose(undefined)}/>
-        <button type="button" className="text-button" disabled={!selection || busy} onClick={() => void enable()}>{t("chat.rules.enable")}</button></>}
+        {selection && <section aria-label={t("chat.rules.preview")}>
+          <label className="ch-label">{t("chat.rules.exampleMessage")}<select value={message} onChange={event => selectMessage(event.target.value)}>
+            <option value="">{t("chat.rules.writeExample")}</option>
+            {examples.map(entry => <option key={entry.id} value={entry.id}>{entry.text || entry.files.map(file => file.name).join(", ")}</option>)}
+          </select></label>
+          {!message && <label className="ch-label">{t("chat.rules.sample")}<textarea value={example} maxLength={4096} onChange={event => setExample(event.target.value)}/></label>}
+          {shown && <><h3>{shown.name}</h3>
+            {shown.refusal ? <p role="alert">{t(`chat.forward.refusal.${shown.refusal}`)}</p> : <p className="ch-forward-text" dir="auto">{shown.text}</p>}
+            {shown.files.filter(file => !file.allCanOpen).map(file => <p key={file.id}>{file.name} · {t("chat.forward.restricted")}</p>)}</>}
+        </section>}
+        <button type="button" className="text-button" disabled={!shown || !!shown.refusal || busy} onClick={() => void enable()}>{t("chat.rules.enable")}</button></>}
       {(problem || error) && <p role="alert" className="ch-error">{problem || error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.close")}</button></div>
     </Dialog>}

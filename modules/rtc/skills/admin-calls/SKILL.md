@@ -58,6 +58,9 @@ Almost everything here is the **deployment's**: `WORKSPACE_` variables of the se
 4. `setting:recording.retentionDays`: the most days a recording is kept; an organization may shorten the deployment's limit.
 5. `setting:recording.transcription`: whether a transcript is made by itself once a recording ends: `off`, `ready` (after a complete recording) or `ready-or-partial`. Nothing starts by itself unless an administrator says so; where no transcript can be made, the recording says `not_configured` and stays as it is.
 
+6. `setting:recording.autoStart` starts tracks on the first media-enabled Meet host or co-host admission. The recording indicator is visible to participants. A host can stop it. Joining again leaves it stopped.
+7. `setting:minutes.automatic` requests a private cited draft after the organizer's automatic transcript finishes. Enable Meeting minutes for the organization and select a structured-output model. With Drive and Office installed, the organizer receives an editable Smart Doc in My Drive. Both automatic settings default to off.
+
 ### Limits and times, the deployment's
 
 Leave them as they are unless a check or the administrator's measurements say otherwise; each is a `WORKSPACE_` variable read at the next start:

@@ -20,4 +20,7 @@ The private one-machine installer checks the speech wrapper, platform-specific n
 ### BP1 local HTTPS
 
 - [x] Prepare one private IPv4 identity, renew its server certificate under the enrolled authority, and expose the accounts server on that address over HTTPS. See the [installation guide](../../docs/guides/installation.md#https-on-a-private-ipv4-address).
-- [ ] Qualify OS-managed enrollment, a phone profile and DNS-based renewal on the supported targets.
+- [x] Export a public desktop enrollment certificate or Apple profile and test renewal and removal with Windows Chrome and the Ubuntu and Fedora system clients.
+- [ ] Qualify attended macOS system enrollment, phone enrollment and DNS-based renewal on the supported targets.
+
+An operator can transfer one public certificate or profile through a QR code on the enrolled private IPv4 address. The transfer checks the public issuer, shows the operator the root fingerprint and ends after one download. Device trust remains an operating-system approval.

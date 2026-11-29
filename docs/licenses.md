@@ -50,6 +50,8 @@ Knowledge search uses SQLite FTS5 and the native `sqlite-vec@0.1.9` extension (M
 
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 
+The installed server command uses `uqr` 0.1.3 (MIT) to encode a private certificate enrollment URL as a QR code. It is pure JavaScript, has no dependencies and occupies 79,278 unpacked bytes. Node has no QR encoder. The browser entry does not import it. [Upstream implementation and license](https://github.com/unjs/uqr)
+
 ## Planned
 
 What the designs name, with the license it comes under. "Ours" is code or binaries the project ships; "theirs" is a server a company runs, reached over its protocol.

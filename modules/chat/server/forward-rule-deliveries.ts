@@ -1,4 +1,5 @@
-import { forwardRuleChanged } from "@open-workspace/chat-contracts";
+import type { ForwardRuleFlows } from "@open-workspace/server-core/forward-rule-flows";
+import { forwardRuleChanged, forwardRuleMessage } from "@open-workspace/chat-contracts";
 import { createHash } from "node:crypto";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -17,7 +18,7 @@ import type { Chat } from "./service.ts";
 
 /** One persisted pending message per rule. Later room activity or a replay cannot overtake its terminal receipt. */
 export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof chatForwarding>, provider: ChatProvider,
-  targets: () => ChatTargets | undefined, events?: Pick<Events, "publish">, now = Date.now, notifications?: Pick<Notifications, "notify"> & { roles: NonNullable<Memberships["roles"]> }) {
+  targets: () => ChatTargets | undefined, events?: Pick<Events, "publish">, now = Date.now, notifications?: Pick<Notifications, "notify"> & { roles: NonNullable<Memberships["roles"]> }, flows?: () => ForwardRuleFlows | undefined) {
   const repo = chat.repository;
   const system = (row: StoredForwardRule): ExecutionContext => ({ ...systemContext(row.workspace), actor: ruleActor({ id: row.rule.id, name: "Automatic forwarding" }) });
   async function creator(row: StoredForwardRule): Promise<ExecutionContext | undefined> {
@@ -166,11 +167,33 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
     await chat.projectSent(sender, room, delivered);
     await progress(row, message.position);
   }
+  async function offerToFlow(row: StoredForwardRule, message: StoredMessage) {
+    const flow = row.flow!;
+    const event = createHash("sha256").update(JSON.stringify([row.workspace, flow, message.position])).digest("hex");
+    await repo.atomically(row.workspace, async store => {
+      const live = await store.forwardingRule(row.workspace, row.rule.id);
+      if (!live || live.removed || live.version !== row.version || live.flow !== flow || live.position !== row.position || live.rule.state !== "active" || live.pending) return;
+      if (!events) throw new WorkspaceError("not_configured", "The workspace event service is required by a forwarding flow.");
+      live.pending = { message: message.id, position: message.position, flowEvent: event };
+      await store.putForwardingRule(live);
+      await events.publish(system(live), forwardRuleMessage, { conversation: message.conversation, sender: message.sender,
+        message: message.id, rule: live.rule.id, flow }, { id: event, subject: message.conversation });
+    });
+  }
   async function drive(row: StoredForwardRule) {
     if (row.removed || row.rule.state !== "active") return;
     try {
-      const allowed = await admission(row);
-      if (!allowed.actor) { await stop(row, allowed.why); return; }
+      const legacy = !row.flow || row.pending?.task ? await admission(row) : undefined;
+      if (legacy && !legacy.actor) { await stop(row, legacy.why); return; }
+      if (row.pending?.flowEvent && row.flow) {
+        if (!await creator(row)) { await stop(row, "policy"); return; }
+        const port = flows?.();
+        if (!port) throw new WorkspaceError("unavailable", "The forwarding flow service is unavailable.");
+        const status = await port.dispatch(row.workspace, row.flow, row.pending.flowEvent);
+        if (status === "done") await progress(row, row.pending.position);
+        if (status === "failed") await stop(row, "other");
+        return;
+      }
       if (row.pending?.task) return;
       const [message] = await repo.messagesAfter(row.workspace, row.position, 1, row.rule.source.conversation);
       if (row.pending && message?.id !== row.pending.message) {
@@ -182,6 +205,13 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       if (message.notice || message.removedAt || message.sentAt < row.activeSince || message.app?.requester && message.sender.startsWith("rule:")) {
         await progress(row, message.position); return;
       }
+      if (row.flow && row.flowAfter !== undefined && message.position > row.flowAfter) {
+        if (!await creator(row)) { await stop(row, "policy"); return; }
+        await offerToFlow(row, message);
+        return;
+      }
+      const allowed = legacy ?? await admission(row);
+      if (!allowed.actor) { await stop(row, allowed.why); return; }
       await send(row, message, allowed.actor);
     } catch (error) {
       if (!isWorkspaceError(error) || !["not_found", "forbidden", "precondition_failed"].includes(error.code)) throw error;
@@ -202,5 +232,11 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       after = rows.at(-1)!.rule.id;
     }
   }
-  return { changed, resolve, finished };
+  async function flowEnded(workspace: string, flow: string, run: string) {
+    const id = /^chat-rule-([a-f0-9]{64})-/.exec(flow)?.[1];
+    if (!id) return;
+    const row = await repo.forwardingRule(workspace, id);
+    if (row?.flow === flow && row.pending?.flowEvent === run) await drive(row);
+  }
+  return { changed, flowEnded, resolve, finished };
 }

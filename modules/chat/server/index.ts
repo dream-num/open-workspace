@@ -1,3 +1,4 @@
+import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
 import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
 import { ruleStoppedMessages } from "./forward-rule-notices.ts";
 import { chatForwardRules } from "./forward-rules.ts";
@@ -50,7 +51,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [BLOB_STORAGE, CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [{ ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -117,26 +118,40 @@ export const chat: ServerModule = {
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
     const blobs = services.find(BLOB_STORAGE)?.area("blobs");
     const forward = chatForwarding({ editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), copyAllowed: settings.copyAllowed, chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
-    const rules = chatForwardRules(service, forward, events);
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", ruleStoppedMessages);
     const memberships = services.find(MEMBERSHIPS);
     const roles = memberships?.roles?.bind(memberships);
     const readMembership = memberships?.withTransactionReads?.bind(memberships);
+    const flowPort = () => services.find(FORWARD_RULE_FLOWS);
+    const rules = chatForwardRules(service, forward, events, Date.now, {
+      flows: flowPort,
+      async member(workspace, user) {
+        if (!readMembership || !roles) return false;
+        const current = await readMembership(() => roles(workspace, [user]));
+        return Boolean(current?.has(user) && current.get(user) !== "guest");
+      },
+    });
     const deliveries = forwardRuleDeliveries(service, forward, provider, () => services.find(CHAT_TARGETS), events, Date.now,
       notifications && roles && readMembership ? {
         notify: notifications.notify.bind(notifications),
         roles: (workspace, users) => readMembership(() => roles(workspace, users)),
-      } : undefined);
+      } : undefined, flowPort);
     services.provide(CHAT_FORWARD_DISPATCH, {
       resolve: (context, target, review) => review.rule ? deliveries.resolve(context, target, review) : forward.resolveDispatch(context, target, review),
       finished: deliveries.finished,
     });
-    events?.subscribe({ name: "chat.forwardRules", types: ["chat.message.created", "chat.forwardrule.progressed", "chat.conversation.changed", "chat.member.added", "chat.member.changed", "chat.member.removed"],
+    events?.subscribe({ name: "chat.forwardRules", types: ["chat.message.created", "chat.forwardrule.message", "chat.forwardrule.changed", "chat.forwardrule.progressed", "chat.conversation.changed", "chat.member.added", "chat.member.changed", "chat.member.removed"],
       async handle(event) {
         if (!await isOn(event.workspace)) return;
         const { conversation, rule } = event.data as { conversation: string; rule?: string };
         await deliveries.changed(event.workspace, conversation, rule);
+      },
+    });
+    events?.subscribe({ name: "chat.forwardFlowCompleted", types: ["automation.run.completed", "automation.run.failed", "automation.run.cancelled"],
+      async handle(event) {
+        const { flow, id } = event.data as { flow: string; id: string };
+        if (await isOn(event.workspace)) await deliveries.flowEnded(event.workspace, flow, id);
       },
     });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });

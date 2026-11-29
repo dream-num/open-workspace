@@ -117,7 +117,11 @@ export interface StoredForwardRule extends ForwardRuleView {
   activeSince: number;
   removed?: boolean;
   routingVersion?: string;
-  pending?: { message: string; position: number; task?: string };
+  /** Reserved before Drive creates the private file. Retried preparation reuses the same id. */
+  candidate?: { id: string; manager: string; version: number };
+  /** The previous sender drains every pre-handover position, including any outstanding transport receipt. */
+  flowAfter?: number;
+  pending?: { message: string; position: number; task?: string; flowEvent?: string };
 }
 export interface ChatRepository {
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;

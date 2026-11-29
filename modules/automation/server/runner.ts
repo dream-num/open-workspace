@@ -748,9 +748,13 @@ export function startRunner(options: RunnerOptions) {
   });
 
   /** Hands an event to the flows kept as files it starts, as their owners (EVT-06: loops and pace are stopped). */
-  async function starting(event: EventEnvelope, migratedOnly = false) {
+  async function starting(event: EventEnvelope, migratedOnly = false, ruleFlow?: string) {
+    // The ordered Chat cursor alone offers a converted rule's event to its specific, persisted Flow.
+    if (event.type === "chat.forwardrule.message" && (!ruleFlow || (event.data as { flow?: string }).flow !== ruleFlow)) return;
     if ((await options.blocked(event.workspace)).includes(event.type.split(".")[0])) return;
-    for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
+    const candidates = ruleFlow ? [await repository.documentFlow(event.workspace, ruleFlow)] : await repository.startingDocuments(event.workspace, event.type);
+    for (const flow of candidates) {
+      if (!flow?.enabled) continue;
       if (flow.activeRevision === undefined || !flow.enabledBy) continue;
       const migrated = await repository.isFileBacked(flow.workspace, flow.id);
       if (migratedOnly && !migrated) continue;
@@ -761,7 +765,7 @@ export function startRunner(options: RunnerOptions) {
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
       if (startsOnAgent(revision.definition)) continue;
-      if (event.type === "chat.message.created") {
+      if (event.type === "chat.message.created" || event.type === "chat.forwardrule.message") {
         if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;
         const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
         if (!await options.acceptsChat?.(reader, revision.definition, event)) continue;
@@ -770,7 +774,7 @@ export function startRunner(options: RunnerOptions) {
       const limits = await options.limits(flow.workspace);
       const at = now();
       const run: DocumentRun = {
-        id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
+        id: ruleFlow ? event.id : randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
         correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
       };
       await repository.atomically(async (store) => {

@@ -160,10 +160,9 @@ export function documentCapabilities(options: DocumentOptions) {
     return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? []] });
   }
 
-  async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
+  async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext, id: string = randomUUID()): Promise<FlowView> {
     const title = (name ?? definition.document?.title ?? "").trim() || "Untitled flow";
     const document = normalized(definition, context.workspace, title);
-    const id = randomUUID();
     const file = await documents().create(callerOf(context), { id, kind: FLOW_KIND, name: title, parentId: null }, { snapshot: document, preview: summaryOf(document) });
     const revision = contentRevision(file);
     const flow: DocumentFlow = { id, workspace: context.workspace, name: title, owner: { id: context.actor.id, name: context.actor.name }, createdAt: file.createdAt, enabled: false };

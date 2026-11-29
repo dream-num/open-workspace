@@ -2,7 +2,7 @@ import type { JsonSchema } from "@open-workspace/core/capability";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
-import { forwardRuleChanged } from "./forward-rules.ts";
+import { forwardRuleChanged, forwardRuleMessage } from "./forward-rules.ts";
 import type { Mention } from "./text.ts";
 
 /*
@@ -385,6 +385,8 @@ const message = id("The message, as chat.message.list gives it.");
 const thread = { type: ["string", "null"], description: "The root of the thread, or null for the main timeline." };
 
 export const chatEvents: EventDefinition[] = [
+  conversationEvent(forwardRuleMessage, "The ordered Chat cursor offers one posted message to this rule's own Flow. Its current reader must fetch the message separately.",
+    { conversation, rule: id("The forwarding rule."), flow: id("The only Flow that may start."), message: id("The posted message."), sender: id("The message sender.") }),
   conversationEvent("chat.forwardrule.progressed", "An automatic forwarding rule advanced its delivery position. The event carries no message content, destination address, or credential.",
     { conversation, rule: id("The forwarding rule.") }),
   conversationEvent(forwardRuleChanged, "A source member may reread this rule's current settings and destinations after creation, pause, resume, stop or removal.",

@@ -46,6 +46,8 @@ For the private proofreading rehearsal, start the [optional local model](../../s
 
 For selected-thread summaries, the [private desktop scenario](../../tests/verification/mail/README.md) exercises the approved shared-mailbox read, private Qwen, and ordinary access withdrawal. Longer threads use one private call per 16,000-unit part and a final selection of verified source excerpts. The chronological digest retains an opening and closing passage from every part even when the model favors repeated text. Each passage holds up to 256 UTF-16 units and preserves complete graphemes. The existing Copilot turn limit governs the whole run. The scenario checks a revised pickup at the end of a larger thread, refusal before disclosure when the run lacks enough turns, and withdrawal while the first part is being read.
 
+**MAIL-090.** The [large inbox experiment](../../tests/verification/mail/README.md#large-inbox-timing) measures the first page after opening Mail and after changing mailboxes. It uses native Stalwart and the regular production page on SQLite and PostgreSQL.
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.

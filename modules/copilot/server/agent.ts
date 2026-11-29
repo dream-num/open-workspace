@@ -65,7 +65,9 @@ export interface AgentTask {
     /** A Mail reply has one destination chosen by the app. Only its body comes from the model. */
     replyDraft?: { name: string; input: Record<string, unknown> };
     /** The selection produces a piece of text for the person to review before applying it. */
-    proposal?: "chatReply" | "slideTitle" | "docProofreading";
+    proposal?: "chatReply" | "slideTitle";
+    /** Editorial guidance for the tool-free correction pass, separate from agent navigation and service metadata. */
+    proofreading?: { policy?: string; preferences?: string };
     quoteChatMessages?: boolean;
     /** Summarize the approved conversation in chronological order within the remaining model calls. */
     summarizeConversation?(available: number): { parts: readonly string[]; limit: number };

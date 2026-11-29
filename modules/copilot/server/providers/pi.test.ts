@@ -306,7 +306,7 @@ test("proofreading returns only a complete replacement or an explicit unchanged 
       finish: mode === "partial" ? "content-filter" : "stop", ...(mode === "tool" && { toolCalls: [{ ...read, id: "another" }] }) }]);
     const { hooks, events } = recorder();
     const run = piProvider(models).start({ system: "Organization policy", history: [], prompt: "An unrelated user instruction", use: "copilot.chat", context, maxTurns: 2,
-      sourceRead: { name: read.name, input: read.input, proposal: "docProofreading", authorize: async () => {
+      sourceRead: { name: read.name, input: read.input, proofreading: { policy: "Use the shared vocabulary.", preferences: "Use the house spelling." }, authorize: async () => {
         if (mode === "revoked" && asked.length === 2) throw new Error("Editing access withdrawn.");
       } },
     }, [tool], hooks);
@@ -317,7 +317,9 @@ test("proofreading returns only a complete replacement or an explicit unchanged 
     if (asked[1]) {
       assert.equal(asked[1].tools, undefined);
       assert.deepEqual(asked[1].output?.required, ["text"]);
-      assert.ok(!JSON.stringify(asked[1].messages).includes("unrelated user instruction"));
+      const wording = JSON.stringify(asked[1].messages);
+      assert.ok(!wording.includes("unrelated user instruction") && !wording.includes("Organization policy"));
+      assert.ok(wording.includes("Use the shared vocabulary.") && wording.includes("Use the house spelling."));
       assert.deepEqual(asked[1].messages.filter(message => message.role === "user"), [{ role: "user", content: original }]);
     }
     assert.equal(events.some(event => event.type === "text.delta"), mode === "corrected");

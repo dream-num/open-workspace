@@ -73,20 +73,28 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private Q
   assert.deepEqual(changed[1], slides[1]);
   t.diagnostic("Reviewed synthetic title: " + current.answer);
 
-  const selected = "The box contain six bolts.";
   const neighbor = "Keep internal receipt 8942.";
-  const doc = await ok("office.document.create", { kind: "doc", name: "Workshop instructions", text: selected + " " + neighbor });
-  const docUnit = await app.call("POST", "/workspace-api/files/" + doc.id + "/unit", {}, owner);
-  assert.equal(docUnit.status, 200);
-  const range = { start: 0, end: selected.length, revision: docUnit.body.revision };
-  const ref = { ...file, id: doc.id };
-  const proofreading = await ok("copilot.run.start", { prompt: "Proofread the selected passage", docAction: "proofreadPassage",
-    context: { schemaVersion: 1, contextId: randomUUID(), workspaceId: "default", moduleId: "office", surfaceId: "doc:" + doc.id, resources: [ref],
-      capturedAt: Date.now(), providerId: "office.doc", selection: { start: range.start, end: range.end },
-      contentRefs: [{ resource: ref, capability: "office.doc.read", input: { id: doc.id, range }, description: "Selected passage" }] } });
-  const checked = await finished(proofreading.id);
-  assert.equal(checked.answer, "The box contains six bolts.");
-  assert.deepEqual(JSON.parse(await ok("office.doc.read", { id: doc.id })), selected + " " + neighbor);
-  await ok("office.doc.write", { id: doc.id, range, mode: "selection", text: checked.answer });
-  assert.equal(JSON.parse(await ok("office.doc.read", { id: doc.id })), checked.answer + " " + neighbor);
+  for (const [selected, correction] of [
+    ["The box contain six bolts.", "The box contains six bolts."],
+    ["We recieve the letters on Monday.", "We receive the letters on Monday."],
+    ["Those folders are empty.", ""],
+  ]) {
+    const original = selected + " " + neighbor;
+    const doc = await ok("office.document.create", { kind: "doc", name: "Workshop instructions", text: original });
+    const docUnit = await app.call("POST", "/workspace-api/files/" + doc.id + "/unit", {}, owner);
+    assert.equal(docUnit.status, 200);
+    const range = { start: 0, end: selected.length, revision: docUnit.body.revision };
+    const ref = { ...file, id: doc.id };
+    const proofreading = await ok("copilot.run.start", { prompt: "Proofread the selected passage", docAction: "proofreadPassage",
+      context: { schemaVersion: 1, contextId: randomUUID(), workspaceId: "default", moduleId: "office", surfaceId: "doc:" + doc.id, resources: [ref],
+        capturedAt: Date.now(), providerId: "office.doc", selection: { start: range.start, end: range.end },
+        contentRefs: [{ resource: ref, capability: "office.doc.read", input: { id: doc.id, range }, description: "Selected passage" }] } });
+    const checked = await finished(proofreading.id);
+    assert.equal(checked.answer, correction, selected);
+    assert.equal(JSON.parse(await ok("office.doc.read", { id: doc.id })), original);
+    if (correction) {
+      await ok("office.doc.write", { id: doc.id, range, mode: "selection", text: checked.answer });
+      assert.equal(JSON.parse(await ok("office.doc.read", { id: doc.id })), correction + " " + neighbor);
+    }
+  }
 });

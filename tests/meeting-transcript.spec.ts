@@ -53,7 +53,9 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await source.click();
     await expect(panel.getByText("Whisper average token log probability (avg_logprob) 0")).toBeVisible();
     await expect(panel.getByText("Whisper probability of no speech (no_speech_prob) 0")).toBeVisible();
-    await test.info().attach("original-speech-evidence", { body: await panel.screenshot(), contentType: "image/png" });
+    const evidenceImage = test.info().outputPath("original-speech-evidence.png");
+    await panel.screenshot({ path: evidenceImage });
+    await test.info().attach("original-speech-evidence", { path: evidenceImage, contentType: "image/png" });
     const downloaded = page.waitForEvent("download");
     await panel.getByRole("button", { name: "Download subtitles" }).click();
     const file = await downloaded;

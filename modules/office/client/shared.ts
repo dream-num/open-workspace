@@ -172,9 +172,13 @@ export function fullScreen<S extends EditorSession>(): MenuAction<Context<S>> {
   return { id: "view.fullscreen", label: "Full screen", run: ({ app }) => app.fullScreen() };
 }
 
-export function helpMenu<S extends EditorSession>(session: S): MenuGroup<Context<S>> {
+export function helpMenu<S extends EditorSession>(session: S, showPhoneLimits = true): MenuGroup<Context<S>> {
   return { id: "help", label: "Help", entries: [
     { id: "help.docs", label: "Univer documentation", run: () => window.open("https://docs.univer.ai", "_blank", "noopener") },
+    ...(showPhoneLimits ? [{
+      id: "help.phoneFeatures", label: "Feature availability on phones", phone: true,
+      run: async ({ app }: Context<S>) => app.openDialog((await import("./PhoneFeaturesDialog")).PhoneFeaturesDialog),
+    }] : []),
     commandEntry(session, "help.shortcuts", "Keyboard shortcuts", "base-ui.operation.toggle-shortcut-panel",
       { shortcut: "Mod+/", reason: "unsupported" }),
   ] };

@@ -1,6 +1,18 @@
 // The editors' messages in Simplified Chinese: app, file and template names, template content, and what the editors say.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.phoneFeatures.title": "手机上的功能支持情况",
+  "office.phoneFeatures.reason": "当前的手机编辑器没有提供这些功能的操作控件。",
+  "office.phoneFeatures.notes": "单元格备注",
+  "office.phoneFeatures.pivotCharts": "数据透视图",
+  "office.phoneFeatures.slicers": "切片器",
+  "office.phoneFeatures.references": "引用",
+  "office.phoneFeatures.contents": "目录",
+  "office.phoneFeatures.fields": "结构化字段",
+  "office.phoneFeatures.history": "版本历史记录",
+  "office.phoneFeatures.comments": "评论",
+  "office.phoneFeatures.ink": "手绘",
+  "office.phoneFeatures.latex": "白板上的 LaTeX 公式",
   "office.translation.languageExample": "例如 fr 或 zh-Hant",
   "office.translation.copy": "{name}的译文",
   "office.translation.document": "翻译文档",

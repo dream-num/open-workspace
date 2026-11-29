@@ -74,12 +74,14 @@ export function readSlackPrivateMessage(delivery: PlatformDelivery, botUserId?: 
   const team = body.team_id;
   const event = body.event;
   if (!id(team) || !/^T[A-Z0-9]+$/.test(team) || !record(event) || event.type !== "message" || event.channel_type !== "group") return;
-  if (["subtype", "thread_ts", "edited", "bot_id", "app_id", "hidden", "files", "attachments"].some(key => key in event)) return;
+  if (["subtype", "edited", "bot_id", "app_id", "hidden", "files", "attachments"].some(key => key in event)) return;
   if (event.user_team !== undefined && event.user_team !== team || event.team !== undefined && event.team !== team) return;
   if (!id(event.user) || !/^[UW][A-Z0-9]+$/.test(event.user) || event.user === botUserId || !id(event.channel) || !/^[CG][A-Z0-9]+$/.test(event.channel)) return;
   if (typeof event.text !== "string" || !event.text.trim() || !id(event.ts)) return;
   const time = sentAt(event.ts);
   if (time === undefined) return;
-  return { installation: team, conversation: event.channel, message: event.ts,
+  const thread = event.thread_ts;
+  if (thread !== undefined && (typeof thread !== "string" || !/^\d+\.\d{6}$/.test(thread) || sentAt(thread)! > time)) return;
+  return { installation: team, conversation: event.channel, message: event.ts, ...(thread && thread !== event.ts && { thread }),
     speaker: { platform: "slack", workspace: team, user: event.user }, text: event.text, sentAt: time };
 }

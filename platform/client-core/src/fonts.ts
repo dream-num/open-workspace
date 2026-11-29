@@ -33,6 +33,7 @@ const seen = new Set<ScriptCode>();
 let packStacks: Map<string, string> | undefined;
 let language: LocaleTag | undefined;
 let pending: Promise<void> | undefined;
+let manifestState: "loading" | "ready" | "unavailable" | undefined;
 let scheduled = false;
 
 const merged = (): FontManifest => ({ version: 1, sets: registered.flatMap(({ manifest }) => manifest.sets) });
@@ -85,7 +86,14 @@ function schedule() {
 
 // A brand may change the stacks under the families put into them (brand.ts): they are read again, from what the
 // root element has now.
-if (typeof window !== "undefined") window.addEventListener(TOKENS_CHANGED, () => { packStacks = undefined; schedule(); });
+if (typeof window !== "undefined") {
+  window.addEventListener(TOKENS_CHANGED, () => { packStacks = undefined; schedule(); });
+  window.addEventListener("online", () => {
+    if (manifestState !== "unavailable" || !language) return;
+    pending = undefined;
+    void showFonts(language);
+  });
+}
 
 /**
  * Adds a deployment's sets. `base` is where their files lie, on the page's own origin: the directory of the
@@ -119,12 +127,15 @@ export function showFonts(locale: LocaleTag): Promise<void> {
   schedule();
   pending ??= (async () => {
     const address = typeof document === "undefined" ? undefined : declaredManifest();
-    if (!address) return;
+    if (!address) { manifestState = undefined; return; }
+    manifestState = "loading";
     try {
-      const answer = await fetch(address, { credentials: "same-origin" });
-      if (!answer.ok) return;
-      registerFonts(await answer.json(), new URL(".", address).pathname);
+      const answer = await fetch(address, { credentials: "same-origin", mode: "same-origin" });
+      if (!answer.ok) { manifestState = "unavailable"; return; }
+      registerFonts(await answer.json(), new URL(".", answer.url || address).pathname);
+      manifestState = "ready";
     } catch (error) {
+      manifestState = "unavailable";
       // A page is never held back, or broken, by its fonts: it keeps the system's and says why in the console.
       console.warn("The deployment's font manifest was not used.", error);
     }
@@ -146,6 +157,6 @@ export function needFontsFor(text: string) {
 
 /** What is in force, for the tests and for an operations view: the scripts in order and the sets with their versions. */
 export function fontState() {
-  return { scripts: scriptOrder(languages(), [...seen]), sets: merged().sets.map(({ family, scripts, version, license }) => ({ family, scripts, version, license })) };
+  return { ...(manifestState && { manifest: manifestState }), scripts: scriptOrder(languages(), [...seen]), sets: merged().sets.map(({ family, scripts, version, license }) => ({ family, scripts, version, license })) };
 }
 if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "openWorkspaceFonts", { value: { state: fontState }, configurable: true });

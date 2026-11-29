@@ -72,3 +72,4 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 ## BP1 single-machine LAN HTTPS
 
 - [x] Advertise the enrolled HTTPS origin and bind a gateway to its private IPv4 address, with the account backend on loopback.
+- [x] Renew the enrolled certificate before expiry and load a validated replacement without interrupting signed-in users.

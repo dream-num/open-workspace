@@ -223,3 +223,23 @@ Left open by M1, each reversible, for the owner:
 - **Not compared on a screen.** The recorder and the voice message follow the measures of Google Chat's composer already recorded and the interface pack's tokens ([docs/ui/chat.md](../../docs/ui/chat.md#voice-messages)); Google Chat's recording and its voice message bubble were not read.
 - **Media on Tuwunel.** The upload and the authenticated download of the recording were run against the Matrix stand-in only, like the rest of the provider.
 - **Retention** redacts a message on the homeserver and deletes its row from the index, mentions, files and reactions included; it does not yet keep a record of what was removed for discovery (CHAT-071).
+
+## Forwarding a message
+
+`chat.forward.preview` takes the source conversation and message, an optional note and recipients from the shared picker. Each recipient may name original files to copy. Everything else stays a link governed by the file's existing access. For each selection the server returns the rendered text, its files, whether everyone there may open each link and any refusal. The server refuses outside delivery for a guest or an encrypted source. BR9 supplies the authenticated source platform needed to restrict an incoming bridged message to that platform when forwarding outside.
+
+`chat.message.forward` takes that same selection, its preview fingerprint and an operation ID which the sender keeps when retrying. The server rechecks the source, recipients, copy policy and permissions before sending. An intervening change that affects the preview requires a new preview. Outcomes distinguish a delivered Chat message, queued platform delivery and refusal. A queue receipt is not proof a platform received a message. The audit must identify the source, recipient, mode and eventual outcome without storing message bodies or external credentials.
+
+An explicit copy uses the original bytes for an upload. For a native editor file, Office exports the latest committed content in the editor's portable `.univer.json` format. Preview shows the exported filename. A different workbook revision that changes the reviewed bytes, a withdrawn permission or a changed target policy prevents delivery. An unopened template without saved content and a mounted external file stay available as links.
+
+Recipient aliases are resolved before checking the preview or creating receipts. Two selections for the same concrete Chat or platform destination collapse only when they choose the same copies. Conflicting selections are refused. Within one person and workspace an operation ID is bound to its original source and canonical selection, including the note and file modes. Reuse for another selection is a conflict.
+
+## Standing forwarding rules
+
+A space manager selects a fixed destination using the shared recipient picker. Chat records the organization's room and target identifiers, original creator, rule revision, starting position and activation time. Each delivery must satisfy the active creator's current room permissions, the source's policy and the target's current audience. Internal destinations are rechecked when Matrix has acquired its session. External destinations are rechecked after the connector prepares its bearer or webhook secret, immediately before each request carrying a message.
+
+The source's ordered positions and a single pending message per rule keep retries from passing unfinished messages. Matrix uses a deterministic transaction ID. Outside deliveries use the existing W14 attempt checkpoint. A lost answer to a webhook stops the rule with an unknown outcome. Edits, notices, tombstones and this service's own forwarded messages cannot start another forward. The original actor, attachment access and standing rule determine the text and protected links. Resuming sets a fresh position and excludes the intervening history.
+
+Source members see approved destination names. Internal destination membership is resolved under each viewer's own rights. A platform without a membership list is shown as unknown. Administrators may pause and remove rules without entering the source. A stop delivers a localized reason once to the private notification list of each active space manager in the organization, subject to their Chat notification preferences.
+
+**Open.** The organization directory groups people. Which association places a space in a chosen organization group is [awaiting the owner's decision](https://github.com/dream-num/open-workspace/issues/506#issuecomment-7249405867). Group-only mode currently denies outside delivery when that association cannot be established.

@@ -71,17 +71,24 @@ function slideView(presentation: Presentation, slide: Slide, number: number): Sl
   return { id: data.id, number, ...(layout ? { layout } : {}), ...(data.speakerNotes ? { notes: data.speakerNotes } : {}), elements };
 }
 
-/** Every slide in order, with the text on it. */
-export function readPresentation(presentation: Presentation): PresentationView {
+/** Every slide in order, or one native slide at its current position. */
+export function readPresentation(presentation: Presentation, slideId?: string): PresentationView {
   const { width, height } = presentation.getPageSize();
-  return { name: presentation.getName(), width, height, slides: presentation.getSlides().map((slide, index) => slideView(presentation, slide, index + 1)) };
+  const deck = { name: presentation.getName(), width, height };
+  const slides = presentation.getSlides();
+  if (slideId === undefined) return { ...deck, slides: slides.map((slide, index) => slideView(presentation, slide, index + 1)) };
+  const index = slides.findIndex(slide => slide.getId() === slideId);
+  if (index < 0) throw new SlideError("The selected slide is no longer available.");
+  return { ...deck, slides: [slideView(presentation, slides[index], index + 1)] };
 }
 
 /** A slide by its number, counted from 1 as the filmstrip counts them, or by its id. */
 function slideAt(presentation: Presentation, given: string | number | undefined): { slide: Slide; index: number } {
   if (given === undefined || given === "") throw new SlideError("Say which slide in `slide`: its number, counted from 1, or its id.");
   const slides = presentation.getSlides();
-  const index = typeof given === "number" || /^\d+$/.test(given) ? Number(given) - 1 : slides.findIndex((slide) => slide.getId() === given);
+  let index = typeof given === "number" ? given - 1 : slides.findIndex((slide) => slide.getId() === given);
+  // SDK slide IDs can contain only digits. Fall back to a filmstrip number only when no ID matches.
+  if (index < 0 && typeof given === "string" && /^\d+$/.test(given)) index = Number(given) - 1;
   const slide = slides[index];
   if (!slide) throw new SlideError(`There is no slide ${given}. The presentation has ${slides.length} slide${slides.length === 1 ? "" : "s"}, numbered from 1.`);
   return { slide, index };

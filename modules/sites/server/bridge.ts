@@ -177,7 +177,8 @@ export const bridgeScript = String.raw`(() => {
           cell.scope = "col";
           const sorted = state.sort && state.sort.field === field.header ? state.sort.direction : undefined;
           if (sorted) cell.setAttribute("aria-sort", sorted);
-          const button = make("button", "workspace-sort", field.header);
+          const button = make("button", "workspace-sort");
+          button.append(make("bdi", "", field.header));
           button.type = "button";
           button.addEventListener("click", () => {
             state.sort = { field: field.header, direction: sorted === "ascending" ? "descending" : "ascending" };
@@ -193,7 +194,9 @@ export const bridgeScript = String.raw`(() => {
           found.fields.forEach((field) => {
             const cell = row.insertCell();
             const value = record[field.header];
-            cell.textContent = display(value, field.type);
+            const text = display(value, field.type);
+            if (typeof value === "string" && field.type !== "date") cell.append(make("bdi", "", text));
+            else cell.textContent = text;
             if (value !== null && value !== undefined) cell.dataset.value = String(value);
           });
         });

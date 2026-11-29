@@ -48,6 +48,7 @@ import { registerExchangeClient } from "./pro";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme } from "./theme";
+import { capability, providerId } from "@open-workspace/client-core/surface";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, registerForPhone } from "./phone";
 
@@ -72,6 +73,78 @@ const localePacks = {
     import("@univerjs-pro/shape-editor-ui/locale/zh-CN"), import("@univerjs-pro/slides-chart-ui/locale/zh-CN"),
     import("@univerjs-pro/slides-table-ui/locale/zh-CN"), import("@univerjs-pro/slides-thread-comment-ui/locale/zh-CN"),
     import("@univerjs-pro/slides-print/locale/zh-CN"),
+  ]),
+  "ja-JP": () => Promise.all([
+    import("@univerjs/design/locale/ja-JP"), import("@univerjs/ui/locale/ja-JP"), import("@univerjs/docs-ui/locale/ja-JP"),
+    import("@univerjs/drawing-ui/locale/ja-JP"), import("@univerjs/thread-comment-ui/locale/ja-JP"),
+    import("@univerjs-pro/slides/locale/ja-JP"), import("@univerjs-pro/slides-ui/locale/ja-JP"),
+    import("@univerjs-pro/chart-ui/locale/ja-JP"), import("@univerjs-pro/engine-chart/locale/ja-JP"),
+    import("@univerjs-pro/shape-editor-ui/locale/ja-JP"), import("@univerjs-pro/slides-chart-ui/locale/ja-JP"),
+    import("@univerjs-pro/slides-table-ui/locale/ja-JP"), import("@univerjs-pro/slides-thread-comment-ui/locale/ja-JP"),
+    import("@univerjs-pro/slides-print/locale/ja-JP"),
+  ]),
+  "zh-TW": () => Promise.all([
+    import("@univerjs/design/locale/zh-TW"), import("@univerjs/ui/locale/zh-TW"), import("@univerjs/docs-ui/locale/zh-TW"),
+    import("@univerjs/drawing-ui/locale/zh-TW"), import("@univerjs/thread-comment-ui/locale/zh-TW"),
+    import("@univerjs-pro/slides/locale/zh-TW"), import("@univerjs-pro/slides-ui/locale/zh-TW"),
+    import("@univerjs-pro/chart-ui/locale/zh-TW"), import("@univerjs-pro/engine-chart/locale/zh-TW"),
+    import("@univerjs-pro/shape-editor-ui/locale/zh-TW"), import("@univerjs-pro/slides-chart-ui/locale/zh-TW"),
+    import("@univerjs-pro/slides-table-ui/locale/zh-TW"), import("@univerjs-pro/slides-thread-comment-ui/locale/zh-TW"),
+    import("@univerjs-pro/slides-print/locale/zh-TW"),
+  ]),
+  "ko-KR": () => Promise.all([
+    import("@univerjs/design/locale/ko-KR"), import("@univerjs/ui/locale/ko-KR"), import("@univerjs/docs-ui/locale/ko-KR"),
+    import("@univerjs/drawing-ui/locale/ko-KR"), import("@univerjs/thread-comment-ui/locale/ko-KR"),
+    import("@univerjs-pro/slides/locale/ko-KR"), import("@univerjs-pro/slides-ui/locale/ko-KR"),
+    import("@univerjs-pro/chart-ui/locale/ko-KR"), import("@univerjs-pro/engine-chart/locale/ko-KR"),
+    import("@univerjs-pro/shape-editor-ui/locale/ko-KR"), import("@univerjs-pro/slides-chart-ui/locale/ko-KR"),
+    import("@univerjs-pro/slides-table-ui/locale/ko-KR"), import("@univerjs-pro/slides-thread-comment-ui/locale/ko-KR"),
+    import("@univerjs-pro/slides-print/locale/ko-KR"),
+  ]),
+  "fr-FR": () => Promise.all([
+    import("@univerjs/design/locale/fr-FR"), import("@univerjs/ui/locale/fr-FR"), import("@univerjs/docs-ui/locale/fr-FR"),
+    import("@univerjs/drawing-ui/locale/fr-FR"), import("@univerjs/thread-comment-ui/locale/fr-FR"),
+    import("@univerjs-pro/slides/locale/fr-FR"), import("@univerjs-pro/slides-ui/locale/fr-FR"),
+    import("@univerjs-pro/chart-ui/locale/fr-FR"), import("@univerjs-pro/engine-chart/locale/fr-FR"),
+    import("@univerjs-pro/shape-editor-ui/locale/fr-FR"), import("@univerjs-pro/slides-chart-ui/locale/fr-FR"),
+    import("@univerjs-pro/slides-table-ui/locale/fr-FR"), import("@univerjs-pro/slides-thread-comment-ui/locale/fr-FR"),
+    import("@univerjs-pro/slides-print/locale/fr-FR"),
+  ]),
+  "es-ES": () => Promise.all([
+    import("@univerjs/design/locale/es-ES"), import("@univerjs/ui/locale/es-ES"), import("@univerjs/docs-ui/locale/es-ES"),
+    import("@univerjs/drawing-ui/locale/es-ES"), import("@univerjs/thread-comment-ui/locale/es-ES"),
+    import("@univerjs-pro/slides/locale/es-ES"), import("@univerjs-pro/slides-ui/locale/es-ES"),
+    import("@univerjs-pro/chart-ui/locale/es-ES"), import("@univerjs-pro/engine-chart/locale/es-ES"),
+    import("@univerjs-pro/shape-editor-ui/locale/es-ES"), import("@univerjs-pro/slides-chart-ui/locale/es-ES"),
+    import("@univerjs-pro/slides-table-ui/locale/es-ES"), import("@univerjs-pro/slides-thread-comment-ui/locale/es-ES"),
+    import("@univerjs-pro/slides-print/locale/es-ES"),
+  ]),
+  "de-DE": () => Promise.all([
+    import("@univerjs/design/locale/de-DE"), import("@univerjs/ui/locale/de-DE"), import("@univerjs/docs-ui/locale/de-DE"),
+    import("@univerjs/drawing-ui/locale/de-DE"), import("@univerjs/thread-comment-ui/locale/de-DE"),
+    import("@univerjs-pro/slides/locale/de-DE"), import("@univerjs-pro/slides-ui/locale/de-DE"),
+    import("@univerjs-pro/chart-ui/locale/de-DE"), import("@univerjs-pro/engine-chart/locale/de-DE"),
+    import("@univerjs-pro/shape-editor-ui/locale/de-DE"), import("@univerjs-pro/slides-chart-ui/locale/de-DE"),
+    import("@univerjs-pro/slides-table-ui/locale/de-DE"), import("@univerjs-pro/slides-thread-comment-ui/locale/de-DE"),
+    import("@univerjs-pro/slides-print/locale/de-DE"),
+  ]),
+  "pt-BR": () => Promise.all([
+    import("@univerjs/design/locale/pt-BR"), import("@univerjs/ui/locale/pt-BR"), import("@univerjs/docs-ui/locale/pt-BR"),
+    import("@univerjs/drawing-ui/locale/pt-BR"), import("@univerjs/thread-comment-ui/locale/pt-BR"),
+    import("@univerjs-pro/slides/locale/pt-BR"), import("@univerjs-pro/slides-ui/locale/pt-BR"),
+    import("@univerjs-pro/chart-ui/locale/pt-BR"), import("@univerjs-pro/engine-chart/locale/pt-BR"),
+    import("@univerjs-pro/shape-editor-ui/locale/pt-BR"), import("@univerjs-pro/slides-chart-ui/locale/pt-BR"),
+    import("@univerjs-pro/slides-table-ui/locale/pt-BR"), import("@univerjs-pro/slides-thread-comment-ui/locale/pt-BR"),
+    import("@univerjs-pro/slides-print/locale/pt-BR"),
+  ]),
+  "ar-SA": () => Promise.all([
+    import("@univerjs/design/locale/ar-SA"), import("@univerjs/ui/locale/ar-SA"), import("@univerjs/docs-ui/locale/ar-SA"),
+    import("@univerjs/drawing-ui/locale/ar-SA"), import("@univerjs/thread-comment-ui/locale/ar-SA"),
+    import("@univerjs-pro/slides/locale/ar-SA"), import("@univerjs-pro/slides-ui/locale/ar-SA"),
+    import("@univerjs-pro/chart-ui/locale/ar-SA"), import("@univerjs-pro/engine-chart/locale/ar-SA"),
+    import("@univerjs-pro/shape-editor-ui/locale/ar-SA"), import("@univerjs-pro/slides-chart-ui/locale/ar-SA"),
+    import("@univerjs-pro/slides-table-ui/locale/ar-SA"), import("@univerjs-pro/slides-thread-comment-ui/locale/ar-SA"),
+    import("@univerjs-pro/slides-print/locale/ar-SA"),
   ]),
 };
 
@@ -261,6 +334,17 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      surface: () => {
+        const active = deck.getActiveSlide();
+        return {
+          providerId: providerId("office", "slide"),
+          ...(active ? { selection: { slide: active.getId() } } : {}),
+          contentRefs: [
+            capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation"),
+            ...(active ? [capability("office.slide.read", { id: file.id, slideId: active.getId() }, "The active slide and its speaker notes")] : []),
+          ],
+        };
+      },
       save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
       exchange: {
         imports: ["pptx", "ppt"],

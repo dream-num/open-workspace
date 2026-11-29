@@ -30,14 +30,14 @@ export const capability = (id: string, input: Record<string, unknown>, descripti
 
 type Provider = () => SurfaceDescription;
 const levels = { page: 0, editor: 1 } as const;
-const providers: { provider: Provider; level: number }[] = [];
+const providers: { provider: Provider; level: number; visit: symbol; insertDraft?: (text: string) => boolean }[] = [];
 const listeners = new Set<() => void>();
 let generation = 0;
 const changed = () => { generation += 1; for (const listener of listeners) listener(); };
 
 /** Makes `provider` the surface in front until the function it answers is called. */
-export function provideSurface(provider: Provider, level: keyof typeof levels = "page"): () => void {
-  const entry = { provider, level: levels[level] };
+export function provideSurface(provider: Provider, level: keyof typeof levels = "page", insertDraft?: (text: string) => boolean): () => void {
+  const entry = { provider, level: levels[level], visit: Symbol(), insertDraft };
   // Kept in order of level, the latest last among equals, so the one in front is the last.
   const at = providers.findIndex((other) => other.level > entry.level);
   providers.splice(at < 0 ? providers.length : at, 0, entry);
@@ -70,3 +70,15 @@ export function watchSurface(listener: () => void): () => void {
 
 /** A number that changes with the surface in front, for a component to follow. */
 export const surfaceGeneration = () => generation;
+
+/** A handle to this visit's composer. It carries no text or person identifiers. */
+export function surfaceDraftTarget(): symbol | undefined {
+  const current = providers.at(-1);
+  return current?.insertDraft ? current.visit : undefined;
+}
+
+/** Insert only after the person chooses an answer and the same composer is still in front. */
+export function insertSurfaceDraft(visit: symbol, text: string): boolean {
+  const current = providers.at(-1);
+  return current?.visit === visit && current.insertDraft?.(text) === true;
+}

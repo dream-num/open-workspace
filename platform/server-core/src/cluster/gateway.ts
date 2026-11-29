@@ -106,7 +106,7 @@ export interface GatewayOptions {
   reloadMs?: number;
   passOverMs?: number;
   /** PEM files to serve TLS with; none serves plain HTTP. */
-  tls?: { certificate: string; key: string };
+  tls?: { certificate: string; key: string } | { bundle: Buffer };
   /** Told of each request sent on, and to which process: for the tests and the logs. */
   onForward?(endpoint: Endpoint, request: IncomingMessage): void;
   /**
@@ -354,9 +354,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       unavailable(response, "The gateway could not send this on. Try again.");
     });
   };
-  const cert = options.tls && readFileSync(options.tls.certificate);
-  const server: Server = options.tls
-    ? createHttpsServer({ cert, key: options.tls.key === options.tls.certificate ? cert : readFileSync(options.tls.key) }, handler) as unknown as Server
+  const tls = options.tls;
+  const cert = tls && ("bundle" in tls ? tls.bundle : readFileSync(tls.certificate));
+  const server: Server = tls
+    ? createHttpsServer({ cert, key: "bundle" in tls || tls.key === tls.certificate ? cert : readFileSync(tls.key) }, handler) as unknown as Server
     : createHttpServer(handler);
   server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => void upgrade(request, socket, head).catch((error: unknown) => {
     options.onError?.(error);

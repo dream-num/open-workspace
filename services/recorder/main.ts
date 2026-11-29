@@ -37,4 +37,10 @@ const recorder = createRecorder({
 const app = serveRecorder({ recorder, secret, log });
 const port = await app.listen(whole("PORT", 3040, 0), env.HOST ?? "127.0.0.1");
 console.log(`The recorder listens on port ${port}.`);
-for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { void app.close().then(() => process.exit(0)); });
+const stop = () => { void app.close().then(() => process.exit(0)); };
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, stop);
+// A recorder launched by the one-machine installation must also stop if its parent disappears.
+if (process.send) {
+  process.once("disconnect", stop);
+  process.send("ready");
+}

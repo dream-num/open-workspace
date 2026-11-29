@@ -1,3 +1,4 @@
+import type { Formatters } from "./format.ts";
 import type { LocaleTag } from "@open-workspace/core/localization";
 
 /*
@@ -25,12 +26,12 @@ const plain = (source: string) => !/[{}'<]/.test(source);
 const LIMIT = 2048;
 const compiled = new Map<string, import("intl-messageformat").IntlMessageFormat>();
 
-function formatter(locale: LocaleTag, source: string) {
+function formatter(locale: LocaleTag, source: string, display?: Formatters["messages"]) {
   if (!Format) throw new Error("Messages with arguments need the formatter: await loadMessageRuntime() first.");
-  const key = `${locale}\u0000${source}`;
+  const key = `${locale}\u0000${display?.key ?? ""}\u0000${source}`;
   let message = compiled.get(key);
   if (!message) {
-    message = new Format(source, locale, undefined, { ignoreTag: true });
+    message = new Format(source, locale, undefined, { ignoreTag: true, formatters: display?.formatters });
     compiled.set(key, message);
     if (compiled.size > LIMIT) compiled.delete(compiled.keys().next().value!);
   }
@@ -38,13 +39,13 @@ function formatter(locale: LocaleTag, source: string) {
 }
 
 /** A message in `locale` with its arguments filled in. */
-export function formatMessage(locale: LocaleTag, source: string, params?: MessageParams): string {
-  return plain(source) ? source : String(formatter(locale, source).format(params));
+export function formatMessage(locale: LocaleTag, source: string, params?: MessageParams, display?: Formatters["messages"]): string {
+  return plain(source) ? source : String(formatter(locale, source, display).format(params));
 }
 
 /** Opaque arguments keep their place in the translation. Only the caller decides how to render them. */
-export function formatMessageParts<T extends object>(locale: LocaleTag, source: string, params: Record<string, MessageParams[string] | T>): (string | T)[] {
-  return plain(source) ? [source] : formatter(locale, source).formatToParts<T>(params).map(part => part.value);
+export function formatMessageParts<T extends object>(locale: LocaleTag, source: string, params: Record<string, MessageParams[string] | T>, display?: Formatters["messages"]): (string | T)[] {
+  return plain(source) ? [source] : formatter(locale, source, display).formatToParts<T>(params).map(part => part.value);
 }
 
 /**

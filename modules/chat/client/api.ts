@@ -1,5 +1,5 @@
 import type {
-  ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
+  ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
@@ -25,6 +25,8 @@ export interface Draft { text: string; mentions?: Mention[]; everyone?: boolean;
 const capability = (id: string) => id;
 
 export const chatApi = {
+  previewForward: (input: ForwardInput) => callCapability<ForwardPreview>("chat.forward.preview", input),
+  forward: (input: ForwardSend) => callCapability<ForwardReceipt>("chat.message.forward", input),
   /** Whether a translator is offered, and the person's automatic translation (A5; CAT-46). Absent where translation is not installed. */
   translation: (conversation?: string) => callCapability<TranslationStatus>("translation.status.get", conversation ? { conversation } : {}),
   translate: (conversation: string, message: string, to: string) =>

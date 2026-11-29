@@ -1,3 +1,5 @@
+import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
+import type { CallAttendance } from "@open-workspace/server-core/calls";
 import { randomInt, randomUUID } from "node:crypto";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
@@ -7,7 +9,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, LocaleTag, TimeZoneId } from "@open-workspace/core/localization";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { addLocal, createTimeService, epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
-import type { CallOriginRules, Calls, OriginSchedule } from "@open-workspace/server-core/calls";
+import type { AppointmentMeetings, CallOriginRules, Calls, OriginSchedule } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { MeetingAccess, MeetingLanguages, MeetingRecord, MeetRepository, MessageRecord } from "./repository.ts";
@@ -73,7 +75,9 @@ export interface MessageView { id: string; call: string; author: { id: string; n
 export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "invitees" | "cohosts" | "languages">>;
 
 export interface MeetService {
+  attendance(context: ExecutionContext, selection: AttendanceSelection | AttendanceChange): Promise<AttendanceReport>;
   rules: CallOriginRules[];
+  appointments: AppointmentMeetings;
   create(context: ExecutionContext, input: MeetingInput): Promise<MeetingView>;
   get(context: ExecutionContext, which: { meeting?: string; code?: string }): Promise<MeetingView>;
   list(context: ExecutionContext, limit: number): Promise<MeetingView[]>;
@@ -123,6 +127,7 @@ const AHEAD = 400 * 86_400_000;
 export function createMeetService(options: {
   repository: MeetRepository;
   calls: Calls;
+  attendance?: CallAttendance;
   events?: Events;
   memberships?: Memberships;
   defaults(workspace: string): Promise<{ access: MeetingAccess; guests: boolean }>;
@@ -252,7 +257,7 @@ export function createMeetService(options: {
     return { outcome: "admit", role: "participant", reason: meeting.access === "open" ? "Anyone with the link joins this meeting" : "A member of the organization", source: `meeting.access.${meeting.access}` };
   }
 
-  async function create(context: ExecutionContext, input: Parameters<MeetService["create"]>[1]) {
+  async function prepare(context: ExecutionContext, input: MeetingInput) {
     if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests of the organization cannot make meetings.");
     const defaults = await options.defaults(context.workspace);
     const [invitees, cohosts] = await Promise.all([members(context, input.invitees), members(context, input.cohosts)]);
@@ -260,25 +265,38 @@ export function createMeetService(options: {
     // Its own zone, the organizer's when it is made (GLB-050); never the server's.
     const timeZone = zoneOf(input.timeZone ?? context.localization?.timeZone ?? "UTC");
     const languages = languagesOf(input.languages);
-    const meeting = await repository.atomically(async (store) => {
-      let code = newCode();
-      while (await store.meetingByCode(code)) code = newCode();
+    return async (store: MeetRepository) => {
       const made: MeetingRecord = {
-        id: randomUUID(), workspace: context.workspace, code, ...(input.title?.trim() ? { title: input.title.trim() } : {}), host: context.actor.id,
+        id: randomUUID(), workspace: context.workspace, code: newCode(), ...(input.title?.trim() ? { title: input.title.trim() } : {}), host: context.actor.id,
         cohosts: cohosts.filter((id) => id !== context.actor.id), invitees: invitees.filter((id) => id !== context.actor.id),
         ...(input.start !== undefined ? { start: input.start } : {}), ...(input.end !== undefined ? { end: input.end } : {}),
         timeZone, ...(input.recurrence ? { recurrence: input.recurrence } : {}), ...(languages ? { languages } : {}),
         access: input.access ?? defaults.access, guests: (input.guests ?? true) && defaults.guests, createdBy: context.actor.id, createdAt: now(), revision: 1,
       };
-      await store.putMeeting(made);
+      while (!await store.insertMeeting(made)) { made.id = randomUUID(); made.code = newCode(); }
       await options.events?.publish(context, "meet.meeting.created", { meeting: made.id, code: made.code }, { subject: made.id });
       return made;
-    });
-    return view(context, meeting);
+    };
+  }
+
+  async function create(context: ExecutionContext, input: MeetingInput) {
+    const make = await prepare(context, input);
+    return view(context, await repository.atomically(make));
   }
 
   const service: MeetService = {
+    async attendance(ctx, selection) {
+      const meeting = await find(ctx, { meeting: selection.meeting });
+      if (meeting.host !== ctx.actor.id) throw new WorkspaceError("forbidden", "Only the meeting organizer can manage or read attendance.");
+      if (!options.attendance) throw new WorkspaceError("not_enabled", "Attendance reporting is unavailable on this installation.");
+      return "enabled" in selection ? options.attendance.change(ctx, selection) : options.attendance.get(ctx, selection);
+    },
     rules: [meetingRules, callRules],
+    appointments: { async reserve(context, input) {
+      const make = await prepare(context, input);
+      const { id, code } = await make(repository);
+      return { id, code };
+    } },
     create,
     async get(context, which) { return view(context, await find(context, which)); },
     async list(context, limit) {
@@ -342,7 +360,7 @@ export function createMeetService(options: {
       if (!meeting) return undefined;
       const occurrence = meeting.end !== undefined ? occurrenceOf(meeting, at) : undefined;
       const scheduled = occurrence?.end ? { start: epochMilliseconds(occurrence.start), end: epochMilliseconds(occurrence.end), timeZone: meeting.timeZone } : undefined;
-      return { organizer: meeting.host, invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host), ...(scheduled ? { scheduled } : {}) };
+      return { organizer: meeting.host, timeZone: meeting.timeZone, invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host), ...(scheduled ? { scheduled } : {}) };
     },
     async callPeople(context, invitees) {
       const people = [...new Set(invitees)].filter((user) => user !== context.actor.id);

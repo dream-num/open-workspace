@@ -1,0 +1,40 @@
+import type { JsonSchema } from "@open-workspace/core/capability";
+import { forwardingRuleSchema, type ForwardingRule, type RuleRecipient } from "@open-workspace/core/recipient";
+
+export const forwardRuleChanged = "chat.forwardrule.changed";
+
+export const forwardPolicySettings = {
+  scope: "chat.forward.outsideScope", guests: "chat.forward.roomsWithGuests", destinations: "chat.forward.allowedDestinations",
+} as const;
+
+/** Each entry scopes one target to one source conversation. The literal * permits all sources and targets. */
+export const forwardDestinationKey = (source: string, target: string) => JSON.stringify([source, target]);
+
+/** A named destination is visible to source members. A missing roster means the provider cannot identify the members. */
+export interface ForwardRuleView {
+  rule: ForwardingRule;
+  version: number;
+  sourceName: string;
+  destinations: { recipient: RuleRecipient; name: string; members?: string[] }[];
+}
+
+const id = { type: "string", minLength: 1 } as const;
+const version = { type: "integer", minimum: 1 } as const;
+const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema & { type: "object" } =>
+  ({ type: "object", additionalProperties: false, properties, required });
+const recipient = object({ kind: { enum: ["member", "conversation", "target", "outsidePerson"] }, id });
+const view = object({ rule: forwardingRuleSchema, version, sourceName: id, destinations: { type: "array", items: object({ recipient, name: id,
+  members: { type: "array", items: id, description: "Names the caller may see. Absent when the destination membership is unknown." } }, ["recipient", "name"]) } });
+const pagination = { after: id, limit: { type: "integer", minimum: 1, maximum: 100 } };
+const page = object({ rules: { type: "array", items: view }, next: id }, ["rules"]);
+const change = object({ rule: id, expectedVersion: version });
+
+export const forwardingRules = {
+  list: { id: "chat.forwardrule.list", input: object({ conversation: id, ...pagination }, ["conversation"]), output: page },
+  adminList: { id: "chat.forwardrule.supervise", input: object(pagination, []), output: page },
+  create: { id: "chat.forwardrule.create", input: object({ conversation: id, recipient, operation: { type: "string", minLength: 8, maxLength: 64,
+    description: "Caller-generated operation ID. Retrying the same selection returns the original rule, including after a pause." } }), output: view },
+  pause: { id: "chat.forwardrule.pause", input: change, output: view },
+  resume: { id: "chat.forwardrule.resume", input: change, output: view },
+  remove: { id: "chat.forwardrule.remove", input: change, output: object({ rule: id }) },
+} as const;

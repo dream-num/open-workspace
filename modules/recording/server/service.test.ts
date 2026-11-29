@@ -21,7 +21,7 @@ import { createRecordings, FINALIZE_KIND, gapsOf, RECORDING_QUEUE, type Recordin
  */
 
 const ada: ExecutionContext = { workspace: "acme", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r" };
-function harness(tracks: Partial<CallTracks> | undefined, settings: Record<string, unknown> = {}, options: Pick<RecordingServiceOptions, "residency" | "tasks"> = {}) {
+function harness(tracks: Partial<CallTracks> | undefined, settings: Record<string, unknown> = {}, options: Pick<RecordingServiceOptions, "residency" | "tasks" | "schedule"> = {}) {
   const asked: string[] = [];
   const configuration = {
     async value(key: string) { return ({ "recording.recorderUrl": "http://recorder.internal", "recording.allowed": true, "recording.exitAddresses": ["127.0.0.1"], ...settings })[key]; },
@@ -59,6 +59,13 @@ test("without a media service or a recorder, recording is not configured and say
     permissions: { async record() {} } as unknown as ArtifactPermissions, calls: { async get() { return { id: "c1", origin: { type: "x", id: "y" } }; } } as unknown as Calls,
     events: { async publish() { return {} as never; } }, log() {} });
   await assert.rejects(noRecorder.start(ada, { call: "c1" }), (error: unknown) => error instanceof WorkspaceError && error.code === "not_configured" && /recorder service/.test(error.message));
+});
+
+test("recording still starts when the optional meeting clock is unavailable", async () => {
+  const { recordings, repository } = harness({}, {}, { schedule: async () => { throw new Error("Schedule unavailable."); } });
+  const state = await recordings.start(ada, { call: "c1" });
+  assert.ok(state.recording);
+  assert.equal((await repository.get(ada.workspace, state.recording.id))?.originTimeZone, undefined);
 });
 
 test("starting twice answers the recording in progress (RAT-19)", async () => {

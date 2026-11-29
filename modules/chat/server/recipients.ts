@@ -7,6 +7,7 @@ import {
 } from "@open-workspace/core/recipient";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
+import { outsideAudience } from "./forward-policy.ts";
 import type { Chat } from "./service.ts";
 import type { ChatSettings } from "./settings.ts";
 
@@ -150,7 +151,9 @@ export function chatRecipients(deps: RecipientDeps) {
       }
     }
 
-    const ordered = recipientSections.flatMap((section) => found.filter((recipient) => recipientSection(recipient) === section));
+    const mayForward = source && found.some(recipient => recipient.target) ? await outsideAudience(chat, settings, workspace, source.id) : undefined;
+    const permitted = found.filter(recipient => !recipient.target || !mayForward?.(recipient.target.id));
+    const ordered = recipientSections.flatMap((section) => permitted.filter((recipient) => recipientSection(recipient) === section));
     return { results: ordered.slice(0, limit), more: ordered.length > limit };
   };
 }

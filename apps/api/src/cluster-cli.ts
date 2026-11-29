@@ -1,12 +1,12 @@
-import { randomUUID } from "node:crypto";
+import { createPrivateKey, randomUUID, X509Certificate } from "node:crypto";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import {
-  CONTROL_PORT, clusterEvents, clusterRoles, clusterRoutes, holdsStores, parseJoinToken, type ClusterRole, type EnableCheck, type JoinAnswer,
+  CONTROL_PORT, UNREACHABLE_MS, clusterEvents, clusterRoles, clusterRoutes, holdsStores, parseJoinToken, type ClusterRole, type EnableCheck, type JoinAnswer, type JoinRequest,
 } from "@open-workspace/core/cluster";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -23,6 +23,7 @@ import { readConfig, type Config } from "@open-workspace/server-core/config";
 import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { createEvents } from "@open-workspace/server-core/events";
 import { createTasks } from "@open-workspace/server-core/tasks";
+import { chatInstance, localChatBinding, localChatOrganizations } from "./local-chat.ts";
 import { handOver } from "./cluster.ts";
 import { checkTarget, enableCluster, targetEnvironment } from "./enable.ts";
 import { holdUpgradeTurn, TURN_WAIT_MS, UPGRADE_LEASE, upgradeTurn, waitUntilBack } from "./upgrade.ts";
@@ -108,20 +109,148 @@ const address = (text: string | undefined) => {
   return chosen;
 };
 
-/** Joins the cluster at `url` with `token`; writes the node file in `data`. Answers what the machine was given. */
-export async function joinCluster(input: { url: string; token: string; roles: ClusterRole[]; name: string; address: string; data: string; version: string; features: string[] }, terminal: Pick<Terminal, "fetch"> = standard) {
+type JoinInput = { url: string; token: string; roles: ClusterRole[]; name: string; address: string; data: string; version: string; features: string[] };
+
+/** Joins the cluster at `url` through the ordinary signed exchange and writes the resulting node file. */
+export async function joinCluster(input: JoinInput, terminal: Pick<Terminal, "fetch"> = standard) {
+  return await joinWith(input, async (request) => {
+    const response = await terminal.fetch(new URL(clusterRoutes.join, input.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
+    const body = await response.json() as JoinAnswer & { message?: string; refusal?: string; code?: string };
+    if (!response.ok) throw new WorkspaceError((body.code as never) ?? "internal", `The cluster refused this machine${body.refusal ? ` (${body.refusal})` : ""}: ${body.message ?? response.statusText}`);
+    return body;
+  });
+}
+
+async function joinWith(input: JoinInput, exchange: (request: JoinRequest) => Promise<JoinAnswer>) {
   const token = parseJoinToken(input.token);
   if (!token) throw new Usage("That is not a join token: it starts with owj_. Make one in Admin › Cluster, or with open-workspace token create.");
   const made = makeJoinRequest(token, { name: input.name, roles: input.roles, address: input.address, version: input.version, features: input.features });
-  const response = await terminal.fetch(new URL(clusterRoutes.join, input.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(made.request) });
-  const body = await response.json() as JoinAnswer & { message?: string; refusal?: string; code?: string };
-  if (!response.ok) throw new WorkspaceError((body.code as never) ?? "internal", `The cluster refused this machine${body.refusal ? ` (${body.refusal})` : ""}: ${body.message ?? response.statusText}`);
+  const body = await exchange(made.request);
   const given = openJoinAnswer(body, token, made.request.claims, made.exchangeKey);
   writeNodeFile(input.data, {
     cluster: body.cluster, node: body.node, name: input.name, roles: input.roles, address: input.address, certificate: body.certificate,
     privateKey: made.privateKey, authority: body.authority, control: given.control, url: input.url, environment: given.environment, joinedAt: new Date().toISOString(),
   });
   return { node: body.node, cluster: body.cluster, given };
+}
+
+const localRoles = ["recorder", "media", "speech", "llm"] as const;
+type LocalRole = typeof localRoles[number] | "chat";
+
+function localInstance(data: string, role: LocalRole, organization?: string) {
+  if (role === "chat") return chatInstance(data, organization ?? "");
+  return { name: "local-" + role, directory: join(data, "services", role) };
+}
+
+/** Each optional service beside a one-machine workspace joins under its own one-use token. */
+export async function enrollLocalService(config: Config, role: LocalRole, port: number, organization?: string) {
+  if (config.node) throw new Usage("For a cluster, join the " + role + " machine with open-workspace join.");
+  if (port === config.port) throw new Usage("Choose a " + role + " port different from the workspace API port.");
+  const opened = await openCluster(config);
+  const holder = randomUUID();
+  const lock = "install:local-services";
+  const store = opened.database.cluster;
+  try {
+    const at = await store.now();
+    const lease = await store.takeLease(lock, holder, at, at + UNREACHABLE_MS);
+    if (lease.holder !== holder) throw new Usage("Another operator is installing a local service. Retry when it finishes.");
+    if (role === "chat" && organization === undefined) {
+      const organizations = await opened.database.organization.organizations();
+      if (organizations.length !== 1) throw new Usage("Select the Chat homeserver's organization with --organization ID.");
+      organization = organizations[0].id;
+    }
+    const { name, directory } = localInstance(config.data, role, organization);
+    const note = role === "chat" ? "Local chat for " + organization : "Local " + role;
+    const address = `127.0.0.1:${port}`;
+    const instances: Array<{ role: LocalRole; directory: string }> = localRoles.map(other => ({ role: other, directory: join(config.data, "services", other) }));
+    for (const org of await localChatOrganizations(config.data)) {
+      instances.push({ role: "chat", directory: chatInstance(config.data, org).directory });
+    }
+    for (const other of instances) {
+      if (other.directory !== directory && readNodeFile(other.directory)?.address === address) {
+        throw new Usage("The local " + other.role + " already uses this port.");
+      }
+    }
+    const binding = role === "chat" ? await localChatBinding(config, opened.database, organization!, port) : undefined;
+    const configure = await binding?.prepare();
+    const member = readNodeFile(directory);
+    if (member && member.address !== address) throw new Usage("This " + role + " service is already enrolled at " + member.address + ".");
+    const pending = join(directory, "joining");
+    if (member) {
+      const certificate = new X509Certificate(member.certificate);
+      if (!certificate.checkPrivateKey(createPrivateKey(member.privateKey))) throw new Usage("The local " + role + " certificate and key do not match.");
+      const prior = await store.node(member.node);
+      if (prior?.certificate === member.certificate && prior.name === name && prior.roles.length === 1 && prior.roles[0] === role) {
+        if (prior.state === "draining") throw new Usage("The local " + role + " is draining. Let it finish before enrolling it again.");
+        if (prior.state === "active" && prior.expiresAt > at) {
+          await configure?.(operator().actor.id);
+          rmSync(pending, { force: true });
+          return;
+        }
+        if (prior.state === "active") await opened.cluster.remove(operator(), prior.id);
+      }
+    }
+    // Recover only the role admitted with this installation's interrupted one-use token.
+    if (existsSync(pending)) {
+      const previous = readFileSync(pending, "utf8");
+      const token = await store.token(previous);
+      if (token?.note !== note || token.roles.length !== 1 || token.roles[0] !== role) {
+        throw new Usage("The pending enrollment does not belong to the local " + role + ".");
+      }
+      const orphan = (await store.nodes()).find(node => node.token === previous && node.name === name && node.state === "active");
+      if (orphan) await opened.cluster.remove(operator(), orphan.id);
+      await opened.cluster.revokeToken(operator(), previous);
+    }
+    const { token, view } = await opened.cluster.createToken(operator(), { roles: [role], uses: 1, note });
+    writeFileSync(pending + ".tmp", view.id, { mode: 0o600 });
+    renameSync(pending + ".tmp", pending);
+    const joined = await joinWith({ url: `http://127.0.0.1:${config.port}`, token, name, address, roles: [role],
+      version, features: features(), data: directory }, request => opened.cluster.join(request, "127.0.0.1"));
+    try {
+      await configure?.(operator().actor.id);
+    } catch (error) {
+      // The administrator may have connected another homeserver while this node was joining.
+      await opened.cluster.remove(operator(), joined.node);
+      throw error;
+    }
+    rmSync(pending, { force: true });
+  } finally {
+    try { await store.releaseLease(lock, holder); } finally { await opened.close(); }
+  }
+}
+
+/** The host vouches for its supervised local process only while its enrolled identity is still admitted. */
+export async function localServiceMembership(config: Config, role: LocalRole, organization?: string) {
+  const { name, directory } = localInstance(config.data, role, organization);
+  const file = readNodeFile(directory);
+  if (!file || config.node || config.worker === "only" || !config.roles.includes("api")) return undefined;
+  if (file.address === `127.0.0.1:${config.port}`) throw new Usage("The workspace API now uses the enrolled " + role + " port.");
+  const certificate = new X509Certificate(file.certificate);
+  if (!certificate.checkPrivateKey(createPrivateKey(file.privateKey))) throw new Usage("The local " + role + " certificate and key do not match.");
+  const opened = await openCluster(config);
+  const admitted = () => opened.cluster.authenticate(certificate.serialNumber);
+  const allowed = (node: Awaited<ReturnType<typeof admitted>>) => node?.id === file.node && node.certificate === file.certificate &&
+    node.name === name && node.address === file.address && node.roles.length === 1 && node.roles[0] === role && node.state === "active";
+  let chat: Awaited<ReturnType<typeof localChatBinding>> | undefined;
+  try {
+    if (role === "chat") chat = await localChatBinding(config, opened.database, organization!, Number(file.address.split(":")[1]));
+    if (!allowed(await admitted()) || (chat && !await chat.matches())) {
+      await opened.close();
+      return undefined;
+    }
+  } catch (error) {
+    await opened.close();
+    throw error;
+  }
+  return {
+    file, chat,
+    async heartbeat() {
+      if (!allowed(await admitted()) || (chat && !await chat.matches())) return false;
+      await opened.cluster.heartbeat(file.node);
+      return true;
+    },
+    close: opened.close,
+  };
 }
 
 export async function runCluster(args: string[], env: NodeJS.ProcessEnv = process.env, terminal: Terminal = standard): Promise<number> {

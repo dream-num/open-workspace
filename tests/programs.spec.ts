@@ -29,7 +29,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Localization starts first: the organization module reads people's time zones from it (PE1).
   // Chat looks up the connectors it may offer when it uses them, so it waits neither for Automation nor for the
   // Copilot that Automation hands a mentioned tool to: Copilot starts after it (AP6, decided on #454).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "sites", "copilot", "agui", "a2a"]);
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "transcription", "minutes", "sites", "copilot", "agui", "a2a"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -76,7 +76,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
     // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.
-    "office_review_get", "office_review_update",
+    "office_review_get", "office_review_update", "office_minutes_create",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
@@ -100,6 +100,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "calendar_timezone_list", "calendar_time_resolve", "calendar_businesscalendar_list", "calendar_businesscalendar_get", "calendar_businesscalendar_compare",
     "calendar_workingday_add", "calendar_workinghours_save",
     "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_update", "calendar_calendar_delete",
+    // Organizers manage their own appointment schedules. Guests use the published booking page.
+    "calendar_appointment_available", "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_reserve", "calendar_appointment_update", "calendar_appointment_withdraw", "calendar_booking_cancel", "calendar_booking_get",
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
     // Answering an invitation, for the whole event or one occurrence, or by a mail program's iTIP reply (G7).
     "calendar_event_respond",
@@ -154,15 +156,15 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "notificationsfixture_server_offer", "notificationsfixture_server_list",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
-    "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
+    "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get",
     "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
-    "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
+    "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list", "meet_attendance_get", "meet_attendance_set", "meet_attendance_export",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
     // Starting one is listed once a recorder is configured, which this workspace has not.
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
-    "recording_recording_share", "recording_recording_delete", "models_voice_get", "models_voice_set", "models_speech_get",
+    "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "models_voice_get", "models_voice_set", "models_speech_get",
     // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
     "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
@@ -200,12 +202,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",
+      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",
       // My agents is there for the one person of a workspace without accounts too (AGP-040).
       "identity running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["contacts", "transcription", "minutes"]));
+    .toEqual(expect.arrayContaining(["contacts"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

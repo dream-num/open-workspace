@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { X509Certificate } from "node:crypto";
+import { watch, type FSWatcher } from "node:fs";
+import { Server as HttpsServer } from "node:https";
+import { localCertificates } from "./lan-certificate.ts";
 import { startGateway } from "@open-workspace/server-core/cluster/gateway";
 import { readLanAddress } from "@open-workspace/server-core/tls/lan";
 import type { Config } from "@open-workspace/server-core/config";
@@ -13,21 +13,56 @@ export async function prepareLanListener(config: Config, configuredUrl?: string)
     throw new Error("LAN HTTPS requires WORKSPACE_AUTH=accounts and a loopback backend at HOST=127.0.0.1.");
   }
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) throw new Error("LAN HTTPS needs a fixed TCP port between 1 and 65535.");
-  const dir = join(config.data, "lan-https");
   const ip = await readLanAddress(config.data);
-  const pem = join(dir, "server.pem");
-  const cert = new X509Certificate(await readFile(pem));
-  if (!cert.checkIP(ip)) throw new Error("The enrolled server certificate does not match the LAN IP address.");
   const origin = new URL(`https://${ip}:${config.port}`).origin;
   if (configuredUrl && new URL(configuredUrl).href !== origin + "/") throw new Error("WORKSPACE_URL must match the enrolled LAN HTTPS address.");
+  const certificates = await localCertificates(config.data, ip);
+  const first = await certificates.current();
+  if ("warning" in first) console.warn(first.warning);
   const backend = { node: "local", name: "local", address: `127.0.0.1:${config.port}` };
   return {
     origin,
     // Bind the public listener only after this process owns the loopback backend.
     async listen() {
-      const gateway = await startGateway({ routes: async () => ({ api: [backend], collab: [backend] }), tls: { certificate: pem, key: pem } });
+      const gateway = await startGateway({ routes: async () => ({ api: [backend], collab: [backend] }), tls: { bundle: first.bytes } });
       try { await gateway.listen(config.port, ip); } catch (error) { await gateway.close(0); throw error; }
-      return gateway;
+      const server = gateway.server;
+      if (!(server instanceof HttpsServer)) { await gateway.close(0); throw new Error("The LAN listener requires TLS."); }
+      let fingerprint = first.cert.fingerprint256, closed = false, changed = false;
+      let pending: Promise<void> | undefined;
+      const check = () => {
+        changed = true;
+        pending ??= (async () => {
+          while (changed && !closed) {
+            changed = false;
+            try {
+              const next = await certificates.current();
+              if ("warning" in next) console.warn(next.warning);
+              if (!closed && next.cert.fingerprint256 !== fingerprint) {
+                server.setSecureContext({ cert: next.bytes, key: next.bytes });
+                fingerprint = next.cert.fingerprint256;
+              }
+            } catch { console.warn("LAN HTTPS could not reload its enrolled certificate. Check the issuer, bundle and system clock."); }
+          }
+        })().finally(() => { pending = undefined; });
+      };
+      const timer = setInterval(check, 12 * 60 * 60_000);
+      timer.unref();
+      // Watching the directory sees the atomic replacement of server.pem, including a manual renewal.
+      let watcher: FSWatcher | undefined;
+      try {
+        watcher = watch(certificates.dir, { persistent: false }, (_event, name) => {
+          if (!name || name === "server.pem" || name === "issuer-key.pem") check();
+        }).on("error", () => console.warn("LAN HTTPS will check for renewed certificates on its regular schedule."));
+      } catch { console.warn("LAN HTTPS will check for renewed certificates on its regular schedule."); }
+      check();
+      return { ...gateway, async close(graceMs?: number) {
+        closed = true;
+        clearInterval(timer);
+        watcher?.close();
+        await pending;
+        return gateway.close(graceMs);
+      } };
     },
   };
 }

@@ -13,7 +13,7 @@ import { findPeople } from "./people";
 
 /* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
 
-function Dialog({ title, onClose, children, wide, className = "" }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
+export function Dialog({ title, onClose, children, wide, className = "" }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
   const id = useMemo(() => `ch-dialog-${Math.random().toString(36).slice(2)}`, []);
   return <Modal className={`ch-dialog ${wide ? "wide" : ""} ${className}`} labelledBy={id} onClose={onClose}>
     <h2 id={id}>{title}</h2>
@@ -212,7 +212,7 @@ export function MembersDialog({ conversation, me, onClose, onChanged }: { conver
 }
 
 /** A space's name, description and settings, for its managers; what a person may not change says why (CAT-31). */
-export function SpaceSettingsDialog({ conversation, onClose, onChanged }: { conversation: ConversationView; onClose: () => void; onChanged: () => void }) {
+export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwardRules }: { conversation: ConversationView; onClose: () => void; onChanged: () => void; onForwardRules(): void }) {
   const t = useT();
   const [name, setName] = useState(conversation.name);
   const [description, setDescription] = useState(conversation.description ?? "");
@@ -236,6 +236,7 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged }: { conv
     }
   }
   return <Dialog title={t("chat.spaceSettings")} onClose={onClose}>
+    <button type="button" className="text-button" onClick={onForwardRules}>{t("chat.rules.title")}</button>
     <form onSubmit={save}>
       <label className="ch-label">{t("chat.spaceName")}<input value={name} maxLength={128} disabled={!rename.allowed} onChange={(event) => setName(event.target.value)}/></label>
       {!rename.allowed && <p className="ch-note">{t(`chat.why.${rename.why}`)}</p>}

@@ -112,6 +112,25 @@ test("messages fill their arguments and plurals in their own language, and plain
   assert.deepEqual(formatMessageParts("zh-CN", "对{resource}执行操作", { resource }), ["对", resource, "执行操作"]);
 });
 
+test("an Arabic plural uses the reader's number formats and time zone, including in a rich message (GAT-09)", async () => {
+  const { formatMessage, formatMessageParts, loadMessageRuntime } = await import("./messages.ts");
+  await loadMessageRuntime();
+  const display = (formatLocale: string, timeZone: string) =>
+    formatters(deriveContext({ uiLocale: "ar-EG", formatLocale, timeZone }).context).messages;
+  const german = display("de-DE", "Asia/Tokyo");
+  const english = display("en-US", "America/New_York");
+  const plural = "{count, plural, few {few #} other {other #}}";
+  assert.equal(formatMessage("ar-EG", plural, { count: 1003 }, german), "few 1.003");
+  assert.equal(formatMessage("ar-EG", plural, { count: 1003 }, english), "few 1,003");
+  const link = { id: "link" };
+  assert.deepEqual(formatMessageParts("ar-EG", plural + " {link}", { count: 1003, link }, german), ["few 1.003 ", link]);
+  const date = new Date("2026-06-10T23:30:00Z");
+  for (const [region, zone, formats] of [["de-DE", "Asia/Tokyo", german], ["en-US", "America/New_York", english]] as const) {
+    const expected = new Intl.DateTimeFormat(region, { year: "2-digit", month: "numeric", day: "numeric", timeZone: zone }).format(date);
+    assert.equal(formatMessage("ar-EG", "{when, date, short}", { when: date }, formats), expected);
+  }
+});
+
 test("a translation that lacks a message, adds one or changes its arguments is reported (GLB-021)", async () => {
   const { compareCatalogs } = await import("./messages.ts");
   const source = { "drive.copyOf": "Copy of {name}", "drive.moved": "{count, plural, one {# item moved} other {# items moved}}", "drive.trash": "Trash" };

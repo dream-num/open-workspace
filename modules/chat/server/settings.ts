@@ -1,4 +1,4 @@
-import { historyPolicy, VOICE_MESSAGE_SECONDS, type HistoryMode, type HistoryPolicy } from "@open-workspace/chat-contracts";
+import { forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS, type HistoryMode, type HistoryPolicy } from "@open-workspace/chat-contracts";
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
 import type { Role } from "@open-workspace/core/access";
 import type { MatrixSettings } from "./providers/matrix.ts";
@@ -58,6 +58,16 @@ export const chatSettings: ConfigDefinition[] = [
     description: "How many days messages of spaces are kept; 0 keeps them, Google Workspace's default (CHAT-071). Older ones are removed for everyone." }),
   setting({ key: "chat.messages.perMinute", type: "integer", default: 60, minimum: 1, narrows: true, label: "Messages a minute",
     description: "How many messages one person may send in a minute (CHAT-015): 60, the Google Chat API's limit of writes a minute in a space." }),
+  setting({ key: forwardPolicySettings.scope, type: "enum", options: ["none", "groups", "all"], default: "all", label: "Conversations that may send outside",
+    description: "Allow every source conversation, only spaces positively associated with approved organization groups, or none. Until a space has such an association, group-only mode refuses it." }),
+  setting({ key: forwardPolicySettings.guests, type: "boolean", default: true, label: "Allow forwarding from conversations with guests",
+    description: "When off, even a member cannot forward outside from a conversation with a current guest. Guests themselves can never forward outside." }),
+  setting({ key: forwardPolicySettings.destinations, type: "list", default: ["*"], label: "Outside destinations by source conversation",
+    description: "Permit configured source and target ID pairs, each a JSON array of two strings. An empty list permits none. An asterisk permits any configured target admitted by its audience policy." }),
+  setting({ key: forwardCopySettings.targets, type: "list", default: [], label: "Outside targets allowed to receive file copies",
+    description: "List allowed workspace target ids, or * for all configured targets. An empty list keeps files as protected Drive links." }),
+  setting({ key: forwardCopySettings.maxBytes, type: "integer", default: 0, minimum: 0, label: "Largest forwarded file copy in bytes",
+    description: "Set a positive byte limit to allow file copies for the organization's selected targets. Zero keeps files as links." }),
   setting({ key: "chat.voiceMessages", type: "boolean", default: true, narrows: true, label: "Voice messages",
     description: "Whether people may send voice messages: a recording kept with its message, with its transcript as the message's text where a speech model is chosen for the use chat.voiceMessage (VOI-033). Apart from the composer's voice input, which is the switch of the use chat.voice in Admin › Apps › AI models. On by default, as in Google Chat." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
@@ -84,6 +94,17 @@ export function chatSettingsOf(reader: SettingsReader) {
   }
   return {
     value, guestsAllowed,
+    async outsidePolicy(workspace: string, conversation: string) {
+      const scope = await value<string>(workspace, forwardPolicySettings.scope);
+      const destinations = await value<string[]>(workspace, forwardPolicySettings.destinations);
+      return { permits: (target: string) => scope === "all" && (destinations.includes("*") || destinations.includes(forwardDestinationKey(conversation, target))),
+        guests: await value<boolean>(workspace, forwardPolicySettings.guests) };
+    },
+    async copyAllowed(workspace: string, target: string, size: number) {
+      const targets = await value<string[]>(workspace, forwardCopySettings.targets);
+      const maximum = await value<number>(workspace, forwardCopySettings.maxBytes);
+      return maximum > 0 && size <= maximum && (targets.includes("*") || targets.includes(target));
+    },
     configured: async (workspace: string) => Boolean(await credentials(workspace)),
     async matrix(workspace: string): Promise<MatrixSettings | undefined> {
       const connection = await credentials(workspace);

@@ -22,7 +22,7 @@ import { chatPlatformSender } from "./chat-platform-sender.ts";
 import { chatTargets } from "./chat-targets.ts";
 import { CHAT_TARGET_REPOSITORY } from "./chat-targets-repository.ts";
 import { chatTargetEvents } from "@open-workspace/core/chat-platform-targets";
-import { CHAT_TARGETS, type ChatTargets } from "@open-workspace/server-core/chat-targets";
+import { CHAT_FORWARD_DISPATCH, CHAT_TARGETS, type ChatTargets } from "@open-workspace/server-core/chat-targets";
 import { TIME } from "@open-workspace/server-core/time";
 import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours } from "./chat-platform-repository.ts";
 import { installationCapabilities } from "./chat-platform-installations.ts";
@@ -144,7 +144,7 @@ export const administratorStep: SetupStepDeclaration = {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [{ ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
       configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       setup: [administratorStep],
@@ -227,7 +227,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         // Webhooks and the conversations installed apps reach, as targets people may send to (BR2, BRG-001 to BRG-006).
         const targets = services.find(CHAT_TARGET_REPOSITORY);
         if (targets) {
-          const service = chatTargets({ ...chat, targets, sender, transport, tasks, memberships: services.find(MEMBERSHIPS) });
+          const service = chatTargets({ ...chat, targets, sender, transport, tasks, memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), forward: () => services.find(CHAT_FORWARD_DISPATCH) });
           running.capabilities = [...running.capabilities, ...service.capabilities];
           services.provide(CHAT_TARGETS, service.port);
         } else services.provide(CHAT_TARGETS, noTargets);

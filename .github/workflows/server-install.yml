@@ -20,6 +20,8 @@ jobs:
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    outputs:
+      firewall: ${{ steps.scope.outputs.firewall }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,6 +30,17 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 10.33.4
+      - name: Select native private firewall acceptance
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          selected=false
+          if [ -n "$BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+            if ! git diff --quiet "$BASE" HEAD -- 'apps/server/bin/*firewall*' 'apps/server/native/*firewall*' '.github/workflows/server-install.yml'; then selected=true; fi
+          elif [ "${{ github.event_name }}" = workflow_dispatch ]; then selected=true; fi
+          echo "firewall=$selected" >> "$GITHUB_OUTPUT"
       - name: Build from the committed source archive
         run: |
           mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/server-package"
@@ -45,6 +58,22 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+      - name: Pack the optional native media fixture
+        if: steps.scope.outputs.firewall == 'true'
+        run: |
+          cd "$RUNNER_TEMP/source"
+          pnpm --dir services/media install --ignore-workspace --frozen-lockfile --ignore-scripts
+          node apps/server/build-service.mjs media --standalone
+          mkdir "$RUNNER_TEMP/firewall-media"
+          npm pack ./services/media/dist --pack-destination "$RUNNER_TEMP/firewall-media"
+      - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.firewall == 'true'
+        with:
+          name: firewall-media
+          path: ${{ runner.temp }}/firewall-media
+          retention-days: 1
+          if-no-files-found: error
+
   debian-install:
     needs: package
     runs-on: ubuntu-24.04
@@ -58,6 +87,18 @@ jobs:
         with:
           name: server-install
           path: ${{ runner.temp }}/server
+      - uses: actions/download-artifact@v4
+        if: needs.package.outputs.firewall == 'true'
+        with:
+          name: firewall-media
+          path: ${{ runner.temp }}/firewall-media
+      - name: Check native private firewall admission and independent expiry
+        if: needs.package.outputs.firewall == 'true'
+        env:
+          WORKSPACE_TEST_FIREWALL_HOST: ${{ runner.environment }}
+        run: |
+          sudo env "WORKSPACE_TEST_FIREWALL_HOST=$WORKSPACE_TEST_FIREWALL_HOST" "$(command -v node)" \
+            apps/server/native/firewall-host-proof.mjs --disposable-hosted "$RUNNER_TEMP"/server/*.tgz "$RUNNER_TEMP"/firewall-media/*.tgz
       - name: Build and verify the local Debian package with systemd
         run: |
           node apps/server/native/debian/build.mjs --tarball "$RUNNER_TEMP"/server/*.tgz --output "$RUNNER_TEMP/debs"
@@ -109,6 +150,18 @@ jobs:
         with:
           name: server-install
           path: ${{ runner.temp }}/server
+      - uses: actions/download-artifact@v4
+        if: needs.package.outputs.firewall == 'true'
+        with:
+          name: firewall-media
+          path: ${{ runner.temp }}/firewall-media
+      - name: Check native private firewall admission and independent expiry
+        if: needs.package.outputs.firewall == 'true'
+        env:
+          WORKSPACE_TEST_FIREWALL_HOST: ${{ runner.environment }}
+        run: |
+          sudo env "WORKSPACE_TEST_FIREWALL_HOST=$WORKSPACE_TEST_FIREWALL_HOST" "$(command -v node)" \
+            apps/server/native/firewall-host-proof.mjs --disposable-hosted "$RUNNER_TEMP"/server/*.tgz "$RUNNER_TEMP"/firewall-media/*.tgz
       - name: Build and verify the local macOS package with launchd
         run: |
           node apps/server/native/macos/build.mjs --tarball "$RUNNER_TEMP"/server/*.tgz --output "$RUNNER_TEMP/mac-packages"
@@ -136,6 +189,20 @@ jobs:
         with:
           name: server-install
           path: ${{ runner.temp }}/server
+      - uses: actions/download-artifact@v4
+        if: needs.package.outputs.firewall == 'true'
+        with:
+          name: firewall-media
+          path: ${{ runner.temp }}/firewall-media
+      - name: Check native private firewall admission and independent expiry
+        if: needs.package.outputs.firewall == 'true'
+        env:
+          WORKSPACE_TEST_FIREWALL_HOST: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          $server = (Get-ChildItem "$env:RUNNER_TEMP/server/*.tgz").FullName
+          $media = (Get-ChildItem "$env:RUNNER_TEMP/firewall-media/*.tgz").FullName
+          node apps/server/native/firewall-host-proof.mjs --disposable-hosted $server $media
       - name: Install, restart, upgrade and remove the local MSI
         shell: pwsh
         env:
@@ -242,7 +309,7 @@ jobs:
             "@open-workspace:registry=" + registry + "/\n//127.0.0.1:4873/:_authToken=" + token + "\n", { mode: 0o600 });
           JS
           npm publish --ignore-scripts --registry http://127.0.0.1:4873 ./*.tgz
-          node verify-install.mjs
+          WORKSPACE_TEST_INSTALLED_CHAT=1 node verify-install.mjs
           installed=$(npm exec --yes --package @open-workspace/server -- which open-workspace)
           prefix=$(dirname "$(dirname "$(dirname "$installed")")")
           node --input-type=module - "$prefix" <<'JS'

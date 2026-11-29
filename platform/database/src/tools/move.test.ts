@@ -1,5 +1,14 @@
+import { sqliteMeetingSummaries } from "../sqlite/minutes.ts";
+import { postgresMeetingSummaries } from "../postgres/minutes.ts";
+import { sqliteRecordings } from "../sqlite/recording.ts";
+import { postgresRecordings } from "../postgres/recording.ts";
+import { sqliteTranscripts } from "../sqlite/transcription.ts";
+import { postgresTranscripts } from "../postgres/transcription.ts";
 import { sqliteMeet } from "../sqlite/meet.ts";
 import { postgresMeet } from "../postgres/meet.ts";
+import { defaultCallPolicy } from "@open-workspace/core/call";
+import { postgresRtc } from "../postgres/rtc.ts";
+import { sqliteRtc } from "../sqlite/rtc.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,6 +83,7 @@ async function seeded() {
   // A person already deleted the guide. Its enrollment still identifies the original sheet.
   await files.claimFirstDayPair("default", "u-ada", { guide: "deleted-guide", checklist: "sheet" });
   await files.withdrawFirstDay("default", "skipped-samples");
+  await files.rememberMinutesDocument("default", "u-ada", "meeting-notes", 4, "deleted-minutes-doc");
   const accounts = sqliteAccounts(database);
   const now = 1_795_178_678_700;
   await files.put("default", "u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
@@ -196,6 +206,14 @@ async function seeded() {
     history: { mode: "all" }, addedAt: now, notify: "default", muted: false, starred: false, changedAt: now });
   await chat.putMessage({ workspace: "default", conversation: "studio", id: "report", eventId: "$report", position: await chat.nextPosition("default"),
     thread: "", sender: "u-ada", sentAt: now, mentions: ["u-grace"], everyone: false, files: ["sheet"] });
+  const origin = { conversation: "source-room", message: "original", conversationName: "Planning", authorName: "Ada", sentAt: now };
+  await chat.bindForward("default", "u-ada", "forward-report", "approved-preview");
+  await chat.recordForward("default", "u-ada", "forward-report", { address: "room:studio", message: "report", origin });
+  await chat.recordForward("default", "u-ada", "forward-report", { address: "outside:sales", task: "outbound-task", origin });
+  await chat.putForwardingRule({ workspace: "default", sourceName: "Studio", version: 2, position: 12, activeSince: now,
+    rule: { id: "sales-rule", source: { conversation: "studio" }, recipients: [{ kind: "target", id: "sales" }], direction: "one-way", state: "active",
+      fields: ["text", "files"], createdBy: "u-ada", createdAt: now, changedAt: now }, destinations: [{ name: "Sales", recipient: { kind: "target", id: "sales" } }],
+    pending: { message: "report", position: 13, task: "outbound-task" } });
   await chat.putStream("default", "checkpoint", now);
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
@@ -246,9 +264,33 @@ async function seeded() {
   await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
+  await sqliteRecordings(database).atomically(store => store.add({ id: "recording", workspace: "default", call: "call", origin: { type: "meet.meeting", id: "meeting" },
+    mode: "audio", state: "ready", startedBy: { id: "u-ada", name: "Ada" }, operationId: "capture", requestedAt: now, startedAt: now,
+    originTimeZone: "Europe/Paris", endedAt: now + 1000, updatedAt: now + 1000, revision: 3, objects: [], tracks: [], marks: [], gaps: [] }));
+  await sqliteTranscripts(database).add({ id: "transcript", workspace: "default", owner: "u-ada", call: "call", task: "transcript", sourceRevision: 3, revision: 3, originalRevision: 2, edited: { by: "u-ada", at: now }, state: "ready",
+    recordingRef: { workspace: "default", type: "recording.recording", id: "recording" }, language: "en", completedTracks: ["mic"],
+    segments: [{ segmentId: "mic:0", sourceTrack: "mic", text: "Lunch", language: "en", speaker: { endpointId: "room-mic" }, startMs: 1010, endMs: 1080 }] });
+  await sqliteTranscripts(database).remember("default", "transcript", 3, { segmentId: "mic:0", text: "Launch" });
+  await sqliteMeetingSummaries(database).add({ id: "minutes", workspace: "default", owner: "u-ada", call: "call", task: "minutes", sourceRevision: 2, revision: 2, state: "ready",
+    transcriptRef: { workspace: "default", type: "transcription.transcript", id: "transcript" },
+    structuredResult: [{ kind: "topic", text: "Launch", evidence: [{ transcriptRevision: 2, segmentId: "mic:0", startMs: 1010, endMs: 1080 }] }] });
   const meet = sqliteMeet(database);
   await meet.putMeeting({ id: "moved-meeting", workspace: "default", host: "u-ada", code: "abc-defg-hij", cohosts: [], invitees: ["grace"], timeZone: "Asia/Shanghai", access: "restricted", guests: false, createdBy: "u-ada", createdAt: now, revision: 1 });
   await meet.putMessage({ id: "msg", workspace: "default", call: "call", meeting: "moved-meeting", author: "u-ada", authorName: "Ada", text: "Hello", at: now });
+  const rtc = sqliteRtc(database);
+  await rtc.putCall({ id: "call", workspace: "default", originType: "meet.meeting", originId: "moved-meeting", mode: "meeting", state: "ended",
+    createdBy: "u-ada", createdAt: now, startedAt: now, endedAt: now + 5000, policy: defaultCallPolicy, policyRevision: 1, revision: 3, mediaEpoch: 0 });
+  await rtc.putAttendanceSetting("default", "call", { enabled: true, version: 1 });
+  await rtc.putParticipant({ id: "participant", workspace: "default", call: "call", user: "grace", name: "Grace", role: "participant",
+    admission: "left", source: "meeting.invitee", reason: "Invited to the meeting", joinedAt: now + 1000, leftAt: now + 5000,
+    stopped: { audio: false, video: false, screen: false }, revision: 2 });
+  const endpoint = { id: "desktop", workspace: "default", call: "call", participant: "participant", user: "grace",
+    clientKind: "page", mode: "publish", state: "connected", deviceRef: "desktop", connectionEpoch: 1, protocolVersion: 1,
+    createdAt: now + 1000, seenAt: now + 1000 } as const;
+  await rtc.putEndpoint(endpoint);
+  await rtc.openAttendance(endpoint, "observed-grace", now + 1000);
+  await rtc.putEndpoint({ ...endpoint, state: "left", seenAt: now + 5000, leftAt: now + 5000 });
+  await rtc.closeAttendance("default", "call", now + 5000, endpoint.id);
   database.close();
   return { directory, now };
 }
@@ -274,7 +316,7 @@ function expectedTables() {
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 2 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
-    { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 },
+    { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 },
@@ -285,15 +327,18 @@ function expectedTables() {
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
-    { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
+    { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
+    { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
+    { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
     { table: "chat_upload_folders", rows: 0 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
+    { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 },
@@ -302,7 +347,7 @@ function expectedTables() {
     { table: "language_packs", rows: 1 },
     { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
-    { table: "recording_recordings", rows: 0 },
+    { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_connections", rows: 1 },
     { table: "chat_platform_signatures", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
@@ -376,6 +421,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
+  assert.equal(await moved.minutesDocument("default", "u-ada", "meeting-notes", 4), "deleted-minutes-doc");
+  assert.equal(await moved.minutesDocument("other", "u-ada", "meeting-notes", 4), undefined);
+  assert.deepEqual(await moved.taken(["deleted-minutes-doc"]), ["deleted-minutes-doc"]);
   assert.deepEqual(await moved.firstDayPair("default", "u-ada"), { guide: "deleted-guide", checklist: "sheet" });
   assert.equal(await moved.firstDayWithdrawn("default", "skipped-samples"), true);
   assert.equal(await moved.claimFirstDayPair("default", "skipped-samples", { guide: "new-guide", checklist: "new-sheet" }), false);
@@ -388,6 +436,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));
   assert.deepEqual(await chatMoved.member("default", "studio", "u-ada"), await chatBefore.member("default", "studio", "u-ada"));
   assert.deepEqual(await chatMoved.message("default", "report"), await chatBefore.message("default", "report"));
+  const movedChatRules = postgresChat(target);
+  assert.deepEqual(await movedChatRules.forwardingRules("default", "studio", "", 5), await sqliteChat(source).forwardingRules("default", "studio", "", 5));
+  assert.equal(await movedChatRules.forwardingRule("elsewhere", "sales-rule"), undefined);
+  assert.equal(await chatMoved.bindForward("default", "u-ada", "forward-report", "changed-preview"), "approved-preview");
+  assert.deepEqual(await chatMoved.forwardDeliveries("default", "u-ada", "forward-report"), await chatBefore.forwardDeliveries("default", "u-ada", "forward-report"));
+  assert.deepEqual(await chatMoved.forwardOrigins("default", ["report"]), await chatBefore.forwardOrigins("default", ["report"]));
   assert.equal(await chatMoved.stream("default"), "checkpoint");
   assert.equal(await chatMoved.nextPosition("default"), 2);
   assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
@@ -420,7 +474,19 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
   assert.deepEqual(await config.secret("00000000-0000-4000-8000-000000000004"), { sealed: "sealed-address-fixture", version: 1 }, "a target's address moved with the reference to it");
   assert.deepEqual(await postgresMeet(target).meetingByCode("abc-defg-hij"), await sqliteMeet(source).meeting("default", "moved-meeting"));
+  const attendance = postgresRtc(target);
+  assert.deepEqual(await attendance.call("default", "call"), await sqliteRtc(source).call("default", "call"));
+  assert.deepEqual(await attendance.attendanceSetting("default", "call"), { enabled: true, version: 1 });
+  assert.deepEqual(await attendance.attendanceIntervals("default", "call"), [{ user: "grace", name: "Grace", started: now + 1000, ended: now + 5000 }]);
+  assert.equal(await attendance.attendanceSetting("another", "call"), undefined);
+  assert.deepEqual(await attendance.attendanceIntervals("another", "call"), []);
   assert.deepEqual(await postgresMeet(target).messages("default", "call", 5), await sqliteMeet(source).messages("default", "call", 5));
+  assert.equal((await postgresRecordings(target).get("default", "recording"))?.originTimeZone, "Europe/Paris");
+  assert.deepEqual(await postgresTranscripts(target).forSource("default", "u-ada", "recording", 3), await sqliteTranscripts(source).get("default", "transcript"));
+  assert.deepEqual(await postgresTranscripts(target).changesAfter("default", "transcript", 2, 3), [{ revision: 3, previous: { segmentId: "mic:0", text: "Launch" } }]);
+  assert.deepEqual(await postgresTranscripts(target).changesAfter("other", "transcript", 2, 3), []);
+  assert.deepEqual(await postgresMeetingSummaries(target).forSource("default", "u-ada", "transcript", 2), await sqliteMeetingSummaries(source).get("default", "minutes"));
+  assert.equal(await postgresMeetingSummaries(target).forSource("other", "u-ada", "transcript", 2), undefined);
   const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];
   assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());
   assert.deepEqual(await modelsMoved.models(), await modelsBefore.models());

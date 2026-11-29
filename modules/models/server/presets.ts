@@ -11,6 +11,7 @@ export interface Preset {
   id: string;
   name: string;
   family: Family;
+  private?: true;
   /** Where it is reached; none for a server whose address the administrator gives. */
   address?: string;
   /** Whether a connection needs a key: a model server of one's own may need none. */
@@ -27,6 +28,7 @@ export const presets: Preset[] = [
   { id: "deepseek", name: "DeepSeek", family: "openai-compatible", address: "https://api.deepseek.com/v1", key: "required", description: "DeepSeek's chat and reasoning models." },
   { id: "qwen", name: "Alibaba Qwen (Bailian)", family: "openai-compatible", address: "https://dashscope.aliyuncs.com/compatible-mode/v1", key: "required", description: "Qwen models, through Alibaba Cloud Model Studio's compatible API." },
   { id: "openai-compatible", name: "OpenAI-compatible server", family: "openai-compatible", key: "optional", description: "Any service or model server of your own with an OpenAI-compatible API: vLLM, SGLang, Ollama, Xinference and others." },
+  { id: "self-hosted", name: "Self-hosted model server", family: "openai-compatible", key: "optional", private: true, description: "A model server operated by your organization. Private-only policies may send it data." },
 ];
 
 export const presetOf = (id: string) => presets.find((preset) => preset.id === id);

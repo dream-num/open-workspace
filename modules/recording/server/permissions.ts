@@ -17,7 +17,7 @@ const rules: Record<ResourceAction, [ArtifactType, Action, Role]> = {
   "recording.read": [recording, "read", "viewer"], "recording.export": [recording, "export", "editor"], "recording.share": [recording, "share", "manager"],
   "transcript.create": [recording, "export", "editor"], "transcript.read": [transcript, "read", "viewer"], "transcript.edit": [transcript, "edit", "editor"],
   "transcript.export": [transcript, "export", "editor"], "transcript.share": [transcript, "share", "manager"], "minutes.generate": [transcript, "export", "editor"],
-  "minutes.read": [minutes, "read", "viewer"], "minutes.edit": [minutes, "edit", "editor"], "minutes.share": [minutes, "share", "manager"],
+  "minutes.read": [minutes, "read", "viewer"], "minutes.edit": [minutes, "edit", "editor"], "minutes.export": [minutes, "export", "editor"], "minutes.share": [minutes, "share", "manager"],
 };
 /**
  * What each action asks of a recording filed in Drive (R5): the Drive file's own answer, as for any Drive file, so that
@@ -35,7 +35,7 @@ const nativeRef = ({ workspace, type, id }: ResourceRef): ResourceRef => ({ work
 type Operation = NonNullable<AuditRecord["operation"]>;
 
 export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorization, config: ConfigurationService, audit: AuditRepository, memberships: Memberships, documents?: Documents): ArtifactPermissions {
-  let jobs: ArtifactJobAuthority | undefined;
+  const jobAuthorities = new Map<string, ArtifactJobAuthority>();
   const authorities = new Map<ArtifactType, ArtifactAuthority>();
   async function placement(resource: ResourceRef): Promise<ArtifactPlacement> {
     const item = await authorities.get(resource.type as ArtifactType)?.get(resource.workspace, resource.id);
@@ -56,7 +56,7 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     if (!Object.hasOwn(rules, action)) throw denied();
     const [type, check, role] = rules[action as ResourceAction];
     if (item.resource.type !== type) throw denied();
-    const scope = ["recording.read", "recording.export", "transcript.read", "transcript.export", "minutes.read"].includes(action) ? "read" : "write";
+    const scope = ["recording.read", "recording.export", "transcript.read", "transcript.export", "minutes.read", "minutes.export"].includes(action) ? "read" : "write";
     if (!ctx.scopes.includes(scope)) throw denied();
     if (item.file && documents) {
       // Filed in Drive, it is a Drive file: no role on the file is not finding it, and below the line is a refusal.
@@ -83,9 +83,10 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
   }
   const callRef = (workspace: string, id: string) => ({ workspace, type: "rtc.call", id });
   return {
-    registerJobs(source) {
-      if (jobs) throw new Error("A task delegation authority is already registered.");
-      jobs = source;
+    registerJobs(service, source) {
+      const actor = "service:" + service;
+      if (!Object.hasOwn(jobActions, service) || jobAuthorities.has(actor)) throw new Error("Unknown or duplicate task delegation authority.");
+      jobAuthorities.set(actor, source);
     },
     register(type, source) {
       if (!artifactTypes.includes(type) || authorities.has(type)) throw new Error("Unknown or duplicate artifact permission authority.");
@@ -121,6 +122,7 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     async job(context, resource, action) {
       const operation: Operation = {};
       await audited(context, action, operation, async () => {
+        const jobs = jobAuthorities.get(context.actor.id);
         if (!jobs || context.actor.kind !== "system" || !context.taskId || resource.workspace !== context.workspace) throw denied();
         const grant = await jobs.grant(context.workspace, context.taskId);
         if (!grant || context.actor.id !== "service:" + grant.service || grant.taskId !== context.taskId || !same(grant.resource, resource) ||
@@ -132,7 +134,7 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
         operation.resource = nativeRef(item.resource);
         operation.parent = callRef(context.workspace, item.callId);
         operation.resourceRevision = item.revision;
-        if (grant.revision !== item.revision || !await jobs.regionAllows(context.workspace, grant)) throw denied();
+        if (grant.revision !== item.revision || !await jobs.regionAllows(context, grant)) throw denied();
         const membership = (await memberships.of(grant.onBehalfOf)).find(workspace => workspace.id === context.workspace);
         if (!membership) throw denied();
         await allowed({ ...context, actor: { id: grant.onBehalfOf, name: grant.onBehalfOf, kind: "person" }, role: membership.role }, item, action);

@@ -18,6 +18,7 @@
 //
 // `node tests/support/model-stub.mjs` starts one on a free port and prints {"port":…} on its first line; the end-to-end
 // tests import `startModelStub`.
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 
@@ -88,11 +89,25 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
         if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
         return json(response, 200, { object: "list", data: STUB_MODELS.map((id) => ({ id, object: "model", created: 0, owned_by: "stub" })) });
       }
+      if (request.method === "POST" && url.pathname === "/v1/audio/transcriptions") {
+        if (!keyed) return json(response, 401, {});
+        const form = await new Response(request, { headers: { "content-type": request.headers["content-type"] } }).formData();
+        const file = form.get("file");
+        const model = form.get("model");
+        if (!file || typeof file === "string" || model !== "whisper-1") return json(response, 400, {});
+        const digest = createHash("sha256").update(new Uint8Array(await file.arrayBuffer())).digest("hex");
+        requests.push({ path: url.pathname, at: Date.now(), keyed, model, digest, file: file.name, granularity: form.getAll("timestamp_granularities[]") });
+        const scripted = scripts.get(model)?.shift();
+        if (scripted?.status) return json(response, scripted.status, { error: { message: "The speech fixture refused this request." } });
+        return json(response, 200, scripted?.transcript ?? { task: "transcribe", text: "A short meeting.", language: "en", duration: 0.12,
+          segments: [{ id: 0, seek: 0, start: 0.01, end: 0.08, text: "A short meeting.", tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }] });
+      }
       if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings", "/v1/audio/speech"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
       const body = await read(request);
       requests.push({ path: url.pathname, model: body.model, at: Date.now(), keyed, stream: Boolean(body.stream),
         tools: (body.tools ?? []).map((offered) => offered.function?.name), messages: body.messages ?? [],
         ...(url.pathname === "/v1/embeddings" ? { input: body.input } : {}),
+        ...(body.response_format?.type === "json_schema" ? { responseFormat: body.response_format.json_schema } : {}),
         ...(url.pathname === "/v1/audio/speech" ? { input: body.input, voice: body.voice, format: body.response_format } : {}) });
       if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
       const queue = scripts.get(body.model);

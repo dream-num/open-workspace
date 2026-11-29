@@ -1,3 +1,4 @@
+import type { TranscriptResult } from "@open-workspace/server-core/models";
 import { createOpenAI } from "@ai-sdk/openai";
 import { experimental_streamTranscribe as streamTranscribe, transcribe } from "ai";
 import { failureOf, ProviderFailure, type Endpoint } from "../providers/index.ts";
@@ -44,7 +45,7 @@ export interface SpeechEngine {
   /** Whether the model gives words while audio arrives; otherwise the text comes at the end. */
   streams(model: Pick<ModelEntry, "capabilities">): boolean;
   /** The text of a whole recording: PCM at `ENGINE_RATE`, or a file as it was recorded, whose length the engine may tell. */
-  transcribe(request: SpeechRequest & ({ pcm: Uint8Array } | { file: Uint8Array })): Promise<{ text: string; language?: string; seconds?: number }>;
+  transcribe(request: SpeechRequest & ({ pcm: Uint8Array } | { file: Uint8Array })): Promise<TranscriptResult>;
   /** Opens a streaming session. A failure, also of the connection, comes out of `events` as a `ProviderFailure`. */
   stream(request: SpeechRequest): SpeechStream;
 }
@@ -93,9 +94,11 @@ export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
       try {
         const answer = await transcribe({
           model: model(request.model), audio: "pcm" in request ? wavOf(request.pcm, ENGINE_RATE) : request.file, maxRetries: 0, abortSignal: request.signal,
+          ...("file" in request ? { timestampGranularities: ["segment" as const] } : {}),
           ...(Object.keys(options).length ? { providerOptions: { openai: options } } : {}),
         });
-        return { text: answer.text, ...(answer.language ? { language: answer.language } : {}), ...(answer.durationInSeconds !== undefined ? { seconds: answer.durationInSeconds } : {}) };
+        const segments = "file" in request ? answer.segments.map(part => ({ start: part.startSecond, end: part.endSecond, text: part.text })) : [];
+        return { text: answer.text, ...(segments.length ? { segments } : {}), ...(answer.language ? { language: answer.language } : {}), ...(answer.durationInSeconds !== undefined ? { seconds: answer.durationInSeconds } : {}) };
       } catch (error) {
         throw failureOf(error, request.signal);
       }

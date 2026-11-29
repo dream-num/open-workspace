@@ -31,6 +31,21 @@ async function space(setup: ReturnType<typeof chatFor>, people: string[], extra:
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
 
+test("assistant reads respect conversation membership, visible history and encrypted content", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const input = { conversation: room.id, forAssistant: true };
+  await setup.call("chat.message.send", { conversation: room.id, text: "Private handoff" }, as("ada"));
+  const visible = await setup.call<Page>("chat.message.list", input, as("grace"));
+  assert.ok(visible.messages.some(message => message.text === "Private handoff"));
+  assert.ok(["forbidden", "not_found"].includes(await refusal(setup.call("chat.message.list", input, as("hedy")))));
+  const stored = await setup.repository.conversation("acme", room.id);
+  assert.ok(stored);
+  await setup.repository.putConversation({ ...stored, encrypted: true });
+  assert.equal(await refusal(setup.call("chat.message.list", input, as("grace"))), "forbidden");
+  assert.ok((await setup.call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.length);
+});
+
 test("thread placement follows the root's conversation, membership and visible history", async () => {
   const setup = chatFor(homeserver.url);
   let threads: ResourceResolver | undefined;

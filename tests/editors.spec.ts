@@ -4,6 +4,31 @@ import { navigation, row, saved, openProduct, menu, resource, downloadSnapshot, 
 // The editors in the editor shell: what a person does in a file, and what the shell does around it.
 test.beforeEach(startEmpty);
 
+test("Office Help explains phone feature availability for the current file", async ({ page }, info) => {
+  await openProduct(page, "Sheets");
+  await page.getByRole("button", { name: /^Budget tracker/ }).click();
+  await saved(page);
+  await menu(page, "Help", "Feature availability on phones");
+  const dialog = page.getByRole("dialog", { name: "Feature availability on phones" });
+  await expect(dialog.getByRole("list")).toHaveAccessibleDescription("The current phone editor does not provide controls for these features.");
+  const limits = dialog.getByRole("listitem");
+  await expect(limits).toHaveText(["Cell notes", "Pivot charts", "Slicers"]);
+  await expect(limits.first()).toHaveAttribute("aria-disabled", "true");
+  const close = dialog.getByRole("button", { name: "Close" });
+  await expect(close).toHaveCSS("height", "40px");
+  await info.attach("sheet-feature-availability", { body: await dialog.screenshot(), contentType: "image/png" });
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+
+  await openProduct(page, "Docs");
+  await page.getByRole("button", { name: /Blank document/ }).click();
+  await saved(page);
+  await menu(page, "Help", "Feature availability on phones");
+  await expect(limits).toHaveText(["References", "Table of contents", "Structured fields", "Version history"]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
 test("edits and restores a spreadsheet with a live formula and custom formatting", async ({ page }) => {
   await openProduct(page, "Sheets");
   await page.getByRole("button", { name: /^Budget tracker/ }).click();

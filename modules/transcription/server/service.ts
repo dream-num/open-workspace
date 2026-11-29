@@ -1,0 +1,132 @@
+import { randomUUID } from "node:crypto";
+import type { ProcessingState, TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ArtifactPermissions, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
+import type { Events } from "@open-workspace/server-core/events";
+import type { ModelService, TranscriptResult } from "@open-workspace/server-core/models";
+import type { RegionPolicyService } from "@open-workspace/server-core/region";
+import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
+import { revisionOf } from "./revisions.ts";
+import type { TranscriptRecord, TranscriptRepository } from "./repository.ts";
+
+export const speechUse = "transcription.speech";
+export const processKind = "transcription.transcript.process";
+const transcriptResource = (workspace: string, id: string) => ({ workspace, id, type: "transcription.transcript" });
+const recordingResource = (workspace: string, id: string) => ({ workspace, id, type: "recording.recording" });
+const unavailable = () => new WorkspaceError("not_found", "This transcript is not available.");
+const changed = () => new WorkspaceError("conflict", "The recording or its transcript changed during processing.");
+
+export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResult): TranscriptSegment[] {
+  const language = result.language?.trim() || "und";
+  const segments = (result.segments ?? []).filter(segment => segment.text.trim());
+  if (!segments.length && result.text.trim()) throw new WorkspaceError("unsupported", "The speech model returned text without recording timestamps.");
+  return segments.map((segment, index) => {
+    if (!Number.isFinite(segment.start) || !Number.isFinite(segment.end) || segment.start < 0 || segment.end <= segment.start ||
+        Math.round(segment.end * 1000) > track.durationMs || Math.round(segment.start * 1000) >= Math.round(segment.end * 1000)) {
+      throw new WorkspaceError("unsupported", "The speech model returned a timestamp outside the recorded track.");
+    }
+    return { segmentId: track.track + ":" + index, sourceTrack: track.track, speaker: { endpointId: track.endpoint },
+      startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language };
+  });
+}
+
+export function meetingTranscripts(repository: TranscriptRepository, source: RecordingSpeechSource, permissions: ArtifactPermissions,
+  models: ModelService, tasks: Tasks, events: Events, region?: RegionPolicyService) {
+  const publish = (context: ExecutionContext, row: TranscriptRecord) => events.publish(context,
+    row.state === "ready" ? "transcription.transcript.ready" : "transcription.transcript.changed",
+    { transcript: row.id, state: row.state, revision: row.revision }, { subject: row.id });
+
+  permissions.register("transcription.transcript", { async get(workspace, id) {
+    const row = await repository.get(workspace, id);
+    if (row) return { resource: transcriptResource(workspace, id), owner: row.owner, callId: row.call, revision: row.revision, source: row.recordingRef };
+  } });
+  permissions.registerJobs("speech", {
+    async grant(workspace, taskId) {
+      const row = await repository.get(workspace, taskId);
+      if (row?.task !== taskId || row.state === "ready") return;
+      return { taskId, service: "speech", action: "transcript.create", resource: row.recordingRef, revision: row.sourceRevision, onBehalfOf: row.owner, model: speechUse };
+    },
+    async regionAllows(context, grant) {
+      // The Models service separately checks the selected provider's actual destination, including a fallback.
+      if (region) await region.check(context, "process", { service: "transcription", resources: [grant.resource] });
+      return true;
+    },
+  });
+
+  async function stateOf(row: TranscriptRecord): Promise<ProcessingState> {
+    if (row.state === "ready") return "ready";
+    const task = await tasks.get(row.task);
+    if (task?.state === "cancelled") return "cancelled";
+    if (!task || task.state === "failed") return row.completedTracks.length ? "partial" : "failed";
+    return row.state;
+  }
+  async function read(context: ExecutionContext, id: string, revision?: number) {
+    await permissions.artifact(context, transcriptResource(context.workspace, id), "transcript.read");
+    const row = await repository.get(context.workspace, id);
+    if (!row) throw unavailable();
+    await permissions.artifact(context, row.recordingRef, "recording.read");
+    const transcript = await revisionOf({ id, state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments,
+      recordingRef: row.recordingRef, sourceRevision: row.sourceRevision, originalRevision: row.originalRevision, edited: row.edited }, revision, repository, context.workspace);
+    return { transcript, call: row.call, ...(row.clock && { clock: row.clock }) };
+  }
+  async function find(context: ExecutionContext, recording: string, sourceRevision: number) {
+    await permissions.artifact(context, recordingResource(context.workspace, recording), "recording.read");
+    const row = await repository.forSource(context.workspace, context.actor.id, recording, sourceRevision);
+    return row ? { transcript: row.id } : {};
+  }
+  async function create(context: ExecutionContext, recording: string) {
+    const meeting = await source.describe(context, recording);
+    const owner = context.actor.id, workspace = context.workspace, id = randomUUID();
+    const row: TranscriptRecord = { workspace, id, call: meeting.call, owner, task: id, recordingRef: recordingResource(workspace, recording),
+      ...(meeting.clock && { clock: meeting.clock }), sourceRevision: meeting.revision, revision: 1, language: "und", state: "queued", segments: [], completedTracks: [] };
+    return repository.atomically(async (store) => {
+      if (!await store.add(row)) {
+        const found = await store.forSource(workspace, owner, recording, meeting.revision);
+        if (!found) throw changed();
+        return { transcript: found.id };
+      }
+      await tasks.enqueue(processKind, { transcript: id }, context, { id, priority: "batch" });
+      await publish(context, row);
+      return { transcript: id };
+    });
+  }
+  async function process(id: string, run: TaskRun) {
+    const { context, signal, task } = run;
+    let row = await repository.get(context.workspace, id);
+    if (!row || task.kind !== processKind || row.task !== task.id || row.owner !== context.actor.id) throw unavailable();
+    if (row.state === "ready") return { transcript: id };
+    const { recordingRef, sourceRevision } = row;
+    const serviceContext: ExecutionContext = { ...context, actor: { kind: "system", id: "service:speech", name: "Speech" } };
+    async function authorize() {
+      signal.throwIfAborted();
+      const owned = await tasks.ownedTask(task.id, context, "write");
+      if (owned?.state !== "running" || owned.kind !== processKind) throw new WorkspaceError("forbidden", "The speech task no longer has access to this recording.");
+      await source.authorize(serviceContext, recordingRef.id, sourceRevision);
+    }
+    const meeting = await source.describe(context, recordingRef.id);
+    if (meeting.revision !== sourceRevision) throw changed();
+    async function commit(current: TranscriptRecord, next: TranscriptRecord) {
+      await authorize();
+      return repository.atomically(async store => {
+        signal.throwIfAborted();
+        if (!await store.put(next, current.revision)) throw changed();
+        await publish(context, next);
+        return next;
+      });
+    }
+    for (const track of meeting.microphones) {
+      if (row.completedTracks.includes(track.track)) continue;
+      await authorize();
+      const bytes = await source.read(serviceContext, recordingRef.id, sourceRevision, track.track, signal);
+      const result = await models.transcribe({ use: speechUse, audio: { bytes, mediaType: "audio/ogg", durationMs: track.durationMs, authorize }, priority: "batch", signal }, context);
+      const segments = [...row.segments, ...anchoredSpeech(track, result)].sort((a, b) => a.startMs - b.startMs || a.segmentId.localeCompare(b.segmentId));
+      const languages = new Set(segments.map(segment => segment.language));
+      row = await commit(row, { ...row, revision: row.revision + 1, state: "running", language: languages.size === 1 ? segments[0].language : languages.size ? "mul" : "und",
+        completedTracks: [...row.completedTracks, track.track], segments });
+    }
+    await commit(row, { ...row, revision: row.revision + 1, state: "ready" });
+    return { transcript: id };
+  }
+  return { create, find, read, get: async (context: ExecutionContext, id: string, revision?: number) => (await read(context, id, revision)).transcript, process };
+}

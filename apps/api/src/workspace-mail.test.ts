@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { createServer, type AddressInfo } from "node:net";
+import { randomUUID } from "node:crypto";
+import { captureSmtp, mailText, type ReceivedMail } from "./testing-smtp.ts";
 import { after, before, test, type TestContext } from "node:test";
 import type { MailSenderView, NoticeView, NotificationPage } from "@open-workspace/core/notification";
+import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
+import { installed } from "./modules.ts";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 /*
  * The workspace's own mail and administrators' notices through the server as it is put together (K3, the owner's
@@ -18,40 +21,10 @@ import { accountsServer, type Headers } from "./testing.ts";
  *   sent without the bell reaches no list. Each is a declared event and in the audit log; members cannot send one.
  */
 
-interface Received { from: string; to: string; data: string }
-const received: Received[] = [];
-let relayPort = 0;
-const relay = createServer((socket) => {
-  let buffer = "";
-  let from = "";
-  let to = "";
-  let data: string[] | undefined;
-  const say = (line: string) => socket.write(`${line}\r\n`);
-  say("220 relay ready");
-  socket.on("error", () => undefined);
-  socket.on("data", (chunk) => {
-    buffer += chunk.toString("latin1");
-    let end: number;
-    while ((end = buffer.indexOf("\r\n")) >= 0) {
-      const line = buffer.slice(0, end);
-      buffer = buffer.slice(end + 2);
-      if (data) {
-        if (line === ".") { received.push({ from, to, data: data.join("\r\n") }); data = undefined; say("250 queued"); } else data.push(line);
-        continue;
-      }
-      const verb = line.split(" ")[0].toUpperCase();
-      if (verb === "EHLO") socket.write("250-relay\r\n250 AUTH PLAIN\r\n");
-      else if (verb === "AUTH") say(Buffer.from(line.split(" ")[2] ?? "", "base64").toString("utf8") === "\u0000relay@acme.test\u0000app-password" ? "235 ok" : "535 no");
-      else if (verb === "MAIL") { from = /<([^>]*)>/.exec(line)?.[1] ?? ""; say("250 ok"); }
-      else if (verb === "RCPT") { to = /<([^>]*)>/.exec(line)?.[1] ?? ""; say(to.endsWith("@refused.test") ? "550 5.1.1 no such user" : "250 ok"); }
-      else if (verb === "DATA") { data = []; say("354 go on"); }
-      else if (verb === "QUIT") { say("221 bye"); socket.end(); }
-      else say("502 unknown");
-    }
-  });
-});
-before(() => new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", () => { relayPort = (relay.address() as AddressInfo).port; resolve(); })));
-after(() => relay.close());
+const received: ReceivedMail[] = [];
+let relay: Awaited<ReturnType<typeof captureSmtp>>;
+before(async () => { relay = await captureSmtp(received); });
+after(() => relay?.close());
 
 async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 15_000): Promise<T> {
   const end = Date.now() + timeout;
@@ -62,18 +35,20 @@ async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean,
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
-const textOf = (data: string) => Buffer.from((data.split("Content-Transfer-Encoding: base64\r\n\r\n")[1] ?? "").split("\r\n--")[0].replace(/\r\n/g, ""), "base64").toString("utf8");
 
-async function workspace(context: TestContext, database: "sqlite" | "postgres") {
+async function workspace(context: TestContext, database: "sqlite" | "postgres", extraModules: string[] = [], hook?: (mail: OutboundMail) => void) {
   received.length = 0;
   const pg = database === "postgres" ? await startTestPostgres() : undefined;
   let server: Awaited<ReturnType<typeof accountsServer>>;
   try {
     server = await accountsServer(context, {
-      WORKSPACE_MODULES: "files,drive,admin,authorization,organization,localization,notifications,outbound,notificationsfixture",
+      WORKSPACE_MODULES: ["files", "drive", "admin", "authorization", "organization", "localization", "notifications", "outbound", "notificationsfixture", ...extraModules].join(","),
       WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
       ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-    });
+    }, hook && installed.map(module => module.manifest.id !== "calendar" ? module : { ...module, start(context, services) {
+      hook(services.find(OUTBOUND_MAIL)!);
+      return module.start(context, services);
+    } }));
   } catch (error) {
     await pg?.stop();
     throw error;
@@ -115,7 +90,246 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres") 
   return { ...server, tool, confirmed, ok, hedy, set, verify };
 }
 
+async function recipientReservations({ call, ok, verify, set, hedy }: Pick<Awaited<ReturnType<typeof workspace>>, "call" | "ok" | "verify" | "set" | "hedy">) {
+  await verify("acme.test", 1000);
+  for (const [key, value] of Object.entries({ "outbound.route": "smtp", "outbound.smtp.host": "127.0.0.1",
+    "outbound.smtp.port": relay.port, "outbound.smtp.security": "none" })) await set(key, value);
+  const date = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10), weekday = new Date(date).getUTCDay() || 7;
+  const calendar = "primary:hedy", title = "Private review";
+  const { id } = await ok<{ id: string }>("calendar.appointment.create", { calendar, settings: { title, timeZone: "UTC", durationMinutes: 30,
+    minimumLeadMinutes: 0, advanceDays: 14, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 660 }] } }, hedy);
+  const { publicId, version } = await ok<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id, expectedVersion: 1 }, hedy);
+  const reserve = async (hour: string, email: string) => {
+    const result = await call("POST", `/workspace-api/bookings/${publicId}`, { requestId: randomUUID(), expectedVersion: version,
+      start: `${date}T${hour}:00Z`, name: "Recipient", email });
+    assert.equal(result.status, 200);
+    assert.deepEqual(Object.keys(result.body).sort(), ["end", "start", "timeZone", "title"]);
+    const mail = await until(() => received.filter(m => m.to === email)
+      .map(m => mailText(m.data)).find(text => text.includes(hour)), Boolean);
+    const booking = /#\/calendar\/booking\/([a-f0-9-]{36})/.exec(mail!)?.[1], token = /#\/bookings\/manage\/([\w-]{43})/.exec(mail!)?.[1];
+    assert.ok(booking && token);
+    return { booking, token, managed: { ...result.body, cancelled: false } };
+  };
+  return reserve;
+}
+
 for (const database of ["sqlite", "postgres"] as const) {
+test(database + ": racing anonymous booking pages commit one real meeting, private event and SMTP confirmation per slot", async t => {
+  let refuseQueue = false, holdRoute = false;
+  let reached!: () => void, release!: () => void;
+  const preparing = new Promise<void>(resolve => { reached = resolve; });
+  const released = new Promise<void>(resolve => { release = resolve; });
+  const { call, ok, hedy, set, verify, person, app, capability, confirmed, database: store } = await workspace(t, database, ["calendar", "todos", "rtc", "meet"], port => {
+    const prepare = port.prepare!.bind(port);
+    port.prepare = async workspace => {
+      const queue = await prepare(workspace);
+      if (holdRoute) { holdRoute = false; reached(); await released; }
+      return async (message: Parameters<typeof queue>[0]) => {
+        if (refuseQueue) throw new Error("The queue could not accept the message");
+        await queue(message);
+      };
+    };
+  });
+  const date = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10), weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+  const calendar = "primary:hedy";
+  const makePage = async (from: number, title: string) => {
+    const settings = { title, timeZone: "UTC", durationMinutes: 30, minimumLeadMinutes: 0, advanceDays: 14, bufferMinutes: 0,
+      windows: [{ weekday, startMinute: from, endMinute: 720 }] };
+    const { id } = await ok<{ id: string }>("calendar.appointment.create", { calendar, settings }, hedy);
+    return (await ok<{ publicId: string }>("calendar.appointment.publish", { calendar, id, expectedVersion: 1 }, hedy)).publicId;
+  };
+  const pages = [await makePage(540, "Office hours"), await makePage(555, "Conversation")];
+  const requests = ["09:00", "09:15"].map((at, i) => ({ requestId: randomUUID(), expectedVersion: 2, start: `${date}T${at}:00Z`, name: `Guest ${i}`, email: `guest${i}@example.test` }));
+  const reserve = (page: string, input: object) => call("POST", `/workspace-api/bookings/${page}`, input);
+  assert.equal((await reserve(pages[0], requests[0])).status, 503);
+  await verify("acme.test", 1000);
+  await set("outbound.route", "smtp");
+  await set("outbound.smtp.host", "127.0.0.1");
+  await set("outbound.smtp.port", relay.port);
+  await set("outbound.smtp.security", "none");
+  const meetingsMade = async () => (await store.work.outbox.list({ workspace: "default", type: "meet.meeting.created", limit: 50 })).length;
+  const createdEvents = async () => (await store.work.outbox.list({ workspace: "default", type: "calendar.event.created", limit: 50 })).length;
+  const deliveries = async () => (await store.work.tasks.list({ workspace: "default", limit: 100 })).filter(task => task.kind === "outbound.message.send");
+  holdRoute = true;
+  const held = reserve(pages[0], requests[0]);
+  try {
+    await preparing;
+    await ok("workspace.module.turn", { module: "calendar", on: false }, hedy);
+  } finally { release(); }
+  assert.equal((await held).status, 404);
+  await ok("workspace.module.turn", { module: "calendar", on: true }, hedy);
+  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [0, 0, 0]);
+  refuseQueue = true;
+  assert.equal((await reserve(pages[0], requests[0])).status, 503);
+  refuseQueue = false;
+  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [0, 0, 0]);
+  assert.deepEqual(await ok("meet.meeting.list", {}, hedy), { meetings: [] });
+  const response = await Promise.all(pages.map((page, i) => reserve(page, requests[i])));
+  assert.deepEqual(response.map(r => r.status).sort(), [200, 409], JSON.stringify(response));
+  const won = response.findIndex(r => r.status === 200), guest = requests[won];
+  const retry = await reserve(pages[won], guest);
+  assert.deepEqual([retry.status, retry.body], [200, response[won].body]);
+  assert.equal((await reserve(pages[won], { ...guest, email: "different@example.test" })).status, 409);
+  const actual = await until(() => received.filter(m => m.to.startsWith("guest")), messages => messages.length > 0);
+  assert.deepEqual(actual.map(m => [m.from, m.to]), [["no-reply@acme.test", guest.email]]);
+  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [1, 1, 1]);
+  const text = mailText(actual[0].data), code = /#\/meet\/([a-z]{3}-[a-z]{4}-[a-z]{3})/.exec(text)?.[1];
+  assert.ok(code, text);
+  assert.match(text, /#\/bookings\/manage\/[A-Za-z0-9_-]{43}/);
+  const { meeting } = await ok<{ meeting: { id: string; host: { id: string }; start: number } }>("meet.meeting.get", { code }, hedy);
+  assert.deepEqual([meeting.host.id, meeting.start], ["hedy", Date.parse(guest.start)]);
+  const { occurrences } = await ok<{ occurrences: { event: string }[] }>("calendar.event.list", { calendars: [calendar], from: `${date}T00:00:00Z`, to: `${date}T23:59:59Z`, timeZone: "UTC" }, hedy);
+  assert.equal(occurrences.length, 1);
+  const event = await ok<{ description: string; attachments: object[]; visibility: string }>("calendar.event.get", { event: occurrences[0].event }, hedy);
+  assert.deepEqual([event.description, event.attachments, event.visibility], [`${guest.name} <${guest.email}>`, [{ type: "meet.meeting", id: meeting.id }], "private"]);
+  const proposed = await ok<{ id: string }>("todos.item.create", { title: "Personal focus time" }, hedy);
+  await ok("todos.item.schedule", { item: proposed.id, start: `${date}T11:00`, end: `${date}T11:30`, timeZone: "UTC" }, hedy);
+  assert.equal((await reserve(pages[0], { ...guest, requestId: randomUUID(), start: `${date}T11:00:00Z` })).status, 409);
+  const token = /#\/bookings\/manage\/([A-Za-z0-9_-]{43})/.exec(text)![1];
+  const manage = (action: string, token: string) => call("POST", `/workspace-api/bookings/manage/${action}`, { token });
+  assert.deepEqual((await manage("get", token)).body, { ...retry.body, cancelled: false });
+  const second = { ...guest, requestId: randomUUID(), email: "other@example.test", start: `${date}T10:30:00Z` };
+  const visitor = await person("guest-agent-owner", "member");
+  const createGrant = kindGrant("calendar.bookingpage", "create");
+  const assistant = await app("Guest booking assistant", visitor, { items: [{ ...createGrant, resource: { ...createGrant.resource, id: pages[0] } }] });
+  const booking = { publicId: pages[0], booking: second };
+  assert.equal((await capability("calendar.appointment.reserve", { ...booking, publicId: pages[1] }, assistant.headers)).status, 403);
+  const made = await confirmed("calendar_appointment_reserve", booking, assistant.headers, visitor, true);
+  assert.ok(!made.isError, JSON.stringify(made.value));
+  assert.deepEqual(Object.keys(made.value as object).sort(), ["end", "start", "timeZone", "title"]);
+  assert.deepEqual(await ok("calendar.appointment.reserve", booking, visitor), made.value);
+  assert.deepEqual((await reserve(pages[0], second)).body, made.value);
+  const another = await until(() => received.find(mail => mail.to === second.email), mail => Boolean(mail));
+  const otherToken = /#\/bookings\/manage\/([A-Za-z0-9_-]{43})/.exec(mailText(another!.data))![1];
+  assert.notEqual(token, otherToken);
+  assert.equal((await manage("cancel", "x".repeat(43))).status, 404);
+  assert.equal((await manage("cancel", token)).body.cancelled, true);
+  assert.equal((await manage("cancel", token)).body.cancelled, true);
+  assert.equal((await manage("get", otherToken)).body.cancelled, false);
+  const after = await ok<{ occurrences: { start: string }[] }>("calendar.event.list", { calendars: [calendar], from: `${date}T00:00:00Z`, to: `${date}T23:59:59Z`, timeZone: "UTC" }, hedy);
+  assert.deepEqual(after.occurrences.map(o => o.start), [`${date}T10:30:00.000Z`]);
+  assert.equal((await reserve(pages[won], guest)).status, 409);
+  const sameSlot = await Promise.all(requests.map(input => reserve(pages[0], { ...input, requestId: randomUUID(), start: `${date}T09:00:00Z` })));
+  assert.deepEqual(sameSlot.map(r => r.status).sort(), [200, 409]);
+  const approvals = received.filter(message => message.to === "guest-agent-owner@example.com" && /asks you to confirm an act/.test(message.data));
+  assert.equal(approvals.length, 1);
+  const bookingMail = await until(() => received.filter(message => [requests[0].email, requests[1].email, second.email].includes(message.to)), messages => messages.length >= 3);
+  assert.equal(bookingMail.length, 3);
+  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [3, 3, 4]);
+});
+
+test(database + ": only a currently verified booking recipient can cancel over HTTP and MCP", async t => {
+  const { call, ok, capability, app, hedy, person, organization, mcp, confirmed, set, verify, tool, database: store } =
+    await workspace(t, database, ["calendar", "todos", "rtc", "meet"]);
+  const recipient = await person("recipient", "member"), email = "recipient@example.com";
+  const setAddress = (address: string, verified: boolean) =>
+    store.accounts.putUser({ id: "recipient", name: "Recipient", email: address }, Date.now(), verified);
+  const reserve = await recipientReservations({ call, ok, verify, set, hedy });
+  const first = await reserve("09:00", email), second = await reserve("10:00", email);
+  const input = { booking: first.booking }, grant = kindGrant("calendar.booking", "read", "delete");
+  const client = await app("Recipient's assistant", recipient, { items: [{ ...grant, resource: { ...grant.resource, id: first.booking } }] });
+  const read = (credentials: Headers) => capability("calendar.booking.get", input, credentials);
+  const write = (credentials: Headers) => capability("calendar.booking.cancel", input, credentials);
+  const guest = (action: string) => call("POST", "/workspace-api/bookings/manage/" + action, { token: first.token });
+  assert.deepEqual(await ok("calendar.booking.get", input, recipient), first.managed);
+  assert.deepEqual((await tool("calendar_booking_get", input, client.headers)).value, first.managed);
+  assert.equal((await capability("calendar.booking.get", { booking: second.booking }, client.headers)).status, 403);
+  assert.equal((await tool("calendar_booking_get", { booking: second.booking }, client.headers)).isError, true);
+  for (const request of [read, write]) assert.equal((await request(hedy)).status, 404);
+  await organization("other", "Other");
+  await store.organization.putMember("other", "recipient", "owner", "active", "test", Date.now());
+  const foreign = await app("Other workspace", recipient, { items: [grant] }, "other");
+  assert.equal((await read(foreign.headers)).status, 404);
+  for (const [address, verified] of [[email, false], ["changed@example.com", true]] as const) {
+    await setAddress(address, verified);
+    for (const request of [read, write]) {
+      const denied = await request(recipient);
+      assert.equal(denied.status, 404, JSON.stringify(denied.body));
+      assert.equal(JSON.stringify(denied.body).includes(first.managed.title), false);
+    }
+    assert.equal((await tool("calendar_booking_get", input, client.headers)).isError, true);
+    assert.equal((await guest("get")).body.cancelled, false);
+  }
+  await setAddress(email, true);
+  const waiting = await app("Recipient's approval in progress", recipient, { items: [{ ...grant, resource: { ...grant.resource, id: first.booking } }] });
+  const asked = await mcp("tools/call", { name: "calendar_booking_cancel", arguments: input }, waiting.headers);
+  const request = asked.body.result.structuredContent.detail.request;
+  assert.ok(request?.id);
+  await setAddress(email, false);
+  await ok("workspace.request.decide", { id: request.id, decision: "approve" }, recipient);
+  const denied = await tool("calendar_booking_cancel", input, waiting.headers);
+  assert.equal(denied.isError, true);
+  assert.equal(JSON.stringify(denied.value).includes(first.managed.title), false);
+  assert.equal((await guest("get")).body.cancelled, false, "a pending program approval cannot stand in for current address verification");
+  await setAddress(email, true);
+  const consented = await confirmed("calendar_booking_cancel", input, client.headers, recipient);
+  assert.deepEqual(consented.value, { ...first.managed, cancelled: true });
+  assert.deepEqual((await guest("cancel")).body, consented.value);
+  const key = { ...recipient, "idempotency-key": randomUUID() };
+  assert.deepEqual((await write(key)).body, consented.value);
+  assert.deepEqual((await write(key)).body, consented.value);
+  await setAddress("changed@example.com", true);
+  assert.equal((await write(key)).status, 404, "a saved receipt must not outlive verified ownership");
+  assert.equal((await tool("calendar_booking_get", input, client.headers)).isError, true);
+  await setAddress(email, true);
+  const race = await Promise.all([
+    capability("calendar.booking.cancel", { booking: second.booking }, recipient),
+    call("POST", "/workspace-api/bookings/manage/cancel", { token: second.token }),
+  ]);
+  assert.deepEqual(race.map(result => [result.status, result.body.cancelled]), [[200, true], [200, true]]);
+  const deleted = await store.work.outbox.list({ type: "calendar.event.deleted", workspace: "default", limit: 20 });
+  assert.equal(deleted.length, 2, "one deletion per booking, through either cancellation path");
+});
+
+test(database + ": the recipient's configured Copilot proposes the exact booking cancellation without seeing its guest credential", async t => {
+  const s = await workspace(t, database, ["calendar", "todos", "rtc", "meet", "models", "copilot"]);
+  const { hedy, ok, capability, call } = s;
+  const recipient = await s.person("recipient", "member");
+  const reserve = await recipientReservations(s);
+  const booking = await reserve("09:00", "recipient@example.com");
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub();
+  t.after(() => model.close());
+  await s.database.accounts.addAdministrator("hedy@example.com", Date.now());
+  await s.database.accounts.claimAdministrator("hedy@example.com", "hedy");
+  const { id } = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Booking assistant", address: model.url, key: model.key }, hedy);
+  await ok("models.connection.test", { id }, hedy);
+  await ok("models.default.set", { kind: "chat", model: { connection: id, model: "gpt-4.1" } }, hedy);
+  await turnOnWithDefaults((action, input) => capability(action, input, hedy));
+  const target = { booking: booking.booking };
+  const responses = [
+    { toolCalls: [{ name: "calendar_booking_get", arguments: target }] },
+    { toolCalls: [{ name: "calendar_booking_cancel", arguments: target }] },
+    { text: "The appointment is cancelled." },
+  ];
+  const scripted = await fetch(new URL("/stub/script", model.url), { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "gpt-4.1", responses }) });
+  assert.equal(scripted.status, 200);
+  const { id: run } = await ok<{ id: string }>("copilot.run.start", { prompt: `Please check and cancel my Calendar booking ${booking.booking}.` }, recipient);
+  interface Run { state: string; ask?: { id: string }; steps: { capability: string; outcome: string }[] }
+  const read = async () => (await ok<{ run: Run }>("copilot.run.read", { id: run }, recipient)).run;
+  const waiting = await until(read, view => ["waiting", "failed", "done"].includes(view.state));
+  assert.equal(waiting.state, "waiting", JSON.stringify(waiting));
+  assert.ok(waiting.ask?.id);
+  const request = await ok<{ capability?: string; input?: object }>("workspace.request.get", { id: waiting.ask.id }, recipient);
+  assert.deepEqual([request.capability, request.input], ["calendar.booking.cancel", target]);
+  const guest = () => call("POST", "/workspace-api/bookings/manage/get", { token: booking.token });
+  assert.equal((await guest()).body.cancelled, false);
+  await ok("workspace.request.decide", { id: waiting.ask.id, decision: "approve" }, recipient);
+  const final = await until(read, view => ["failed", "done"].includes(view.state));
+  assert.equal(final.state, "done", JSON.stringify(final));
+  assert.deepEqual(final.steps.map(step => [step.capability, step.outcome]), [["calendar.booking.get", "done"], ["calendar.booking.cancel", "done"]]);
+  assert.equal((await guest()).body.cancelled, true);
+  const deleted = await s.database.work.outbox.list({ workspace: "default", type: "calendar.event.deleted", limit: 10 });
+  assert.equal(deleted.length, 1);
+  const recorded = await (await fetch(new URL("/stub/requests", model.url))).json() as { path: string; tools?: string[]; messages?: unknown[] }[];
+  const modelInputs = recorded.filter(row => row.path === "/v1/chat/completions");
+  assert.ok(modelInputs.some(row => row.tools?.includes("calendar_booking_get") && row.tools.includes("calendar_booking_cancel")));
+  assert.ok(modelInputs.some(row => JSON.stringify(row.messages).includes(booking.booking)));
+  assert.equal(JSON.stringify(modelInputs).includes(booking.token), false);
+  assert.equal(JSON.stringify(modelInputs).includes("/bookings/manage/"), false);
+});
+
 test(database + ": the workspace's own mail leaves only as the organization chose, by a task, from its primary domain, over HTTP and MCP", async (context) => {
   const { tool, confirmed, ok, capability, person, app, hedy, set, verify, database: store } = await workspace(context, database);
   const bob = await person("bob", "member");
@@ -136,7 +350,7 @@ test(database + ": the workspace's own mail leaves only as the organization chos
   await verify("acme.example", 2_000);
   await set("outbound.route", "smtp");
   await set("outbound.smtp.host", "127.0.0.1");
-  await set("outbound.smtp.port", relayPort);
+  await set("outbound.smtp.port", relay.port);
   await set("outbound.smtp.security", "none");
   await set("outbound.smtp.user", "relay@acme.test");
   await set("outbound.smtp.password", "app-password");
@@ -150,7 +364,7 @@ test(database + ": the workspace's own mail leaves only as the organization chos
   await ok("organization.invitation.create", { email: "newcomer@example.com" }, hedy);
   const [invited] = await until(() => received, (mail) => mail.length >= 1);
   assert.deepEqual([invited.from, invited.to], ["no-reply@acme.test", "newcomer@example.com"]);
-  assert.match(textOf(invited.data), /\/#\/join\/[A-Za-z0-9_-]{20,}/);
+  assert.match(mailText(invited.data), /\/#\/join\/[A-Za-z0-9_-]{20,}/);
   assert.match(invited.data, /^From: ".+" <no-reply@acme\.test>$/m);
 
   // Over MCP, once the organization opens administration to apps: the state, and a test to an address that is refused.
@@ -164,7 +378,7 @@ test(database + ": the workspace's own mail leaves only as the organization chos
   assert.match(failing.value.lastFailure!.reason, /550 5\.1\.1 no such user/);
   // A test that reaches the relay makes it ready again.
   await ok("outbound.message.test", { to: "hedy@example.com" }, hedy);
-  const isTest = (entry: Received) => entry.to === "hedy@example.com" && /^Subject: Test message from /m.test(entry.data);
+  const isTest = (entry: ReceivedMail) => entry.to === "hedy@example.com" && /^Subject: Test message from /m.test(entry.data);
   assert.ok((await until(() => received, (mail) => mail.some(isTest))).some(isTest));
   await until(() => ok<MailSenderView>("outbound.sender.get", {}, hedy), (answer) => answer.state === "ready" && answer.lastSent !== undefined);
 

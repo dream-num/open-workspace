@@ -85,7 +85,11 @@ export function Connection({ done, later, alive }: SetupStepProps) {
     {error && <p className="setup-error" role="alert">{error}</p>}
     {!connected ? <form className="setup-step-form" noValidate onSubmit={(event) => { event.preventDefault(); void connect(); }}>
       <label className="setup-field"><span>{t("models.setup.provider")}</span>
-        <select value={preset} onChange={(event) => setPreset(event.target.value)}>
+        <select value={preset} onChange={(event) => {
+          setPreset(event.target.value);
+          setSecret("");
+          setAddress("");
+        }}>
           {presets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
       </label>

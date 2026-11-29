@@ -1,3 +1,6 @@
+import { forwardingRules, previewForward, sendForward, type ForwardInput, type ForwardSend } from "@open-workspace/chat-contracts";
+import type { chatForwardRules } from "./forward-rules.ts";
+import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CONVERSATION, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
@@ -5,7 +8,7 @@ import {
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
-import { recipientCapabilities, type RecipientSearchInput, type RecipientSearchResult } from "@open-workspace/core/recipient";
+import { recipientCapabilities, type RuleRecipient, type RecipientSearchInput, type RecipientSearchResult } from "@open-workspace/core/recipient";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -89,6 +92,8 @@ const message = {
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it.", properties: { replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given.", properties: { kind: { type: "string" } } },
+    forwarded: { type: "object", required: ["conversationName", "authorName", "sentAt"], properties: { conversationName: { type: "string" }, authorName: { type: "string" },
+      sentAt: { type: "integer" }, source: { type: "object", properties: { conversation: { type: "string" }, message: { type: "string" } } } } },
     unavailable: { type: "boolean" },
   },
 } satisfies JsonSchema;
@@ -104,7 +109,7 @@ type Input = Record<string, unknown>;
 const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
-  recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
+  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
   // Chat answers only where the organization has a message server (AT-20): elsewhere it says so and does nothing.
   const availability = async (context: ExecutionContext) => await deps.settings.configured(context.workspace)
     ? { state: "ready" as const }
@@ -134,7 +139,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       };
     },
   });
-  const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+  const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"]; openWorld?: boolean }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
   });
   /**
@@ -217,6 +222,52 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     // Defined in the core, where the client core's recipient picker reads it from (BRG-011). It answers where Chat has
     // no message server too: outside targets do not need one, and Chat's own places are then left out.
     { definition: recipientCapabilities.search, run: (input: Input, context: ExecutionContext) => deps.recipients(context, input as RecipientSearchInput) },
+    query({ ...forwardingRules.list, description: "Lists this conversation's automatic forwarding rules for its current members, with fixed destinations, direction and any reason forwarding stopped.",
+      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }] },
+      (input, context) => deps.rules.list(context, String(input.conversation), input.after as string | undefined, input.limit as number | undefined)),
+    administrative({ ...forwardingRules.adminList, kind: "query", effect: "none", idempotent: true,
+      description: "Lists the organization's automatic forwarding rules for supervision, without reading the conversations, message contents, or private destination rosters.",
+      acts: [{ act: "read", resource: CONVERSATION }] },
+      (input, context) => deps.rules.list(context, undefined, input.after as string | undefined, input.limit as number | undefined)),
+    command({ ...forwardingRules.create, openWorld: true, idempotent: true,
+      description: "As a current space manager, enable standing one-way forwarding of future messages to a fixed recipient from chat.recipient.search. A fresh operation ID creates a new rule.",
+      acts: [{ act: "share", resource: CONVERSATION, target: "conversation", reaches: ["people", "outside"] }] },
+      (input, context) => deps.rules.create(context, String(input.conversation), input.recipient as RuleRecipient, String(input.operation))),
+    ...(["pause", "resume", "remove"] as const).map(action => command({ ...forwardingRules[action], idempotent: false, openWorld: action === "resume",
+      description: { pause: "Pause a conversation's automatic forwarding as its manager or an organization administrator.",
+        resume: "Recheck and resume a space's one-way forwarding as a current manager. Messages posted during the pause stay private.",
+        remove: "Remove a forwarding rule as a space manager or organization administrator. Its pending work no longer sends." }[action],
+      acts: [{ act: action === "resume" ? "share" : action === "remove" ? "delete" : "edit", resource: "chat.forwardrule", target: "rule", ...(action === "resume" && { reaches: ["people", "outside"] }) }] },
+      (input, context) => deps.rules.update(context, String(input.rule), Number(input.expectedVersion), action))),
+    query({
+      ...previewForward, description: "Previews forwarding one readable message to recipients from chat.recipient.search. It shows each recipient's rendered text, link access and explicitly selected file copies, or the reason forwarding there is unavailable. It sends nothing.",
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
+    }, (input, context) => deps.forward.preview(context, input as unknown as ForwardInput)),
+    {
+      ...command({ ...sendForward, effect: "external", openWorld: true, idempotent: true,
+        description: "Forwards exactly one readable message to the chosen destinations after chat.forward.preview. Reuse the same operation ID and approved preview to retry. No sharing grant is created; an outside target is queued and has a task to follow.",
+        acts: [{ act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people", "outside"] }],
+      }, (input, context) => deps.forward.send(context, input as unknown as ForwardSend)),
+      async confirmation(input, context) {
+        const { destinations, preview } = await deps.forward.plan(context, input as unknown as ForwardInput);
+        return { shown: { recipients: destinations.map(entry => entry.place.name), attachments: destinations.flatMap(entry => entry.shown.files.map(file => ({ id: file.id, name: file.name }))) },
+          bound: { preview, operation: input.operation } };
+      },
+      async resources(input, context) {
+        if (!agentCall(context)) return [];
+        const plan = await deps.forward.plan(context, input as unknown as ForwardInput);
+        const workspace = context.workspace;
+        const source = { workspace, type: "chat.conversation", id: plan.conversation.id };
+        const files = plan.source.files.map(file => ({ workspace, type: "drive.file", id: file.id }));
+        const copies = new Set(plan.destinations.flatMap(entry => entry.pins.map(pin => pin.file)));
+        const recipients = plan.destinations.flatMap(({ place }) => {
+          if (place.ref.kind === "conversation") return [{ workspace, type: "chat.conversation", id: place.ref.id }];
+          if (place.ref.kind === "member") return [{ workspace, type: "organization.member", id: place.ref.id }];
+          return place.target ? [{ workspace, type: "identity.platformTarget", id: place.target.id }] : [];
+        });
+        return { targets: [source, ...recipients, ...files], uses: [{ resource: source, action: "read" }, ...files.map(resource => ({ resource, action: copies.has(resource.id) ? "export" : "read" }))] };
+      },
+    },
     command({
       id: "chat.conversation.self", idempotent: true,
       // Making it adds nobody but the caller, and reading it afterwards asks for the conversation like any other.
@@ -300,6 +351,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         { act: "read", resource: "chat.thread", target: "thread", when: "thread" },
       ],
       input: object({
+        forAssistant: { type: "boolean", description: "Refuse encrypted conversations when reading messages for a model." },
         conversation: conversationId, thread: threadRoot("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
       }, ["conversation"]),

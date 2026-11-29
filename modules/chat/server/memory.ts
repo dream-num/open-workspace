@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type {
-  ChatRepository, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
+  ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
 } from "./repository.ts";
 
 /*
@@ -9,6 +9,9 @@ import type {
  */
 
 interface Tables {
+  rules: Map<string, StoredForwardRule>;
+  forwardBindings: Map<string, string>;
+  forwards: Map<string, ForwardDelivery>;
   conversations: Map<string, StoredConversation>;
   members: Map<string, StoredMember>;
   messages: Map<string, StoredMessage>;
@@ -37,6 +40,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 
 export function memoryChat(): ChatRepository {
   let tables: Tables = {
+    rules: new Map(), forwardBindings: new Map(), forwards: new Map(),
     conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
     notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(),
   };
@@ -214,6 +218,31 @@ export function memoryChat(): ChatRepository {
       stream: async (workspace) => t().streams.get(workspace),
       async putStream(workspace, since) { t().streams.set(workspace, since); },
       uploadFolder: async (workspace, user, conversation) => t().folders.get(key(workspace, user, conversation)),
+      async forwardingRule(workspace, id) { return copy(t().rules.get(key(workspace, id))); },
+      async forwardingRules(workspace, source, after, limit) {
+        return copy([...t().rules.values()].filter(row => row.workspace === workspace && !row.removed && row.rule.id > after &&
+          (source === undefined || source === row.rule.source.conversation)).sort((a, b) => a.rule.id < b.rule.id ? -1 : 1).slice(0, limit));
+      },
+      async putForwardingRule(entry) { t().rules.set(key(entry.workspace, entry.rule.id), copy(entry)); },
+      async bindForward(workspace, user, operation, digest) {
+        const id = key(workspace, user, operation);
+        const stored = t().forwardBindings.get(id) ?? digest;
+        t().forwardBindings.set(id, stored);
+        return stored;
+      },
+      async forwardDeliveries(workspace, user, operation) {
+        const prefix = key(workspace, user, operation, "");
+        return [...t().forwards].filter(([id]) => id.startsWith(prefix)).map(([, receipt]) => copy(receipt));
+      },
+      async recordForward(workspace, user, operation, delivery) {
+        const id = key(workspace, user, operation, delivery.address);
+        if (!t().forwards.has(id)) t().forwards.set(id, copy(delivery));
+      },
+      async forwardOrigins(workspace, messages) {
+        const visible = new Set(messages);
+        return [...t().forwards].flatMap(([id, delivery]) => id.startsWith(key(workspace, "")) && delivery.message && visible.has(delivery.message)
+          ? [{ message: delivery.message, origin: copy(delivery.origin) }] : []);
+      },
       async claimUploadFolder(workspace, user, conversation, folder, previous) {
         const id = key(workspace, user, conversation);
         if (t().folders.get(id) !== previous) return false;

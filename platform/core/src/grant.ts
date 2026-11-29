@@ -128,6 +128,8 @@ const resourceKindFlags = {
   "mail.label": true, // A mailbox label that can be applied to messages.
   "mail.delivery": true, // A record of a Mail message's delivery and status.
   "mail.binding": true, // The administrative binding between workspace identities and mail accounts.
+  "calendar.booking": true, // A single confirmed reservation managed by its verified recipient.
+  "calendar.bookingpage": true, // Only the published page and the ability to book a guest slot on it.
   "calendar.calendar": true, // A calendar, including its sharing and the intervals exposed by free/busy lookup.
   "calendar.event": true, // An event or occurrence in a calendar, including its guest list.
   "calendar.invitation": true, // An invitation to a Calendar event or occurrence.
@@ -137,6 +139,7 @@ const resourceKindFlags = {
   "todos.todo": true, // A to-do, including its assignee, steps and planned time.
   "contacts.list": true, // A list in the caller's address book.
   "contacts.contact": true, // An address book contact that may be looked up, edited or exported.
+  "chat.forwardrule": true, // A fixed rule that forwards future messages of one Chat conversation.
   "chat.conversation": true, // A Chat room or direct conversation, its timeline and membership.
   "chat.thread": true, // A reply thread rooted at a particular Chat message.
   "chat.message": true, // A Chat message, including its reactions, mentions and linked files.

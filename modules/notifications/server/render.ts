@@ -75,7 +75,7 @@ export function createRenderer(): Renderer {
         params[name] = typeof param !== "object" ? param : "person" in param ? names.get(param.person) ?? someone() : instant(param, reader);
       }
       try {
-        return formatMessage(found.language, found.text, params);
+        return formatMessage(found.language, found.text, params, formatters(reader).messages);
       } catch {
         return text.id;
       }

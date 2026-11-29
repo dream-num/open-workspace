@@ -10,18 +10,25 @@ import {
   addWorkingDays, businessCalendarRefSchema, businessCalendarRulesSchema, calendarChanges, checkedRules, type BusinessCalendarRules,
 } from "@open-workspace/intl/business";
 import { addDays, createTimeService, dateOf, epochMilliseconds, explainResolution, instant, localDateTime, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService } from "@open-workspace/intl/time";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME, type BusySource } from "@open-workspace/server-core/busy";
-import { CALL_EVENTS } from "@open-workspace/server-core/calls";
+import { APPOINTMENT_MEETINGS, CALL_EVENTS } from "@open-workspace/server-core/calls";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
-import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { MODELS } from "@open-workspace/server-core/models";
+import { schedulingUse } from "./scheduling.ts";
+import { IDENTITY } from "@open-workspace/server-core/identity";
+import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { calendarAccess } from "./access.ts";
+import { appointmentCapabilities, scheduleChanged } from "./booking-schedules.ts";
+import { visitorBookingCapabilities } from "./visitor-booking.ts";
+import { publicBookings, publicBookingRoutes } from "./public-booking.ts";
 import { originEvents } from "./attachments.ts";
 import { calendarEvents } from "./definitions.ts";
 import { createInvitations, invitationTexts } from "./invitations.ts";
@@ -347,10 +354,14 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
-    events: [businessCalendarUpdated, ...Object.values(calendarEvents)],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
+    models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
+      description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
+    aiFeatures: [{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
+      description: "A person asks for a time for themselves and one guest. Only joint openings and the timing preference reach the model." }],
+    events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents)],
   },
-  start(_context, services) {
+  start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("calendar", new URL("../skills/", import.meta.url));
     const time = services.find(TIME) ?? createTimeService();
@@ -361,6 +372,10 @@ export const calendar: ServerModule = {
     const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf);
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
     const busySources: BusySource[] = [];
+    const publishedBookings = publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,
+      addresses: () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ? services.find(ACCOUNT_ADDRESSES) : undefined,
+      meetings: () => services.find(APPOINTMENT_MEETINGS), mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) });
+    publicBookingRoutes(context, publishedBookings);
     services.provide(BUSY_TIME, { register: (source) => { busySources.push(source); } });
     // A meeting's recording is attached to the events the meeting is held at, as Google Meet attaches it (R5).
     services.provide(CALL_EVENTS, originEvents({ repository, events: services.get(EVENTS), time, now: () => epochMilliseconds(time.now()) }));
@@ -375,8 +390,10 @@ export const calendar: ServerModule = {
     });
     return {
       capabilities: [
+        ...visitorBookingCapabilities(publishedBookings),
+        ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

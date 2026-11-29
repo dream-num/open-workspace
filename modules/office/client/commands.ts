@@ -15,11 +15,12 @@ export function commandBridge(univer: Univer): CommandBridge {
 }
 
 /**
- * The languages whose SDK language packs the editors load: those offered (decision 0009). The other interface
- * languages show the editors in English until their texts are finalized, when their packs are added at once.
+ * Native editor text follows the mounting client's language. An unavailable plugin translation uses its English text.
+ * The workspace language picker independently checks its own reviewed application messages (decision 0009).
  */
-export type PackLanguage = "en-US" | "zh-CN";
-export const packLanguage = (locale: Locale): PackLanguage => locale === "zh-CN" ? "zh-CN" : "en-US";
+const nativePacks = ["en-US", "zh-CN", "ja-JP", "zh-TW", "ko-KR", "fr-FR", "es-ES", "de-DE", "pt-BR", "ar-SA"] as const;
+export type PackLanguage = typeof nativePacks[number];
+export const packLanguage = (locale: Locale): PackLanguage => nativePacks.find(tag => tag === locale) ?? "en-US";
 
 /** The SDK's name for a language: its tag without the hyphen, "zh-CN" as `zhCN`. */
 export function univerLocale(locale: Locale): LocaleType {

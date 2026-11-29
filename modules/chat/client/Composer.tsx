@@ -5,7 +5,9 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
+import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
+import { composing as isComposing } from "@open-workspace/client-core/text";
 import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
@@ -36,8 +38,8 @@ const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 interface Attached { id: string; name: string; uploading?: boolean }
 interface MentionOption extends ChatPerson { kind: "person" | "connector" | "everyone"; detail?: string; disabled?: boolean }
 
-export function Composer({ workspace, drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
-  workspace: string; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
+export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
+  workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
   editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   label: string; placeholder: string;
 }) {
@@ -75,6 +77,26 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
   const pickerId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
+  const currentDraft = useRef(composing);
+  currentDraft.current = composing;
+  const canDraft = conversation.may.post.allowed && !editing && !busy;
+  useEffect(() => {
+    if (!activeSurface || conversation.encrypted) return;
+    const resource = { workspace, type: CONVERSATION, id: conversation.id };
+    return provideSurface(() => ({
+      moduleId: "chat", surfaceId: thread ? "chat:thread" : "chat:conversation", providerId: "chat.conversation", resources: [resource],
+      contentRefs: [{ resource, ...capability("chat.message.list", { conversation: conversation.id, ...(thread && { thread }), forAssistant: true }, "the open Chat conversation or thread") }],
+      viewState: { canDraftReply: canDraft },
+    }), "editor", canDraft ? (reply) => {
+      const draft = currentDraft.current;
+      const end = draft.text.length;
+      const next = replaceText(draft, end, end, (end ? "\n\n" : "") + reply);
+      if (next.text.length > MESSAGE_LIMIT) return false;
+      setComposing(next);
+      field.current?.focus();
+      return true;
+    } : undefined);
+  }, [activeSurface, workspace, me, conversation.id, conversation.encrypted, thread, canDraft]);
   const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
 
   const [trackInput] = useState(createInputHistory);
@@ -289,7 +311,7 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // While the microphone listens, Enter and Escape end the listening and are the voice input's: it has taken the key already.
-    if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+    if (isComposing(event) || event.defaultPrevented) return;
     if (mention && options.length) {
       const count = options.length;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -306,7 +328,7 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
       if (event.key === "Escape") { setMention(undefined); return; }
     }
     if (event.key === "Escape" && editing) { onCancelEdit(); return; }
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void submit();
     }

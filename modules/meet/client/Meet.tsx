@@ -15,6 +15,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { addDays } from "@open-workspace/intl/time";
 import { Avatar, CALL_ORIGIN, CALLS_SERVICE, MEET_EVENTS, type MeetingView } from "./common";
 import { dateText, dayIn, dayNumber, meetingDay, meetingTime, todayIn, weekOf } from "./when";
+import { AttendanceReports } from "./Attendance";
 import "./meet.css";
 
 /*
@@ -190,6 +191,7 @@ function Meetings({ locale, phone, off }: { locale: string; phone: boolean; off:
       {onDay.map((meeting) => <li key={meeting.id}>
         <MeetingTime meeting={meeting} zone={zone} locale={locale}/>
         <div className="mh-list-what"><strong>{meeting.title || t("meet.home.untitled")}</strong><span>{meeting.code}{meeting.call ? ` · ${t("meet.home.inProgress")}` : ""}</span></div>
+        {meeting.you === "host" && <AttendanceReports meeting={meeting.id}/>}
         <button type="button" className="mh-pill mh-pill-join" onClick={() => go(meeting.code)} disabled={off} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.join")}</button>
       </li>)}
     </ul>}

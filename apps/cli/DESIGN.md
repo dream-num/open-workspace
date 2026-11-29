@@ -40,6 +40,8 @@ pnpm cli events tail [--type <type>] [--interval <seconds>] [--once]
 
 SET-001 and SET-004 of [the first run](../../docs/requirements-first-run.md), on N0's one-machine start (`apps/server`).
 
+The first-start questions, feature descriptions, selection errors and confirmation follow the terminal's message language. The packaged command checks `LC_ALL`, `LC_MESSAGES` and `LANG` in that order, then uses the system locale. Simplified Chinese uses translated feature names and descriptions from each module, with English for a missing field. Other scripts and languages use English. Flags, answer files and saved selections always use the same feature IDs.
+
 **Choices** (`src/installer.ts`). `open-workspace start` on a data directory it has not set up asks two things in the terminal, then starts: where data is kept (`~/.open-workspace` proposed), and which features, as `pnpm install` asks in a checkout (scripts/features.mjs): the core ones listed and fixed, every other built one chosen to begin with, planned ones not offered, a feature that needs another bringing it along. The same choices are flags and a file, and then nothing is asked: `--data`, `--features drive,office` (the core added), `--yes` for what the list proposes, and `--answers FILE`:
 
 ```json

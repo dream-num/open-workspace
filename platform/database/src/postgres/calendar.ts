@@ -1,12 +1,46 @@
 import type { CalendarRepository } from "@open-workspace/calendar-server/repository";
 import {
-  businessCalendarRow, businessCalendarValues, businessCalendarVersionRow, businessCalendarVersionValues, calendarRow, calendarValues, eventRow, eventValues,
+  bookingValues, scheduleValues, businessCalendarRow, businessCalendarValues, businessCalendarVersionRow, businessCalendarVersionValues, calendarRow, calendarValues, eventRow, eventValues,
   type BusinessCalendarRow, type BusinessCalendarVersionRow, type CalendarRow, type EventRow,
 } from "../schema/calendar.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresCalendar(database: PostgresDatabase): CalendarRepository {
   return repositoryOf<CalendarRepository>(database, {
+    appointmentSchedules: async (on, workspace, calendar) =>
+      (await on.query<{data: string}>("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=$1 AND calendar_id=$2 ORDER BY id", [workspace, calendar])).rows.map(r => JSON.parse(r.data)),
+    async appointmentSchedule(on, workspace, id) {
+      const row = (await on.query<{data: string}>("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=$1 AND id=$2", [workspace, id])).rows[0];
+      return row && JSON.parse(row.data);
+    },
+    async publishedSchedule(on, id) {
+      const row = (await on.query<{data: string}>("SELECT data FROM calendar_appointment_schedules WHERE public_id=$1", [id])).rows[0];
+      return row && JSON.parse(row.data);
+    },
+    async putSchedule(on, s, expected) {
+      if (expected === null) return (await on.query("INSERT INTO calendar_appointment_schedules (workspace_id,id,calendar_id,public_id,version,data) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(workspace_id,id) DO NOTHING",
+        scheduleValues(s))).rowCount === 1;
+      return (await on.query("UPDATE calendar_appointment_schedules SET public_id=$1,version=$2,data=$3 WHERE workspace_id=$4 AND id=$5 AND calendar_id=$6 AND version=$7",
+        [s.publicId ?? null, s.version, JSON.stringify(s), s.workspace, s.id, s.calendar, expected])).rowCount === 1;
+    },
+    async guestRequest(on, publicId, request) {
+      const row = (await on.query<{data: string}>("SELECT data FROM calendar_guest_bookings WHERE public_id=$1 AND request_id=$2", [publicId, request])).rows[0];
+      return row && JSON.parse(row.data);
+    },
+    async booking(on, workspace, id) {
+      const row = (await on.query<{data: string}>("SELECT data FROM calendar_guest_bookings WHERE workspace_id=$1 AND id=$2", [workspace, id])).rows[0];
+      return row && JSON.parse(row.data);
+    },
+    async managedBooking(on, hash) {
+      const row = (await on.query<{data: string}>("SELECT data FROM calendar_guest_bookings WHERE manage_hash=$1", [hash])).rows[0];
+      return row && JSON.parse(row.data);
+    },
+    bookingsIn: async (on, workspace, calendar, from, to) =>
+      (await on.query<{data: string}>("SELECT data FROM calendar_guest_bookings WHERE workspace_id=$1 AND calendar_id=$2 AND cancelled=0 AND start_at<$3 AND end_at>$4", [workspace, calendar, to, from])).rows.map(r => JSON.parse(r.data)),
+    async putBooking(on, b) {
+      await on.query(`INSERT INTO calendar_guest_bookings (workspace_id,id,calendar_id,schedule_id,public_id,request_id,manage_hash,start_at,end_at,cancelled,data)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(workspace_id,id) DO UPDATE SET cancelled=excluded.cancelled,data=excluded.data`, bookingValues(b));
+    },
     calendars: async (on, workspace, owner) =>
       (await on.query<CalendarRow>("SELECT * FROM calendar_calendars WHERE workspace_id = $1 AND owner_id = $2 ORDER BY is_primary DESC, created_at, id", [workspace, owner])).rows.map(calendarRow),
     async calendar(on, workspace, id) {

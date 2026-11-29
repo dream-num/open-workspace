@@ -15,6 +15,10 @@ type Input = Record<string, unknown>;
 
 /** The members a call names by id, where the call reaches exactly those: Calendar invites the attendees given. */
 function namedMembers(capability: string, input: Input): string[] | undefined {
+  if (capability === "rtc.hand.lower" && Array.isArray(input.hands) && input.hands.length) {
+    const users = input.hands.map(hand => hand?.user);
+    return users.every(user => typeof user === "string") ? users : undefined;
+  }
   // Calendar creates invitations for precisely these member IDs. Updates can also notify earlier guests.
   if (capability !== "calendar.event.create" || !Array.isArray(input.attendees) || !input.attendees.length) return;
   return input.attendees.every(id => typeof id === "string") ? input.attendees as string[] : undefined;

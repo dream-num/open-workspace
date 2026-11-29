@@ -1,0 +1,33 @@
+import type { Transcript } from "@open-workspace/core/call-artifacts";
+import type { RecordingClock } from "@open-workspace/server-core/call-permissions";
+import { token } from "@open-workspace/server-core/module";
+
+export interface TranscriptRecord extends Transcript {
+  workspace: string;
+  owner: string;
+  call: string;
+  task: string;
+  clock?: RecordingClock;
+  /** Completed provider responses survive worker restarts and are never public task output. */
+  completedTracks: string[];
+}
+/** Only the changed words and personal attribution need a historical copy. */
+export interface PreviousPassage {
+  segmentId: string;
+  text: string;
+  confirmedUserId?: string;
+  edited?: Transcript["edited"];
+}
+export interface TranscriptStore {
+  get(workspace: string, id: string): Promise<TranscriptRecord | undefined>;
+  forSource(workspace: string, owner: string, recording: string, sourceRevision: number): Promise<TranscriptRecord | undefined>;
+  add(record: TranscriptRecord): Promise<boolean>;
+  put(record: TranscriptRecord, expectedRevision: number): Promise<boolean>;
+  remember(workspace: string, id: string, revision: number, previous: PreviousPassage): Promise<void>;
+  changesAfter(workspace: string, id: string, revision: number, latest: number): Promise<{ revision: number; previous: PreviousPassage }[]>;
+  atomically<T>(work: (store: TranscriptStore) => Promise<T>): Promise<T>;
+}
+export interface TranscriptRepository extends TranscriptStore {
+  editAtomically<T>(work: (store: TranscriptStore) => Promise<T>): Promise<T>;
+}
+export const TRANSCRIPTS = token<TranscriptRepository>("transcription.repository", "private transcript revisions and checkpointed microphone results");

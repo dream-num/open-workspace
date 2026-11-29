@@ -1,6 +1,6 @@
 import type { CalendarRepository } from "@open-workspace/calendar-server/repository";
 import {
-  businessCalendarRow, businessCalendarValues, businessCalendarVersionRow, businessCalendarVersionValues, calendarRow, calendarValues, eventRow, eventValues,
+  bookingValues, scheduleValues, businessCalendarRow, businessCalendarValues, businessCalendarVersionRow, businessCalendarVersionValues, calendarRow, calendarValues, eventRow, eventValues,
   type BusinessCalendarRow, type BusinessCalendarVersionRow, type CalendarRow, type EventRow,
 } from "../schema/calendar.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -33,6 +33,39 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
   const addAttendee = sql("INSERT INTO calendar_event_attendees (workspace_id, event_id, person_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING");
   const removeEvent = sql("DELETE FROM calendar_events WHERE workspace_id = ? AND id = ?");
   return repositoryOf<CalendarRepository>(database, {
+    appointmentSchedules: (workspace, calendar) => sql("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=? AND calendar_id=? ORDER BY id")
+      .all(workspace, calendar).map(r => JSON.parse((r as { data: string }).data)),
+    appointmentSchedule: (workspace, id) => {
+      const row = sql("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=? AND id=?").get(workspace, id);
+      return row && JSON.parse((row as { data: string }).data);
+    },
+    publishedSchedule: id => {
+      const row = sql("SELECT data FROM calendar_appointment_schedules WHERE public_id=?").get(id);
+      return row && JSON.parse((row as { data: string }).data);
+    },
+    putSchedule: (s, expected) => {
+      if (expected === null) return sql("INSERT INTO calendar_appointment_schedules (workspace_id,id,calendar_id,public_id,version,data) VALUES (?,?,?,?,?,?) ON CONFLICT(workspace_id,id) DO NOTHING")
+        .run(...scheduleValues(s)).changes === 1;
+      return sql("UPDATE calendar_appointment_schedules SET public_id=?,version=?,data=? WHERE workspace_id=? AND id=? AND calendar_id=? AND version=?")
+        .run(s.publicId ?? null, s.version, JSON.stringify(s), s.workspace, s.id, s.calendar, expected).changes === 1;
+    },
+    guestRequest: (publicId, request) => {
+      const row = sql("SELECT data FROM calendar_guest_bookings WHERE public_id=? AND request_id=?").get(publicId, request);
+      return row && JSON.parse((row as { data: string }).data);
+    },
+    booking: (workspace, id) => {
+      const row = sql("SELECT data FROM calendar_guest_bookings WHERE workspace_id=? AND id=?").get(workspace, id);
+      return row && JSON.parse((row as { data: string }).data);
+    },
+    managedBooking: hash => {
+      const row = sql("SELECT data FROM calendar_guest_bookings WHERE manage_hash=?").get(hash);
+      return row && JSON.parse((row as { data: string }).data);
+    },
+    bookingsIn: (workspace, calendar, from, to) =>
+      sql("SELECT data FROM calendar_guest_bookings WHERE workspace_id=? AND calendar_id=? AND cancelled=0 AND start_at<? AND end_at>?")
+        .all(workspace, calendar, to, from).map(r => JSON.parse((r as { data: string }).data)),
+    putBooking: b => void sql(`INSERT INTO calendar_guest_bookings (workspace_id,id,calendar_id,schedule_id,public_id,request_id,manage_hash,start_at,end_at,cancelled,data)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,id) DO UPDATE SET cancelled=excluded.cancelled,data=excluded.data`).run(...bookingValues(b)),
     calendars: (workspace, owner) => (owned.all(workspace, owner) as CalendarRow[]).map(calendarRow),
     calendar: (workspace, id) => { const row = one.get(workspace, id) as CalendarRow | undefined; return row && calendarRow(row); },
     putCalendar: (entry) => void putOne.run(...calendarValues(entry)),

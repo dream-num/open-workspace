@@ -39,6 +39,9 @@ test("on mediasoup: negotiation in order, objects made once, and codecs decided 
   const media = createMediaService({ engine, nodeId: "node-a" });
   context.after(() => media.close());
   assert.equal(engine.name, "mediasoup");
+  const { network } = await media.handle("node.describe", {});
+  assert.equal(network?.listenIp, "127.0.0.1");
+  assert.deepEqual(network?.ports, { first: port, last: port });
 
   const room = await media.handle("room.create", { callId: "call-1", epoch: 1, workspace: "acme", operationId: randomUUID() });
   assert.deepEqual(supportedCodecs(room.routerRtpCapabilities), { audio: ["audio/opus"], video: ["video/VP8", "video/H264"] }, "the router speaks the published matrix");
@@ -85,4 +88,40 @@ test("on mediasoup: negotiation in order, objects made once, and codecs decided 
   await assert.rejects(media.handle("producer.resume", { ...ada, producerHandle: mic.producerHandle }), refused("stale_epoch"));
   await assert.rejects(media.handle("producer.resume", { ...ada, epoch: 2, producerHandle: mic.producerHandle }), refused("not_found"));
   assert.deepEqual(media.inspect().map((entry) => [entry.epoch, entry.objects.length]), [[2, 0]]);
+});
+
+test("one room shares a native pipe per source and receiver router, and returns its capacity after the last listener", { skip: existsSync(workerBin) ? false : "the mediasoup worker binary is not installed" }, async t => {
+  const port = 44000 + Math.floor(Math.random() * 2000);
+  const engine = await createMediasoupEngine({ workers: 2, listenIp: "127.0.0.1", ports: port });
+  const media = createMediaService({ engine, nodeId: "node-a", singleRouterReceivers: 1, consumersPerWorker: 3 });
+  t.after(() => media.close());
+  const room = { callId: "large", epoch: 1 };
+  const { routerRtpCapabilities } = await media.handle("room.create", { ...room, workspace: "acme", operationId: randomUUID() });
+  const publisher = { ...room, endpointId: "presenter" };
+  const send = await media.handle("transport.create", { ...publisher, direction: "send", operationId: randomUUID() });
+  await media.handle("transport.connect", { ...publisher, transportHandle: send.transportHandle, dtlsParameters: dtls });
+  const { producerHandle } = await media.handle("producer.create", { ...publisher, transportHandle: send.transportHandle, kind: "audio", source: "microphone", rtpParameters: opus, operationId: randomUUID() });
+
+  const listeners = await Promise.all(["a", "b", "c", "d"].map(async endpointId => {
+    const endpoint = { ...room, endpointId };
+    const recv = await media.handle("transport.create", { ...endpoint, direction: "recv", operationId: randomUUID() });
+    return { ...endpoint, transportHandle: recv.transportHandle, port: recv.iceCandidates[0].port };
+  }));
+  assert.deepEqual(listeners.map(listener => listener.port), [port, port + 1, port, port + 1]);
+  const remote = listeners.filter(listener => listener.port === port + 1);
+  const subscribe = (listener: typeof listeners[number]) => media.handle("consumer.create", { ...listener, producerHandle, rtpCapabilities: routerRtpCapabilities, operationId: randomUUID() });
+  const forwarded = await Promise.all(remote.map(subscribe));
+  const local = await subscribe(listeners[0]);
+  const count = async () => (await media.handle("node.describe", {})).consumers;
+  assert.equal(await count(), 4, "two remote consumers, one local consumer and one shared source-side pipe");
+  for (let i = 0; i < remote.length; i++) {
+    await media.handle("consumer.close", { ...remote[i], consumerHandle: forwarded[i].consumerHandle });
+    assert.equal(await count(), i === 0 ? 3 : 1);
+  }
+  const again = await subscribe(remote[0]);
+  assert.equal(again.rtpParameters.codecs?.[0].mimeType, "audio/opus", "a fresh subscription can re-open the pipe");
+  await media.handle("producer.close", { ...publisher, producerHandle });
+  assert.equal(await count(), 0);
+  await assert.rejects(media.handle("consumer.resume", { ...listeners[0], consumerHandle: local.consumerHandle }), refused("not_found"));
+  await assert.rejects(media.handle("consumer.resume", { ...remote[0], consumerHandle: again.consumerHandle }), refused("not_found"));
 });

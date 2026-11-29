@@ -1,4 +1,4 @@
-import type { BusinessCalendarRecord, BusinessCalendarVersion, CalendarRecord, EventRecord } from "@open-workspace/calendar-server/repository";
+import type { AppointmentScheduleRecord, GuestAppointmentRecord, BusinessCalendarRecord, BusinessCalendarVersion, CalendarRecord, EventRecord } from "@open-workspace/calendar-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -84,7 +84,46 @@ const events = (big: string) => `
 /** L1's one step: calendars, events and whom they invite. */
 export const eventsMigration: Migration = { id: 173, name: "calendars, their events kept as series, and whom each invites", sqlite: events("INTEGER"), postgres: events("BIGINT") };
 
-export const calendarTables = ["calendar_business_calendars", "calendar_business_calendar_versions", "calendar_calendars", "calendar_events", "calendar_event_attendees"] as const;
+const appointmentTables = (big: string) => `
+  CREATE TABLE calendar_appointment_schedules (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    calendar_id TEXT NOT NULL,
+    public_id TEXT UNIQUE,
+    version INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    FOREIGN KEY (workspace_id, calendar_id) REFERENCES calendar_calendars (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX appointment_calendars ON calendar_appointment_schedules (workspace_id, calendar_id);
+  CREATE TABLE calendar_guest_bookings (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    calendar_id TEXT NOT NULL,
+    schedule_id TEXT NOT NULL,
+    public_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    manage_hash TEXT NOT NULL UNIQUE,
+    start_at ${big} NOT NULL,
+    end_at ${big} NOT NULL,
+    cancelled INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    UNIQUE (public_id, request_id),
+    FOREIGN KEY (workspace_id, schedule_id) REFERENCES calendar_appointment_schedules (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, calendar_id) REFERENCES calendar_calendars (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX guest_booking_range ON calendar_guest_bookings (workspace_id, calendar_id, start_at);
+`;
+export const appointmentMigration: Migration = { id: 286, name: "published Calendar appointment schedules and private guest bookings",
+  sqlite: appointmentTables("INTEGER"), postgres: appointmentTables("BIGINT") };
+
+export function scheduleValues(s: AppointmentScheduleRecord) { return [s.workspace, s.id, s.calendar, s.publicId ?? null, s.version, JSON.stringify(s)]; }
+export function bookingValues(b: GuestAppointmentRecord) {
+  return [b.workspace, b.id, b.calendar, b.schedule, b.publicId, b.requestId, b.manageHash, Date.parse(b.start), Date.parse(b.end), Number(b.cancelled), JSON.stringify(b)];
+}
+
+export const calendarTables = ["calendar_business_calendars", "calendar_business_calendar_versions", "calendar_calendars", "calendar_events", "calendar_event_attendees", "calendar_appointment_schedules", "calendar_guest_bookings"] as const;
 
 export interface CalendarRow { workspace_id: string; id: string; owner_id: string; is_primary: number | boolean; data: string; version: number | string; created_at: number | string; updated_at: number | string }
 export const calendarValues = (calendar: CalendarRecord) => {

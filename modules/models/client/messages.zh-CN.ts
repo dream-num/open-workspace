@@ -181,6 +181,8 @@ export default {
   "models.setup.allOn": "所有功能均已开启。",
   "models.setup.noProposal": "没有提议的模型：请设置其类型的默认模型，或在列表中开启并选择模型。",
   "models.setup.offer": "添加连接不会开启任何 AI 功能。请在快速设置中选择要开启的功能及其模型。",
+  "models.feature.calendar.scheduling.name": "日历时间建议",
+  "models.feature.calendar.scheduling.description": "根据本人和一名受邀成员的空闲时段推荐会议时间。模型只接收双方均有空的时段和填写的时间偏好。",
   "models.feature.copilot.assistant.name": "Copilot",
   "models.feature.copilot.assistant.description": "侧边栏中的助手：回答用户并代其操作，会发送用户的请求以及工作区工具为其返回的内容。",
   "models.feature.copilot.dictation.name": "Copilot 语音输入",

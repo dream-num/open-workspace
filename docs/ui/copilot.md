@@ -48,6 +48,8 @@ The workspace's panel is 412px wide in all three editors, as Gemini's is in the 
 
 Narrow windows follow the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)); Google's editors have no page for a phone browser.
 
+OWS uses the existing Slides suggestion list for **Summarize this slide**. The action reads the selected slide and its speaker notes. The presentation-wide option stays available alongside it. Google documents presentation summaries and suggested prompts in its desktop side panel. [Google Slides help](https://support.google.com/docs/answer/14355071?co=GENIE.Platform%3DDesktop)
+
 ## Shared Copilot layout (C1, measured on 2026-11-22)
 
 At 1440×900, light theme. Where a value is Gemini's, it is the measure above; where Gemini's side panel is not measured, the value is chosen and says so.
@@ -145,3 +147,7 @@ With flows (WA4, 2026-11-25), on the same page and with the same tokens, **not m
 | Approvals your agent gives for you | Under Settings, a group headed so in 14px/20px, its line in 12px/16px, then checkboxes 14px/20px with 8 px between box and words: "Every flow", then each flow that asked the person, by name | WSA-029 |
 
 Held by `tests/agent-flows.spec.ts`, written and not run in the batch that built it.
+
+In desktop Docs and Smart Docs, a saved selection offers two suggestions inside the existing side panel. A summary reads only that passage. When a model initially answers from the title, the panel withholds its guess and runs the selected-source read through the same authorization and audit checks as any other tool. A refused read ends the shortcut without an answer. A rewrite proposal shows plain text and a **Replace selected passage** button. The button applies the shown words to the range the author selected. If another edit moves the document on, the author must request a new suggestion. The [Google Docs writing workflow](https://support.google.com/docs/answer/13447609) offers review before insertion or replacement.
+
+In desktop Sheets, **Explain the selected cells** reads the current range. **Summarize this sheet** reads the active tab. Both keep the existing positions and appearance in the panel.

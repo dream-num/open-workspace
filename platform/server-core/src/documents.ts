@@ -1,3 +1,4 @@
+import type { MinutesDocumentRequest } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { FirstDaySamples } from "@open-workspace/core/setup";
@@ -75,7 +76,11 @@ export interface SavedContent { snapshot: unknown; preview: string }
 export const DOCUMENTS = token<Documents>("workspace.documents", "the files, for the modules that work on what is inside them");
 
 /** The latest committed editor revision, including changes not yet mirrored to Drive. */
-export const EDITOR_SNAPSHOTS = token<Pick<Documents, "read">>("office.snapshots", "current editor snapshots for authorized readers");
+export interface EditorSnapshots extends Pick<Documents, "read"> {
+  /** The editor's own download of an authorized native file. Unavailable when its format or export is not allowed. */
+  download?(caller: Caller, id: string): Promise<{ name: string; content: Uint8Array } | undefined>;
+}
+export const EDITOR_SNAPSHOTS = token<EditorSnapshots>("office.snapshots", "current editor snapshots for authorized readers");
 
 /** A native file prepared by Office in the worker, with a fresh server-generated id. */
 export interface PreparedFirstDayFile extends SavedContent { id: string; name: string }
@@ -98,3 +103,12 @@ export interface FirstDayFiles {
 }
 
 export const FIRST_DAY_FILES = token<FirstDayFiles>("drive.first-day-files", "the signed-in person's first-day files in their organization");
+
+
+/** Drive keeps one native document per person and exported revision. It never rewrites an existing file. */
+export interface MinutesDocuments {
+  find(caller: Caller, source: MinutesDocumentRequest): Promise<{ created: boolean; file?: string }>;
+  publish(caller: Caller, source: MinutesDocumentRequest, file: SavedContent & { id: string; name: string },
+    verifySource: () => Promise<void>): Promise<string>;
+}
+export const MINUTES_DOCUMENTS = token<MinutesDocuments>("drive.minutes-documents", "a protected personal document copied from a minutes revision");

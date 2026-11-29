@@ -162,7 +162,7 @@ export const actionsOf = (role: ParticipantRole, policy: CallPolicy = defaultCal
  */
 export const recordingActions = ["recording.start", "recording.stop", "recording.read", "recording.export", "recording.share"] as const;
 export const transcriptActions = ["transcript.create", "transcript.read", "transcript.edit", "transcript.export", "transcript.share"] as const;
-export const minutesActions = ["minutes.generate", "minutes.read", "minutes.edit", "minutes.share"] as const;
+export const minutesActions = ["minutes.generate", "minutes.read", "minutes.edit", "minutes.export", "minutes.share"] as const;
 export type ArtifactAction = (typeof recordingActions)[number] | (typeof transcriptActions)[number] | (typeof minutesActions)[number];
 
 /** A role on one artifact. A viewer reads; an editor also exports and makes what is derived from it; a manager shares. */
@@ -177,7 +177,7 @@ const neededRole: Record<ArtifactAction, ArtifactRole | "call"> = {
   "recording.start": "call", "recording.stop": "call",
   "recording.read": "viewer", "recording.export": "editor", "recording.share": "manager",
   "transcript.create": "editor", "transcript.read": "viewer", "transcript.edit": "editor", "transcript.export": "editor", "transcript.share": "manager",
-  "minutes.generate": "editor", "minutes.read": "viewer", "minutes.edit": "editor", "minutes.share": "manager",
+  "minutes.generate": "editor", "minutes.read": "viewer", "minutes.edit": "editor", "minutes.export": "editor", "minutes.share": "manager",
 };
 /** The role a person has on an artifact: its owner manages it; anyone else has what they were granted, or nothing. */
 export function artifactRole(access: ArtifactAccess, user: string): ArtifactRole | undefined {
@@ -246,6 +246,8 @@ export interface ParticipantView {
   endpoints: EndpointView[];
   /** A raised hand, with when it was raised. */
   hand?: number;
+  /** Current roster revision of a raised hand, for a moderator acting on the observed queue. */
+  handRevision?: number;
   /** What a host stopped: the participant turns it on again themselves, if the rules let them (RTC-012). */
   stopped: { audio: boolean; video: boolean; screen: boolean };
   joinedAt?: number;
@@ -390,6 +392,7 @@ export const participantViewSchema = {
     role: { enum: [...participantRoles] }, admission: { enum: [...admissionStates] },
     endpoints: { type: "array", items: endpointViewSchema },
     hand: { type: "integer", description: "When the hand was raised, in milliseconds since 1970." },
+    handRevision: { type: "integer", minimum: 1, description: "The current participant revision for a raised hand. Submit it with rtc.hand.lower." },
     stopped: { type: "object", required: ["audio", "video", "screen"], description: "What a host stopped.", properties: { audio: { type: "boolean" }, video: { type: "boolean" }, screen: { type: "boolean" } } },
     joinedAt: integer,
   },

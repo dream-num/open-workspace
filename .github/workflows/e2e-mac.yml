@@ -1,63 +1,51 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
-on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+name: Qualify 500 authenticated Meet participants on an isolated hosted Mac
+on: workflow_dispatch
+permissions:
+  contents: read
 jobs:
-  e2e:
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+  media:
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: bd506233bd5b5e5e092e47c15161f5fc14dcfaa0
+          persist-credentials: false
+      - name: Confirm the source and isolate the release evidence
+        run: |
+          test "$(git rev-parse HEAD)" = "bd506233bd5b5e5e092e47c15161f5fc14dcfaa0"
+          git rev-parse HEAD > "$RUNNER_TEMP/meet-capacity-source.json.txt"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir services/media install --ignore-workspace --frozen-lockfile
+      - name: Check the installed native worker and browser
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
-        uses: actions/upload-artifact@v4
+          test -x services/media/node_modules/mediasoup/worker/out/Release/mediasoup-worker
+          shasum -a 256 services/media/node_modules/mediasoup/worker/out/Release/mediasoup-worker services/media/pnpm-lock.yaml pnpm-lock.yaml tests/perf/meet-media-room.mts tests/perf/meet-room-device.ts > "$RUNNER_TEMP/meet-capacity-digests.txt"
+          node -p "require('./services/media/node_modules/mediasoup/package.json').version" > "$RUNNER_TEMP/meet-capacity-mediasoup-version.txt"
+          if [ "$RUNNER_OS" = macOS ]; then
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
+          else
+            google-chrome --version
+          fi
+      - name: Establish a smaller reference before a full room
+        run: node --test tests/perf/meet-media-room.mts
+        env:
+          MEET_PEOPLE: '32'
+          MEET_REPORT: ${{ runner.temp }}/meet-capacity-32.json
+      - name: Sample every receiver before leaving
+        run: node --test tests/perf/meet-media-room.mts
+        env:
+          MEET_PEOPLE: '500'
+          MEET_REPORT: ${{ runner.temp }}/meet-capacity-selected.json
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          name: meet-capacity
+          path: ${{ runner.temp }}/meet-capacity-*
+          retention-days: 2
+          if-no-files-found: warn

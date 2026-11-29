@@ -13,22 +13,12 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
           test "$(git rev-parse --show-toplevel)" = "$GITHUB_WORKSPACE"
-          ref=refs/remotes/pull/758/merge
-          if ! oid=$(git show-ref --verify --hash "$ref" 2>/dev/null); then
-            # show-ref also refuses a ref whose object disappeared in the interruption.
-            if ! oid=$(git rev-parse --verify "$ref" 2>/dev/null); then
-              echo "The interrupted pull request ref is absent."
-              exit 0
-            fi
-          fi
-          [[ "$oid" =~ ^[0-9a-f]{40}$ ]]
-          if git cat-file -e "$oid^{commit}" 2>/dev/null; then
-            echo "The pull request cache is already healthy."
-            exit 0
-          fi
+          test -d .git
+          test -d "$RUNNER_WORKSPACE"
+          test "$(dirname "$GITHUB_WORKSPACE")" = "$RUNNER_WORKSPACE"
           umask 077
-          printf '%s\n' "$oid" > "$RUNNER_TEMP/ow-interrupted-pr758-ref"
-          git update-ref --no-deref -d "$ref" "$oid"
-          if git rev-parse --verify --quiet "$ref" >/dev/null; then exit 1; fi
-          git cat-file -e HEAD^{commit}
-          echo "Cleared only the stale PR 758 merge reference. The current checkout is readable."
+          saved=$(mktemp -d "$RUNNER_WORKSPACE/.ow-interrupted-checkout.XXXXXXXX")
+          mv -- .git "$saved/git"
+          test -d "$saved/git/objects"
+          test ! -e .git
+          echo "Preserved the interrupted runner Git directory outside its checkout. The next job will fetch a fresh copy."

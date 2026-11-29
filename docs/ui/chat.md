@@ -157,15 +157,14 @@ The recipient picker (`platform/client-core/src/people/RecipientPicker.tsx`) tak
 
 **Not compared.** Google Chat's and Slack's conversation with oneself (Slack's "you" row and its "Send to yourself"), Google Chat's "Find people, spaces and apps" and Slack's "Share message" picker were not opened or measured for BR1: the machine it was built on had no access to the products. A later reading should measure the share pickers' row heights and section headings and Slack's own-conversation header, and record them here.
 
-## Reviewing an assistant reply in desktop Chat
-
-Google's desktop Chat help describes opening Ask Gemini from the top right, requesting a summary and inserting a suggestion into Chat. Google's current account variants differ in whether they use the side panel. The direct-message header and summary entry of the observed Google Chat are measured above. [Google Chat Help](https://support.google.com/chat/answer/15345722)
-
-Open Workspace reuses its existing Ask Copilot panel. In the production desktop browser at 1440×900 CSS pixels, the open panel measured 360×900 and its “Use in Chat draft” button measured 327×38. Selecting the suggestion appended the answer to the existing personal draft. Two signed-in members verified that the edited text reached the recipient only after a separate Send. The [browser qualification](../../tests/chat-assistant.spec.ts) attaches its measured controls and desktop capture. The live paid Google assistant control was not measured in this qualification.
-
-
 ### Forwarding a single message
 
 The desktop message toolbar puts Forward in More options. The popup follows the measured Google Chat More menu above (183px minimum width, 16px corners, 8px vertical padding and 32px rows). The recipient field uses the workspace's shared picker. Before sending, the sender reviews the rendered text and the access of each attachment for each destination. A delivered native copy includes the original conversation, author and local time. Its source link is visible to readers who can still open the original.
 
 The organization’s file-copy controls are in Admin › Apps › Chat. The target list uses the same platform and conversation names as the recipient picker. The size and target settings each have their own Save action. At 390px viewport width the form fits without horizontal overflow. The browser test attaches the preview and the phone policy screen to the test report.
+
+## Reviewing an assistant reply in desktop Chat
+
+Google's desktop Chat help describes opening Ask Gemini from the top right, requesting a summary and inserting a suggestion into Chat. Google's current account variants differ in whether they use the side panel. The direct-message header and summary entry of the observed Google Chat are measured above. [Google Chat Help](https://support.google.com/chat/answer/15345722)
+
+Open Workspace reuses its existing Ask Copilot panel. In the production desktop browser at 1440×900 CSS pixels, the open panel measured 360×900 and its “Use in Chat draft” button measured 327×38. Selecting the suggestion appended the answer to the existing personal draft. Two signed-in members verified that the edited text reached the recipient only after a separate Send. The [browser qualification](../../tests/chat-assistant.spec.ts) attaches its measured controls and desktop capture. The live paid Google assistant control was not measured in this qualification.

@@ -2,6 +2,22 @@ import type { CatalogEntry } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { MailAction, ResolvedContext } from "@open-workspace/copilot-contracts";
 
+/** Keep only the selected thread's oldest-first message bodies and authors for its summary. */
+function summarySource(result: unknown) {
+  if (!result || typeof result !== "object" || !("subject" in result) || typeof result.subject !== "string" ||
+      !("messages" in result) || !Array.isArray(result.messages) || !result.messages.length) {
+    throw new WorkspaceError("invalid_input", "The selected conversation has no readable messages.");
+  }
+  const messages = result.messages.map((message: unknown) => {
+    if (!message || typeof message !== "object" || !("text" in message) || typeof message.text !== "string" ||
+        !("from" in message) || typeof message.from !== "string") {
+      throw new WorkspaceError("invalid_input", "The selected conversation contains an unreadable message.");
+    }
+    return { from: message.from, text: message.text };
+  });
+  return JSON.stringify({ subject: result.subject, messages });
+}
+
 /** The two shortcuts act only on the open thread. Each tool still runs as the caller through ordinary Mail authorization. */
 export function mailConversation(action: MailAction, context?: ResolvedContext) {
   const [source] = context?.contentRefs ?? [];
@@ -13,6 +29,7 @@ export function mailConversation(action: MailAction, context?: ResolvedContext) 
   }
   const draft = action === "draftReply";
   return {
+    ...(!draft && { summarySource }),
     allows(entry: CatalogEntry) { return entry.id === "mail.thread.get" || draft && entry.id === "mail.draft.save"; },
     check(id: string, input: Record<string, unknown>) {
       const sameThread = id === "mail.thread.get" ? input.message === message

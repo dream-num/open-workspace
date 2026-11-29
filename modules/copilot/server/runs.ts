@@ -448,6 +448,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             return { text: clip(JSON.stringify(live.setup), TOOL_TEXT), isError: false };
           }
           if (live.setup && (entry.oneTimeResult || entry.id === "admin.setting.change")) return { text: "The confirmed operation completed.", isError: false };
+          if (live.bounded?.summarySource && entry.id === "mail.thread.get") {
+            const text = live.bounded.summarySource(output);
+            if (text.length > TOOL_TEXT) throw new WorkspaceError("invalid_input", "The full conversation is too long for this summary.");
+            return { text, isError: false };
+          }
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
           forgetTaskReads(live.record);
@@ -1042,6 +1047,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
+          ...(input.mailAction === "summarizeConversation" && { summarizeMail: true }),
           ...(input.chatAction === "draftChatReply" && { replyToChat: true }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),
           async authorize(readCalls: readonly string[]) {

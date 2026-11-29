@@ -26,7 +26,7 @@ function scriptedModels(answers: (Partial<GenerateResult> & { delayMs?: number }
         if (next.delayMs) await new Promise((resolve) => setTimeout(resolve, next.delayMs));
       }
       if (input.signal?.aborted) throw new Error("The call was stopped.");
-      return { text: next.text ?? "", output: next.output, toolCalls: next.toolCalls ?? [], finish: next.toolCalls?.length ? "tool-calls" : "stop", usage: { inputTokens: 10, outputTokens: 5 } } satisfies GenerateResult;
+      return { text: next.text ?? "", output: next.output, toolCalls: next.toolCalls ?? [], finish: next.finish ?? (next.toolCalls?.length ? "tool-calls" : "stop"), usage: { inputTokens: 10, outputTokens: 5 } } satisfies GenerateResult;
     },
   };
   return { models: service as unknown as ModelService, asked };
@@ -126,6 +126,29 @@ test("a Mail reply finishes only after saving one unsent draft through its write
       assert.equal(asked[2].tools, undefined);
     }
     assert.equal(asked.length, outcome === "tool proposal" || outcome === "budget exhausted" ? 2 : 3);
+  }
+});
+
+test("a Mail summary withholds the answer until the full response and current read grant are checked", async () => {
+  const read = { id: "read", name: "mail_thread_get", input: { mailbox: "group", message: "dispatch" } };
+  const thread: AgentTool = { ...sheetRead, name: read.name, capability: "mail.thread.get", input: { type: "object" },
+    execute: async () => ({ text: "The last message moved the pickup.", isError: false }) };
+  for (const outcome of ["allowed", "revoked", "truncated", "another call"]) {
+    const result = { text: "The pickup moved to Friday.", ...(outcome === "truncated" && { finish: "length" as const }),
+      ...(outcome === "another call" && { toolCalls: [{ ...read, id: "another" }] }) };
+    const { models, asked } = scriptedModels([{ toolCalls: [read] }, result]);
+    const { hooks, events } = recorder();
+    let checksAfterRead = 0;
+    const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 3,
+      sourceRead: { name: thread.name, input: read.input, summarizeMail: true, async authorize(calls) {
+        if (calls.length && ++checksAfterRead === 2 && outcome === "revoked") throw Error("The mailbox read grant was withdrawn.");
+      } },
+    }, [thread], hooks);
+    const final = await run.done;
+    assert.equal(asked.length, 2);
+    assert.equal(asked[1].tools, undefined);
+    assert.deepEqual([final.state, final.answer], outcome === "allowed" ? ["done", result.text] : ["failed", ""]);
+    if (outcome !== "allowed") assert.doesNotMatch(JSON.stringify(events), /Friday/);
   }
 });
 

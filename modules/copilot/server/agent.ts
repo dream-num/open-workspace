@@ -66,6 +66,8 @@ export interface AgentTask {
     replyDraft?: { name: string; input: Record<string, unknown> };
     /** Chat returns reviewed text to its composer and requires no second capability. */
     replyToChat?: boolean;
+    /** Finish the approved Mail read with the conversation in chronological order. */
+    summarizeMail?: boolean;
   };
   /** How many model calls the run may make. */
   maxTurns: number;

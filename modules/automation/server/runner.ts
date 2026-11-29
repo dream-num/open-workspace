@@ -142,6 +142,8 @@ export interface RunnerOptions {
   registry: CapabilityRegistry;
   blocked(workspace: string): Promise<readonly string[]>;
   limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
+  /** Recheck the selected Chat and its message as the account that enabled the flow. */
+  acceptsChat?(context: ExecutionContext, definition: FlowDocument, event: EventEnvelope): Promise<boolean>;
   /** The steps the engine runs itself, by their capability's id. */
   steps?: Readonly<Record<string, EngineStep>>;
   /**
@@ -759,6 +761,11 @@ export function startRunner(options: RunnerOptions) {
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
       if (startsOnAgent(revision.definition)) continue;
+      if (event.type === "chat.message.created") {
+        if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;
+        const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
+        if (!await options.acceptsChat?.(reader, revision.definition, event)) continue;
+      }
       const limits = await options.limits(flow.workspace);
       const at = now();
       const run: DocumentRun = {

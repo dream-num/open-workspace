@@ -953,7 +953,28 @@ export function createChat(deps: ChatDeps) {
 
     async message(context: ExecutionContext, input: { conversation: string; message: string }) {
       const { conversation, member } = await within(context, input.conversation);
-      return (await messageViews(context, conversation, member, [await oneMessage(context, conversation, member, input.message)]))[0];
+      const flow = context.channel === "automation";
+      if (flow && conversation.encrypted) throw messageNotFound();
+      const stored = await oneMessage(context, conversation, member, input.message);
+      const [view] = await messageViews(context, conversation, member, [stored]);
+      if (flow) {
+        // Matrix can answer after the source or the reader's standing changed. Check the local index before releasing its text.
+        let reader = context;
+        if (context.actor.kind === "person") {
+          const role = memberships?.roles
+            ? (await memberships.roles(context.workspace, [context.actor.id])).get(context.actor.id)
+            : (await memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
+          if (!role) throw notFound();
+          reader = { ...context, role };
+        }
+        const current = await within(reader, input.conversation);
+        if (current.conversation.encrypted || current.conversation.room !== conversation.room) throw messageNotFound();
+        const latest = await oneMessage(reader, current.conversation, current.member, input.message);
+        if (latest.removedAt !== stored.removedAt) throw messageNotFound();
+        if ((latest.editEvent ?? latest.eventId) !== (stored.editEvent ?? stored.eventId))
+          throw new WorkspaceError("unavailable", "The message changed while Chat was reading it. Read it again.", { retryable: true });
+      }
+      return view;
     },
 
     /** Where a link leads now (CHAT-013, CHAT-044): the conversation, the thread and the message, each still there or not. */

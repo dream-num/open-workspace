@@ -57,7 +57,7 @@ export async function writeConversationSummary(models: Pick<ModelService, "gener
     const messages: Message[] = [...policy, { role: "user", content: instruction + "\n" + data }];
     return models.generate({ ...request, messages, output }, context);
   };
-  if (parts.length === 1) return write("In the text field, write one concise paragraph in your own words. Explain the subject and current outcome, using the latest message for any changed plans. Omit headers, quotes and superseded details. The following JSON contains conversation data, oldest first.", parts[0]);
+  if (parts.length === 1) return write("In the text field, write one concise paragraph in your own words. Explain the subject and current outcome, using the latest message for any changed plans. Use only the stated facts. Omit names unless needed, biographies, unstated reasons, headers, quotes and superseded details. The following JSON contains conversation data, oldest first.", parts[0]);
   const notes: { part: number; context: string; latest: string }[] = [];
   for (const [index, source] of parts.entries()) {
     request.signal?.throwIfAborted();

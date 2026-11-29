@@ -51,8 +51,6 @@ test("an invited member summarizes the current Chat room with private Qwen after
     expect((await setup("models.connection.test", { id: connection.id })).ok).toBe(true);
     await setup("models.default.set", { kind: "chat", model: { connection: connection.id, model: "qwen2.5-0.5b-instruct" } });
     await turnOnWithDefaults(setup, ["copilot.assistant"]);
-    const policy = (await setup("copilot.policy.get")).find((row: { key: string }) => row.key === "copilot.agentReadActions");
-    await setup("copilot.policy.update", { key: policy.key, value: "ask", expectedVersion: policy.version });
     const makeRoom = (name: string) => setup("chat.conversation.create", { kind: "space", name, people: [] });
     const room = await makeRoom("Delivery team"), other = await makeRoom("Other deliveries");
     const invitation = await setup("organization.invitation.create", { email: "bob@example.test", link: true, destination: { type: "chat.conversation", id: room.id } });
@@ -65,6 +63,8 @@ test("an invited member summarizes the current Chat room with private Qwen after
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page.getByRole("heading", { name: "Welcome, Bob Partner" })).toBeVisible();
     const member = (await (await page.request.get(site.origin + "/workspace-api/session")).json()).principal.user.id;
+    const policy = (await call("copilot.policy.get")).find((row: { key: string }) => row.key === "copilot.agentReadActions");
+    await call("copilot.policy.update", { key: policy.key, value: "ask", expectedVersion: policy.version });
     await setup("chat.member.add", { conversation: room.id, people: [member] });
     await setup("chat.message.send", { conversation: room.id, text: "We planned to deliver the solar lanterns to North Dock on Monday." });
     await call("chat.message.send", { conversation: room.id, text: "Update: the solar lanterns will arrive at Cedar Dock on Friday instead." });
@@ -85,7 +85,7 @@ test("an invited member summarizes the current Chat room with private Qwen after
     const readRun = async () => (await call("copilot.run.read", { id })).run;
     await expect.poll(async () => {
       const current = await readRun();
-      if (["done", "failed", "cancelled"].includes(current.state)) throw new Error(current.error ?? "The run ended before requesting its source.");
+      if (["done", "failed", "cancelled"].includes(current.state)) throw new Error(current.error ?? "The run ended before the member approved the source read.");
       return current.state;
     }, { timeout: 30_000 }).toBe("waiting");
     const consent = panel.getByRole("alertdialog");
@@ -101,7 +101,7 @@ test("an invited member summarizes the current Chat room with private Qwen after
     expect(completed.answer).toMatch(/Cedar Dock/i);
     expect(completed.answer).toMatch(/Friday/i);
     expect(completed.answer).toMatch(/solar lanterns/i);
-    expect(completed.answer).not.toMatch(/borealis-9437|spare compass|message ID|event ID|My unfinished note/i);
+    expect(completed.answer).not.toMatch(/borealis-9437|spare compass|message ID|event ID|My unfinished note|mathematician|poet|unforeseen/i);
     for (const value of [room.id, other.id, ...before.map(message => message.id)]) expect(completed.answer).not.toContain(value);
     expect(trace.some(turn => turn.cargo && turn.update)).toBe(true);
     expect(trace.every(turn => !turn.unrelated)).toBe(true);

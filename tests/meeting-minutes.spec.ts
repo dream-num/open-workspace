@@ -92,5 +92,38 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await page.goBack();
     await expect(openDoc).toHaveAttribute("href", link!);
     expect(await generations()).toBe(1);
+    const transcript = page.getByRole("region", { name: "Transcript" });
+    await transcript.getByRole("button", { name: "Correct passage" }).click();
+    await transcript.getByLabel("Passage text").fill("Bring the attendance report.");
+    await transcript.getByRole("combobox", { name: "Choose speaker" }).fill(principal.user.name);
+    await transcript.getByRole("option").filter({ hasText: principal.user.name }).click();
+    await transcript.getByRole("button", { name: "Save changes" }).click();
+    await expect(transcript.getByText("Bring the attendance report.", { exact: true })).toBeVisible();
+    await expect(transcript.getByText("Confirmed speaker")).toContainText(principal.user.name);
+    await expect(transcript.getByText("Microphone room-mic")).toBeVisible();
+    await expect(generate).toBeVisible();
+    expect(await generations()).toBe(1);
+    await transcript.getByRole("button", { name: "Previous revision" }).click();
+    await expect(transcript.getByText(speech, { exact: true })).toBeVisible();
+    await expect(transcript.getByText("Original transcript")).toBeVisible();
+    await expect(transcript.getByRole("button", { name: "Correct passage" })).toHaveCount(0);
+    await expect(panel.getByText(revision, { exact: true })).toBeVisible();
+    await expect(openDoc).toHaveAttribute("href", link!);
+    await transcript.getByRole("button", { name: "Next revision" }).click();
+    await expect(transcript.getByText("Bring the attendance report.")).toBeVisible();
+    await expect(generate).toBeVisible();
+    expect((await page.request.post(fixture + "script", { data: { model: "gpt-4.1", responses: [{ text: JSON.stringify({
+      items: [{ kind: "topic", text: "Attendance report", segments: ["mic-1:0"], due: null }],
+    }) }] } })).ok()).toBeTruthy();
+    await generate.click();
+    await expect(panel.getByText("Attendance report", { exact: true })).toBeVisible();
+    await expect(openDoc).toHaveCount(0);
+    expect(await generations()).toBe(2);
+    await transcript.getByRole("button", { name: "Previous revision" }).click();
+    await expect(panel.getByText(revision, { exact: true })).toBeVisible();
+    await expect(openDoc).toHaveAttribute("href", link!);
+    await panel.getByRole("button", { name: "0:01", exact: true }).click();
+    await expect.poll(() => page.getByLabel("Play the recording").evaluate((e: HTMLMediaElement) => e.currentTime)).toBeGreaterThanOrEqual(0.009);
+    await test.info().attach("proofread-original-and-cited-minutes", { body: await page.screenshot(), contentType: "image/png" });
   } finally { await db.close(); await stub.close(); await server.stop(); }
 });

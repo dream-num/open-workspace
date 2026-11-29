@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import type { RecordingView, Transcript } from "@open-workspace/core/call-artifacts";
 
 import { RecordingMinutes, RecordingTime } from "./RecordingMinutes";
+import { TranscriptPassage } from "./TranscriptPassage";
 import { useRecordingResult } from "./recording-result";
 
 export function RecordingTranscript({ recording, play }: { recording: RecordingView; play(track: string, seconds: number): void }) {
   const t = useT();
   const [installed, setInstalled] = useState(false), [loaded, setLoaded] = useState(false);
   const [id, setId] = useState<string>();
-  const { result, problem: readProblem } = useRecordingResult<Transcript>("transcription.transcript.get", "transcript", id);
+  const [revision, setRevision] = useState<number>();
+  const { result, problem: readProblem, refresh } = useRecordingResult<Transcript>("transcription.transcript.get", "transcript", id, revision);
   const [problem, setProblem] = useState<string>(), [pending, setPending] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -52,11 +55,18 @@ export function RecordingTranscript({ recording, play }: { recording: RecordingV
     {(problem || readProblem) && <p role="alert">{problem || readProblem}</p>}
     {result && <>
       <p role="status">{t(`meet.transcript.state.${result.state}`)}</p>
+      {result.state === "ready" && result.originalRevision !== undefined && result.latestRevision !== undefined && <>
+        <p>{result.revision === result.originalRevision ? t("meet.transcript.original") : t("meet.transcript.version", { revision: result.revision })}
+          {result.edited && <> · {t("meet.transcript.editedBy")} <PersonName id={result.edited.by}/></>}</p>
+        {result.revision < result.latestRevision && <p role="status">{t("meet.transcript.older")}</p>}
+        {result.revision > result.originalRevision && <button type="button" disabled={pending} onClick={() => setRevision(result.revision - 1)}>{t("meet.transcript.previous")}</button>}
+        {result.revision < result.latestRevision && <button type="button" disabled={pending} onClick={() => setRevision(result.revision + 1 === result.latestRevision ? undefined : result.revision + 1)}>{t("meet.transcript.next")}</button>}
+      </>}
       {result.segments.length > 0 && <ol>{result.segments.map(segment =>
         <li key={segment.segmentId}>
           <RecordingTime segment={segment} recording={recording} play={play}/>{" "}
           <span>{t("meet.transcript.endpoint", { endpoint: segment.speaker.endpointId ?? segment.sourceTrack })}</span>
-          <p lang={segment.language}>{segment.text}</p>
+          <TranscriptPassage key={result.revision} transcript={result.id} revision={result.revision} segment={segment} writable={Boolean(result.you?.edit)} refresh={refresh}/>
         </li>)}</ol>}
       {result.you?.export && <button type="button" disabled={pending} onClick={() => void exportSubtitles()}>{t("meet.transcript.download")}</button>}
       {result.state === "ready" && !result.segments.length && <p>{t("meet.transcript.silence")}</p>}

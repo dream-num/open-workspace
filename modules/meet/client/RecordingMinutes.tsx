@@ -34,7 +34,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
     void serverStatus().then(async status => {
       if (!live || !status?.modules || !("minutes" in status.modules)) return;
       setNativeEditor("exchange" in status.modules);
-      const found = await callCapability<{ summary?: string; canGenerate?: boolean }>("minutes.summary.find", { transcript: transcript.id });
+      const found = await callCapability<{ summary?: string; canGenerate?: boolean }>("minutes.summary.find", { transcript: transcript.id, revision: transcript.revision });
       if (live) { setId(found.summary); setAvailable(Boolean(found.summary || found.canGenerate)); }
     }).catch(() => { /* An unavailable optional module contributes no reader. */ });
     return () => { live = mounted.current = false; };
@@ -42,7 +42,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
   async function generate() {
     setPending(true); setProblem(undefined);
     try {
-      const created = await callCapability<{ summary: string }>("minutes.summary.generate", { transcript: transcript.id });
+      const created = await callCapability<{ summary: string }>("minutes.summary.generate", { transcript: transcript.id, expectedRevision: transcript.revision });
       if (mounted.current) setId(created.summary);
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) setPending(false); }

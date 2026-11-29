@@ -1,6 +1,15 @@
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { forwardingRuleSchema, type ForwardingRule, type RuleRecipient } from "@open-workspace/core/recipient";
 
+export const forwardRuleChanged = "chat.forwardrule.changed";
+
+export const forwardPolicySettings = {
+  scope: "chat.forward.outsideScope", guests: "chat.forward.roomsWithGuests", destinations: "chat.forward.allowedDestinations",
+} as const;
+
+/** Each entry scopes one target to one source conversation. The literal * permits all sources and targets. */
+export const forwardDestinationKey = (source: string, target: string) => JSON.stringify([source, target]);
+
 /** A named destination is visible to source members. A missing roster means the provider cannot identify the members. */
 export interface ForwardRuleView {
   rule: ForwardingRule;

@@ -1,0 +1,198 @@
+import { forwardRuleChanged } from "@open-workspace/chat-contracts";
+import { createHash } from "node:crypto";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { RuleStopReason } from "@open-workspace/core/recipient";
+import { ruleActor, ruleActorId, type ChatForwardReview, type ChatTargets } from "@open-workspace/server-core/chat-targets";
+import { conversationRoute } from "@open-workspace/core/navigation";
+import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { Events } from "@open-workspace/server-core/events";
+import type { chatForwarding } from "./forward.ts";
+import { forwardStopReasons } from "./forward-rules.ts";
+import type { ChatProvider } from "./provider.ts";
+import { systemContext } from "./projection.ts";
+import type { StoredForwardRule, StoredMessage } from "./repository.ts";
+import type { Chat } from "./service.ts";
+
+/** One persisted pending message per rule. Later room activity or a replay cannot overtake its terminal receipt. */
+export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof chatForwarding>, provider: ChatProvider,
+  targets: () => ChatTargets | undefined, events?: Pick<Events, "publish">, now = Date.now, notifications?: Pick<Notifications, "notify">) {
+  const repo = chat.repository;
+  const system = (row: StoredForwardRule): ExecutionContext => ({ ...systemContext(row.workspace), actor: ruleActor({ id: row.rule.id, name: "Automatic forwarding" }) });
+  async function creator(row: StoredForwardRule): Promise<ExecutionContext | undefined> {
+    const user = row.rule.createdBy, source = row.rule.source.conversation;
+    const member = await repo.conversationMembership(row.workspace, source, user);
+    const role = (await chat.rolesOf(row.workspace, [user])).get(user);
+    if (!role || role === "guest" || !member || member.conversation.deletedAt || member.member.state !== "active" || member.member.role !== "manager") return;
+    return { ...systemContext(row.workspace), role, actor: { id: user, name: user, kind: "person" }, scopes: ["read", "write"] };
+  }
+  async function stop(row: StoredForwardRule, why: RuleStopReason) {
+    await repo.atomically(row.workspace, async store => {
+      const live = await store.forwardingRule(row.workspace, row.rule.id);
+      if (!live || live.removed || live.version !== row.version || live.rule.state !== "active") return;
+      const at = now();
+      live.rule.state = "stopped";
+      live.rule.stopped = { why, reason: forwardStopReasons[why], at };
+      live.rule.changedAt = at;
+      live.version += 1;
+      delete live.pending;
+      await store.putForwardingRule(live);
+      if (notifications) {
+        const managers = (await store.members(row.workspace, live.rule.source.conversation))
+          .filter(member => member.state === "active" && member.role === "manager").map(member => member.user);
+        if (managers.length) await notifications.notify(system(live), {
+          recipients: managers, app: "chat", category: "forwarding", key: `chat-forwardrule:${live.rule.id}:${live.version}`,
+          title: { id: "chat.ruleStopped.title" }, body: { id: `chat.ruleStopped.${why}` },
+          link: `/#${conversationRoute(live.rule.source.conversation)}`, resource: { type: "chat.conversation", id: live.rule.source.conversation },
+        });
+      }
+      await events?.publish(system(live), forwardRuleChanged, { conversation: live.rule.source.conversation, rule: live.rule.id, version: live.version, state: "stopped" },
+        { id: `chat-forwardrule:${live.rule.id}:${live.version}`, subject: live.rule.source.conversation });
+    });
+  }
+  async function admission(row: StoredForwardRule) {
+    const actor = await creator(row);
+    if (!actor) return { why: "policy" as const };
+    const ref = row.rule.recipients[0], source = row.rule.source.conversation;
+    const room = await chat.within(actor, source);
+    if (ref.kind === "target" || ref.kind === "outsidePerson") {
+      if (room.conversation.encrypted) return { why: "encrypted" as const };
+      const why = await forward.outsideRefusal(row.workspace, source, ref.id);
+      if (why) return { why };
+    }
+    const place = await forward.resolve(actor, ref, { purpose: "rule", from: source }, Boolean(room.conversation.encrypted));
+    if (place.refusal && ref.kind === "target") {
+      const destination = targets();
+      if (!destination) return { why: "connectionOff" as const };
+      const why = await destination.ruleRefusal?.(system(row), ref.id, { purpose: "rule", from: source, rule: { id: row.rule.id, creator: row.rule.createdBy } });
+      return { why: why ?? "targetRemoved" as const };
+    }
+    if (place.refusal || place.routingVersion !== row.routingVersion) return { why: "targetRemoved" as const };
+    return { actor, place };
+  }
+  async function progress(row: StoredForwardRule, position: number) {
+    await repo.atomically(row.workspace, async store => {
+      const live = await store.forwardingRule(row.workspace, row.rule.id);
+      if (!live || live.removed || live.version !== row.version || live.rule.state !== "active" || live.position !== row.position) return;
+      if (live.pending && live.pending.position !== position) return;
+      live.position = position;
+      delete live.pending;
+      await store.putForwardingRule(live);
+      await events?.publish(system(live), "chat.forwardrule.progressed", { conversation: live.rule.source.conversation, rule: live.rule.id },
+        { id: `chat-rule-progress:${live.rule.id}:${live.version}:${position}`, subject: live.rule.source.conversation });
+    });
+  }
+  async function verified(context: ExecutionContext, target: string, review: ChatForwardReview) {
+    const stamp = review.rule;
+    if (!stamp || context.actor.kind !== "system" || context.actor.id !== ruleActorId(stamp.id)) return;
+    const row = await repo.forwardingRule(context.workspace, stamp.id);
+    if (!row || row.removed || row.version !== stamp.version || row.rule.state !== "active" || row.pending?.message !== review.message ||
+      row.pending.position !== stamp.position || row.rule.source.conversation !== review.conversation || row.rule.recipients[0].id !== target) return;
+    return row;
+  }
+  async function plan(row: StoredForwardRule, actor: ExecutionContext, message: string) {
+    return forward.plan(actor, { conversation: row.rule.source.conversation, message, recipients: [{ recipient: row.rule.recipients[0] }] }, false, "rule");
+  }
+  async function resolve(context: ExecutionContext, target: string, review: ChatForwardReview) {
+    const row = await verified(context, target, review);
+    if (!row) return;
+    const allowed = await admission(row);
+    if (!allowed.actor) { await stop(row, allowed.why); return; }
+    const checked = await plan(row, allowed.actor, review.message);
+    const entry = checked.destinations[0];
+    if (entry.shown.refusal || entry.place.target?.id !== target || checked.preview !== review.fingerprint) return;
+    if (!await verified(context, target, review)) return;
+    return { text: entry.shown.text };
+  }
+  async function finished(context: ExecutionContext, target: string, review: ChatForwardReview, result: { sent: true } | { sent: false; why: string }) {
+    const row = await verified(context, target, review);
+    if (!row) return;
+    if (result.sent) await progress(row, review.rule!.position);
+    else await stop(row, result.why === "removed" ? "targetRemoved" : result.why === "connection_off" ? "connectionOff" : result.why === "not_allowed" ? "policy" : "other");
+  }
+  async function send(row: StoredForwardRule, message: StoredMessage, actor: ExecutionContext) {
+    const checked = await plan(row, actor, message.id);
+    const entry = checked.destinations[0];
+    if (entry.shown.refusal) { await stop(row, "policy"); return; }
+    const marker = createHash("sha256").update(JSON.stringify([row.workspace, row.rule.id, row.version, message.position])).digest("hex");
+    const place = entry.place, ref = row.rule.recipients[0], source = row.rule.source.conversation;
+    const claim = await repo.atomically(row.workspace, async store => {
+      const live = await store.forwardingRule(row.workspace, row.rule.id);
+      if (!live || live.removed || live.version !== row.version || live.position !== row.position || live.rule.state !== "active") return false;
+      if (live.pending) return live.pending.position === message.position;
+      live.pending = { message: message.id, position: message.position };
+      await store.putForwardingRule(live);
+      return true;
+    });
+    if (!claim) return;
+    if (place.target) {
+      const destination = targets();
+      if (!destination) { await stop(row, "connectionOff"); return; }
+      const review: ChatForwardReview = { conversation: source, message: message.id, recipient: ref, copies: [], fingerprint: checked.preview, operation: marker,
+        files: entry.shown.files.map(file => ({ id: file.id, mode: file.mode })), rule: { id: row.rule.id, version: row.version, position: message.position } };
+      const [queued] = await destination.send(system(row), [place.target.id], entry.shown.text, { purpose: "rule", from: source, message: message.id,
+        delivery: marker, review, rule: { id: row.rule.id, creator: row.rule.createdBy } });
+      if (!queued) { await stop(row, "targetRemoved"); return; }
+      await repo.atomically(row.workspace, async store => {
+        const live = await store.forwardingRule(row.workspace, row.rule.id);
+        if (!live || live.version !== row.version || live.pending?.position !== message.position || live.pending.task === queued.task) return;
+        live.pending.task = queued.task;
+        await store.putForwardingRule(live);
+      });
+      return;
+    }
+    let roomId: string;
+    if (place.ref.kind === "conversation") roomId = place.ref.id;
+    else if (place.ref.kind === "member") roomId = (await chat.create(actor, { kind: "direct", people: [place.ref.id] })).id;
+    else { await stop(row, "targetRemoved"); return; }
+    const room = (await chat.within(actor, roomId)).conversation;
+    if (!room.room) throw new WorkspaceError("unavailable", "The destination room is not ready.");
+    const allowed = await admission(row);
+    if (!allowed.actor) { await stop(row, allowed.why); return; }
+    if ((await plan(row, allowed.actor, message.id)).preview !== checked.preview) { await stop(row, "policy"); return; }
+    const live = await repo.forwardingRule(row.workspace, row.rule.id);
+    if (!live || live.version !== row.version || live.pending?.position !== message.position || live.removed) return;
+    const sender = system(row);
+    const delivered = await provider.send(row.workspace, room.room, sender.actor.id, { id: `rule-${marker}`, text: entry.shown.text, mentions: [], everyone: false, files: [],
+      app: { connector: sender.actor.id, name: sender.actor.name, requester: row.rule.createdBy } }, `rule-${marker}`);
+    await chat.projectSent(sender, room, delivered);
+    await progress(row, message.position);
+  }
+  async function drive(row: StoredForwardRule) {
+    if (row.removed || row.rule.state !== "active") return;
+    try {
+      const allowed = await admission(row);
+      if (!allowed.actor) { await stop(row, allowed.why); return; }
+      if (row.pending?.task) return;
+      const [message] = await repo.messagesAfter(row.workspace, row.position, 1, row.rule.source.conversation);
+      if (row.pending && message?.id !== row.pending.message) {
+        // Retention may remove the claimed message between persistence and queueing. Nothing from its successor is released under that claim.
+        await progress(row, row.pending.position);
+        return;
+      }
+      if (!message) return;
+      if (message.notice || message.removedAt || message.sentAt < row.activeSince || message.app?.requester && message.sender.startsWith("rule:")) {
+        await progress(row, message.position); return;
+      }
+      await send(row, message, allowed.actor);
+    } catch (error) {
+      if (!isWorkspaceError(error) || !["not_found", "forbidden", "precondition_failed"].includes(error.code)) throw error;
+      await stop(row, "policy");
+    }
+  }
+  async function changed(workspace: string, conversation: string, rule?: string) {
+    if (rule) {
+      const row = await repo.forwardingRule(workspace, rule);
+      if (row && row.rule.source.conversation === conversation) await drive(row);
+      return;
+    }
+    let after = "";
+    for (;;) {
+      const rows = await repo.forwardingRules(workspace, conversation, after, 50);
+      for (const row of rows) await drive(row);
+      if (rows.length < 50) break;
+      after = rows.at(-1)!.rule.id;
+    }
+  }
+  return { changed, resolve, finished };
+}

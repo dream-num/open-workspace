@@ -117,7 +117,7 @@ export interface StoredForwardRule extends ForwardRuleView {
   activeSince: number;
   removed?: boolean;
   routingVersion?: string;
-  pending?: { message: string; position: number; task: string };
+  pending?: { message: string; position: number; task?: string };
 }
 export interface ChatRepository {
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;

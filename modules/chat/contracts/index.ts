@@ -2,6 +2,7 @@ import type { JsonSchema } from "@open-workspace/core/capability";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
+import { forwardRuleChanged } from "./forward-rules.ts";
 import type { Mention } from "./text.ts";
 
 /*
@@ -384,6 +385,10 @@ const message = id("The message, as chat.message.list gives it.");
 const thread = { type: ["string", "null"], description: "The root of the thread, or null for the main timeline." };
 
 export const chatEvents: EventDefinition[] = [
+  conversationEvent("chat.forwardrule.progressed", "An automatic forwarding rule advanced its delivery position. The event carries no message content, destination address, or credential.",
+    { conversation, rule: id("The forwarding rule.") }),
+  conversationEvent(forwardRuleChanged, "A source member may reread this rule's current settings and destinations after creation, pause, resume, stop or removal.",
+    { conversation, rule: id("The fixed forwarding rule."), version: { type: "integer", minimum: 1 }, state: { enum: ["active", "paused", "stopped", "removed"] } }),
   inboxEvent("chat.message.forwarded", "The sender's receipt for forwarding one message to one destination. No text, file name or address is published.",
     { message, state: { enum: ["queued", "sent", "refused"] } }),
   conversationEvent("chat.conversation.created", "A direct message, group conversation or space was made, or a person's conversation with themselves the first time it was used. Its first members are in chat.member.added events.",

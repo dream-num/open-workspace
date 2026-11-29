@@ -1,3 +1,4 @@
+import { outsideAudience } from "./forward-policy.ts";
 import { createHash } from "node:crypto";
 import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import type { ChatMessage, ForwardFile, ForwardInput, ForwardPreview, ForwardRefusal, ForwardReceipt, ForwardSend } from "@open-workspace/chat-contracts";
@@ -51,6 +52,11 @@ type PreviewRecipient = ForwardPreview["destinations"][number];
 export function chatForwarding(deps: ForwardDeps) {
   const { chat, documents, registry } = deps;
 
+  /** The source's policy applies again when queued outside work reaches its connection. */
+  async function outsideRefusal(workspace: string, conversation: string, target: string) {
+    return (await outsideAudience(chat, deps.settings, workspace, conversation))(target);
+  }
+
   async function resolve(context: ExecutionContext, ref: RecipientRef, use: ChatTargetUse, encrypted: boolean): Promise<Destination> {
     const me = context.actor.id;
     const own = { key: selfKey(me), ref: { kind: "me" } as const, name: context.actor.name, members: [me] };
@@ -91,8 +97,9 @@ export function chatForwarding(deps: ForwardDeps) {
       : (await targets.get(context, [id], use)).find(entry => entry.id === id);
     if (!found || (ref.kind === "outsidePerson" && !("target" in found)) || (ref.kind === "target" && "target" in found)) return blocked("unavailable");
     const target = "target" in found ? found.target : found;
+    const policy = use.from && await outsideRefusal(context.workspace, use.from, target.id);
     return { key: `outside:${target.id}`, ref, ...("routingVersion" in found && typeof found.routingVersion === "string" && { routingVersion: found.routingVersion }), name: "target" in found ? found.name : targetName(target.display), target, members: [],
-      ...(encrypted ? { refusal: "encrypted" } : {}) };
+      ...(encrypted ? { refusal: "encrypted" } : policy ? { refusal: "policy" } : {}) };
   }
 
   async function copySource(context: ExecutionContext, id: string, name: string, includeContent: boolean): Promise<CopySource | undefined> {
@@ -148,7 +155,7 @@ export function chatForwarding(deps: ForwardDeps) {
     return { files };
   }
 
-  async function plan(context: ExecutionContext, input: ForwardInput, includeContent = false) {
+  async function plan(context: ExecutionContext, input: ForwardInput, includeContent = false, purpose: "rule" | "forward" = "forward") {
     const sources = new Map<string, CopySource | undefined>();
     async function prepare(id: string, name: string) {
       if (!sources.has(id)) sources.set(id, await copySource(context, id, name, includeContent));
@@ -157,7 +164,7 @@ export function chatForwarding(deps: ForwardDeps) {
     const { conversation } = await chat.within(context, input.conversation);
     const source = await chat.message(context, { conversation: conversation.id, message: input.message });
     if (source.removed || source.unavailable || source.notice) throw new WorkspaceError("not_found", "That message is no longer available for forwarding.");
-    const use: ChatTargetUse = { purpose: "forward", from: conversation.id, message: source.id };
+    const use: ChatTargetUse = { purpose, from: conversation.id, message: source.id };
     const destinations: { place: Destination; copies: string[]; pins: ForwardCopy[]; shown: PreviewRecipient }[] = [];
     for (const selection of input.recipients) {
       let place: Destination;
@@ -270,7 +277,7 @@ export function chatForwarding(deps: ForwardDeps) {
     }
   }
 
-  return { plan, send, resolveDispatch, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
+  return { plan, send, resolveDispatch, resolve, outsideRefusal, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
     const resolved = await plan(context, input);
     return { preview: resolved.preview, destinations: resolved.destinations.map(entry => entry.shown) };
   } };

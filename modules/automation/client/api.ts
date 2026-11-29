@@ -24,12 +24,17 @@ export interface SheetRanges {
 export interface EventPage { events: { id: string; time: string; subject?: string; data: Record<string, unknown> }[]; more: boolean; cursor?: string }
 
 interface ChatParticipant { id: string; name: string }
-interface ChatRoom { kind: string; id: string; name: string; people: ChatParticipant[]; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
+interface ChatRoom { kind: string; id: string; name: string; people: ChatParticipant[]; memberCount: number; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
 
 export const api = {
   mentionSources: () => callCapability<OwnMentionSource[]>(ownMentionCapabilities.list.id),
   chatRooms: () => callCapability<ChatRoom[]>("chat.conversation.list"),
-  chatRoom: (conversation: string) => callCapability<ChatRoom>("chat.conversation.get", { conversation }),
+  async chatRoom(conversation: string) {
+    const room = await callCapability<ChatRoom>("chat.conversation.get", { conversation });
+    if (room.people.length >= room.memberCount) return room;
+    const people = await callCapability<ChatParticipant[]>("chat.member.list", { conversation });
+    return { ...room, people };
+  },
   async pairedSlackChannels(conversation: string) {
     const channels: ChatParticipant[] = [];
     let after: string | undefined;

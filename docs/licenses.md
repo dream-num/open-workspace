@@ -58,7 +58,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | --- | --- | --- | --- | --- |
 | Vercel AI SDK, `ai` and `@ai-sdk/*` | Calling models (A1) | Apache-2.0 | Ours | Installed with A1, above |
 | `@openrouter/ai-sdk-provider` | OpenRouter | Apache-2.0 | Ours | Not needed so far: A1 reaches OpenRouter through `@ai-sdk/openai-compatible` |
-| node-llama-cpp | `services/llm` (A4) | MIT | Ours | Planned |
+| node-llama-cpp 3.22.4 | The optional [local model service](../services/llm/README.md) (A4) | MIT | Ours | Installed only by the service, with the prebuilt host binding and no CUDA or Vulkan packages. The two optional GGUF weights are Apache-2.0 and individually pinned in the [catalog](../services/llm/catalog.ts). |
 | sherpa-onnx, onnxruntime | `services/speech` (R6) | Apache-2.0, MIT | Ours | Planned |
 | mediasoup | The optional media service `services/media` (R3) | ISC | Ours | Installed with R3, above, in the service alone |
 | mediasoup-client | Calls in the page (R3) | ISC | Ours | Installed on 2026-11-24, 3.26.0, with `awaitqueue`, `fake-mediastreamtrack`, `h264-profile-level-id` and `sdp-transform` (ISC or MIT), `@lukeed/uuid` and `@lukeed/csprng` (MIT) and `supports-color` 11 (MIT); loaded with `import()` when a call starts, never in the first script |

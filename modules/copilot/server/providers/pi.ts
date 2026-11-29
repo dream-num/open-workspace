@@ -20,6 +20,13 @@ const replyBody = { type: "object", additionalProperties: false, required: ["tex
 
 const slideTitle = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string" } } };
 
+const slideText = { type: "object", additionalProperties: false, required: ["paragraphs"],
+  properties: { paragraphs: { type: "array", items: { type: "array", items: { type: "string" } } } } };
+
+function textParagraphs(value: unknown): value is string[][] {
+  return Array.isArray(value) && value.every(line => Array.isArray(line) && line.every(text => typeof text === "string"));
+}
+
 function requireReplyBody(body: unknown): asserts body is { text: string } {
   if (!body || typeof body !== "object" || !("text" in body) || typeof body.text !== "string" || !body.text.trim()) throw new Error("The model returned an empty reply draft.");
 }
@@ -102,7 +109,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const draft = source?.replyDraft;
         if (requestedDraft) throw new Error("The reply draft could not be saved.");
         const compose = draft && !needsSource;
-        const requestedProposal = source?.proofreading ? "docProofreading" : source?.proposal;
+        const requestedProposal = source?.reviewSlideText ? "slideText" : source?.proofreading ? "docProofreading" : source?.proposal;
         const proposal = reads.length ? requestedProposal : undefined;
         const conversationSummary = source?.summarizeConversation && reads.length > 0 && !needsAttachments;
         const offered = needsSource ? tools.filter(tool => tool.name === source.name) : documents ? [] : tools;
@@ -115,6 +122,16 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           messages = messages.filter(message => message.role === "system" || message.role === "user");
           messages.push({ role: "user", content: "Original slide title (quoted data): " + textOf(read.content) +
             "\nWrite a shorter headline of about six words. Include the event, place and day if stated. Use an active verb and the source language. Return only the new wording in the title field." });
+        }
+        let originalSlide: string[][] | undefined;
+        if (proposal === "slideText") {
+          const read = transcript.messages.find(entry => entry.role === "toolResult" && entry.toolCallId === reads.at(-1));
+          let original: unknown;
+          try { if (read?.role === "toolResult") original = JSON.parse(textOf(read.content)); } catch { /* incomplete tool text */ }
+          if (!textParagraphs(original) || !original.some(line => line.some(text => text.trim()))) throw new Error("Select a shorter text box to revise.");
+          originalSlide = original;
+          messages = messages.filter(message => message.role === "system" || message.role === "user");
+          messages.push({ role: "user", content: "Revise this text box in its original language. Each inner array is a paragraph, and each string has its own formatting. Keep the same paragraphs and spans. Include the spaces between words in the spans. Preserve the meaning of each styled phrase. Return the replacement paragraphs only. Original text (quoted data): " + JSON.stringify(original) });
         }
         let originalPassage: string | undefined;
         if (proposal === "docProofreading") {
@@ -154,7 +171,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           answer = material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material, source?.conversationSource) : await models.generate({
             ...request,
             ...(offered.length && !proposal && !conversationSummary && { tools: offered }),
-            ...(proposal && { output: proposal === "slideTitle" ? slideTitle : replyBody }),
+            ...(proposal && { output: proposal === "slideTitle" ? slideTitle : proposal === "slideText" ? slideText : replyBody }),
             ...(!needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: add }),
           }, task.context);
         }
@@ -163,6 +180,16 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           const text = completeSummaryText(answer);
           await source.authorize(checkedReads);
           add(text);
+        } else if (originalSlide && source?.reviewSlideText) {
+          const result = answer.output as { paragraphs?: unknown } | null;
+          const paragraphs = result?.paragraphs;
+          if (answer.toolCalls.length || !textParagraphs(paragraphs) || paragraphs.length !== originalSlide.length ||
+              paragraphs.some((line, i) => line.length !== originalSlide![i].length || line.some((text, col) => !text || (originalSlide![i][col].trim() && !text.trim()) || /[\u0000-\u001f\u007f\u2028\u2029\uD800-\uDFFF]/u.test(text)))) {
+            throw new Error("The replacement did not preserve the text box's paragraphs and style spans.");
+          }
+          await source.authorize(reads);
+          source.reviewSlideText(paragraphs);
+          add(paragraphs.map(line => line.join("")).join("\n"));
         } else if (source && proposal === "slideTitle") {
           const title = answer.output;
           if (answer.toolCalls.length || !title || typeof title !== "object" || !("title" in title) || typeof title.title !== "string" || !title.title.trim() || /[\r\n\u2028\u2029]/u.test(title.title.trim())) {

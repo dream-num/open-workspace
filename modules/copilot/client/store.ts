@@ -5,7 +5,7 @@ import { describeSurface, surfaceDraftTarget, surfaceGeneration } from "@open-wo
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
-import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { answered, stopReading } from "./speech";
 
 /*
@@ -17,7 +17,7 @@ import { answered, stopReading } from "./speech";
 
 /** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
 export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep };
-export interface Turn { title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
+export interface Turn { box?: ReturnType<typeof slideTextBox>; title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
 export interface Conversation { session?: string; turns: Turn[]; error?: string }
 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
@@ -74,6 +74,7 @@ function apply(turn: Turn, event: RunEvent): Turn {
     case "run.finished":
       next.run.state = event.state;
       if (event.error) next.run.error = event.error;
+      if (event.slideParagraphs && next.run.context) next.run.context = { ...next.run.context, slideParagraphs: event.slideParagraphs };
       if (event.identityProposal && next.run.context) next.run.context = { ...next.run.context, identityProposal: event.identityProposal };
       delete next.ask;
       break;
@@ -163,10 +164,11 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
       }
       const purpose = action && surfaceAction(action);
       const passage = action === "suggestRewrite" || action === "proofreadPassage" ? documentPassage(context) : undefined;
+      const box = action === "reviseSlideText" ? slideTextBox(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
       const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), context });
-      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }) }] });
+      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }) }] });
       follow(run.id);
     } catch (error) {
       set({ ...state, error: messageOf(error) });

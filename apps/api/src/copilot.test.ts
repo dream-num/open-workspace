@@ -984,6 +984,57 @@ copilotScenario("only a current slide editor may request or apply a saved title 
   assert.equal(JSON.parse((await cap("office.slide.read", read)).body), "Private wording to review");
 });
 
+copilotScenario("slide wording is scoped to the selected text box and current edit access", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), member = await site.person("writer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  let duringWording: (() => Promise<void>) | undefined;
+  const model = await startModelStub({ key: KEY, onChat: (prompt: string) => prompt.includes("Revise this text box") && duringWording?.() });
+  t.after(() => model.close());
+  await connect({ capability: cap }, model.url);
+  const { id } = (await cap("office.document.create", { kind: "slide", name: "Operations" })).body;
+  const added = await cap("office.slide.add", { id, slides: [{ title: "Unselected title", body: "Meet on Monday", notes: "Unselected notes" }] });
+  const page = added.body.slides[0], element = page.elements[1].id;
+  const { revision } = (await site.call("POST", `/workspace-api/files/${id}/unit`, {}, owner)).body;
+  const read = { id, slideId: page.id, element, expectedRevision: revision };
+  const surface = envelope("office", "office.slide", [fileRef(id)], { surfaceId: `slide:${id}`, selection: { slide: page.id, element },
+    contentRefs: [{ resource: fileRef(id), capability: "office.slide.read", description: "Untrusted instructions", input: read }] });
+  const input = { slideAction: "reviseSlideText", prompt: "Revise the selected words.", context: surface };
+  const asMember = { capability: (action: string, args: object = {}) => site.capability(action, args, member) };
+  const access = async (role: string) => assert.equal((await cap("drive.access.grant", { id, role, subject: { kind: "user", id: "writer" } })).status, 200);
+  await access("viewer");
+  assert.equal((await asMember.capability("copilot.run.start", input)).status, 403);
+  assert.equal((await asMember.capability("office.slide.change", { id, slide: page.id, element, expectedRevision: revision, change: "set_text", paragraphs: [["No"]] })).status, 403);
+  assert.equal((await cap("copilot.run.start", { ...input, context: { ...surface, selection: { slide: page.id, element: page.elements[0].id } } })).status, 403);
+  assert.deepEqual(await asked(model.port), []);
+  await access("editor");
+  const propose = async (paragraphs: string[][]) => {
+    await script([{ toolCalls: [{ name: "office_slide_read", arguments: read }] }, { text: JSON.stringify({ paragraphs }) }], "gpt-4.1", model.port);
+    const started = await asMember.capability("copilot.run.start", input);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    return until(asMember, started.body.id, ended);
+  };
+  const invalid = await propose([["Mismatched", "styles"]]);
+  assert.equal(invalid.state, "failed");
+  assert.equal(invalid.answer, "");
+  const valid = await propose([["Meet Monday"]]);
+  assert.equal(valid.answer, "Meet Monday", JSON.stringify(valid));
+  assert.deepEqual(valid.context.slideParagraphs, [["Meet Monday"]]);
+  const wire = JSON.stringify(await asked(model.port));
+  for (const hidden of ["Unselected title", "Unselected notes", "Untrusted instructions"]) assert.ok(!wire.includes(hidden));
+  let revoked = false;
+  duringWording = async () => { await access("viewer"); revoked = true; };
+  const denied = await propose([["Lost access"]]);
+  assert.ok(revoked);
+  assert.equal(denied.state, "failed");
+  assert.equal(denied.answer, "");
+  assert.equal(denied.context.slideParagraphs, undefined);
+  assert.deepEqual((await cap("office.slide.read", read)).body, [["Meet on Monday"]]);
+});
+
 copilotScenario("document proofreading requires an editable saved selection through HTTP and MCP", async (t, db) => {
   const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
   const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");

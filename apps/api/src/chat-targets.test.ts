@@ -140,7 +140,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       };
       const ws = await accountsServer(t, {
         WORKSPACE_URL: "https://workspace.example.test",
-        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,notifications,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
+        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,automation,chat,notifications,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
         // Queued sends run when the test says, so that what changes between queueing and running is seen.
         WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
         WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
@@ -565,6 +565,59 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(await tool(ops.remove.id, { id: overMcp.id }), { removed: true });
       assert.deepEqual(await ok(ops.remove.id, { id: rules.id }), { removed: true });
       assert.equal((await call(ops.get.id, { id: rules.id })).status, 404);
+
+      // BAT-06 and BAT-07. The real flow expands only its selected fields. A preview, including a test run,
+      // creates no message or outside task. Sharing the actual file invalidates its existing Me selection.
+      async function checkFlowMessage() {
+        const quote = { customer: "BR8 Example", number: "Q-43", amount: "secret-amount-320", owner: "bob" };
+        const selected = '${ $workflow.input.customer + " " + $workflow.input.number }';
+        const recipients = [{ kind: "target", id: made.teams.id }, { kind: "me" }, { kind: "member", id: "${ $workflow.input.owner }" }];
+        const definition = {
+          document: { dsl: "1.0.0", namespace: "default", name: "quote", version: "1.0.0" },
+          input: { schema: { format: "json", document: { type: "object", properties: Object.fromEntries(Object.keys(quote).map(key => [key, { type: "string" }])) } } },
+          do: [{ deliver: { call: "chat.flowmessage.send:1@default", with: { text: selected, recipients } } }],
+        };
+        const flow = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition });
+        const resolved = [recipients[0], recipients[1], { kind: "member", id: "bob" }];
+        const example = { flow: flow.id, recipients: resolved, text: "BR8 Example Q-43" };
+        type Shown = { personal: boolean; destinations: { state: string; reason?: string; text: string; task?: string; message?: string }[] };
+        const before = () => stand.posts.filter(post => JSON.stringify(post.body).includes(quote.customer));
+        const preview = await tool<Shown>("chat.flowmessage.preview", example);
+        assert.equal(preview.personal, true);
+        assert.deepEqual(preview.destinations.map(entry => entry.text), [example.text, example.text, example.text]);
+        assert.equal((await call("chat.flowmessage.preview", example, bob)).status, 404);
+        assert.equal(before().length, 0);
+        await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+        async function runQuote(mode: "live" | "test") {
+          const started = await ok<{ run: string }>("automation.flow.run", { id: flow.id, ...(mode === "test" && { revision: flow.draftRevision }), mode, input: quote });
+          await drive();
+          return ok<{ state: string; error?: object; steps: { outputValue: Shown }[] }>("automation.run.get", { id: started.run });
+        }
+        const simulated = await runQuote("test");
+        assert.equal(simulated.state, "done", JSON.stringify(simulated));
+        assert.deepEqual(simulated.steps[0].outputValue.destinations.map(entry => entry.state), ["preview", "preview", "preview"]);
+        assert.equal(before().length, 0);
+        const written = await runQuote("live");
+        assert.equal(written.state, "done", JSON.stringify(written));
+        assert.deepEqual(written.steps[0].outputValue.destinations.map(entry => entry.state), ["queued", "sent", "sent"]);
+        await drive();
+        assert.equal((await outcome(written.steps[0].outputValue.destinations[0].task!))?.sent, true);
+        assert.equal(before().length, 1);
+        assert.ok(!JSON.stringify(before()).includes(quote.amount));
+        const selfRoom = await ok<{ id: string }>("chat.conversation.self", {});
+        const selfMessage = await ok<{ text: string }>("chat.message.get", { conversation: selfRoom.id, message: written.steps[0].outputValue.destinations[1].message });
+        assert.equal(selfMessage.text, example.text);
+        await ok("drive.access.grant", { id: flow.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
+        const shared = await tool<Shown>("chat.flowmessage.preview", example);
+        assert.equal(shared.personal, false);
+        assert.equal(shared.destinations[1].reason, "sharedFlow");
+        const blocked = await runQuote("live");
+        assert.equal(blocked.state, "failed", JSON.stringify(blocked));
+        await drive();
+        assert.equal(before().length, 1, "a shared Me anywhere in the selection refuses every recipient");
+
+      }
+      await checkFlowMessage();
 
       // Every change is an event, and nothing anywhere holds an address or a secret (BAT-04).
       const events = await database.work.outbox.list({ workspace: "default", type: chatTargetEvents.changed.type, limit: 200 });

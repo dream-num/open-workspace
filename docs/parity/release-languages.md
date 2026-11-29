@@ -73,6 +73,10 @@ A desktop visitor opened an internal Site bound to a real sheet and chose Arabic
 
 This covers a Site receiving real right-to-left content. Decision 0009 still requires human review of all seventeen remaining application languages before they become workspace choices. The native Office rendering layer still needs to provide the documented bidirectional content support. Font measurements on this Mac do not establish coverage for other operating systems.
 
+## Input-method confirmation in Chat
+
+The [GAT-24 Chat case](../../tests/chat.spec.ts) composes Japanese, Chinese and Korean candidates in the installed desktop Chrome using its input-method protocol. For each script, a final confirming Enter with key code 229 after composition ends keeps the converted text in the draft and preserves a second member’s message history. An ordinary Enter then delivers one message. Before the fix the Japanese confirmation cleared the draft and posted it to the room. The production client passed this sequence on SQLite (1.1 seconds) and PostgreSQL (1.2 seconds), at 1440 × 900. This exercises Chromium’s composition events. Operating-system input methods and other browser engines need separate qualification.
+
 ## Reproduce the inventory
 
 Run `pnpm exec playwright test tests/release-languages.spec.ts` in the checked-out release. The test attaches a JSON breakdown by language and module, including ICU argument errors, direction, and missing upstream SDK exports. It compares the application's own language declaration with the exact local catalogs, the pinned package exports, and Office's normal choice of locale. It runs without a signed-in account, organization overrides, or external service credentials.

@@ -37,3 +37,19 @@ Run `node --experimental-strip-types --test --test-concurrency=1 apps/api/src/tr
 RAT-38 queues 20 distinct 20-minute Opus recordings before a second organization's short recording. It fills the first organization's 50 pending slots and checks that the next request is refused before creating an artifact. The short recording completes while the first long input is still being processed. In one local run, the time from observed source readiness to the first worker lease had a P95 of 4,871 ms on SQLite and 5,822 ms on PostgreSQL for the 50 long inputs. The single short input took 3,104 ms and 3,636 ms, respectively. These figures include the deliberately deferred worker startup and a controlled provider.
 
 RAT-39 cancels a queued request through MCP, then restarts the separate worker with SIGTERM and zero drain grace after the first microphone checkpoint. Only the interrupted, uncommitted microphone is attempted again. The following recordings begin in order, the cancelled request makes no call, and each completed source emits one ready event and retains its original artifact identity.
+
+## Recognition quality on conversational speech
+
+The private benchmark uses 36 spontaneous test utterances from ASCEND, including real language changes within a speaker’s turn. Two speakers contributed 166.76 seconds across four sessions. The test selects twelve 3–9 second recordings per language group, ordered by SHA-256 of the dataset revision and utterance ID and alternating the available speakers. The IDs and the combined content digest are fixed in the [benchmark](../../tests/verification/meet/conversational-speech.mts). The recordings and their transcripts stay outside this repository. ASCEND was created by Herman Lovenia and colleagues and released under CC BY-SA 4.0. [Dataset and license](https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424) · [Original paper](https://aclanthology.org/2022.lrec-1.788/)
+
+On 2026-11-29 the multilingual Whisper tiny INT8 model ran through the optional speech service on an Apple M3 Pro CPU with two threads and automatic language detection. Each clip made one request to the local transcription endpoint. The scorer normalized Unicode and case, omitted punctuation and the corpus annotation for an unknown word, and retained differences between simplified and traditional characters. Rates below divide total insertions, omissions and substitutions by total reference units across the group.
+
+| Speech | Recordings | Scoring unit | Errors / reference units | Error rate |
+| --- | ---: | --- | ---: | ---: |
+| English | 12 | Word | 82 / 109 | 75.2% |
+| Mandarin | 12 | Character | 100 / 206 | 48.5% |
+| Mixed Mandarin and English | 12 | Han character or English word | 112 / 236 | 47.5% |
+
+All clips returned text. The recognizer identified eight of twelve English clips as English and all twelve Mandarin clips as Chinese. Short unrestricted bilingual conversations remain a quality limitation for this model. These figures cover this fixed two-speaker sample. The recording retry, timed navigation and source-access tests use separate fixtures.
+
+With the [optional speech engine and multilingual model](../../services/speech/README.md) installed, set `WORKSPACE_SPEECH_MODEL_DIRECTORY` to its model folder and run `node tests/verification/meet/conversational-speech.mts`. This opt-in command downloads pinned public clips and invokes a private loopback service. It prints counts and language labels.

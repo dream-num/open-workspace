@@ -22,7 +22,7 @@ export type ForwardRefusal = "encrypted" | "guest" | "platform" | "policy" | "un
 export interface ForwardFile { id: string; name: string; mode: "link" | "copy"; url?: string; allCanOpen: boolean }
 export interface ForwardPreview {
   preview: string;
-  destinations: { recipient: RecipientRef; name: string; text: string; files: ForwardFile[]; refusal?: ForwardRefusal }[];
+  destinations: { recipient: RecipientRef; name: string; originalAuthor?: string; text: string; files: ForwardFile[]; refusal?: ForwardRefusal }[];
 }
 export interface ForwardReceipt {
   deliveries: { recipient: RecipientRef; state: "sent" | "queued" | "refused"; message?: string; task?: string; refusal?: ForwardRefusal }[];
@@ -45,7 +45,7 @@ const file = object({ id, name: id, mode: { enum: ["link", "copy"] }, url: id, a
 export const previewForward = {
   id: "chat.forward.preview", input: object(fields, sourceFields),
   output: object({ preview: fingerprint, destinations: { type: "array", items: object({
-    recipient: recipientRefSchema, name: id, text: { type: "string" }, files: { type: "array", items: file }, refusal,
+    recipient: recipientRefSchema, name: id, originalAuthor: id, text: { type: "string" }, files: { type: "array", items: file }, refusal,
   }, ["recipient", "name", "text", "files"]) } }),
 } as const;
 export const sendForward = {

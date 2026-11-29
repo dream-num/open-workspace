@@ -117,6 +117,7 @@ export default {
   "identity.platformSetup.create": "Generate configuration",
   "identity.platformSetup.configuration": "App configuration",
   "identity.platformSetup.copyInstructions": "Use this manifest to create the app on the platform. Copy the request address if the platform asks for an events URL.",
+  "identity.platformSetup.privateChannelMessages": "Receive messages from paired private Slack channels. Reinstall the manifest to allow message history and author names.",
   "identity.platformSetup.manifest": "App manifest",
   "identity.platformSetup.address": "Request address",
   "identity.platformSetup.copyOf": "Copy {label}",

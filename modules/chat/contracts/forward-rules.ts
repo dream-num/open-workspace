@@ -19,6 +19,7 @@ export interface ForwardRuleView {
   sourceName: string;
   /** The editable Flow that now owns this rule. Reading its file still requires Drive permission. */
   flow?: string;
+  receivePrivateText?: boolean;
   destinations: { recipient: RuleRecipient; name: string; members?: string[] }[];
 }
 
@@ -34,7 +35,7 @@ export const setForwardDepartment = {
 } as const;
 
 const recipient = object({ kind: { enum: ["member", "conversation", "target", "outsidePerson"] }, id });
-const view = object({ rule: forwardingRuleSchema, version, sourceName: id, flow: id, destinations: { type: "array", items: object({ recipient, name: id,
+const view = object({ rule: forwardingRuleSchema, version, sourceName: id, flow: id, receivePrivateText: { type: "boolean" }, destinations: { type: "array", items: object({ recipient, name: id,
   members: { type: "array", items: id, description: "Names the caller may see. Absent when the destination membership is unknown." } }, ["recipient", "name"]) } }, ["rule", "version", "sourceName", "destinations"]);
 const pagination = { after: id, limit: { type: "integer", minimum: 1, maximum: 100 } };
 const page = object({ rules: { type: "array", items: view }, next: id }, ["rules"]);
@@ -49,8 +50,8 @@ export const forwardingRules = {
     output: object({ members: { type: "array", items: id }, next: id }, []) },
   list: { id: "chat.forwardrule.list", input: object({ conversation: id, ...pagination }, ["conversation"]), output: page },
   adminList: { id: "chat.forwardrule.supervise", input: object(pagination, []), output: page },
-  create: { id: "chat.forwardrule.create", input: object({ conversation: id, recipient, operation: { type: "string", minLength: 8, maxLength: 64,
-    description: "Caller-generated operation ID. Retrying the same selection returns the original rule, including after a pause." } }), output: view },
+  create: { id: "chat.forwardrule.create", input: object({ conversation: id, recipient, receivePrivateText: { type: "boolean", description: "Opt a named private Slack channel into incoming original text for this space." }, operation: { type: "string", minLength: 8, maxLength: 64,
+    description: "Caller-generated operation ID. Retrying the same selection returns the original rule, including after a pause." } }, ["conversation", "recipient", "operation"]), output: view },
   customize: { id: "chat.forwardrule.customize", input: change, output: object({ flow: id, needsActivation: { type: "boolean", description: "The original rule stays in charge until its manager activates the staged Flow in their session." } }, ["flow"]) },
   pause: { id: "chat.forwardrule.pause", input: change, output: view },
   resume: { id: "chat.forwardrule.resume", input: change, output: view },

@@ -1,4 +1,4 @@
-import type { PlatformDelivery, PlatformEvent } from "@open-workspace/core/chat-platform";
+import type { PlatformDelivery, PlatformEvent, PlatformPrivateMessage } from "@open-workspace/core/chat-platform";
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const id = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -65,4 +65,21 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
     installation, speaker: { platform: "slack", workspace, user: event.user }, text: event.text,
     conversation: event.channel, thread, deliveryId, sentAt: time,
   } };
+}
+
+/** Ordinary private-channel text is separate from bot mentions, replies, edits and file events. */
+export function readSlackPrivateMessage(delivery: PlatformDelivery, botUserId?: string): PlatformPrivateMessage | undefined {
+  const body = envelope(delivery);
+  if (!botUserId || body?.type !== "event_callback" || body.is_ext_shared_channel !== false || !id(body.event_id)) return;
+  const team = body.team_id;
+  const event = body.event;
+  if (!id(team) || !/^T[A-Z0-9]+$/.test(team) || !record(event) || event.type !== "message" || event.channel_type !== "group") return;
+  if (["subtype", "thread_ts", "edited", "bot_id", "app_id", "hidden", "files", "attachments"].some(key => key in event)) return;
+  if (event.user_team !== undefined && event.user_team !== team || event.team !== undefined && event.team !== team) return;
+  if (!id(event.user) || !/^[UW][A-Z0-9]+$/.test(event.user) || event.user === botUserId || !id(event.channel) || !/^[CG][A-Z0-9]+$/.test(event.channel)) return;
+  if (typeof event.text !== "string" || !event.text.trim() || !id(event.ts)) return;
+  const time = sentAt(event.ts);
+  if (time === undefined) return;
+  return { installation: team, conversation: event.channel, message: event.ts,
+    speaker: { platform: "slack", workspace: team, user: event.user }, text: event.text, sentAt: time };
 }

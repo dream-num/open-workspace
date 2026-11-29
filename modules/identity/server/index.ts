@@ -19,6 +19,7 @@ import { KEPT_CONNECTIONS, OUTSIDE_SOCKET, openPublicSocket } from "@open-worksp
 import { OUTSIDE_TRANSPORT } from "@open-workspace/server-core/outside-transport";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { chatPlatformSender } from "./chat-platform-sender.ts";
+import { CHAT_PRIVATE_INBOX } from "@open-workspace/server-core/chat-targets";
 import { chatTargets } from "./chat-targets.ts";
 import { CHAT_TARGET_REPOSITORY } from "./chat-targets-repository.ts";
 import { chatTargetEvents } from "@open-workspace/core/chat-platform-targets";
@@ -144,7 +145,7 @@ export const administratorStep: SetupStepDeclaration = {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [{ ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
       configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       setup: [administratorStep],
@@ -215,7 +216,17 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
         // Platforms that sign with keys they publish, or do not sign the speaker, are asked outside the transaction.
-        const reach = { transport, member: sender.member };
+        const reach = { transport, member: sender.member, inbox: () => services.find(CHAT_PRIVATE_INBOX) };
+        events.subscribe({ name: "identity.privateChannelDelivery", types: [chatPlatformEvents.privateMessage.type], async handle(event) {
+          const { installation, delivery } = event.data as { installation: string; delivery: string };
+          const row = await repository.installation(event.workspace, installation);
+          if (!row?.privateChannelMessages || row.state !== "active") return;
+          const stored = await repository.delivery(installation, delivery);
+          const post = stored?.privateMessage;
+          if (!post || row.updatedAt !== post.installationRevision || row.installation !== post.message.installation) return;
+          const inbox = reach.inbox();
+          if (inbox) await inbox.receive(event.workspace, { installation, conversation: post.message.conversation }, post, post.message);
+        } });
         serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION), reach);
         // Platforms that deliver over a connection the receiver opens are received by the workers (BRG-061).
         const keeper = services.find(KEPT_CONNECTIONS);

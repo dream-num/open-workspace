@@ -119,6 +119,11 @@ for (const engine of engines) {
     assert.equal((await call(ops.update.id, { id, credentials: {} })).status, 400);
     assert.equal((await call(ops.update.id, { id, signingSecret: testSecret })).status, 400);
     assert.equal((await call(ops.update.id, { id, botUserId })).status, 400);
+    assert.equal(installation.privateChannelMessages, undefined);
+    const enabled = await call(ops.update.id, { id, privateChannelMessages: true });
+    assert.equal(enabled.status, 200);
+    assert.deepEqual(enabled.body.manifest.settings.event_subscriptions.bot_events, ["app_mention", "message.groups"]);
+    assert.equal((await call(ops.update.id, { id, privateChannelMessages: false })).body.privateChannelMessages, undefined);
     const configured = await call(ops.update.id, { id, credentials: { botToken: fakeToken } });
     assert.equal(configured.body.botUserId, botUserId);
     assert.equal(configured.body.state, "pending");
@@ -143,13 +148,14 @@ for (const engine of engines) {
     assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
     const made = await mcp(ops.create.id, input);
     const key = made.installation.id;
+    assert.equal((await mcp(ops.update.id, { id: key, privateChannelMessages: true })).privateChannelMessages, true);
     assert.equal((await mcp(ops.update.id, { id: key, credentials: { signingSecret: rotated, botToken: fakeToken } })).state, "active");
     assert.equal((await mcp(ops.list.id))[0].id, key);
     const refused = await ws.mcp("tools/call", { name: toolName(ops.remove.id), arguments: { id: key } }, agent.headers);
     assert.equal(refused.body.result.structuredContent.detail.resolution, "approve_yourself");
     assert.equal((await call(ops.remove.id, { id: key })).body.removed, true);
     const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
-    assert.equal(events.length, 9);
+    assert.equal(events.length, 12);
     const audit = await ws.database.work.audit.list({ workspace: "default", limit: 100 });
     assert.ok(audit.some(entry => entry.capability === ops.update.id && entry.outcome === "done"));
     assert.ok(ws.lines.length > 0);

@@ -11,12 +11,15 @@ import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testin
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { CHAT_TARGETS, ruleActor, type ChatTargets } from "@open-workspace/server-core/chat-targets";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { installed } from "./modules.ts";
 import { createLogger } from "./logs.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
+interface RuleReceipt { rule: { id: string; paused?: { by: string }; stopped?: { why: string } } }
 interface ForwardPreview { preview: string; destinations: { refusal?: string; text: string; files: { id: string; name: string; url?: string; mode: string; allCanOpen: boolean }[] }[] }
 interface ForwardReceipt { deliveries: { state: string; task?: string; message?: string }[] }
 
@@ -119,7 +122,7 @@ function platforms() {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: BAT-01, BAT-02, BAT-04 and BAT-08: native and outside forwarding, permitted file copies and private target administration over HTTP and MCP`,
+  test(`${engine}: BAT-01, BAT-02, BAT-04, BAT-05 and BAT-08: native and outside forwarding, permitted file copies and private target administration over HTTP and MCP`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;
       const matrix = await homeserver(t);
@@ -129,13 +132,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
       // Forward's check at sending (BR3) asks the port itself.
       let port: () => ChatTargets | undefined = () => undefined;
       let tasks!: Tasks;
+      let bus!: Events;
+      let secrets!: SecretStore;
       const asker: ServerModule = {
-        manifest: { id: "targetsfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [TASKS], optional: [CHAT_TARGETS] },
-        start(_context, services) { port = () => services.find(CHAT_TARGETS); tasks = services.get(TASKS); return {}; },
+        manifest: { id: "targetsfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [TASKS, EVENTS, SECRETS], optional: [CHAT_TARGETS] },
+        start(_context, services) { port = () => services.find(CHAT_TARGETS); tasks = services.get(TASKS); bus = services.get(EVENTS); secrets = services.get(SECRETS); return {}; },
       };
       const ws = await accountsServer(t, {
         WORKSPACE_URL: "https://workspace.example.test",
-        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
+        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,notifications,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
         // Queued sends run when the test says, so that what changes between queueing and running is seen.
         WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
         WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
@@ -276,6 +281,67 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.ok(names(forRule).includes("Lark · Board"), "a target kept for rules is offered for a rule");
       assert.equal((await call("chat.recipient.search", { kinds: ["target"], purpose: "rule", from: space.id }, grace)).status, 403, "only its managers make its rules");
       assert.equal((await call("chat.recipient.search", { kinds: ["target"], purpose: "rule" }, bob)).status, 400);
+      // BAT-05: the actual message projection wakes Chat, Identity dispatches in order through W14 and both sides recheck the standing authority.
+      const ruleSource = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Recurring sales updates", people: ["grace"] }, bob);
+      const postForRule = (text: string) => ok("chat.message.send", { conversation: ruleSource.id, text }, grace);
+      await postForRule("BAT-05 old private message");
+      const ruleAddress = webhookAddresses.teams + "-standing-rule";
+      const ruleTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: ruleAddress, conversation: "Standing sales" });
+      const operation = { conversation: ruleSource.id, recipient: { kind: "target", id: ruleTarget.id }, operation: "sales-standing-target" };
+      const createdRule = await ok<RuleReceipt>("chat.forwardrule.create", operation, bob);
+      const readRules = await mcp("tools/call", { name: "chat_forwardrule_list", arguments: { conversation: ruleSource.id } }, grace);
+      assert.equal(JSON.parse(readRules.body.result.content[0].text).rules[0].rule.id, createdRule.rule.id);
+      await postForRule("BAT-05 first new message");
+      await postForRule("BAT-05 second new message");
+      const rulePosts = () => stand.posts.map(post => JSON.stringify(post.body)).filter(body => body.includes("BAT-05"));
+      async function performRuleWork() {
+        for (let pass = 0; pass < 12; pass++) { await bus.dispatch(); await tasks.tick(); await tasks.idle(); }
+      }
+      await performRuleWork();
+      assert.equal(rulePosts().length, 2, "the two later messages are delivered exactly once");
+      assert.match(rulePosts()[0], /first new message/);
+      assert.match(rulePosts()[1], /second new message/);
+      // Pause while the real worker holds the last credential read before its outside POST.
+      await postForRule("BAT-05 held credential");
+      let preparing!: () => void, release!: () => void;
+      const entered = new Promise<void>(resolve => { preparing = resolve; });
+      const released = new Promise<void>(resolve => { release = resolve; });
+      const read = secrets.read.bind(secrets);
+      const stalled = t.mock.method(secrets, "read", async (ref: string) => {
+        const value = await read(ref);
+        if (value === ruleAddress) { preparing(); await released; }
+        return value;
+      });
+      const worker = performRuleWork();
+      try {
+        await entered;
+        const stoppedRule = await ok<RuleReceipt>("chat.forwardrule.pause", { rule: createdRule.rule.id, expectedVersion: 1 });
+        assert.equal(stoppedRule.rule.paused?.by, "ada");
+      } finally {
+        release();
+        stalled.mock.restore();
+        await worker;
+      }
+      assert.equal(rulePosts().length, 2, "a pause while credentials were prepared sends no outside bytes");
+      await postForRule("BAT-05 while paused");
+      await performRuleWork();
+      assert.equal(rulePosts().length, 2);
+      await ok("chat.forwardrule.resume", { rule: createdRule.rule.id, expectedVersion: 2 }, bob);
+      await ok(ops.remove.id, { id: ruleTarget.id });
+      await postForRule("BAT-05 after destination removal");
+      await performRuleWork();
+      const stopped = await ok<{ rules: RuleReceipt[] }>("chat.forwardrule.list", { conversation: ruleSource.id }, bob);
+      assert.equal(stopped.rules[0].rule.stopped?.why, "targetRemoved");
+      const notices = async (as: Headers) => (await ok<{ notifications: { category: string; title: string; body?: string; link?: string }[] }>(
+        "notifications.notification.list", {}, as)).notifications.filter(notice => notice.category === "forwarding");
+      const managerNotices = await notices(bob);
+      assert.equal(managerNotices.length, 1);
+      assert.equal(managerNotices[0].title, "Chat forwarding stopped");
+      assert.equal(managerNotices[0].body, "The destination is no longer available.");
+      assert.equal(managerNotices[0].link, `/#/chat/c/${ruleSource.id}`);
+      assert.deepEqual(await notices(grace), []);
+      assert.equal(rulePosts().length, 2);
+      await ok("chat.forwardrule.remove", { rule: createdRule.rule.id, expectedVersion: 4 });
       // Sending checks the chosen targets again: those the caller may not use are left out.
       const context = (actor: string, role: "member" | "guest") => ({ workspace: "default", role, actor: { id: actor, name: actor, kind: "person" as const }, scopes: ["read" as const], channel: "http" as const, requestId: "check" });
       const checked = await port()!.get(context("bob", "member"), [made.slack.id, made.feishu.id, rules.id, "unknown"], { purpose: "forward" });

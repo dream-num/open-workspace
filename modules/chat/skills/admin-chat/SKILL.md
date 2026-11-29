@@ -65,3 +65,5 @@ Open Workspace {{version}}. Use this when an organization's Chat says it is not 
 
 - A setting changed with no `value` takes the default or the level above again; `capability:admin.setting.history` has the value before.
 - A member removed can be added again by the conversation's managers. Messages removed by retention and a space deleted with `capability:chat.admin.conversation.delete` (its messages, for everyone) cannot be brought back. Ask first. Files sent in a deleted space stay in their owners' Drives.
+
+**Standing forwarding.** List `capability:chat.forwardrule.supervise` for this organization. Stop ongoing forwarding with `capability:chat.forwardrule.pause` or remove it with `capability:chat.forwardrule.remove` using its observed version. Inspect `setting:chat.forward.outsideScope`, `setting:chat.forward.roomsWithGuests` and `setting:chat.forward.allowedDestinations` before changing the organization policy. A pair in the destination list names the source Chat space and its fixed target, in that order. Group-only mode denies a room without an established organization group. A space manager enables or resumes a rule in Chat.

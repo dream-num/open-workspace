@@ -210,6 +210,10 @@ async function seeded() {
   await chat.bindForward("default", "u-ada", "forward-report", "approved-preview");
   await chat.recordForward("default", "u-ada", "forward-report", { address: "room:studio", message: "report", origin });
   await chat.recordForward("default", "u-ada", "forward-report", { address: "outside:sales", task: "outbound-task", origin });
+  await chat.putForwardingRule({ workspace: "default", sourceName: "Studio", version: 2, position: 12, activeSince: now,
+    rule: { id: "sales-rule", source: { conversation: "studio" }, recipients: [{ kind: "target", id: "sales" }], direction: "one-way", state: "active",
+      fields: ["text", "files"], createdBy: "u-ada", createdAt: now, changedAt: now }, destinations: [{ name: "Sales", recipient: { kind: "target", id: "sales" } }],
+    pending: { message: "report", position: 13, task: "outbound-task" } });
   await chat.putStream("default", "checkpoint", now);
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
@@ -327,7 +331,7 @@ function expectedTables() {
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
-    { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
+    { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
@@ -432,6 +436,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));
   assert.deepEqual(await chatMoved.member("default", "studio", "u-ada"), await chatBefore.member("default", "studio", "u-ada"));
   assert.deepEqual(await chatMoved.message("default", "report"), await chatBefore.message("default", "report"));
+  const movedChatRules = postgresChat(target);
+  assert.deepEqual(await movedChatRules.forwardingRules("default", "studio", "", 5), await sqliteChat(source).forwardingRules("default", "studio", "", 5));
+  assert.equal(await movedChatRules.forwardingRule("elsewhere", "sales-rule"), undefined);
   assert.equal(await chatMoved.bindForward("default", "u-ada", "forward-report", "changed-preview"), "approved-preview");
   assert.deepEqual(await chatMoved.forwardDeliveries("default", "u-ada", "forward-report"), await chatBefore.forwardDeliveries("default", "u-ada", "forward-report"));
   assert.deepEqual(await chatMoved.forwardOrigins("default", ["report"]), await chatBefore.forwardOrigins("default", ["report"]));

@@ -17,6 +17,7 @@ import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
+import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
@@ -159,7 +160,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
   const [editing, setEditing] = useState<ChatMessage>();
   const [threadEditing, setThreadEditing] = useState<ChatMessage>();
   const [forwarding, setForwarding] = useState<ChatMessage>();
-  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "leave" | "delete" | "space">();
+  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space">();
   const [side, setSide] = useState<"threads" | "files">();
   const [error, setError] = useState("");
   const [calling, setCalling] = useState(false);
@@ -398,6 +399,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
         if (data.thread) updateSummary(data.thread);
         void refreshView();
         break;
+      case "forwardrule.changed": case "forwardrule.progressed": break;
       case "notification.created":
         // The inbox and launcher handle this. The timeline already receives message.created.
         break;
@@ -527,7 +529,9 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
         <h1>{name}</h1>
         <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount })
           : view.kind === "self" ? t("chat.self.subtitle") : ""}
-          {view.external && <External/>}</span>
+          {view.external && <External/>}
+          {view.kind === "space" && <ConversationRules key={view.id} room={view} open={dialog === "forwardRules"} onOpen={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)}/>}
+        </span>
       </div>
       <div className="ch-conversation-tools">
         {/* Calls not installed are not offered; turned off by the organization, the button stays, disabled with the reason (R8). */}
@@ -599,7 +603,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
     {dialog === "members" && <MembersDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
-    {dialog === "settings" && <SpaceSettingsDialog conversation={view} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
+    {dialog === "settings" && <SpaceSettingsDialog conversation={view} onForwardRules={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "space" && <MakeSpaceDialog conversation={view} onClose={() => setDialog(undefined)} onDone={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.leave(id); onLeft(); }}/>}

@@ -60,6 +60,8 @@ export interface ChatTargetQuery extends ChatTargetUse {
 export interface ChatTargets {
   /** A webhook can impose a smaller text or encoded byte limit than native Chat. */
   fits?(target: ChatTarget, text: string): boolean;
+  /** Current reason a standing rule lost its previously authorized destination. Only the rule itself can ask. */
+  ruleRefusal?(context: ExecutionContext, target: string, use: ChatTargetUse): Promise<"targetRemoved" | "connectionOff" | "policy" | undefined>;
   /** The caller's own accounts on platforms that allow a direct message to them, linked by signing in: "Me on Feishu". */
   mine(context: ExecutionContext, use: ChatTargetUse): Promise<ChatTarget[]>;
   /** Outside conversations the caller may send to whose names match. */
@@ -93,6 +95,8 @@ export const ruleActorId = (rule: string) => `rule:${rule}`;
 export const CHAT_TARGETS = token<ChatTargets>("workspace.chat-targets", "the outside chat targets and people a person may send to", "on-use");
 
 export interface ChatForwardReview {
+  /** Private standing authority, created only by Chat. A pause, removal, or resume invalidates this version. */
+  rule?: { id: string; version: number; position: number };
   conversation: string; message: string; recipient: RecipientRef; copies: string[]; note?: string; fingerprint: string; operation: string;
   files: { id: string; mode: "link" | "copy" }[];
 }
@@ -104,5 +108,7 @@ export interface ChatForwardFile {
 export interface ChatForwardDispatch {
   /** Revalidates current membership, source, Drive links/copies, target audience and shown content. */
   resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string; files?: ChatForwardFile[] } | undefined>;
+  /** A durable terminal delivery lets an ordered rule advance. A lost answer stops the rule without posting twice. */
+  finished?(context: ExecutionContext, target: string, review: ChatForwardReview, result: { sent: true } | { sent: false; why: string }): Promise<void>;
 }
 export const CHAT_FORWARD_DISPATCH = token<ChatForwardDispatch>("workspace.chat-forward-dispatch", "revalidate a reviewed outside forward before delivering it");

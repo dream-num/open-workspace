@@ -163,6 +163,12 @@ The desktop message toolbar puts Forward in More options. The popup follows the 
 
 The organization’s file-copy controls are in Admin › Apps › Chat. The target list uses the same platform and conversation names as the recipient picker. The size and target settings each have their own Save action. At 390px viewport width the form fits without horizontal overflow. The browser test attaches the preview and the phone policy screen to the test report.
 
+### Automatic forwarding
+
+More options → Space settings → Automatic forwarding opens the standing-rule dialog. Managers choose a destination from the shared recipient picker. The settings show the source, one-way direction, source members and any destination membership the viewer may see. Every member sees the active destination beside the member count. Admin → Apps → Google Chat offers the list of rules and lets administrators pause or remove them without entering the conversation.
+
+In the private desktop capture at 1440 × 900 the settings dialog measured 453 × 470 CSS pixels around the two-person source and destination. Its Close button was 40 pixels high. The conversation header measured 65 pixels including its border. Both its heading and its forwarding status fit inside that height. The recipient field uses the shared picker and the space settings use the existing Chat dialog. Google Chat's measured space header, menu and settings appear above. This cross-platform standing-rule control has no directly measured Google equivalent.
+
 ## Reviewing an assistant reply in desktop Chat
 
 Google's desktop Chat help describes opening Ask Gemini from the top right, requesting a summary and inserting a suggestion into Chat. Google's current account variants differ in whether they use the side panel. The direct-message header and summary entry of the observed Google Chat are measured above. [Google Chat Help](https://support.google.com/chat/answer/15345722)

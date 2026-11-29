@@ -196,15 +196,13 @@ export function chatTargets(chat: ChatTargetServices) {
   }
 
   /** Sends a text to a target, as its connection allows, and says why it was not sent (BRG-004). */
-  async function send(as: ExecutionContext, row: StoredTarget, text: string): Promise<TargetSent & { retryAfterMs?: number }> {
+  async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>): Promise<TargetSent & { retryAfterMs?: number }> {
     if (row.connection === "webhook") {
       const webhook = platforms.webhook(row.platform);
       const kept = row.secrets[WEBHOOK_ADDRESS];
       if (!webhook || !kept) return failure("connection_off");
       const address = await secrets.read(kept.ref);
       if (!address || webhook.check(address)) return failure("removed");
-      const wait = windows.take(address, webhook);
-      if (wait > 0) return { ...failure("rate_limited"), retryAfterMs: wait };
       const values: Record<string, string> = {};
       for (const field of webhook.secrets) {
         const ref = row.secrets[field.id]?.ref;
@@ -214,8 +212,12 @@ export function chatTargets(chat: ChatTargetServices) {
       const post = webhook.post(address, text, values, now());
       let response;
       try {
+        if (authorize) await authorize();
+        const wait = windows.take(address, webhook);
+        if (wait > 0) return { ...failure("rate_limited"), retryAfterMs: wait };
         response = await transport({ method: "POST", url: post.url, headers: post.headers, body: post.body, timeoutMs: ATTEMPT_TIMEOUT });
-      } catch {
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "forbidden") return failure("not_allowed");
         // The transport's words may repeat the address, which is a secret.
         return failure("unreachable");
       }
@@ -227,9 +229,10 @@ export function chatTargets(chat: ChatTargetServices) {
     const request = sender.connector(installation).answer({ conversation: row.conversation, text });
     if (request.kind === "unsupported") return failure("unknown");
     try {
-      const result = await sender.sendNow(installation.id, request, as);
+      const result = await sender.sendNow(installation.id, request, as, undefined, authorize);
       return "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true };
     } catch (error) {
+      if (error instanceof WorkspaceError && error.code === "forbidden") return failure("not_allowed");
       if (error instanceof RetryLater) return { ...failure("rate_limited"), retryAfterMs: error.afterMs };
       if (error instanceof WorkspaceError && error.code === "rate_limited") return failure("rate_limited");
       if (error instanceof WorkspaceError && error.code === "precondition_failed") return failure("connection_off");
@@ -288,6 +291,7 @@ export function chatTargets(chat: ChatTargetServices) {
       if (typeof id !== "string" || typeof text !== "string" || !isUse(use)) throw new WorkspaceError("invalid_input", "A send to a chat target is queued through CHAT_TARGETS.send, with what it is for.");
       const review = use.review, delivery = use.delivery;
       async function finish(result: TargetSent) {
+        if (review?.rule && delivery && typeof id === "string") await chat.forward?.()?.finished?.(context, id, review, result);
         if (review && delivery && chat.audit) {
           await chat.audit.add({ id: `chat-forward-result:${delivery}`, workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel,
             capability: "chat.message.forward", outcome: result.sent ? "done" : result.why === "not_allowed" ? "forbidden" : "unavailable",
@@ -314,8 +318,13 @@ export function chatTargets(chat: ChatTargetServices) {
         files = verified.files;
         await saveCheckpoint({ delivery });
       }
+      // Check a standing rule after credential preparation, including bearer exchange and each step of an app send.
+      const authorize = review?.rule ? async () => {
+        const current = await chat.forward?.()?.resolve(context, id, review);
+        if (!current || current.text !== text) throw new WorkspaceError("forbidden", "The forwarding rule no longer permits this delivery.");
+      } : undefined;
       const result: TargetSent & { retryAfterMs?: number } = files?.length && review
-        ? await sendFiles(context, row, review, text, files) : await send(context, row, text);
+        ? await sendFiles(context, row, review, text, files) : await send(context, row, text, authorize);
       if (!result.sent && result.why === "rate_limited") {
         if (delivery) await saveCheckpoint({});
         throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
@@ -486,6 +495,14 @@ export function chatTargets(chat: ChatTargetServices) {
       const connector = target.connection === "webhook" ? platforms.webhook(target.platform) : platforms.get(target.platform)?.conversations;
       // App connectors that send the complete payload and report a refusal need no truncation-specific preflight.
       return connector?.fits?.(text) ?? (connector !== undefined && target.connection !== "webhook");
+    },
+    async ruleRefusal(context, id, use) {
+      if (use.purpose !== "rule" || !mayQueue(context, use)) return "policy";
+      const row = await targets.get(context.workspace, id);
+      if (!row) return "targetRemoved";
+      if (!await mayUse(context, row, use, groupsOf(context))) return "policy";
+      if (!await usable(row)) return row.tested?.why === "removed" ? "targetRemoved" : "connectionOff";
+      return undefined;
     },
     async mine() {
       // "Me on <platform>" needs a platform whose app writes to one person and the person's linked account there; no

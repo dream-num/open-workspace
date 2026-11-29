@@ -1,4 +1,4 @@
-import { forwardCopySettings } from "@open-workspace/chat-contracts";
+import { forwardCopySettings, forwardDestinationKey, forwardPolicySettings } from "@open-workspace/chat-contracts";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -15,20 +15,26 @@ async function read() {
     callCapability<Setting[]>("admin.setting.list", { scope: "organization" }),
     callCapability<AdministeredTarget[]>(chatTargetCapabilities.list.id),
   ]);
-  return { settings: settings.filter(item => item.key === targetsKey || item.key === sizeKey), targets: targets.filter(target => target.can.files) };
+  return { settings, targets };
 }
 
-export function ForwardPolicy() {
+export function ForwardPolicy({ conversations }: { conversations: { id: string; name: string }[] }) {
   const t = useT();
   const [data, setData] = useState<Awaited<ReturnType<typeof read>>>();
   const [chosen, setChosen] = useState<string[]>([]);
   const [size, setSize] = useState("");
+  const [routes, setRoutes] = useState<string[]>([]);
+  const [source, setSource] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   function show(next: Awaited<ReturnType<typeof read>>, changed?: string) {
     const saved = next.settings.find(item => item.key === targetsKey)?.effective.value;
     if (!changed || changed === targetsKey) setChosen(Array.isArray(saved) ? saved : []);
     if (!changed || changed === sizeKey) setSize(String(next.settings.find(item => item.key === sizeKey)?.effective.value ?? 0));
+    if (!changed || changed === forwardPolicySettings.destinations) {
+      const allowed = next.settings.find(item => item.key === forwardPolicySettings.destinations)?.effective.value;
+      setRoutes(Array.isArray(allowed) ? allowed : []);
+    }
     setData(next);
   }
   useEffect(() => {
@@ -48,14 +54,36 @@ export function ForwardPolicy() {
   const targets = data?.settings.find(item => item.key === targetsKey);
   const limit = data?.settings.find(item => item.key === sizeKey);
   const all = chosen.includes("*");
+  const scope = data?.settings.find(item => item.key === forwardPolicySettings.scope);
+  const guests = data?.settings.find(item => item.key === forwardPolicySettings.guests);
+  const destinations = data?.settings.find(item => item.key === forwardPolicySettings.destinations);
+  const selectedSource = source || conversations[0]?.id;
   return <section aria-label={t("chat.forward.policy")}>
     <h2>{t("chat.forward.policy")}</h2>
     {error && <p role="alert">{error}</p>}
+    {scope && guests && destinations && data && <fieldset disabled={busy}>
+      <legend>{t("chat.rules.outsidePolicy")}</legend>
+      <label>{t("chat.rules.eligibleSources")}<select value={String(scope.effective.value)} disabled={Boolean(scope.effective.locked)} onChange={event => void save(scope, event.target.value)}>
+        {["all", "groups", "none"].map(value => <option key={value} value={value}>{t(`chat.rules.scope.${value}`)}</option>)}
+      </select></label>
+      <label className="ch-check"><input type="checkbox" checked={guests.effective.value === true} disabled={Boolean(guests.effective.locked)}
+        onChange={event => void save(guests, event.target.checked)}/>{t("chat.rules.withGuests")}</label>
+      <fieldset disabled={Boolean(destinations.effective.locked)}><legend>{t("chat.rules.perSource")}</legend>
+        <label className="ch-check"><input type="checkbox" checked={routes.includes("*")} onChange={event => setRoutes(event.target.checked ? ["*"] : [])}/>{t("chat.rules.allTargets")}</label>
+        {!routes.includes("*") && <><label>{t("chat.rules.source")}<select value={selectedSource ?? ""} onChange={event => setSource(event.target.value)}>
+          {conversations.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+        </select></label>{selectedSource && data.targets.map(target => {
+          const key = forwardDestinationKey(selectedSource, target.id);
+          return <label className="ch-check" key={target.id}><input type="checkbox" checked={routes.includes(key)} onChange={event => setRoutes(event.target.checked ? [...routes, key] : routes.filter(route => route !== key))}/>{targetName(target.display)}</label>;
+        })}</>}
+        <button type="button" className="text-button" onClick={() => void save(destinations, routes)}>{t("chat.rules.saveRoutes")}</button>
+      </fieldset>
+    </fieldset>}
     {data && targets && limit && <>
       <fieldset disabled={busy || Boolean(targets.effective.locked)}>
         <legend>{t("chat.forward.policyTargets")}</legend>
         <label className="ch-check"><input type="checkbox" checked={all} onChange={() => setChosen(all ? [] : ["*"])}/>{t("chat.forward.policyAll")}</label>
-        {data.targets.map(target => <label key={target.id} className="ch-check"><input type="checkbox" checked={all || chosen.includes(target.id)} disabled={all}
+        {data.targets.filter(target => target.can.files).map(target => <label key={target.id} className="ch-check"><input type="checkbox" checked={all || chosen.includes(target.id)} disabled={all}
           onChange={() => setChosen(chosen.includes(target.id) ? chosen.filter(id => id !== target.id) : [...chosen, target.id])}/>{targetName(target.display)}</label>)}
         <button type="button" className="text-button" onClick={() => void save(targets, chosen)}>{t("chat.forward.saveTargets")}</button>
       </fieldset>

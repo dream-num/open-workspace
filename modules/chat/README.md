@@ -62,3 +62,5 @@ Set a step's state to `in review` while the step is under review and `done` when
 - Nextcloud Talk is a reference for design, not code to copy
 
 **Manual forwarding (BR3).** People and programs preview messages per recipient, send once with a stable operation and see the source attribution on native copies. The original link is only for those who may read it. Admin › Apps › Chat sets the allowed outside targets by name and byte limit. Every file remains a protected link unless a permitted user chooses a copy for an eligible app target.
+
+**Automatic forwarding (BR7).** A space manager can enable, pause, resume or remove rules in Space settings. Each rule forwards new messages to one named destination. Members see where their space forwards. Administrators supervise rules and set which sources, targets and guest conversations may send outside. A revoked rule stops before its next delivery and tells current managers why.

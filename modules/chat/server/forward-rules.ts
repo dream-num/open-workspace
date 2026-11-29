@@ -1,0 +1,143 @@
+import { forwardRuleChanged } from "@open-workspace/chat-contracts";
+import { createHash } from "node:crypto";
+import type { ForwardRuleView } from "@open-workspace/chat-contracts";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
+import type { RuleRecipient, RuleStopReason } from "@open-workspace/core/recipient";
+import type { Events } from "@open-workspace/server-core/events";
+import type { chatForwarding } from "./forward.ts";
+import type { ChatRepository, StoredForwardRule } from "./repository.ts";
+import type { Chat } from "./service.ts";
+
+const absent = () => new WorkspaceError("not_found", "That forwarding rule is unavailable.");
+const stale = () => new WorkspaceError("conflict", "That rule changed. Read its current settings again.");
+const denied = () => new WorkspaceError("forbidden", "Only a current manager of this space may enable forwarding.");
+const outside = (recipient: RuleRecipient) => recipient.kind === "target" || recipient.kind === "outsidePerson";
+const publicView = ({ rule, version, sourceName, destinations }: StoredForwardRule): ForwardRuleView => ({ rule, version, sourceName, destinations });
+
+export const forwardStopReasons: Record<RuleStopReason, string> = {
+  encrypted: "This conversation is encrypted.", guests: "The organization does not allow forwarding from a conversation with guests.",
+  policy: "The current source, membership or destination policy does not permit forwarding.", targetRemoved: "The destination is no longer available to this rule.",
+  connectionOff: "The destination connection is turned off.", other: "The destination did not confirm delivery. Review it before resuming this rule.",
+};
+export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForwarding>, events?: Pick<Events, "publish">, now = Date.now) {
+  const repo = chat.repository;
+  async function manager(store: ChatRepository, context: ExecutionContext, conversation: string) {
+    const entry = await store.conversationMembership(context.workspace, conversation, context.actor.id);
+    if (!entry || entry.conversation.deletedAt || entry.member.state !== "active") throw absent();
+    if (context.role === "guest" || entry.conversation.kind !== "space" || entry.member.role !== "manager") throw denied();
+    return entry.conversation;
+  }
+  async function place(context: ExecutionContext, conversation: string, recipient: RuleRecipient, encrypted: boolean) {
+    if ((recipient.kind === "member" && recipient.id === context.actor.id) || (recipient.kind === "conversation" && recipient.id === conversation)) {
+      throw new WorkspaceError("invalid_input", "Choose a fixed destination other than yourself or this source conversation.");
+    }
+    if (outside(recipient) && encrypted) throw new WorkspaceError("forbidden", forwardStopReasons.encrypted);
+    const dest = await forward.resolve(context, recipient, { purpose: "rule", from: conversation }, encrypted);
+    if (dest.refusal || dest.ref.kind === "me") throw new WorkspaceError("forbidden", "This destination cannot receive messages from this space.");
+    return dest;
+  }
+  async function changed(context: ExecutionContext, row: StoredForwardRule) {
+    await events?.publish(context, forwardRuleChanged, { conversation: row.rule.source.conversation, rule: row.rule.id, version: row.version,
+      state: row.removed ? "removed" : row.rule.state }, { id: `chat-forwardrule:${row.rule.id}:${row.version}`, subject: row.rule.source.conversation });
+  }
+  async function list(context: ExecutionContext, source?: string, after = "", limit = 50) {
+    if (source) await chat.within(context, source);
+    else if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only an organization administrator may supervise forwarding rules.");
+    const rows = await repo.forwardingRules(context.workspace, source, after, limit + 1);
+    const shown = rows.slice(0, limit);
+    const rules = await Promise.all(shown.map(async row => {
+      const view = publicView(row);
+      if (!source) return view;
+      // An administrator supervising a private room sees its approved target name, never the membership of another room.
+      const destinations = await Promise.all(view.destinations.map(async dest => {
+        if (dest.recipient.kind === "member") return { ...dest, members: [dest.name] };
+        if (dest.recipient.kind !== "conversation") return dest;
+        try { return { ...dest, members: (await chat.members(context, dest.recipient.id)).map(member => member.name) }; }
+        catch (error) { if (!isWorkspaceError(error) || !["not_found", "forbidden"].includes(error.code)) throw error; return dest; }
+      }));
+      return { ...view, destinations };
+    }));
+    return { rules, ...(rows.length > limit && { next: shown.at(-1)!.rule.id }) };
+  }
+  async function create(context: ExecutionContext, conversation: string, recipient: RuleRecipient, operation: string) {
+    const original = await manager(repo, context, conversation);
+    const id = createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, operation])).digest("hex");
+    const existing = (row: StoredForwardRule) => {
+      const destination = row.rule.recipients[0];
+      if (row.removed || row.rule.source.conversation !== conversation || destination.kind !== recipient.kind || destination.id !== recipient.id) throw stale();
+      return row;
+    };
+    const known = await repo.forwardingRule(context.workspace, id);
+    if (known) return publicView(existing(known));
+    const dest = await place(context, conversation, recipient, Boolean(original.encrypted));
+    const row = await repo.atomically(context.workspace, async store => {
+      const source = await manager(store, context, conversation);
+      if (source.encrypted && outside(recipient)) throw new WorkspaceError("forbidden", forwardStopReasons.encrypted);
+      const prior = await store.forwardingRule(context.workspace, id);
+      if (prior) return existing(prior);
+      const at = now();
+      const made: StoredForwardRule = { workspace: context.workspace, sourceName: source.name, version: 1,
+        position: await store.nextPosition(context.workspace), activeSince: at, ...(dest.routingVersion && { routingVersion: dest.routingVersion }),
+        rule: { id, source: { conversation }, recipients: [recipient], direction: "one-way", state: "active", fields: ["text", "files"],
+          createdBy: context.actor.id, createdAt: at, changedAt: at }, destinations: [{ recipient, name: dest.name }] };
+      await store.putForwardingRule(made);
+      await changed(context, made);
+      return made;
+    });
+    return publicView(row);
+  }
+  async function update(context: ExecutionContext, id: string, version: number, action: "pause" | "resume" | "remove") {
+    const before = await repo.forwardingRule(context.workspace, id);
+    if (!before || before.removed) throw absent();
+    const source = before.rule.source.conversation;
+    // Admin may make an existing rule less permissive, even without access to the private conversation.
+    const needsManager = action === "resume" || !administers(context.role);
+    if (needsManager) await manager(repo, context, source);
+    const recipient = before.rule.recipients[0];
+    let resumed: Awaited<ReturnType<typeof place>> | undefined;
+    if (action === "resume") {
+      const room = await manager(repo, context, source);
+      const author = before.rule.createdBy;
+      const role = (await chat.rolesOf(context.workspace, [author])).get(author);
+      if (!role || role === "guest") throw denied();
+      const asAuthor = { ...context, role, actor: { kind: "person" as const, id: author, name: author } };
+      await manager(repo, asAuthor, source);
+      resumed = await place(asAuthor, source, recipient, Boolean(room.encrypted));
+    }
+    const row = await repo.atomically(context.workspace, async store => {
+      const current = await store.forwardingRule(context.workspace, id);
+      if (!current || current.removed) throw absent();
+      if (needsManager) {
+        const room = await manager(store, context, source);
+        if (resumed && current.rule.createdBy !== context.actor.id) {
+          const original = await store.member(context.workspace, source, current.rule.createdBy);
+          if (original?.state !== "active" || original.role !== "manager") throw denied();
+        }
+        if (resumed && room.encrypted && outside(recipient)) throw new WorkspaceError("forbidden", forwardStopReasons.encrypted);
+      }
+      if (current.version !== version || (action === "resume" && current.rule.state === "active") || (action === "pause" && current.rule.state === "paused")) throw stale();
+      const at = now();
+      current.version += 1;
+      current.rule.changedAt = at;
+      delete current.rule.paused;
+      delete current.rule.stopped;
+      delete current.pending;
+      if (action === "remove") current.removed = true;
+      else if (action === "pause") { current.rule.state = "paused"; current.rule.paused = { by: context.actor.id, at }; }
+      else if (resumed) {
+        current.rule.state = "active";
+        current.position = await store.nextPosition(context.workspace);
+        current.activeSince = at;
+        current.routingVersion = resumed.routingVersion;
+        current.destinations = [{ recipient, name: resumed.name }];
+      }
+      await store.putForwardingRule(current);
+      await changed(context, current);
+      return current;
+    });
+    return action === "remove" ? { rule: id } : publicView(row);
+  }
+  return { list, create, update };
+}

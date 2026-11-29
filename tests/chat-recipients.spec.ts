@@ -227,3 +227,58 @@ test("BRG-035: an administrator saves forward size and target policy independent
     await clickSave("Save file size limit");
   }
 });
+
+test("BAT-05: space managers set a standing destination, members see it and an administrator pauses it", async ({}, info) => {
+  const [admin, manager, member] = accounts;
+  const name = `Sales ${Date.now()}`;
+  const colleague = (await call<{ results: { id: string }[] }>(manager, "organization.people.search", { query: "Grace Hopper", kinds: ["person"] })).results[0];
+  const source = await call<Conversation>(manager, "chat.conversation.create", { kind: "space", name, people: [colleague.id] });
+  const destination = await call<Conversation>(manager, "chat.conversation.create", { kind: "space", name: `${name} reports`, people: [colleague.id] });
+  await Promise.all([visit(manager, `#/chat/c/${source.id}`), visit(member, `#/chat/c/${source.id}`)]);
+  const managerHeader = manager.locator(".ch-conversation-head");
+  await managerHeader.getByRole("button", { name: "More options" }).click();
+  await manager.getByRole("button", { name: "Space settings" }).click();
+  await manager.getByRole("dialog", { name: "Space settings" }).getByRole("button", { name: "Automatic forwarding" }).click();
+  const panel = manager.getByRole("dialog", { name: "Automatic forwarding" });
+  await panel.getByRole("combobox", { name: "Forward new messages to" }).fill(destination.name);
+  await panel.getByRole("option").filter({ hasText: destination.name }).click();
+  await panel.getByRole("button", { name: "Enable forwarding" }).click();
+  await expect(panel).toContainText(`${name} → ${destination.name}`);
+  await expect(panel).toContainText("Grace Hopper");
+  await expect(panel).toContainText("Ada Lovelace");
+  const dialogBounds = await panel.boundingBox();
+  expect(dialogBounds!.width).toBeGreaterThan(200);
+  await info.attach("Automatic forwarding settings", { body: await panel.screenshot(), contentType: "image/png" });
+  await panel.getByRole("button", { name: "Close" }).click();
+  const badge = member.locator(".ch-conversation-head").getByRole("button", { name: `Forwarding to ${destination.name}` });
+  await expect(badge).toBeVisible();
+  const header = member.locator(".ch-conversation-head");
+  const heading = await header.getByRole("heading", { name, exact: true }).boundingBox();
+  const frame = await header.boundingBox();
+  const badgeBounds = await badge.boundingBox();
+  expect(heading!.y).toBeGreaterThanOrEqual(frame!.y);
+  expect(badgeBounds!.y + badgeBounds!.height).toBeLessThanOrEqual(frame!.y + frame!.height);
+  await badge.click();
+  const readonly = member.getByRole("dialog", { name: "Automatic forwarding" });
+  await expect(readonly.getByRole("button", { name: "Pause forwarding" })).toHaveCount(0);
+  await readonly.getByRole("button", { name: "Close" }).click();
+  const text = `Live message ${name}`;
+  const box = manager.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill(text); await box.press("Enter");
+  await expect.poll(async () => (await call<{ messages: Message[] }>(member, "chat.message.list", { conversation: destination.id })).messages.filter(post => post.text === text).length).toBe(1);
+  await visit(admin, "#/admin/p/chat.overview");
+  const routes = admin.getByRole("group", { name: "Allowed destinations", exact: true });
+  await routes.getByRole("checkbox", { name: "Any target its own audience allows" }).uncheck();
+  const sources = routes.getByRole("combobox", { name: "Source conversation", exact: true });
+  await sources.selectOption(source.id);
+  await expect(sources).toHaveValue(source.id);
+  await expect(sources.locator("option").filter({ hasText: destination.name })).toHaveCount(1);
+  // The source filter is only a local draft. The organization's persisted policy is untouched by this browser.
+  const adminRule = admin.getByRole("listitem").filter({ hasText: `${name} → ${destination.name}` });
+  await adminRule.getByRole("button", { name: "Pause forwarding" }).click();
+  await expect(adminRule).toContainText("Paused");
+  await expect(badge).toHaveCount(0);
+  await adminRule.getByRole("button", { name: "Remove", exact: true }).click();
+  await adminRule.getByRole("button", { name: "Remove this rule" }).click();
+  await expect(adminRule).toHaveCount(0);
+});

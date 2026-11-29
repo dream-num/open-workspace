@@ -124,6 +124,32 @@ export async function qualifyConnectedImap(t: TestContext, engine: "sqlite" | "p
       await composer.getByRole("textbox", { name: "Message" }).fill(answer);
       await composer.getByRole("button", { name: "Send", exact: true }).click();
       await expect(composer).toBeHidden();
+      await page.getByRole("link", { name: /^Inbox\b/ }).click();
+      const immediate = "IDLE arrival " + randomUUID();
+      const sent = await client.send(alice, { send: immediate, messageId: randomUUID() + "@openworkspace.test", from: alice, to: [bob], subject: immediate, text: "Delivered independently." });
+      assert.equal(sent.state, "submitted");
+      await expect(page.getByRole("link", { name: new RegExp(immediate) })).toBeVisible({ timeout: 8000 });
+      await page.getByRole("button", { name: "Compose", exact: true }).click();
+      const writing = page.getByRole("dialog");
+      const draftSubject = "Attached native draft " + randomUUID();
+      await writing.getByPlaceholder("Subject").fill(draftSubject);
+      const save = () => page.waitForResponse(response => response.url().endsWith("/capabilities/mail.draft.save") && response.ok());
+      const attached = save();
+      await writing.locator('input[type="file"]').setInputFiles({ name: "retained.txt", mimeType: "text/plain", buffer: Buffer.from("Test attachment") });
+      await attached;
+      // Replacing an IMAP message changes the provider IDs of files already in it.
+      for (const revision of ["Second revision", "Third revision"]) {
+        const saved = save();
+        await writing.getByRole("textbox", { name: "Message", exact: true }).fill(revision);
+        const result = await (await saved).json();
+        assert.deepEqual(result.draft.attachments.map((file: { name: string }) => file.name), ["retained.txt"]);
+      }
+      await writing.getByRole("button", { name: "Save & close" }).click();
+      await page.getByRole("link", { name: /^Drafts/ }).click();
+      await page.getByRole("link", { name: new RegExp(draftSubject) }).click();
+      await expect(writing.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Third revision");
+      await expect(writing.getByText("retained.txt", { exact: true })).toBeVisible();
+      await writing.getByRole("button", { name: "Discard draft" }).click();
     });
   } else {
     const added = await add(input);
@@ -152,6 +178,27 @@ export async function qualifyConnectedImap(t: TestContext, engine: "sqlite" | "p
       assert.ok(original.includes(alice) && original.endsWith("> " + text));
     } else { assert.equal(body, answer); }
   }, { timeout: 12_000 });
+  // IMAP and an independently signed-in JMAP client must agree about the same native Drafts folder.
+  const draftTitle = "Native draft " + randomUUID();
+  const created = await site.capability("mail.draft.save", { mailbox: bob, bcc: [alice], subject: draftTitle, text: "First version",
+    attachments: [{ name: "note.txt", type: "text/plain", content: Buffer.from("retained attachment").toString("base64") }] }, owner);
+  assert.equal(created.status, 200, created.body.message);
+  const revised = await site.capability("mail.draft.save", { mailbox: bob, draft: created.body.draft.id, bcc: [alice], subject: draftTitle, text: "Second version" }, owner);
+  assert.equal(revised.status, 200, revised.body.message);
+  assert.deepEqual(revised.body.draft.attachments.map((f: { name: string }) => f.name), ["note.txt"]);
+  const independentDrafts = async () => (await client.search({ address: bob }, { folder: "drafts", limit: 10 })).messages.filter(m => m.subject === draftTitle);
+  const found = await independentDrafts();
+  assert.equal(found.length, 1);
+  const nativeDraft = (await client.thread({ address: bob }, found[0].id))?.messages.find(m => m.id === found[0].id);
+  assert.equal(nativeDraft?.text.trim(), "Second version");
+  assert.deepEqual(nativeDraft?.bcc, [alice]);
+  const counted = await site.mcp("tools/call", { name: "mail_folder_list", arguments: { mailbox: bob } }, helper.headers);
+  assert.ok(!counted.body.result.isError, counted.body.result.content[0]?.text);
+  const counts = JSON.parse(counted.body.result.content[0].text).folders;
+  assert.ok(counts.some((f: { folder: string; total: number }) => f.folder === "drafts" && f.total >= 1));
+  const removed = await site.capability("mail.draft.discard", { mailbox: bob, draft: revised.body.draft.id }, owner);
+  assert.equal(removed.status, 200, removed.body.message);
+  assert.deepEqual(await independentDrafts(), []);
   // With the organization's own server also online, an unrelated member still has no grant to Bob's personal mailbox.
   for (const [key, value] of [["mail.stalwart.url", native.url], ["mail.stalwart.secret", native.adminSecret], ["mail.stalwart.mode", "connected"]]) {
     const changed = await site.capability("admin.setting.change", { key, value, expectedVersion: 0 }, admin);

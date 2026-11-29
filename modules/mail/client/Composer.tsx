@@ -92,13 +92,12 @@ export function Composer({ draft, mailbox, visible, writing, ref, onChange, onCl
           attachments: pending.map(({ name, type, content }) => ({ name, type, content: content! })), keep: now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []),
           ...(!now.id && (now.mode === "reply" || now.mode === "replyAll") && now.message ? { reply: now.message } : {}),
         });
-        // The files that went up are named by their blobId from now on, in the order they were given.
-        const kept = new Set(now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []));
-        const fresh = answer.draft.attachments.filter((file) => !kept.has(file.blobId));
+        // Replacing an IMAP or Gmail message gives every part a new provider ID, including retained files.
+        const uploaded = [...now.attachments.filter(file => file.blobId), ...pending];
         const current = latest.current;
         const next: Draft = { ...current, id: answer.draft.id, synced: current === now, attachments: current.attachments.map((file) => {
-          const at = pending.indexOf(file);
-          return at >= 0 && fresh[at] ? { ...file, blobId: fresh[at].blobId } : file;
+          const savedFile = answer.draft.attachments[uploaded.indexOf(file)];
+          return savedFile ? { ...file, blobId: savedFile.blobId } : file;
         }) };
         latest.current = next;
         if (!done.current) onChange(next);

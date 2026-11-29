@@ -57,7 +57,7 @@ function memorySecrets(): SecretStore & { values: Map<string, string> } {
   };
 }
 
-function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> = {}, secretValues: Record<string, string> = {}, now?: () => number) {
+function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> = {}, secretValues: Record<string, string> = {}, now?: () => number, watchEveryMs?: number) {
   const values: Record<string, ConfigValue> = {
     "mail.imap.servers": ["127.0.0.1"], "mail.google.clientId": "org-app", "mail.microsoft.clientId": "org-app", "mail.microsoft.tenant": "contoso.test",
     "mail.google.authorizeEndpoint": `${stand.http}/google/authorize`, "mail.google.tokenEndpoint": `${stand.http}/google/token`, "mail.google.apiEndpoint": stand.http,
@@ -78,7 +78,7 @@ function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> =
   imap = imapProvider(accounts.credentials);
   microsoft = microsoftProvider(accounts.credentials);
   const mail = createMail({
-    settings, repository, events, audit, accounts, provider: stalwartProvider(async () => undefined),
+    settings, repository, events, audit, accounts, watchEveryMs, provider: stalwartProvider(async () => undefined),
     providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
   });
   return { mail, accounts, repository, secrets, audit, published };
@@ -111,6 +111,48 @@ async function signIn(url: string) {
 }
 const control = (stand: { http: string }, path: string, body: object) => fetch(`${stand.http}/control/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const imapServer = (stand: { imap: number; smtp: number }) => ({ imap: { host: "127.0.0.1", port: stand.imap, security: "none" as const }, smtp: { host: "127.0.0.1", port: stand.smtp, security: "none" as const } });
+
+test("IMAP keeps drafts and their files in the provider and counts its folders", async t => {
+  const stand = await launch(t);
+  const { mail, accounts } = setUp(stand);
+  const grace = as("grace");
+  await accounts.addImap(grace, { address: GRACE, password: PASSWORD, ...imapServer(stand) });
+  const saved = await mail.draftSave(grace, { mailbox: GRACE, subject: "First", text: "Review", bcc: ["blind@example.com"], attachments: [{ name: "note.txt", type: "text/plain", content: Buffer.from("kept").toString("base64") }] });
+  const next = await mail.draftSave(grace, { mailbox: GRACE, draft: saved.draft.id, subject: "Second", text: "Edited", bcc: saved.draft.bcc });
+  const read = await mail.draftGet(grace, { mailbox: GRACE, draft: next.draft.id });
+  assert.deepEqual(read.draft.bcc, ["blind@example.com"]);
+  assert.equal(read.draft.attachments[0].name, "note.txt");
+  assert.equal((await mail.search(grace, { mailbox: GRACE, folder: "drafts" })).total, 1);
+  assert.equal((await mail.folders(grace, { mailbox: GRACE })).folders.find(f => f.folder === "drafts")?.total, 1);
+  await assert.rejects(mail.draftGet(grace, { mailbox: GRACE, draft: saved.draft.id }), { code: "not_found" });
+  await control(stand, "deliver", { provider: "imap", to: GRACE, from: "other@example.com", subject: "Keep inbox", text: "Safe" });
+  const [inbox] = (await mail.search(grace, { mailbox: GRACE, folder: "inbox" })).messages;
+  await assert.rejects(mail.draftDiscard(grace, { mailbox: GRACE, draft: inbox.id }), { code: "not_found" });
+  await mail.move(grace, { mailbox: GRACE, messages: [inbox.id], to: "archive" });
+  assert.equal((await mail.search(grace, { mailbox: GRACE, folder: "inbox" })).total, 0);
+  const [archived] = (await mail.search(grace, { mailbox: GRACE, folder: "all", subject: "Keep inbox" })).messages;
+  await mail.move(grace, { mailbox: GRACE, messages: [archived.id], to: "trash" });
+  assert.equal((await mail.search(grace, { mailbox: GRACE, folder: "all", subject: "Keep inbox" })).total, 0);
+  const [trashed] = (await mail.search(grace, { mailbox: GRACE, folder: "trash" })).messages;
+  await mail.move(grace, { mailbox: GRACE, messages: [trashed.id], to: "inbox" });
+  assert.equal((await mail.search(grace, { mailbox: GRACE, folder: "inbox" })).messages[0]?.subject, "Keep inbox");
+  await mail.draftDiscard(grace, { mailbox: GRACE, draft: next.draft.id });
+  assert.equal((await mail.search(grace, { mailbox: GRACE, folder: "drafts" })).total, 0);
+});
+
+for (const push of [true, false]) test(`IMAP publishes incoming mail with ${push ? "IDLE" : "polling when IDLE is unavailable"}`, async t => {
+  const stand = await launch(t);
+  await control(stand, "imap-idle", { enabled: push });
+  const { mail, accounts, published } = setUp(stand, {}, {}, undefined, push ? 60_000 : 75);
+  t.after(() => mail.stopWatching());
+  const grace = as("grace");
+  await accounts.addImap(grace, { address: GRACE, password: PASSWORD, ...imapServer(stand) });
+  assert.equal((await mail.mailboxes(grace))[0].abilities!.find(a => a.ability === "push")?.available, push);
+  await mail.watch(grace, { mailbox: GRACE });
+  if (push) await t.waitFor(async () => assert.equal(((await (await control(stand, "imap-idle", { enabled: true })).json()) as { listening: number }).listening, 1));
+  await control(stand, "deliver", { provider: "imap", to: GRACE, from: "other@example.com", subject: "Watched", text: "Arrived" });
+  await t.waitFor(() => assert.equal(published.filter(e => e.type === "mail.message.arrived").length, 1), { timeout: 3000 });
+});
 
 test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, read and sent from; a wrong password and a server not allowed are refused, and the password is in no answer", async (t) => {
   const stand = await launch(t);
@@ -291,7 +333,7 @@ test("MAT-07: a Microsoft 365 mailbox and a shared mailbox it gives, sent as whe
   assert.deepEqual(await mail.mailboxes(ada), []);
 });
 
-test("E2: Gmail keeps drafts, labels, archive and the Trash, and counts its folders and labels; IMAP says what it does not do", async (t) => {
+test("E2: Gmail keeps drafts, labels, archive and the Trash, and counts its folders and labels; IMAP distinguishes Gmail labels from folders", async (t) => {
   const stand = await launch(t);
   const { mail, accounts } = setUp(stand);
   const ada = as("ada");
@@ -342,14 +384,14 @@ test("E2: Gmail keeps drafts, labels, archive and the Trash, and counts its fold
   await mail.draftDiscard(ada, { mailbox: GMAIL, draft: scrap.draft.id });
   assert.equal((await mail.search(ada, { mailbox: GMAIL, folder: "drafts" })).total, 0);
 
-  // IMAP has no labels, and says so; what is not built for it yet says that too.
+  // IMAP folders cannot be used as Gmail labels.
   const grace = as("grace");
   await accounts.addImap(grace, { address: GRACE, password: PASSWORD, ...imapServer(stand) });
   const imapBox = (await mail.mailboxes(grace)).find((mailbox) => mailbox.address === GRACE)!;
   assert.match(imapBox.abilities!.find((entry) => entry.ability === "labels")!.reason!, /one folder at a time/);
   await assert.rejects(mail.labelCreate(grace, { mailbox: GRACE, name: "Work" }), (error: WorkspaceError) => error.code === "unsupported" && /one folder at a time/.test(error.message));
   await assert.rejects(mail.search(grace, { mailbox: GRACE, label: "x" }), (error: WorkspaceError) => error.code === "unsupported");
-  await assert.rejects(mail.draftSave(grace, { mailbox: GRACE, subject: "Draft" }), (error: WorkspaceError) => error.code === "unsupported");
+  assert.equal(imapBox.abilities!.find(entry => entry.ability === "drafts")?.available, true);
 });
 
 test("E2: Microsoft 365 counts its folders, archives, deletes and restores, and keeps drafts; it has no labels here", async (t) => {

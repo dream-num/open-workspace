@@ -516,6 +516,8 @@ export interface MailProvider {
   removeShared(workspace: string, address: string): Promise<void>;
   /** Whether the provider holds a person's mailbox at this address, for binding it to someone. */
   hasMailbox(workspace: string, address: string): Promise<boolean>;
+  /** Resolves when push stops. An absent implementation or a connection loss falls back to inbox polling. */
+  watchInbox?(workspace: string, mailbox: MailboxAccess, signal: AbortSignal, listening: () => void, changed: () => void): Promise<void>;
   /**
    * E2: each folder and label with how many messages it holds and how many are unread, where it declares `counts`;
    * the labels alone, without counts, where it declares `labels` and not `counts`.

@@ -20,4 +20,5 @@ The private one-machine installer checks the speech wrapper, platform-specific n
 ### BP1 local HTTPS
 
 - [x] Prepare one private IPv4 identity, renew its server certificate under the enrolled authority, and expose the accounts server on that address over HTTPS. See the [installation guide](../../docs/guides/installation.md#https-on-a-private-ipv4-address).
+- [x] Let the host administrator lease HTTPS and local media UDP firewall rules for an enrolled private LAN through Linux firewalld. The native drill exercises revocation and operator policy preservation.
 - [ ] Qualify OS-managed enrollment, a phone profile and DNS-based renewal on the supported targets.

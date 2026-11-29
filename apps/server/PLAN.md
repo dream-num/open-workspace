@@ -22,8 +22,8 @@ The private one-machine installer checks the speech wrapper, platform-specific n
 - [x] Prepare one private IPv4 identity, renew its server certificate under the enrolled authority, and expose the accounts server on that address over HTTPS. See the [installation guide](../../docs/guides/installation.md#https-on-a-private-ipv4-address).
 - [x] Export a public desktop enrollment certificate or Apple profile and test renewal and removal with Windows Chrome and the Ubuntu and Fedora system clients.
 - [x] Let the host administrator lease HTTPS and local media UDP firewall rules for an enrolled private LAN through Linux firewalld. The native drill exercises revocation and operator policy preservation.
-- [x] Qualify attended macOS system enrollment and live leaf renewal in desktop Chrome.
-- [ ] Verify removal of the attended macOS profile, phone enrollment and DNS-based renewal on the supported targets.
+- [x] Qualify attended macOS enrollment, online leaf renewal and withdrawal of system trust in fresh desktop Chrome sessions.
+- [ ] Qualify phone enrollment and DNS-based renewal on the supported targets.
 
 An operator can transfer one public certificate or profile through a QR code on the enrolled private IPv4 address. The transfer checks the public issuer, shows the operator the root fingerprint and ends after one download. Device trust remains an operating-system approval.
 

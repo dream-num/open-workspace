@@ -246,3 +246,31 @@ test("a shared drive retains files when its last manager leaves and an administr
   expect((await ada.request.get(api(`files/${document}`))).status()).toBe(404);
   await remove(grace, folder, drive.id);
 });
+
+test("an administrator turns shared drive creation off and on while a member uses Drive (W15)", async () => {
+  const [admin, member] = accounts;
+  const name = `Research ${Date.now()}`;
+  await visit(admin, "#/admin");
+  await admin.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Drive", exact: true }).click();
+  const setting = admin.getByRole("region", { name: "Allow shared drive creation" });
+  await setting.getByRole("button", { name: "Change" }).click();
+  await setting.getByRole("checkbox").uncheck();
+  await setting.getByRole("button", { name: "Save" }).click();
+  try {
+    await expect(setting.locator(".ad-value")).toHaveText("Off");
+    await visit(member, "#/projects");
+    await member.getByRole("button", { name: "New", exact: true }).click();
+    await menuItem(member, "New shared drive").click();
+    const dialog = member.getByRole("dialog");
+    await dialog.getByRole("textbox").fill(name);
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(dialog).toContainText("Your organization has turned off shared drive creation.");
+    await setting.getByRole("button", { name: "Use the inherited value" }).click();
+    await expect(setting.locator(".ad-value")).toHaveText("On");
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(member.getByRole("heading", { name, exact: true })).toBeVisible();
+  } finally {
+    const reset = setting.getByRole("button", { name: "Use the inherited value" });
+    if (await reset.isVisible()) await reset.click();
+  }
+});

@@ -40,7 +40,7 @@ import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, U
 import { firstDayFiles, withdrawSamples } from "./first-day.ts";
 import { documentsOf, type Announce } from "./documents.ts";
 import { planChange, prepareMove } from "./moves.ts";
-import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
+import { CREATE_TEAM_DRIVE, fileWriter } from "./projects.ts";
 import { driveSources, isMounted, mountRefusal } from "./sources.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
@@ -100,6 +100,10 @@ const PRIVATE = "private, no-store";
 export const DOWNLOAD = "drive.file.download";
 
 const settings: ConfigDefinition[] = [{
+  key: "files.allowSharedDriveCreation", version: 1, type: "boolean", label: "Allow shared drive creation",
+  description: "Allow people in this organization to create shared drives. Existing drives keep their members and settings.",
+  default: true, scopes: ["organization"], effect: "live",
+}, {
   key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
   description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
   default: 1024, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
@@ -128,6 +132,8 @@ export const files: ServerModule = {
     };
     const repository = releasing(filesRepository, release);
     const configuration = services.get(CONFIGURATION);
+    const putNewFile = fileWriter(async ({ workspace }) =>
+      await configuration.value<boolean>("files.allowSharedDriveCreation", placesOf(workspace)) === true);
     const events = services.find(EVENTS);
     const declaredTeamEvents = new Set(events?.definitions().map(({ type }) => type));
     // Called inside the change's transaction, so the event is kept exactly when the change is.
@@ -179,7 +185,7 @@ export const files: ServerModule = {
     const heldForReview = async (caller: Caller, id: string) => {
       if (caller.context && await services.find(DOCUMENT_REVIEW)?.holds(caller.context, id)) throw reviewHeld();
     };
-    const documentStore = (store: FilesRepository) => documentsOf(store, announce, access, {
+    const documentStore = (store: FilesRepository) => documentsOf(store, announce, access, putNewFile, {
       blobs, release, heldForReview,
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     });
@@ -197,7 +203,7 @@ export const files: ServerModule = {
     sweeping.unref?.();
     firstSweep.unref?.();
     // Files sent in parts (K4): the same rules for the page's routes and for programs' capabilities.
-    const uploads = uploadsOf({ repository, access, blobs, announce, largest, release });
+    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release });
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
@@ -901,7 +907,7 @@ export const files: ServerModule = {
     // A move proved against what its source held (ENT-004).
     capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
     // What a person changed, kept beside the file when a save was refused or kept failing (ENT-001, ENT-002).
-    capabilities.push(...draftsOf({ repository, access, announce, allowed, besides, taken }).capabilities);
+    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken }).capabilities);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({

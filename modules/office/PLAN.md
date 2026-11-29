@@ -6,7 +6,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 The presentation, smart table and whiteboard capabilities read and change the current collaborative document. The export capability creates a downloadable file through Drive’s document port. Drive rechecks source and destination permissions before publishing it.
 
-A program can read a saved slide title through `office.slide.read` using the native `slideId` and `titleRevision`. To apply reviewed wording, `office.slide.change` accepts that ID as `slide` and the same number as `expectedRevision`. Concurrent edits invalidate the proposal. These operations preserve the title element’s position, the body, notes and other slides. Rich-text title placeholders continue to use the editor.
+A program can read a saved slide title through `office.slide.read` using the native `slideId` and `titleRevision`. To apply reviewed wording, `office.slide.change` accepts that ID as `slide` and the same number as `expectedRevision`. Concurrent edits invalidate the proposal. These operations preserve the title element’s position, the body, notes and other slides. For a selected text box, including a styled title, the read accepts the native slide and element IDs and an `expectedRevision`. It returns paragraphs of style spans. A reviewed `set_text` takes those paragraphs at the same revision and preserves the box, text styles, paragraph formatting and layout.
 
 Outbox failure and recovery are exercised in `apps/api/src/office-tool-recovery.test.ts` against SQLite and PostgreSQL.
 

@@ -15,6 +15,8 @@ In Docs and Smart Docs, an editor can proofread a saved selection through `copil
 
 In Chat, the selected conversation or thread and its attached Docs and Smart Docs can be summarized together. Chat supplies the reader’s visible file cards. Each source document is read under that person’s Office permissions. If a message disappears or an attachment becomes inaccessible before the answer is ready, the run withholds it.
 
+In the Slides editor, `reviseSlideText` reads the selected saved text box, including a styled title, through the Office capability. The model proposes text for the existing paragraphs and style spans. The writer chooses whether to apply it.
+
 ## Owns
 
 - `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`

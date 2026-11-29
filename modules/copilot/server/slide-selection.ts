@@ -28,6 +28,7 @@ export function selectedSlide(action: SlideAction, context?: ResolvedContext) {
   context.viewState = {};
   context.contentRefs = [{ ...source, description: box ? "The selected text box" : title ? "The saved slide title" : "The selected slide and its speaker notes", input }];
   return {
+    omitReadSummary: Boolean(box),
     allows(entry: CatalogEntry) { return entry.id === "office.slide.read"; },
     check(id: string, given: Record<string, unknown>) {
       if (id !== "office.slide.read" || !matches(given)) throw new WorkspaceError("forbidden", "This action can read only the selected slide text.");

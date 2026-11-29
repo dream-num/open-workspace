@@ -1032,6 +1032,9 @@ copilotScenario("slide wording is scoped to the selected text box and current ed
   assert.equal(denied.state, "failed");
   assert.equal(denied.answer, "");
   assert.equal(denied.context.slideParagraphs, undefined);
+  const replay = await site.call("GET", "/workspace-api/copilot/runs/" + denied.id + "/events?after=0", undefined, member);
+  assert.equal(replay.status, 200);
+  assert.doesNotMatch(JSON.stringify(replay.body), /Lost access|Meet on Monday/);
   assert.deepEqual((await cap("office.slide.read", read)).body, [["Meet on Monday"]]);
 });
 

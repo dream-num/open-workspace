@@ -60,6 +60,8 @@ OWS uses the existing Slides suggestion list for **Summarize this slide**. The a
 
 In the collaborative Slides editor, **Suggest a clearer slide title** opens a plain-text proposal for the active slide’s saved title. **Replace slide title** applies it while the slide and revision match. A later edit requires a fresh suggestion. In desktop Chrome at 1440×747 the panel measured 412×687px and the replacement button measured 378×40px. The shortcut is available for an editable title placeholder containing plain text. With the private Qwen 2.5 0.5B model, the original “This is the plan for the reopening of the East Bridge on Friday” became “East Bridge Reopens on Friday” in one run.
 
+With one native Slides text box selected, **Rewrite this text box for clarity** opens a plain-text preview of its proposed paragraphs. **Replace selected text** commits the words with the original styles. In Chrome at 1440×747, the panel measured 412×687px and the replacement button 378×40px. Google also starts from the selected text box and asks the writer to replace the content after review. [Google Slides desktop reference](https://support.google.com/docs/answer/16488002)
+
 ## Shared Copilot layout (C1, measured on 2026-11-22)
 
 At 1440×900, light theme. Where a value is Gemini's, it is the measure above; where Gemini's side panel is not measured, the value is chosen and says so.

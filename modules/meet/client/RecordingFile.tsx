@@ -55,7 +55,7 @@ export default function RecordingFile({ file, back }: FileViewProps) {
           ? <video key={target?.sequence} onLoadedMetadata={event => seek(event.currentTarget)} className="mr-player" controls preload="metadata" src={playback(recording.id, object!.name)} aria-label={t("meet.recording.play")}/>
           : <audio key={target?.sequence} onLoadedMetadata={event => seek(event.currentTarget)} className="mr-player" controls preload="metadata" src={playback(recording.id, object!.name)} aria-label={t("meet.recording.play")}/>)}
         {playable && recording.you.export && <a className="mr-action" href={playback(recording.id, object!.name, true)} download>{t("meet.recordingFile.download")}</a>}
-        {recording.state === "ready" && <RecordingTranscript key={recording.id + ":" + recording.revision} recording={recording} play={(track, seconds) => {
+        {playable && <RecordingTranscript key={recording.id + ":" + recording.revision} recording={recording} play={(track, seconds) => {
           const object = recording.objects.find(item => item.track === track);
           if (object) setPlayAt(current => ({ file: file.id, object: object.name, seconds, sequence: (current?.sequence ?? 0) + 1 }));
         }}/>}

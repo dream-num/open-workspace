@@ -444,11 +444,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(await sourcePreview(), "policy", "membership in Sales does not bind the source");
       assert.equal((await bind("sales", null, bob)).status, 403, "the room manager cannot set the organization's binding");
       assert.equal((await bind("missing-department", null)).status, 404);
+      const ownNotes = await ok<{ id: string }>("chat.conversation.self", {});
+      assert.equal((await call("chat.admin.department.set", { conversation: ownNotes.id, department: "sales", expectedDepartment: null })).status, 400);
       assert.equal((await bind("sales", null)).status, 200);
       assert.notEqual((await call("chat.message.list", { conversation: ruleSource.id })).status, 200, "binding gives a nonmember admin no message access");
       await person("rosa", "member");
       await ok("chat.member.add", { conversation: ruleSource.id, people: ["rosa"] }, bob);
       assert.equal(await binding(), "sales", "adding a colleague outside Sales preserves its department");
+      const bindings = await database.work.audit.list({ workspace: "default", capability: "chat.admin.department.set", limit: 30 });
+      assert.ok(bindings.some(row => row.actor.id === "ada" && row.outcome === "done"));
       assert.equal(await sourcePreview(), undefined);
       assert.equal((await bind("board", null)).status, 409, "a stale administrator cannot overwrite the department");
       assert.equal((await bind("board", "sales")).status, 200);

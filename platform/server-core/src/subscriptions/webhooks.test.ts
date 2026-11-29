@@ -171,22 +171,23 @@ test("a connector upload streams its approved bytes and rejects a changed digest
   assert.deepEqual(bodies, [bytes]);
   // Bind disclosure to the time the verified local bytes actually leave, even for an empty file.
   for (const content of [bytes, Buffer.alloc(0)]) {
-    const firstChunk = Promise.withResolvers<void>();
-    const finishRead = Promise.withResolvers<void>();
+    let entered!: () => void, release!: () => void;
+    const firstChunk = new Promise<void>(resolve => { entered = resolve; });
+    const finishRead = new Promise<void>(resolve => { release = resolve; });
     let allowed = true;
     async function* heldSource() {
       if (content.length) yield content.subarray(0, 2);
-      firstChunk.resolve();
-      await finishRead.promise;
+      entered();
+      await finishRead;
       if (content.length) yield content.subarray(2);
     }
     const pending = sendPublic({ ...input, upload: {
       size: content.length, sha256: createHash("sha256").update(content).digest("hex"), bytes: heldSource(),
       authorize: async () => { if (!allowed) throw new Error("The source no longer permits this copy."); },
     } });
-    await firstChunk.promise;
+    await firstChunk;
     allowed = false;
-    finishRead.resolve();
+    release();
     await assert.rejects(pending, /no longer permits/);
     assert.equal(requests, 1);
     assert.equal(bytesReceived, bytes.length);

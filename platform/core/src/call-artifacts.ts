@@ -3,6 +3,7 @@ import type { ResourceRef } from "./resource.ts";
 import type { ArtifactRole, TrackSource, Transitions } from "./call.ts";
 
 /** Durable artifact identities and source revisions (RTC-014, RTC-027). A reference grants no access. */
+export const recordingTranscriptionStates = ["follows", "not_configured", "not_for_partial", "not_requested", "queue_full"] as const;
 export const recordingStates = ["requested", "starting", "recording", "finalizing", "ready", "partial", "failed"] as const;
 export type RecordingState = (typeof recordingStates)[number];
 export const recordingTransitions: Transitions<RecordingState> = {
@@ -194,8 +195,8 @@ export interface RecordingView extends Recording {
   objects: RecordingObject[];
   /** The task that finalizes it, while it does or once it did. */
   task?: string;
-  /** Whether a transcript follows by the organization's configuration, decided when it ended (RTC-040, RTC-048). */
-  transcription?: "follows" | "not_configured" | "not_for_partial";
+  /** Whether automatic transcription was admitted for this recording and remains eligible when capture ends (RTC-040, RTC-048). */
+  transcription?: (typeof recordingTranscriptionStates)[number];
   /**
    * Where it is in Drive, once filed there (R5): as Google Meet does, in its organizer's "Meet Recordings" folder,
    * owned by the organizer, and shared as viewers with the people invited from the organizer's organization when it
@@ -229,7 +230,7 @@ export const recordingViewSchema = object({
   encryption: { const: "transport" }, tracks: array(trackSchema),
   marks: array(object({ atMs: number, kind: { enum: recordingMarkKinds }, track: id, epoch: number, detail: text }, ["atMs", "kind"])),
   objects: array(object({ name: id, track: id, mediaType: id, size: number, sha256: id, durationMs: number }, ["name", "mediaType", "size", "sha256", "durationMs"])),
-  task: id, transcription: { enum: ["follows", "not_configured", "not_for_partial"] },
+  task: id, transcription: { enum: [...recordingTranscriptionStates] },
   drive: object({ file: id, owner: id, scheduled: { type: "boolean" } }, ["file", "owner", "scheduled"]),
   you: object({ role: { enum: ["viewer", "editor", "manager", "owner"] }, read: { type: "boolean" }, export: { type: "boolean" }, share: { type: "boolean" }, delete: { type: "boolean" } }, ["read", "export", "share", "delete"]),
 }, ["id", "callId", "mode", "state", "timeline", "revision", "workspace", "origin", "startedBy", "requestedAt", "encryption", "tracks", "marks", "objects", "you"]);

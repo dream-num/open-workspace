@@ -17,6 +17,11 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect.poll(async () => Boolean((await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.workspace?.id)).toBe(true);
     const { principal } = await (await page.request.get(server.origin + "/workspace-api/session")).json();
     const { id } = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    // The recording API qualification fills all fifty places. Reopen its durable refusal in the ordinary reader.
+    await db.recordings.atomically(async store => {
+      const source = (await store.get(principal.workspace.id, id))!;
+      expect(await store.put({ ...source, transcription: "queue_full", revision: source.revision + 1 }, source.revision)).toBe(true);
+    });
     const capability = async (id: string, data: object) => {
       const res = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data, headers: { origin: server.origin } });
       return { status: res.status(), body: await res.json() };
@@ -29,6 +34,7 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await page.goto("about:blank");
     await page.goto(server.origin + "/#/file/" + id);
     const panel = page.getByRole("region", { name: "Transcript" });
+    await expect(panel.getByRole("status")).toHaveText("The automatic transcript could not be queued. Request a transcript again when space is available.");
     await expect(panel.getByRole("button", { name: "Generate transcript" })).toBeVisible();
     const requests = async () => (await (await page.request.get(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string }[])
       .filter(entry => entry.path === "/v1/audio/transcriptions");

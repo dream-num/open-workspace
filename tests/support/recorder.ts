@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -31,6 +32,8 @@ type Fault = "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-
 interface Track { trackId: string; kind: "audio" | "video"; state: "allocated" | "ready" | "receiving" | "stopped" | "failed"; port: number; firstPacketMs?: number; endMs?: number; rtpParameters?: unknown; srtp: boolean; interrupted: number }
 interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; objects: Map<string, Buffer> }
 
+// A speech consumer needs a real encoded object; the protocol-only fixtures keep their per-track bytes.
+const sample = process.argv.includes("--opus-sample") ? readFileSync(new URL("./silent-microphone.ogg", import.meta.url)) : undefined;
 let fault: Fault | undefined;
 const sessions = new Map<string, Session>();
 const nonces = new Set<string>();
@@ -46,14 +49,14 @@ const trackOf = (session: Session, id: unknown) => { const track = session.track
 function finish(session: Session) {
   const stopped = session.stoppedMs ?? elapsed(session);
   const object = (name: string, kind: "audio" | "video", durationMs: number) => {
-    const bytes = Buffer.from(`${kind === "audio" ? "OggS" : "\x1aE\xdf\xa3"} ${session.recordingId} ${name} `.repeat(8));
+    const bytes = kind === "audio" && sample ? sample : Buffer.from(`${kind === "audio" ? "OggS" : "\x1aE\xdf\xa3"} ${session.recordingId} ${name} `.repeat(8));
     session.objects.set(name, bytes);
     return { name, mediaType: kind === "audio" ? "audio/ogg" : "video/webm", size: bytes.length, sha256: fault === "bad-digest" ? sha256("something else") : sha256(bytes), durationMs, playable: true };
   };
   return {
     recordingId: session.recordingId, stoppedMs: stopped,
     tracks: [...session.tracks.values()].filter((track) => track.firstPacketMs !== undefined).map((track) => {
-      const start = track.firstPacketMs!, end = track.endMs ?? stopped, middle = Math.round((start + end) / 2);
+      const start = track.firstPacketMs!, end = sample && track.kind === "audio" ? start + 120 : track.endMs ?? stopped, middle = Math.round((start + end) / 2);
       const extension = track.kind === "audio" ? "ogg" : "webm";
       const codec = track.kind === "audio" ? { mimeType: "audio/opus", clockRate: 48000, channels: 2 } : { mimeType: "video/VP8", clockRate: 90000 };
       if (fault === "no-media") return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments: [{ index: 0, startMs: start, endMs: end, state: "invalid", reason: "Nothing in it plays." }] };

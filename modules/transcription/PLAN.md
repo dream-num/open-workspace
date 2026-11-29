@@ -8,3 +8,6 @@
 RAT-37 through RAT-39 cover provider switching, service recovery, fair admission, pending limits, cancellation and restarting a standalone worker on both database engines. The [queue qualification](README.md#recording-queue-recovery) records the conditions.
 
 RAT-36 covers installation with and without this feature. See the [requirements and acceptance scenarios](../../docs/requirements-rtc-meet.md).
+
+
+RTC-048 automatic transcription is exercised through recording start/stop, a signed recorder response with a 120 ms Opus sample, and the ordinary model endpoint on SQLite and PostgreSQL. The [recording integration](../../apps/api/src/recording.test.ts) verifies one provider submission on redelivery, private HTTP/MCP readback, the filed Drive revision, and zero audio after revoking the starter's grant or opting out at the provider boundary. The organizer and starter must be the same person. The caller for a recording started by a different co-host is still open in [#730](https://github.com/dream-num/open-workspace/issues/730).

@@ -81,6 +81,7 @@ export function RecordingTranscript({ recording, play }: { recording: RecordingV
   return <><section aria-label={t("meet.transcript.title")} className="mr-transcript">
     <h2>{t("meet.transcript.title")}</h2>
     {!id && <>
+      {recording.transcription === "queue_full" && recording.you.role === "owner" && <p role="status">{t("meet.transcript.queueFull")}</p>}
       <p>{t("meet.transcript.destination")}</p>
       <button disabled={pending} type="button" onClick={() => void request()}>{t("meet.transcript.generate")}</button>
     </>}

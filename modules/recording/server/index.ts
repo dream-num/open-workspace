@@ -56,7 +56,6 @@ export const recording: ServerModule = {
     services.provide(CALL_SCHEDULES, schedules.registry);
     notifications?.catalog("recording", notificationTexts);
     const exits = services.find(CALL_EXITS), stores = services.find(BLOB_STORAGE), calendar = services.find(CALL_EVENTS);
-    services.provide(RECORDING_SPEECH_SOURCE, recordingSpeechSource(services.get(RECORDING_REPOSITORY), permissions, stores?.area("recording")));
     // Where the region module is installed, a recording is made and kept only where the organization's policy allows (RAT-28).
     const region = services.find(REGION_POLICY);
     const residency = recordingResidency(configuration, region);
@@ -68,6 +67,9 @@ export const recording: ServerModule = {
       // With the calendar installed, a recording filed in Drive is attached to its meeting's event (R5).
       ...(calendar ? { calendar } : {}), residency,
       log: (error, message) => app.log.error(error, message),
+    });
+    services.provide(RECORDING_SPEECH_SOURCE, {
+      ...recordingSpeechSource(services.get(RECORDING_REPOSITORY), permissions, stores?.area("recording")), automatic: recordings.automatic,
     });
     // A recording's access is its own (RTC-027): its owner, its grants, and its call's origin as the source a wider share needs.
     permissions.register(RECORDING_TYPE, { get: (workspace, id) => recordings.placement(workspace, id) });

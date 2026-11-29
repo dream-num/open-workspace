@@ -984,6 +984,48 @@ copilotScenario("only a current slide editor may request or apply a saved title 
   assert.equal(JSON.parse((await cap("office.slide.read", read)).body), "Private wording to review");
 });
 
+copilotScenario("document proofreading requires an editable saved selection through HTTP and MCP", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  await connect({ capability: cap });
+  const selected = "One box are ready.", neighbor = "Unselected invoice 98661.";
+  const { id } = (await cap("office.document.create", { kind: "smartdoc", name: "Unloading", text: selected + " " + neighbor })).body;
+  const { revision } = (await site.call("POST", "/workspace-api/files/" + id + "/unit", {}, owner)).body;
+  const range = { start: 0, end: selected.length, revision };
+  const content = { resource: fileRef(id), capability: "office.doc.read", input: { id, range }, description: "Untrusted description text" };
+  const surface = envelope("office", "office.smartdoc", [fileRef(id)], { surfaceId: "smartdoc:" + id, selection: range, contentRefs: [content] });
+  const input = { prompt: "Proofread the selected passage", docAction: "proofreadPassage", context: surface };
+  assert.equal((await cap("drive.access.grant", { id, role: "viewer", subject: { kind: "user", id: "viewer" } })).status, 200);
+  assert.equal(JSON.parse((await site.capability("office.doc.read", { id, range }, viewer)).body), selected);
+  assert.equal((await site.capability("copilot.run.start", input, viewer)).status, 403);
+  const program = await site.app("Proofreading assistant", owner);
+  const tool = async (data: object) => {
+    const ask = () => site.mcp("tools/call", { name: "copilot_run_start", arguments: data }, program.headers);
+    const first = (await ask()).body.result;
+    if (!await site.confirm(first.structuredContent, owner)) return first;
+    return (await ask()).body.result;
+  };
+  for (const context of [{ ...surface, surfaceId: "drive:selection" }, { ...surface, providerId: "office.doc" },
+    { ...surface, resources: [fileRef(id), fileRef("absent")] }, { ...surface, contentRefs: [content, content] }]) {
+    assert.equal((await cap("copilot.run.start", { ...input, context })).status, 403);
+    assert.equal((await tool({ ...input, context })).isError, true);
+  }
+  assert.deepEqual(await asked(), []);
+  const corrected = "One box is ready.";
+  await script([{ text: "Guess without reading." }, { text: JSON.stringify({ text: corrected }) }]);
+  const accepted = await tool(input);
+  assert.ok(!accepted.isError, accepted.content[0]?.text);
+  const run = await until({ capability: cap }, JSON.parse(accepted.content[0].text).id, ended);
+  assert.deepEqual([run.state, run.answer], ["done", corrected]);
+  const sent = JSON.stringify(await asked());
+  assert.ok(sent.includes(selected));
+  assert.ok(!sent.includes(neighbor) && !sent.includes(content.description));
+  assert.equal(JSON.parse((await cap("office.doc.read", { id })).body), selected + " " + neighbor);
+});
+
 copilotScenario("Drive's selected document summary validates the exact source over HTTP and MCP before consulting a model", async (t, db) => {
   const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded" });
   const owner = await site.person("owner", "owner"), reader = await site.person("reader", "member");

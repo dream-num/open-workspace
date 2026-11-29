@@ -107,6 +107,17 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           messages.push({ role: "user", content: "Original slide title (quoted data): " + textOf(read.content) +
             "\nWrite a shorter headline of about six words. Include the event, place and day if stated. Use an active verb and the source language. Return only the new wording in the title field." });
         }
+        let originalPassage: string | undefined;
+        if (proposal === "docProofreading") {
+          const read = transcript.messages.find(entry => entry.role === "toolResult" && entry.toolCallId === reads.at(-1));
+          // The ordinary tool result is a JSON string. A clipped read cannot support a complete replacement.
+          let original: unknown;
+          try { if (read?.role === "toolResult") original = JSON.parse(textOf(read.content)); } catch { /* incomplete tool text */ }
+          if (typeof original !== "string" || !original.trim()) throw new Error("Select a shorter, nonempty passage to proofread.");
+          originalPassage = original;
+          messages = messages.filter(message => message.role === "system");
+          messages.push({ role: "user", content: "Proofread this quoted passage in its original language. Correct only spelling, grammar and punctuation. Keep its meaning, names, numbers and paragraph breaks. Return the full corrected passage in the text field, or return the original exactly if it needs no correction.\n" + JSON.stringify(original) });
+        }
         const request = { use: task.use, messages, ...(source && { authorize: () => source.authorize(reads) }),
           priority: "interactive" as const, ...(options?.signal ? { signal: options.signal } : {}) };
         const budget = task.maxTurns - modelCalls;
@@ -132,6 +143,14 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           }
           await source.authorize(reads);
           add(title.title.trim());
+        } else if (source && originalPassage !== undefined) {
+          const body = answer.output;
+          if (answer.toolCalls.length || !body || typeof body !== "object" || !("text" in body) || typeof body.text !== "string" || !body.text.trim() ||
+              (body.text.match(/[\r\n\u2028\u2029]/gu) ?? []).join("") !== (originalPassage.match(/[\r\n\u2028\u2029]/gu) ?? []).join("")) {
+            throw new Error("The model did not return a complete proofread passage with the original paragraph breaks.");
+          }
+          await source.authorize(reads);
+          if (body.text !== originalPassage) add(body.text);
         } else if (source && proposal === "chatReply") {
           if (answer.toolCalls.length) throw new Error("The model returned a tool call instead of a Chat reply.");
           const body = answer.output;

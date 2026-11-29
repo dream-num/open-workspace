@@ -211,7 +211,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 | Summarize an email conversation | [Google](https://support.google.com/mail/answer/16561387) | Mail / Copilot | copilot.run.start, mail.thread.get | mail-conversation.spec.ts :: COP-03: summarize only the open mail conversation and review a reply in Drafts | partial | The model may read the selected thread on request. Another thread is refused. A controlled response verifies the integration; production-model summary quality is unmeasured. |
 | Suggest meeting times in email | [Google](https://support.google.com/mail/answer/13469141#suggest_times_gemini) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Salesforce context for email assistance | [Google](https://support.google.com/mail/answer/15976055) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Proofread outgoing mail | [Google](https://support.google.com/mail/answer/16887555) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Proofread outgoing mail | [Google](https://support.google.com/mail/answer/16887555) | Mail / AI models | mail.draft.proofread | mail-proofreading.spec.ts :: a writer reviews, dismisses and applies corrections to the current draft without sending | partial | Desktop Chrome, native Stalwart and private Qwen exercised explicit correction on SQLite and PostgreSQL. Inline, word-by-word suggestions remain open. |
 
 ### AI features — Calendar
 

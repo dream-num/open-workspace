@@ -40,6 +40,8 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 
 At 1440×900 in desktop Chrome, Open Workspace places Help me write between Send and Attach. The 20px symbol sits in the same 40×40px button as Attach. The review panel measured 568px wide inside the 600px composer. Its height follows the proposed text. Gmail’s toolbar measurements above and its [documented draft and insert interaction](https://support.google.com/mail/answer/13955415) are the comparison.
 
+**Proofreading an outgoing draft.** In Help me write, the writer can ask for a review of the current body. At 1440×900 in desktop Chrome, the panel measured 568×206px inside the 600px composer for the one-sentence fixture. It shows the original and proposed wording together. With native Stalwart and the installed Qwen model, the SQLite and PostgreSQL desktop cases corrected “recieved” to “received” while preserving the named place and weekday. Dismissing kept the original; applying and closing saved the correction in Drafts and left Sent unchanged. Gmail offers individual underlined grammar and style suggestions in the editor. [Gmail proofreading](https://support.google.com/mail/answer/16887555?hl=en)
+
 ## Measured on 2026-11-23
 
 Read in the owner's Business Plus test organization ([references.md](references.md), rule 7) at 1868×1041 CSS pixels, light theme. The reading pane was turned on to measure it and turned off again; Google's own welcome messages were opened. None of the account's content is recorded.

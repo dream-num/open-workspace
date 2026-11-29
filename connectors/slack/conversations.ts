@@ -53,6 +53,12 @@ function conversationOf(value: unknown): (PlatformConversation & { shared?: bool
   return { id, name: "#" + name, ...(typeof shared === "boolean" && { shared }), ...(typeof team === "string" && team ? { team } : {}) };
 }
 
+function lookupData(response: PlatformResponse) {
+  // Directory lookups can be repeated after an outage. A post without an acknowledgement may already have arrived.
+  if (response.status >= 500 && response.status <= 599) return { failed: "unavailable" } as const;
+  return responseData(response);
+}
+
 export const slackConversations: ChatConversations = {
   name: "Slack",
   files: slackFiles,
@@ -68,7 +74,7 @@ export const slackConversations: ChatConversations = {
     },
     get: user => get("users.info", { user }),
     read(response, user, team) {
-      const result = responseData(response);
+      const result = lookupData(response);
       if ("failed" in result) return result;
       const item = result.data.user as { id?: string; team_id?: string; deleted?: boolean; is_bot?: boolean; is_app_user?: boolean; profile?: { display_name?: string; real_name?: string } } | undefined;
       if (item?.id !== user || item.team_id !== team || item.deleted !== false || item.is_bot !== false || item.is_app_user === true) return { failed: "not_in_conversation" };
@@ -79,7 +85,7 @@ export const slackConversations: ChatConversations = {
   members: {
     list: (conversation, cursor) => get("conversations.members", { channel: conversation, limit: "200", ...(cursor && { cursor }) }),
     read(response) {
-      const result = responseData(response);
+      const result = lookupData(response);
       if ("failed" in result) return result;
       const { members, response_metadata: meta } = result.data as { members?: unknown; response_metadata?: { next_cursor?: unknown } };
       if (!Array.isArray(members) || !members.every(id => typeof id === "string" && /^[UW][A-Z0-9]+$/.test(id))) return { failed: "unknown" };
@@ -95,7 +101,7 @@ export const slackConversations: ChatConversations = {
   accepts: conversation => channel.test(conversation),
   describe: conversation => get("conversations.info", { channel: conversation }),
   described(response: PlatformResponse): DescribedConversation | PlatformFailure {
-    const result = responseData(response);
+    const result = lookupData(response);
     if ("failed" in result) return result;
     const found = conversationOf(result.data.channel);
     const channel = result.data.channel as Record<string, unknown> | undefined;
@@ -106,7 +112,7 @@ export const slackConversations: ChatConversations = {
   },
   list: cursor => get("conversations.list", { types: "public_channel,private_channel", exclude_archived: "true", limit: "200", ...(cursor ? { cursor } : {}) }),
   listed(response: PlatformResponse): PlatformConversations | PlatformFailure {
-    const result = responseData(response);
+    const result = lookupData(response);
     if ("failed" in result) return result;
     const { channels, response_metadata: meta } = result.data as { channels?: unknown; response_metadata?: { next_cursor?: unknown } };
     if (!Array.isArray(channels)) return { failed: "unknown" };

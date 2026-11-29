@@ -17,7 +17,7 @@ test("a read-only recipient explicitly summarizes the two current messages with 
   const child = fork(new URL("./observed-model.mts", import.meta.url), [], { execArgv: ["--disable-warning=ExperimentalWarning"],
     stdio: ["ignore", "ignore", "inherit", "ipc"], env: { ...process.env, WORKSPACE_LLM_SECRET: secret } });
   const stopped = once(child, "exit");
-  const trace: { part: boolean; reduction: boolean; initial: boolean; late: boolean; archive: boolean; cargo: boolean; update: boolean; unrelated: boolean; oversized: boolean }[] = [];
+  const trace: { part: boolean; reduction: boolean; initial: boolean; late: boolean; archive: boolean; cargo: boolean; update: boolean; unrelated: boolean }[] = [];
   child.on("message", message => { if (message && typeof message === "object" && "type" in message && message.type === "request") trace.push(message as unknown as typeof trace[number]); });
   const diagnostics: unknown[] = [];
   child.on("message", message => { if (message && typeof message === "object" && "type" in message && message.type === "part-diagnostic") diagnostics.push(message); });

@@ -16,8 +16,8 @@ const server = serveModels(process.env.WORKSPACE_LLM_SECRET!, { ...models,
     process.send?.({ type: "request", part, reduction: words.includes("ordered notes from every part"),
       initial: words.includes("cobalt blankets"), late: words.includes("juniper wharf"),
       archive: words.includes("original packing record"),
- cargo: words.includes("solar lanterns"), update: words.includes("cedar dock"),
-      unrelated: words.includes("borealis-9437"), oversized: words.includes("amber-6842") });
+      cargo: words.includes("solar lanterns"), update: words.includes("cedar dock"),
+      unrelated: words.includes("borealis-9437") });
     if (part && hold) {
       process.send?.("first-part-held");
       await new Promise<void>(resolve => { release = resolve; });

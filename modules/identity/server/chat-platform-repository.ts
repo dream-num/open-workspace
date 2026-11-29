@@ -1,4 +1,4 @@
-import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformPrivateMessage, PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformPrivateMessage, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import type { ChatConversations } from "@open-workspace/core/chat-platform-targets";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";

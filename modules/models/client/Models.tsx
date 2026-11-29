@@ -238,6 +238,9 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
     <label className="md-field">{t("models.connections.kind")}
       <select value={preset} onChange={(event) => {
         setPreset(event.target.value);
+        setAddress("");
+        setKey("");
+        setRegion("");
         setOwn(presets.find((entry) => entry.id === event.target.value)?.private ?? false);
       }}>{presets.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}</select></label>
     {chosen && <p className="md-hint">{chosen.description}</p>}

@@ -16,6 +16,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 - The flow definition and its schema; flows as a resource type
 - The engine: starters, steps, conditions, AI steps, runs and their history
+- A Chat message starter can choose a conversation, sender, text and app mention. Both the source and the message are read again as the flow’s account before an event can start a run.
 - Workspace Script and its isolated runtime, when that exists
 - The flows that watch a table, and what each has seen of it ([DESIGN.md](DESIGN.md#tables))
 - Which flows are offered to other agents, and the step that sends a message to an outside agent ([DESIGN.md](DESIGN.md#agents-over-a2a))

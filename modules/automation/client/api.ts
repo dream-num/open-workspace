@@ -22,7 +22,12 @@ export interface SheetRanges {
 }
 export interface EventPage { events: { id: string; time: string; subject?: string; data: Record<string, unknown> }[]; more: boolean; cursor?: string }
 
+interface ChatParticipant { id: string; name: string }
+interface ChatRoom { id: string; name: string; people: ChatParticipant[]; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
+
 export const api = {
+  chatRooms: () => callCapability<ChatRoom[]>("chat.conversation.list"),
+  chatRoom: (conversation: string) => callCapability<ChatRoom>("chat.conversation.get", { conversation }),
   flows: (starter?: "manual" | "event") => callCapability<FlowView[]>("automation.flow.list", { format: "document", ...(starter ? { starter } : {}) }),
   flow: (id: string) => callCapability<FlowView>("automation.flow.get", { id }),
   flowAt: (id: string, revision: number) => callCapability<FlowView>("automation.flow.get", { id, revision }),

@@ -13,7 +13,7 @@ import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/a
 import { CALLS, CALL_SCHEDULES, type Calls } from "@open-workspace/server-core/calls";
 import { toolName } from "@open-workspace/core/capability";
 import { MODELS, type ModelService, type TranscribeInput } from "@open-workspace/server-core/models";
-import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { RetryLater, TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { device, mediaStandIn, opus, signalingClient, track, vp8 } from "./rtc-media.testing.ts";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
@@ -134,6 +134,88 @@ async function recording(t: TestContext, engine: "sqlite" | "postgres", variable
   const events = (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 });
   return { app, media, recorder, tasks, authorization, models: models as ModelService | undefined, who, start, enter, eventually, capability, status, view, reaches, events, reopen, repository: app.database.recordings };
 }
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an organizer requests private notes during an existing recording without changing automatic settings", async t => {
+  const { app, who, enter, capability, eventually, repository, tasks } = await recording(t, engine, {
+    WORKSPACE_RECORDING_TRANSCRIPTION: "off", WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,rtc,meet,recording,recfixture,models,transcription,minutes",
+  }, true);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub();
+  t.after(() => model.close());
+  const admin = await app.person("admin", "owner");
+  await app.database.accounts.addAdministrator("admin@example.com", Date.now());
+  await app.database.accounts.claimAdministrator("admin@example.com", "admin");
+  await configureMinutes((id, args) => capability(id, args, admin), model);
+  const ok = async (id: string, input: object, person = who.ada) => {
+    const result = await capability(id, input, person);
+    assert.equal(result.status, 200, id + ": " + JSON.stringify(result.body));
+    return result.body;
+  };
+  const { meeting } = await ok("meet.meeting.create", { title: "Product review", cohosts: ["bob"], invitees: ["cho"] });
+  const join = async (person: Headers) => (await ok("meet.session.join", { code: meeting.code }, person)).join as JoinAnswer;
+  const cohost = await join(who.bob), call = cohost.call.id;
+  await join(who.ada);
+  await join(who.cho);
+  const device = await enter(who.bob, call, cohost);
+  await device.publish("microphone");
+  const capture = (await ok("recording.recording.start", { call }, who.bob)).recording.id;
+  const input = { call, recording: capture };
+  const row = await eventually(() => repository.get("default", capture), r => !!r?.tracks.some(track => track.state === "receiving"), "the announced recording receives audio");
+  const citation = row!.tracks[0].id + ":0";
+  const item = { kind: "topic", text: "Product review", segments: [citation], due: null };
+  const configured = await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ items: [item] }) }] }) });
+  assert.ok(configured.ok);
+  for (const member of [who.bob, who.cho]) {
+    const denied = await capability("minutes.recording.request", input, member);
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  }
+  // Interrupt the handoff after generation commits, before the next task can be registered.
+  const pause = "Simulated interruption before filing the private notes.";
+  const enqueue = tasks.enqueue.bind(tasks);
+  let interrupted: string | undefined;
+  t.mock.method(tasks, "enqueue", (...args: Parameters<Tasks["enqueue"]>) => {
+    if (args[0] === "minutes.recording.file" && !interrupted) {
+      interrupted = args[2].taskId;
+      throw new RetryLater(pause, 60_000);
+    }
+    return enqueue(...args);
+  });
+  const requested = await ok("minutes.recording.request", input);
+  const tool = await app.mcp("tools/call", { name: "minutes_recording_request", arguments: input }, who.ada);
+  assert.ok(!tool.body.result.isError, JSON.stringify(tool.body.result));
+  assert.equal(JSON.parse(tool.body.result.content[0].text).task, requested.task);
+  const events = await app.database.work.outbox.list({ workspace: "default", type: "minutes.recording.requested", limit: 10 });
+  assert.equal(events.filter(event => event.subject === capture && event.actorid === "ada").length, 1);
+  await ok("rtc.call.leave", { call });
+  assert.equal((await capability("minutes.recording.request", input, who.ada)).status, 404);
+  await ok("recording.recording.stop", { call }, who.bob);
+  const filed = await eventually(() => repository.get("default", capture), r => !!r?.drive, "recording in the organizer's Drive");
+  const speech = await eventually(() => ok("transcription.transcript.find", { recording: capture, sourceRevision: filed!.revision }), r => !!r.transcript, "requested transcript");
+  const draft = await eventually(() => ok("minutes.summary.find", { transcript: speech.transcript }), r => !!r.summary, "private notes");
+  const completed = await eventually(() => ok("minutes.summary.get", draft), r => r.state === "ready", "the draft from the original transcript");
+  assert.ok(interrupted);
+  await eventually(() => tasks.get(interrupted!), task => task?.waitingFor === pause, "the interrupted handoff is parked");
+  await ok("transcription.transcript.edit", { transcript: speech.transcript, expectedRevision: completed.sourceRevision, segmentId: citation, text: "Corrected after the original draft." });
+  assert.ok(await tasks.wake(interrupted, pause));
+  const notes = await eventually(() => ok("minutes.summary.get", draft), r => !!r.documentRef, "private cited document", 45_000);
+  assert.equal((await ok("minutes.summary.find", { transcript: speech.transcript })).summary, undefined);
+  assert.ok(String(await ok("office.doc.read", { id: notes.documentRef.id })).includes(citation));
+  assert.notEqual((await capability("office.doc.read", { id: notes.documentRef.id }, who.bob)).status, 200);
+  await join(who.ada);
+  const later = (await ok("recording.recording.start", { call }, who.bob)).recording.id;
+  assert.notEqual(later, capture);
+  await eventually(() => repository.get("default", later), row => row?.state === "recording", "the second capture starts");
+  assert.equal((await capability("minutes.recording.request", input, who.ada)).status, 412);
+  const next = await ok("minutes.recording.request", { call, recording: later });
+  assert.notEqual(next.task, requested.task);
+  await ok("organization.member.update", { userId: "ada", state: "suspended" }, admin);
+  await ok("recording.recording.stop", { call }, who.bob);
+  const cancelled = await eventually(() => tasks.get(next.task), task => task?.state === "cancelled", "suspending the organizer cancels their pending request");
+  assert.equal(cancelled?.attempts, 0);
+  const submissions = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string }[];
+  assert.equal(submissions.filter(it => it.path === "/v1/audio/transcriptions").length, 1);
+});
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": automatic Meet capture files the cited Smart Doc only for the organizer", async t => {
   const { app, who, enter, capability, eventually, status, repository, models } = await recording(t, engine, {

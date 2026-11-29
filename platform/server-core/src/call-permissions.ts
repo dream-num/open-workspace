@@ -110,6 +110,8 @@ export interface RecordedMeeting {
   speechWindows?: RecordedMicrophone[];
 }
 export interface RecordingSpeechSource {
+  /** Reserve work for the selected live recording in the same transaction that checks its call and state. */
+  duringCapture?<T>(workspace: string, call: string, recording: string, reserve: () => Promise<T>): Promise<T>;
   /** Optional recording lifecycle for personal automatic transcription. Media always uses the ordinary source checks. */
   automatic?: {
     onStart(park: (context: ExecutionContext, recording: string) => Promise<void>): void;

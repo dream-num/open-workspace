@@ -106,7 +106,7 @@ export const isModern = (snapshot: unknown) => (snapshot as IDocumentData | unde
  * string in which every paragraph ends with a return, and the marks around tables and blocks are control
  * characters, which are left out.
  */
-export function textOf(snapshot: unknown) {
+export function textOf(snapshot: unknown, omitParagraph?: string) {
   const body = (snapshot as IDocumentData | undefined)?.body;
   if (!body) return "";
   const ends = [...(body.paragraphs ?? [])].sort((left, right) => left.startIndex - right.startIndex);
@@ -115,7 +115,7 @@ export function textOf(snapshot: unknown) {
   for (const end of ends) {
     const text = body.dataStream.slice(from, end.startIndex).replace(/[\u0000-\u0008\u000a-\u001f]/g, "").trim();
     from = end.startIndex + 1;
-    if (!text) continue;
+    if (!text || (omitParagraph && end.paragraphId === omitParagraph)) continue;
     const style = end.paragraphStyle?.namedStyleType;
     const level = style === NamedStyleType.TITLE ? 1 : style !== undefined && style >= NamedStyleType.HEADING_1 && style <= NamedStyleType.HEADING_5
       ? style - NamedStyleType.HEADING_1 + 1 : 0;

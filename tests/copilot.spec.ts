@@ -292,6 +292,10 @@ for (const kind of ["doc", "smartdoc", "slide"] as const) {
       ? [{ tool: read, input: { id: file.id, slideId: context.selection.slide } },
           { tool: read, input: { id: file.id, slideId: context.selection.slide, titleRevision: expect.any(Number) } }] : [])];
     expect(context).toMatchObject({ provider: `office.${kind}`, readOnDemand: reads });
+    if (kind !== "slide") {
+      expect(context.view?.inlineSummary).toBeUndefined();
+      expect(JSON.stringify(first.messages)).not.toContain("summaryRevision");
+    }
     expect(JSON.stringify(first.messages)).not.toContain(original);
     expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(original)))).toBe(true);
     if (kind === "doc") expect(await ok(request)("office.doc.read", { id: file.id })).toContain(original + "\n" + result);

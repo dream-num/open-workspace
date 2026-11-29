@@ -9,7 +9,7 @@ const plain = (dataStream: string | undefined) => lines(dataStream).join("\n").t
 export function slideElementText(element: ISlidePageElement): string | undefined {
   switch (element.type) {
     case PageElementTypeEnum.Placeholder:
-      return plain(element.text || element.placeholder.textConfig?.textData?.body?.dataStream) || undefined;
+      return plain(element.placeholder.textConfig?.textDataByLevel?.slide?.body?.dataStream ?? element.placeholder.textConfig?.textData?.body?.dataStream ?? element.text) || undefined;
     case PageElementTypeEnum.Text:
       return plain(element.textData?.body?.dataStream ?? element.text) || undefined;
     case PageElementTypeEnum.Shape:

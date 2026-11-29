@@ -533,6 +533,8 @@ Open, with the current proposal. These are the parameters the requirements leave
 
 ## 22. Copilot and Sites
 
+In Docs and Smart Docs, Copilot can propose a one-paragraph summary of the main body. Applying it submits the native paragraph and its identifying document properties in a single revision-checked Office change.
+
 *Answers SUP-01 to SUP-03, COP-01 to COP-12 and SITE-01 to SITE-14 of the supplement, and WSA-001 to WSA-066 of the Workspace Agent's.*
 
 Two more modules of the ordinary kind. Each registers its capabilities, events, configuration and admin contributions, and core knows neither of them.
@@ -542,6 +544,8 @@ Two more modules of the ordinary kind. Each registers its capabilities, events, 
 **Sites** holds pages that an agent writes as HTML, with drafts, previews and releases. Generated code is untrusted: it runs on a separate origin without credentials and reaches data through a bridge. A page can be bound to a sheet in both directions, through a binding built here on Univer's public API, and data is always read as the visitor, never as the author. Editing a site and editing its data are different permissions. Employees make, publish and share Sites as they do documents; drafts come from the editor, Copilot, or an outside agent over MCP and the command line, which publish only where the organization allows it. An organization's administrators can make one Site its company home, owned by the organization, drawn inside the workspace's own header and navigation and opened after signing in. Detail: [design/sites.md](design/sites.md).
 
 **Today.** Copilot is built (C1, [modules/copilot](../modules/copilot/README.md)): its button in every app's header opens its panel beside the page, and `#/copilot` is its own page; what the person has open comes in the context protocol of the core (`platform/core/src/surface.ts`), from the frame and, inside a sheet, from the sheets editor, and is checked on the server as the person's; a run acts as the person through the pipeline on the agents' way in, on pi-agent-core with every model call through the models module (`copilot.chat`), asks before what leaves the workspace or cannot be undone, keeps its target while the person moves on, and is followed as server-sent events, by programs through its capabilities and by AG-UI clients through `protocols/ag-ui` ([decision 0051](decisions/0051-ag-ui-as-an-optional-adapter.md)). agent.md and the organization's policy are settings. The Workspace Agent's own account, rules and proactive work are WA1 to WA3. Sites is built as static projects (S1) and as the company home an organization designates (S4, [modules/sites](../modules/sites/README.md)); a Site's list and form are bound to a sheet on the server and read and written as the visitor (S2); live values in the browser wait for S3.
+
+In Slides, Copilot can read an author’s selected text box at its saved revision. The model proposes words for its existing paragraphs and style spans. Office replaces the text only after the author confirms with current edit access.
 
 In first setup, the organization’s enabled conversation model introduces the administrator’s agent. A proposed identity stays private to its person and requires confirmation. Personal choices for proactive work and starter skills respect organization limits. Setup help uses a separate conversation with explicit approval of each administrative change ([first-run design](../modules/copilot/DESIGN.md#first-run-introduction-fr2)).
 

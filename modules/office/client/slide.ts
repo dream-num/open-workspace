@@ -4,7 +4,7 @@ import { ShapeTypeEnum } from "@univerjs-pro/engine-shape";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
 import {
   AddSlidePageCommand, createSlideByLayout, RemoveSlidePageCommand, SetSlideZoomRatioOperation,
-  PageElementTypeEnum, PlaceholderTypeEnum, SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData,
+  PageElementTypeEnum, PlaceholderTypeEnum, resolveSlideElementTextDocument, SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData,
 } from "@univerjs-pro/slides";
 import type { FSlide } from "@univerjs-pro/slides/facade";
 import { UniverSlidesChartPlugin } from "@univerjs-pro/slides-chart";
@@ -342,12 +342,17 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
           (element.placeholder.type === PlaceholderTypeEnum.Title || element.placeholder.type === PlaceholderTypeEnum.CenterTitle));
         const canReview = title?.type === PageElementTypeEnum.Placeholder && title.text?.trim() &&
           !title.placeholder.textConfig?.textData && !title.placeholder.textConfig?.textDataByLevel;
+        const selection = selectedIds();
+        const selected = selection.length === 1 ? page?.elements[selection[0]] : undefined;
+        const box = selected && selected.visible !== false && resolveSlideElementTextDocument(selected, { placeholderLevel: "slide" })?.body?.dataStream.trim() ? selected.id : undefined;
         return {
           providerId: providerId("office", "slide"),
-          ...(active ? { selection: { slide: active.getId() } } : {}),
+          ...(active ? { selection: { slide: active.getId(), ...(box && { element: box }) } } : {}),
           contentRefs: [
             capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation"),
             ...(active ? [capability("office.slide.read", { id: file.id, slideId: active.getId() }, "The active slide and its speaker notes")] : []),
+            ...(active && saved && together && box ? [capability("office.slide.read",
+              { id: file.id, slideId: active.getId(), element: box, expectedRevision: deck.getPresentation().getRev() }, "The saved text of the selected slide element")] : []),
             ...(active && saved && together && canReview ? [capability("office.slide.read",
               { id: file.id, slideId: active.getId(), titleRevision: deck.getPresentation().getRev() }, "The saved title of the active slide")] : []),
           ],

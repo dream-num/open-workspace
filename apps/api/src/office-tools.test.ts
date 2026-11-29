@@ -54,7 +54,7 @@ async function workspace(context: TestContext, variables: Record<string, string>
     await server.close();
     removeTestDirectory(data);
   });
-  const call = async (method: "GET" | "POST", url: string, payload?: object) => {
+  const call = async (method: "GET" | "POST" | "PUT", url: string, payload?: object) => {
     const response = await server.app.inject({ method, url, payload });
     return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") || response.body.startsWith("\"") ? JSON.parse(response.body) : response.body };
   };
@@ -136,6 +136,53 @@ scenario("a reviewed slide title reads only its original title and changes once 
   assert.equal((await mcp("office.slide.change", { ...update, text: "Stale" })).refused, true);
   assert.equal((await mcp("office.slide.read", read)).refused, true);
   assert.deepEqual((await http("office.slide.read", { id })).slides, current.slides);
+});
+
+scenario("a reviewed text box keeps mixed title styles and paragraph formatting at the saved revision", async (context, variables) => {
+  const { call, http, mcp } = await workspace(context, variables);
+  const source = await http("office.document.create", { kind: "slide", name: "Source" });
+  const added = await http("office.slide.add", { id: source.id, slides: [{ title: "Fast launch", body: "Keep my body", notes: "Private notes" }] });
+  const page = added.slides[0];
+  const title = page.elements.find((element: { text?: string }) => element.text === "Fast launch");
+  const snapshot = async (id: string, expected: string) => {
+    for (let tries = 0; tries < 80; tries++) {
+      const { body } = await call("GET", `/workspace-api/files/${id}/content`);
+      if (body?.slides?.[page.id]?.elements?.[title.id]?.text === expected) return body;
+      await wait(50);
+    }
+    assert.fail("Drive did not receive the native presentation revision");
+  };
+  const data = await snapshot(source.id, title.text);
+  const saved = data.slides[page.id].elements[title.id];
+  const runs = [{ st: 0, ed: 4, ts: { bl: 1 } }, { st: 4, ed: 11, ts: { it: 1, cl: { rgb: "#056300" } } }];
+  const paragraphs = [{ startIndex: 11, paragraphId: "title", paragraphStyle: { horizontalAlign: 2 } },
+    { startIndex: 17, paragraphId: "when", bullet: { listId: "dates", listType: "BULLET_LIST" } }];
+  const doc = { id: title.id, documentStyle: { pageSize: { width: 400, height: 100 } },
+    body: { dataStream: "Fast launch\rToday\r\n", textRuns: runs, paragraphs } };
+  const config = { textData: doc, textDataByLevel: { slide: doc, master: { id: "master", body: { dataStream: "Private master\r\n" } } } };
+  saved.placeholder.textConfig = config;
+  const { body: { id } } = await call("POST", "/workspace-api/files", { kind: "slide", name: "Formatted title", parentId: null });
+  const put = await call("PUT", `/workspace-api/files/${id}/content`, { content: { ...data, id }, preview: "" });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const expectedRevision = (await call("POST", `/workspace-api/files/${id}/unit`, {})).body.revision;
+  const read = { id, slideId: page.id, element: title.id, expectedRevision };
+  assert.deepEqual(await http("office.slide.read", read), [["Fast", " launch"], ["Today"]]);
+  assert.deepEqual((await mcp("office.slide.read", read)).output, [["Fast", " launch"], ["Today"]]);
+  const update = { id, slide: page.id, change: "set_text", element: title.id, expectedRevision };
+  assert.equal((await mcp("office.slide.change", { ...update, paragraphs: [["Unformatted"], ["Later"]] })).refused, true);
+  const revised = [["Rapid", " rollout 🚀"], ["Friday"]];
+  assert.deepEqual(await mcp("office.slide.change", { ...update, paragraphs: revised }), { refused: false, output: revised });
+  assert.equal((await mcp("office.slide.change", { ...update, paragraphs: revised })).refused, true);
+  const after = (await snapshot(id, "Rapid rollout 🚀\nFriday")).slides[page.id];
+  const updated = after.elements[title.id];
+  const document = updated.placeholder.textConfig.textData;
+  assert.equal(document.body.dataStream, "Rapid rollout 🚀\rFriday\r\n");
+  assert.deepEqual(document.body.textRuns, [{ ...runs[0], ed: 5 }, { ...runs[1], st: 5, ed: 16 }]);
+  assert.deepEqual(document.body.paragraphs, [{ ...paragraphs[0], startIndex: 16 }, { ...paragraphs[1], startIndex: 23 }]);
+  assert.deepEqual(updated.placeholder.textConfig.textDataByLevel, { ...config.textDataByLevel, slide: document });
+  assert.deepEqual(updated.transform, saved.transform);
+  assert.deepEqual(after.elementOrder, data.slides[page.id].elementOrder);
+  assert.deepEqual(after.elements[page.elements[1].id], data.slides[page.id].elements[page.elements[1].id]);
 });
 
 scenario("a document passage is read at its saved revision over HTTP and MCP", async (context, variables) => {
@@ -466,4 +513,59 @@ scenario("an export needs the right to take a copy out, which a document's setti
   assert.ok(["forbidden", "not_found"].includes(denied.error?.code ?? denied.code));
   assert.deepEqual(await names(), before);
   assert.equal((await exportAs({ id: book.id }, ada)).state, "done");
+});
+
+scenario("one native revision persists inline summary text and its anchor after reopening both document formats", async (context, vars) => {
+  const { call, http, mcp } = await workspace(context, vars);
+  for (const kind of ["doc", "smartdoc"]) {
+    const { id } = await http("office.document.create", { kind, name: "Dispatch", text: "Source A\nSource B" });
+    const revision = async () => (await call("POST", "/workspace-api/files/" + id + "/unit", {})).body.revision as number;
+    const initial = await revision();
+    const original = await http("office.doc.read", { id, summaryRevision: initial });
+    const text = "Accepted paragraph 701.";
+    assert.deepEqual(await mcp("office.doc.write", { id, mode: "summary", summaryRevision: initial, text }), { refused: false, output: text });
+    const applied = await revision();
+    assert.equal(applied, initial + 1, "body and metadata must be accepted in a single collaboration revision");
+    assert.equal(await http("office.doc.read", { id }), text + "\n" + original);
+    assert.equal(await http("office.doc.read", { id, summaryRevision: applied }), original);
+    async function reopened(expected: string) {
+      for (let i = 0; i < 100; i++) {
+        const reply = await call("GET", "/workspace-api/files/" + id + "/content");
+        const snapshot = reply.body;
+        if (snapshot?.body?.dataStream.startsWith(expected + "\r") && snapshot.customProperties?.OpenWorkspaceSummaryFingerprint) return snapshot;
+        await wait(50);
+      }
+      assert.fail("Drive did not receive the accepted native paragraph and its document properties");
+    }
+    const saved = await reopened(text);
+    const anchor = saved.customProperties.OpenWorkspaceSummaryParagraph.value;
+    assert.equal(saved.body.paragraphs[0].paragraphId, anchor);
+    const refreshed = "New wording 904.";
+    const attempts = await Promise.all([refreshed, "Second writer"].map(text => call("POST", "/workspace-api/capabilities/office.doc.write", { id, mode: "summary", summaryRevision: applied, text })));
+    assert.equal(attempts.filter(reply => reply.status === 200).length, 1);
+    assert.ok(attempts.some(reply => reply.status === 409 || reply.status === 412), JSON.stringify(attempts));
+    const winner = attempts.find(reply => reply.status === 200)!.body;
+    const changed = await reopened(winner);
+    assert.equal(changed.body.paragraphs[0].paragraphId, anchor);
+    assert.deepEqual(changed.customProperties.OpenWorkspaceSummaryParagraph, saved.customProperties.OpenWorkspaceSummaryParagraph);
+    const next = await revision();
+    assert.equal(await http("office.doc.read", { id, summaryRevision: next }), original);
+    await http("office.doc.write", { id, mode: "selection", range: { start: 0, end: winner.length, revision: next }, text: "My revised opening" });
+    assert.equal((await mcp("office.doc.write", { id, mode: "summary", text: refreshed, summaryRevision: await revision() })).refused, true);
+    assert.equal(await http("office.doc.read", { id }), "My revised opening\n" + original);
+    const beforeRemoval = await revision();
+    await http("office.doc.write", { id, mode: "selection", range: { start: 0, end: "My revised opening\n".length, revision: beforeRemoval }, text: "Author-owned " });
+    assert.equal((await mcp("office.doc.write", { id, mode: "summary", text: refreshed, summaryRevision: beforeRemoval })).refused, true);
+    assert.equal((await mcp("office.doc.read", { id, summaryRevision: await revision() })).refused, true);
+    assert.equal(await http("office.doc.read", { id }), "Author-owned " + original);
+
+    const another = await http("office.document.create", { kind, name: "Insertion point", text: "Before this summary\n\nAfter this summary" });
+    const originalFile = await call("GET", "/workspace-api/files/" + another.id + "/content");
+    const beforeParagraph = originalFile.body.body.paragraphs.at(-1).paragraphId;
+    const unit = await call("POST", "/workspace-api/files/" + another.id + "/unit", {});
+    const insert = { id: another.id, mode: "summary", summaryRevision: unit.body.revision, text: "In the middle" };
+    assert.equal((await mcp("office.doc.write", { ...insert, beforeParagraph: "missing" })).refused, true);
+    await http("office.doc.write", { ...insert, beforeParagraph });
+    assert.equal(await http("office.doc.read", { id: another.id }), "Before this summary\nIn the middle\nAfter this summary");
+  }
 });

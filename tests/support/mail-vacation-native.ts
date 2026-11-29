@@ -57,7 +57,7 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
         assert.equal(accepted, true, "the workspace accepted the send before its reply was lost");
       });
     },
-    attachments(origin: string, cookie: string, subject: string, link: string) {
+    attachments(origin: string, cookie: string, subject: string, link: string, revoke: () => Promise<void>) {
       return signedInPage(origin, cookie, async page => {
         const { expect } = await import("@playwright/test");
         await page.goto(`${origin}/#/mail/${encodeURIComponent(bob)}/inbox`);
@@ -77,7 +77,14 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
         await expect(card).toHaveAttribute("href", link);
         const popup = page.waitForEvent("popup");
         await card.click();
-        await expect(await popup).toHaveURL(link);
+        const opened = await popup;
+        await expect(opened).toHaveURL(link);
+        await opened.close();
+        await revoke();
+        const files = page.getByRole("group", { name: "Files in this message" });
+        await expect(files.getByRole("link", { name: /Restricted file/ })).toBeVisible();
+        await expect(files).not.toContainText("Support budget");
+        await expect(files.locator("img")).toHaveCount(0);
       });
     },
     inspect(origin: string, cookie: string, mailbox: string, deferred: string, missing: string) {

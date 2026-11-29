@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { describe } from "@open-workspace/client-core/apps";
 import { Cover } from "@open-workspace/client-core/covers";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
@@ -108,15 +109,36 @@ export function MessageBody({ mailbox, message }: { mailbox: string; message: Ma
  */
 export function FileCard({ card }: { card: MailCard }) {
   const t = useT();
-  const [file, setFile] = useState<WorkspaceFile | null>();
+  const link = useRef<HTMLAnchorElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [checked, setChecked] = useState<{ card: MailCard; file: WorkspaceFile | null }>();
+  // A freshly read message can already deny access while an older Drive request is still in flight.
+  const file = checked?.card === card ? checked.file : undefined;
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    if (card.access !== "open") return;
-    let current = true;
-    void fileAsNow(card.file).then((found) => { if (current) setFile(found); }, () => { if (current) setFile(null); });
-    return () => { current = false; };
-  }, [card.file, card.access]);
-  if (card.access !== "open" || file === null) {
-    return <a className="ml-card restricted" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.restrictedLabel")}>
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+    if (link.current) observer.observe(link.current);
+    return () => observer.disconnect();
+  }, []);
+  useLiveEvents(visible ? ["files.file.*"] : [], event => {
+    if (event.subject === card.file) setRefresh(value => value + 1);
+  }, () => setRefresh(value => value + 1));
+  useEffect(() => {
+    let current = true, timer: number;
+    async function check() {
+      if (!document.hidden) {
+        const found = await fileAsNow(card.file).catch(() => null);
+        if (!current) return;
+        setChecked({ card, file: found });
+      }
+      // As in the editor, recheck access even when a revoked reader stops receiving file events.
+      if (visible) timer = window.setTimeout(check, 3000);
+    }
+    void check();
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [card, visible, refresh]);
+  if (file === null || (file === undefined && card.access !== "open")) {
+    return <a ref={link} className="ml-card restricted" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.restrictedLabel")}>
       <span className="ml-card-cover" aria-hidden="true"><Lock size={32}/></span>
       <span className="ml-card-name"><Lock size={16} aria-hidden="true"/><span>{t("mail.card.restricted")}</span></span>
     </a>;
@@ -126,7 +148,7 @@ export function FileCard({ card }: { card: MailCard }) {
   const kind = file?.kind ?? card.kind;
   const Icon = kindIcon(kind);
   const color = kind ? describe(kind).color : undefined;
-  return <a className="ml-card" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.openLabel", { name })} title={t("mail.card.opensInNewTab")} data-kind={kind}>
+  return <a ref={link} className="ml-card" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.openLabel", { name })} title={t("mail.card.opensInNewTab")} data-kind={kind}>
     <span className="ml-card-cover" aria-hidden="true">{file ? <Cover file={file}><Icon size={40} style={{ color }}/></Cover> : <Icon size={40} style={{ color }}/>}</span>
     <span className="ml-card-name"><Icon size={16} aria-hidden="true" style={{ color }}/><span>{name}</span></span>
   </a>;

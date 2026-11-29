@@ -1,5 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
+import { made, watchCapture } from "./support/meet-capture";
+import type { RecordingView } from "../platform/core/src/call-artifacts.ts";
 import { row, side } from "./support/workspace";
 
 /*
@@ -7,7 +9,7 @@ import { row, side } from "./support/workspace";
  * support.google.com/meet/answer/9308681). The organizer records a meeting that is on now; the recording lands in their
  * Drive, in Meet Recordings, and opens there with its player; an invited colleague finds it under Shared with me.
  * Started while its meeting's Calendar event is on, it is attached to the event, and a guest opens it from there. Who
- * may and may not open it is held over HTTP and MCP by apps/api/src/recording-drive.test.ts and recording-calendar.test.ts.
+ * can open it changes when the organizer approves or revokes a Drive grant. The same rules are tested over HTTP and MCP.
  *
  * It needs real media and a recorder, which the default test servers do not have, and skips without them: the
  * media service as tests/meet-media.spec.ts says, a recorder (services/recorder) at WORKSPACE_RECORDING_URL with
@@ -19,34 +21,53 @@ test.skip(process.env.WORKSPACE_TEST_EXPECT_MEDIA !== "ready" || process.env.WOR
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 test.setTimeout(180_000);
 
-test("the organizer finds a meeting's recording in Meet Recordings in Drive and plays it, and an invited colleague finds it shared with them (R5)", async ({ browser }) => {
-  const pages = await prepareAccounts(browser, "Ada Lovelace");
-  const [host, ada] = pages;
+async function joinWithMicrophone(host: Page, code: string) {
+  await watchCapture(host, PAGE);
+  await visit(host, `#/meet/${code}`);
+  await host.getByRole("button", { name: "Join now" }).click();
+  await expect(host.getByTestId("tile")).toHaveCount(1);
+  await host.getByRole("button", { name: "Turn on microphone", exact: true }).click();
+  await expect.poll(() => made(host).then(tracks => tracks.map(track => track.source)), { timeout: 30_000 }).toContain("microphone");
+}
+
+async function recordAudio(host: Page, meeting: string) {
+  await expect.poll(async () => {
+    const { recordings } = await call<{ recordings: RecordingView[] }>(host, "recording.recording.list", { origin: { type: "meet.meeting", id: meeting } });
+    return recordings[0]?.tracks.some(track => track.source === "microphone" && track.state === "receiving");
+  }, { timeout: 30_000 }).toBe(true);
+  // Give FFmpeg a playable sample of the microphone after its RTP track starts arriving.
+  await host.waitForTimeout(3000);
+}
+
+test("the organizer and an invitee play a filed recording, and an uninvited colleague needs an approved Drive request (R5)", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [host, ada, grace] = pages;
   try {
-    await host.context().grantPermissions(["microphone"], { origin: PAGE });
     const adaId: string = (await (await ada.request.get(api("session"))).json()).principal.user.id;
+    const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
     const title = `Design review ${Date.now()}`;
     const { meeting } = await call<{ meeting: { id: string; code: string } }>(host, "meet.meeting.create",
       { title, start: Date.now() - 60_000, end: Date.now() + 3_600_000, invitees: [adaId] });
 
     // Hedy organizes and records the meeting while it is on, with her microphone.
-    await visit(host, `#/meet/${meeting.code}`);
-    await host.getByRole("button", { name: "Turn on microphone" }).click();
-    await host.getByRole("button", { name: "Join now" }).click();
-    await expect(host.getByTestId("tile")).toHaveCount(1);
+    await joinWithMicrophone(host, meeting.code);
     await host.locator(".mc-bar-end").getByRole("button", { name: "Recording", exact: true }).click();
     const panel = host.getByRole("complementary", { name: "Recording" });
     await expect(panel).toContainText("the recording goes to the meeting organizer's Drive, in Meet Recordings");
     await panel.getByRole("button", { name: "Start recording" }).click();
     await host.getByRole("dialog", { name: "Make sure everyone is ready" }).getByRole("button", { name: "Start", exact: true }).click();
     await expect(host.locator(".mr-pill")).toBeVisible();
-    await host.waitForTimeout(3000);
+    await recordAudio(host, meeting.id);
     await panel.getByRole("button", { name: "Stop recording" }).click();
     await host.getByRole("dialog", { name: "Stop recording?" }).getByRole("button", { name: "Stop recording", exact: true }).click();
     await expect(host.locator(".mr-pill")).toHaveCount(0);
     await host.getByRole("button", { name: "Leave call" }).click();
-    await expect.poll(async () => (await call<{ recordings: { drive?: { owner: string } }[] }>(host, "recording.recording.list",
-      { origin: { type: "meet.meeting", id: meeting.id } })).recordings[0]?.drive?.owner, { timeout: 60_000 }).toBeTruthy();
+    let file = "";
+    await expect.poll(async () => {
+      file = (await call<{ recordings: { drive?: { file: string } }[] }>(host, "recording.recording.list",
+        { origin: { type: "meet.meeting", id: meeting.id } })).recordings[0]?.drive?.file ?? "";
+      return file;
+    }, { timeout: 60_000 }).toBeTruthy();
 
     // It is in her My Drive, in Meet Recordings, and opens with its player.
     await visit(host, "#/files");
@@ -67,6 +88,37 @@ test("the organizer finds a meeting's recording in Meet Recordings in Drive and 
     await shared.dblclick();
     await expect(ada.getByLabel("Play the recording")).toBeVisible();
     await expect(ada.getByRole("link", { name: "Download" })).toBeVisible();
+
+    // The same Drive link the organizer shares opens the ordinary access request for an uninvited colleague.
+    const link = `#/file/${encodeURIComponent(file)}`;
+    const mediaUrl = await ada.getByLabel("Play the recording").getAttribute("src");
+    expect(mediaUrl).toBeTruthy();
+    const range = () => grace.request.get(new URL(mediaUrl!, PAGE).href, { headers: { Range: "bytes=0-3" } });
+    await visit(grace, link);
+    await expect(grace.getByRole("heading", { name: "File unavailable" })).toBeVisible();
+    await expect(grace.getByRole("main")).not.toContainText(title);
+    await expect(grace.getByLabel("Play the recording")).toHaveCount(0);
+    const ask = grace.getByRole("region", { name: "Ask for access" });
+    await ask.getByRole("button", { name: "Ask for access" }).click();
+    await expect(ask.getByRole("status")).toContainText("Asked.");
+    expect((await range()).status()).toBe(404);
+    const requestLink = await ask.getByRole("link", { name: "See your request" }).getAttribute("href");
+    expect(requestLink).toBeTruthy();
+    await visit(host, requestLink!);
+    await host.getByRole("button", { name: "Let Grace Hopper open it" }).click();
+    await expect(host.getByRole("main").getByRole("status")).toHaveText("Approved");
+    await visit(grace, link);
+    const player = grace.getByLabel("Play the recording");
+    await expect(player).toBeVisible();
+    await player.evaluate((element: HTMLMediaElement) => element.play());
+    await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThan(0);
+    const played = await range();
+    expect(played.status()).toBe(206);
+    expect(await played.body()).toHaveLength(4);
+    await call(host, "drive.access.revoke", { id: file, subject: { kind: "user", id: graceId } });
+    expect((await range()).status()).toBe(404);
+    await visit(grace, link);
+    await expect(grace.getByRole("heading", { name: "File unavailable" })).toBeVisible();
   } finally { await closeAccounts(pages); }
 });
 
@@ -74,7 +126,6 @@ test("a recording started while its meeting's Calendar event is on is attached t
   const pages = await prepareAccounts(browser, "Ada Lovelace");
   const [host, ada] = pages;
   try {
-    await host.context().grantPermissions(["microphone"], { origin: PAGE });
     const adaId: string = (await (await ada.request.get(api("session"))).json()).principal.user.id;
     const title = `Roadmap review ${Date.now()}`;
     const start = Date.now() - 60_000, end = Date.now() + 3_600_000;
@@ -83,16 +134,13 @@ test("a recording started while its meeting's Calendar event is on is attached t
     const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
     await call(host, "calendar.event.create", { title, time: { kind: "instant", start: iso(start), end: iso(end) }, attendees: [adaId], attachments: [{ type: "meet.meeting", id: meeting.id }] });
 
-    await visit(host, `#/meet/${meeting.code}`);
-    await host.getByRole("button", { name: "Turn on microphone" }).click();
-    await host.getByRole("button", { name: "Join now" }).click();
-    await expect(host.getByTestId("tile")).toHaveCount(1);
+    await joinWithMicrophone(host, meeting.code);
     await host.locator(".mc-bar-end").getByRole("button", { name: "Recording", exact: true }).click();
     const panel = host.getByRole("complementary", { name: "Recording" });
     await panel.getByRole("button", { name: "Start recording" }).click();
     await host.getByRole("dialog", { name: "Make sure everyone is ready" }).getByRole("button", { name: "Start", exact: true }).click();
     await expect(host.locator(".mr-pill")).toBeVisible();
-    await host.waitForTimeout(3000);
+    await recordAudio(host, meeting.id);
     await panel.getByRole("button", { name: "Stop recording" }).click();
     await host.getByRole("dialog", { name: "Stop recording?" }).getByRole("button", { name: "Stop recording", exact: true }).click();
     await host.getByRole("button", { name: "Leave call" }).click();

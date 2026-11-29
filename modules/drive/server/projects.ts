@@ -9,13 +9,18 @@ export const CREATE_TEAM_DRIVE = token<(caller: Caller, name: string) => Promise
   "drive.create-project", "creation of a shared drive in the file catalog",
 );
 
+export type PutNewFile = ReturnType<typeof fileWriter>;
+
 /** The existing project entry and its first manager become visible together. */
-export async function putNewFile(store: FilesRepository, caller: Caller, entry: WorkspaceFile) {
-  const { workspace, user } = caller;
-  if (entry.kind === "project") {
-    if (entry.parentId !== null) throw new CatalogError("A shared drive stays at the top level.");
-    if (caller.context?.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot create shared drives.");
-  }
-  await store.put(workspace, user, entry);
-  if (entry.kind === "project") await store.createTeamDrive(workspace, entry.id, user);
+export function fileWriter(allowSharedDrives: (caller: Caller) => Promise<boolean>) {
+  return async function putNewFile(store: FilesRepository, caller: Caller, entry: WorkspaceFile) {
+    const { workspace, user } = caller;
+    if (entry.kind === "project") {
+      if (entry.parentId !== null) throw new CatalogError("A shared drive stays at the top level.");
+      if (caller.context?.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot create shared drives.");
+      if (!await allowSharedDrives(caller)) throw new WorkspaceError("forbidden", "Your organization has turned off shared drive creation.");
+    }
+    await store.put(workspace, user, entry);
+    if (entry.kind === "project") await store.createTeamDrive(workspace, entry.id, user);
+  };
 }

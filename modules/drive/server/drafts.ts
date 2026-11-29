@@ -10,7 +10,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { FilesAccess } from "./access.ts";
 import type { Announce } from "./documents.ts";
-import { putNewFile } from "./projects.ts";
+import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository, OwnedFile, StoredDraft } from "./repository.ts";
 
 /*
@@ -43,6 +43,7 @@ export const draftEvents = [
 
 export interface DraftsOptions {
   repository: FilesRepository;
+  putNewFile: PutNewFile;
   access: FilesAccess;
   announce: Announce;
   /** A file of the organization the caller may do `action` to, or a refusal. */
@@ -54,7 +55,7 @@ export interface DraftsOptions {
 }
 
 export function draftsOf(options: DraftsOptions) {
-  const { repository, access, announce, allowed, besides, taken } = options;
+  const { repository, putNewFile, access, announce, allowed, besides, taken } = options;
   const viewOf = (draft: StoredDraft, file: WorkspaceFile, withContent = false): FileDraft => ({
     fileId: draft.fileId, name: file.name, kind: file.kind, reason: draft.reason, ...(draft.base !== undefined ? { base: draft.base } : {}),
     keptAt: draft.keptAt, size: draft.body.length, ...(draft.preview ? { preview: draft.preview } : {}),

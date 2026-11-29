@@ -330,6 +330,8 @@ export default {
   "admin.setting.copilot.maxTurns.description": "智能助手回答一个问题时最多调用模型的次数，每次之后执行它请求的工具。默认 10，与 OpenAI Agents SDK 的 max_turns 相同；组织可以调低。",
   "admin.setting.copilot.retentionDays.label": "对话保留天数",
   "admin.setting.copilot.retentionDays.description": "与智能助手的对话在最后一轮之后保留多久。默认 548 天，即 Google 在个人未另行选择时保留 Gemini 应用活动的 18 个月。",
+  "admin.setting.files.allowSharedDriveCreation.label": "允许创建共享云端硬盘",
+  "admin.setting.files.allowSharedDriveCreation.description": "允许组织成员创建共享云端硬盘。现有共享云端硬盘保留其成员和设置。",
   "admin.setting.files.maxUploadMegabytes.description": "用户可上传的最大文件，以 MB 为单位。组织可以设得比部署更低，但不能更高。",
   "admin.setting.files.maxUploadMegabytes.label": "最大上传文件",
   "admin.setting.recording.allowed.description": "允许已获授权的主持人录制通话。即使部署允许录制，组织仍可关闭此功能。",

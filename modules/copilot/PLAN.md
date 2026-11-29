@@ -6,7 +6,7 @@ Slides editors can request wording for the plain-text title of the active slide.
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
-For a single native document selected in Drive, the panel offers a summary scoped to its current file ID. The server verifies the selected file kind, read operation and caller’s access, then requires a successful read before showing the model’s answer.
+For a single native document selected in Drive, the panel offers a summary scoped to its current file ID. The server verifies the selected file kind, read operation and caller’s access, then requires a successful read before showing the model’s answer. Questions from a multi-selection use the existing document reference action. Each selected Doc or Smart Doc must be readable before the provider receives the text and before the person receives the answer.
 
 ## C1.1: Contracts and profiles
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useSession } from "@open-workspace/client-core/account";
@@ -9,7 +9,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, S
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
@@ -40,6 +40,7 @@ const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 /** What Copilot sees of the open app, checked by the server, and the selection as it is now. */
 function useActiveContext(enabled: boolean) {
   const generation = useSyncExternalStore(watchSurface, surfaceGeneration);
+  const provider = useMemo(() => enabled ? describeSurface().providerId : undefined, [generation, enabled]);
   const [checked, setChecked] = useState<{ generation: number; resolved: ResolvedContext | null }>();
   const [selection, setSelection] = useState<string>();
   useEffect(() => {
@@ -57,7 +58,7 @@ function useActiveContext(enabled: boolean) {
     const timer = window.setInterval(read, 1000);
     return () => window.clearInterval(timer);
   }, [generation, enabled]);
-  return { resolved: enabled && checked?.generation === generation ? checked.resolved : undefined, selection, generation };
+  return { resolved: enabled && checked?.generation === generation ? checked.resolved : undefined, selection, generation, provider };
 }
 
 function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext>) {
@@ -65,7 +66,12 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   if (resolved === undefined) return null;
   const main = resolved?.resources[0];
   const name = main?.name ?? main?.ref.id ?? "";
+  if (resolved && hasDriveDocuments(resolved)) return <details className="cp-context cp-source-list">
+    <summary>{t("copilot.sight.driveDocuments", { count: resolved.resources.length })}</summary>
+    <ul>{resolved.resources.map(({ ref, name }) => <li key={ref.id}>{name ?? ref.id}</li>)}</ul>
+  </details>;
   const text = !resolved ? t("copilot.sight.none")
+    : resolved.providerId === providerId("drive", "documents") ? t("copilot.sight.chooseDocuments")
     : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) ? t("copilot.sight.driveDocument", { name }) : t("copilot.sight.page"))
     : resolved.providerId === providerId("chat", "unread") && resolved.sight === "content" ? t("copilot.sight.unreadChat")
     : resolved.providerId === providerId("chat", "conversation") && resolved.sight === "content" ? t("copilot.sight.chat")
@@ -202,6 +208,7 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
 
 /** What to ask first, by what is open. */
 function suggestionsFor(resolved: ResolvedContext | null | undefined) {
+  if (resolved?.providerId === providerId("drive", "documents")) return hasDriveDocuments(resolved) ? ["referenceDocuments"] : [];
   if (resolved?.providerId === providerId("drive", "document")) return driveDocument(resolved) ? ["summarizeDriveDocument"] : ["whatCanYouDo"];
   if (inlineDocument(resolved) && resolved?.resources[0]?.may.edit) return ["inlineDocumentSummary", "summarizeFile", "whatCanYouDo"];
   if (documentPassage(resolved)) return resolved?.resources[0]?.may.edit ? ["summarizePassage", "suggestRewrite", "proofreadPassage"] : ["summarizePassage"];
@@ -255,7 +262,8 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   const last = conversation.turns.at(-1);
   useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.ask, conversation.turns.length]);
   const open = new Set(active.resolved?.resources.map((entry) => entry.ref.id) ?? []);
-  const blocked = typeof available === "string";
+  const driveSelection = active.provider === providerId("drive", "documents");
+  const blocked = typeof available === "string" || (!going && driveSelection && !hasDriveDocuments(active.resolved));
   // How often the composer itself sent: the voice input is made anew then, see below.
   const [sends, setSends] = useState(0);
   const deliver = (text: string, input: PromptInput, action?: SurfaceAction) => {
@@ -266,7 +274,9 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
     setTidying(false);
     setDraft("");
     setDictated(false);
-    if (!action && !going && currentDoc && documents.length) {
+    if (!action && !going && driveSelection) {
+      void say(text, input, "referenceDocuments", active.generation);
+    } else if (!action && !going && currentDoc && documents.length) {
       void say(text, input, "referenceDocuments", active.generation, documents);
       setSources(undefined);
     } else {
@@ -361,7 +371,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
       </div>}
       <div ref={end}/>
     </div>
-    {blocked && <p className="cp-unavailable" role="alert"><strong>{t("copilot.unavailable")}</strong> {available}</p>}
+    {typeof available === "string" && <p className="cp-unavailable" role="alert"><strong>{t("copilot.unavailable")}</strong> {available}</p>}
     {conversation.error && <p className="cp-error" role="alert">{conversation.error}
       <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={dismissError}><X size={18}/></button></p>}
     {tidying && <p className="cp-tidy" role="status">{t("copilot.tidy.working")}</p>}

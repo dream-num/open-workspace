@@ -7,7 +7,7 @@ import { contextFor, createRegistry } from "@open-workspace/server-core/capabili
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { memoryFiles } from "./memory.ts";
-import { putNewFile } from "./projects.ts";
+import { fileWriter } from "./projects.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 
 const workspace = { id: "design", name: "Design" };
@@ -39,6 +39,7 @@ function setup() {
   };
   const events: { type: string; data: Record<string, unknown> }[] = [];
   const registry = createRegistry({ checkOutputs: true });
+  const putNewFile = fileWriter(async () => true);
   registry.register(teamDriveCapabilities({
     repository, memberships: directory, serviceAccounts,
     async create(caller, name) {

@@ -251,7 +251,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await call("chat.message.forward", { ...sameInput, preview: preview.preview, operation: "same-platform-forward" }, reader);
     await flush();
     assert.deepEqual(stand.slackTexts, ["Ada Chen (Slack)\n" + words]);
-    const internal = await call("chat.conversation.create", { kind: "space", name: "Internal handover", people: ["native-reader"] });
+    const internal = await call("chat.conversation.create", { kind: "space", name: "Internal handover", people: ["native-reader", "other-member"] });
     const toNative = { ...input, recipients: [target("conversation", internal.id)] };
     const approved = await call("chat.forward.preview", toNative, reader);
     assert.equal(approved.destinations[0].originalAuthor, "Ada Chen (Slack)");
@@ -260,6 +260,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(copied.forwarded.authorName, "Ada Chen (Slack)");
     const bounced = await mcp("chat.forward.preview", { conversation: internal.id, message: copied.id, recipients: [target("target", different.id)] });
     assert.equal(bounced.destinations[0].refusal, "platform");
+    const next = await call("chat.conversation.create", { kind: "space", name: "Second handover", people: ["other-member"] });
+    const second = { conversation: internal.id, message: copied.id, recipients: [target("conversation", next.id)] };
+    const again = await call("chat.forward.preview", second, other);
+    const sent = await mcp("chat.message.forward", { ...second, preview: again.preview, operation: "second-native-forward" }, other);
+    const address = { conversation: next.id, message: sent.deliveries[0].message };
+    const asOwner = await call("chat.message.get", address);
+    assert.deepEqual(asOwner.forwarded, copied.forwarded);
+    assert.deepEqual(asOwner.forwarded.source, { conversation: room.id, message: original.id });
+    const { source: _link, ...visible } = copied.forwarded;
+    assert.deepEqual((await mcp("chat.message.get", address, other)).forwarded, visible);
+    const audit = await ws.database.work.audit.list({ workspace: "default", capability: "chat.message.forward", limit: 20 });
+    const recorded = audit.find(row => row.operationId === "second-native-forward" && row.operation?.ending === "sent");
+    assert.equal(recorded?.operation?.parent?.id, internal.id);
+    assert.equal(recorded?.operation?.resource?.id, copied.id);
+    // Earlier sends recorded the selected copy as their origin. Exercise the stored shape through a real third send.
+    const older = await call("chat.message.send", { conversation: internal.id, text: words }, other);
+    await ws.database.chat.bindForward("default", "other-member", "older-copy", "previous-preview");
+    await ws.database.chat.recordForward("default", "other-member", "older-copy", { address: "room:" + internal.id, message: older.id,
+      origin: { platform: "slack", conversation: internal.id, message: copied.id, conversationName: internal.name,
+        authorName: copied.forwarded.authorName, sentAt: copied.sentAt } });
+    const olderInput = { ...second, message: older.id };
+    const olderPreview = await call("chat.forward.preview", olderInput, other);
+    const resent = await mcp("chat.message.forward", { ...olderInput, preview: olderPreview.preview, operation: "forward-older-copy" }, other);
+    const recovered = await call("chat.message.get", { conversation: next.id, message: resent.deliveries[0].message });
+    assert.deepEqual(recovered.forwarded, copied.forwarded);
     assert.equal(await incoming("shared-before-release", stamp(), "Private after rescope"), 200);
     stand.setSharedRoster(true);
     await flush();

@@ -184,11 +184,27 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   await expect(received).toContainText(text);
   await expect(received).toContainText("Forwarded from");
   await expect(received.getByRole("link", { name: "Open original message" })).toHaveCount(0);
+  const attribution = await received.locator(".ch-forward-origin").innerText();
+  await received.hover();
+  await received.getByRole("button", { name: "More options" }).click();
+  await received.getByRole("button", { name: "Forward", exact: true }).click();
+  const again = grace.getByRole("dialog", { name: "Forward", exact: true });
+  await again.getByRole("combobox", { name: "Recipients" }).click();
+  await again.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
+  await again.getByRole("button", { name: "Preview forward" }).click();
+  await again.getByRole("button", { name: "Send forward" }).click();
+  await expect(again.getByRole("status")).toHaveText("Delivered");
+  await again.getByRole("button", { name: "Done" }).click();
   const protectedLink = received.locator(`a[href*="/file/${file}"]`);
   const anonymous = await browser.newPage();
   try {
     await anonymous.goto((await protectedLink.getAttribute("href"))!);
     await expect(anonymous.getByRole("link", { name: "Continue with Test directory" })).toBeVisible();
+    const graceSelf = await call<Conversation>(grace, "chat.conversation.self", {});
+    await visit(grace, `#/chat/c/${encodeURIComponent(graceSelf.id)}`);
+    const twice = message(timeline(grace), note);
+    await expect(twice.locator(".ch-forward-origin")).toHaveText(attribution);
+    await expect(twice.getByRole("link", { name: "Open original message" })).toHaveCount(0);
   } finally { await anonymous.close(); await remove(ada, file); }
 });
 

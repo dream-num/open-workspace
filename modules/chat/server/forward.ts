@@ -217,10 +217,27 @@ export function chatForwarding(deps: ForwardDeps) {
     const user = context.actor.id, workspace = context.workspace;
     const bound = await chat.repository.atomically(workspace, store => store.bindForward(workspace, user, input.operation, preview));
     if (bound !== preview) throw new WorkspaceError("conflict", "That operation was already used for a different forward.");
-    const sourceRoom = await chat.conversation(context, conversation.id);
-    const platform = (source.sender.kind === "app" && source.sender.platform) || source.forwarded?.platform;
-    const origin: ForwardOrigin = { ...(platform && { platform }), conversation: conversation.id, message: source.id, conversationName: sourceRoom.name || sourceRoom.people.map(person => person.name).join(", "),
-      authorName: platform && source.forwarded ? source.forwarded.authorName : source.sender.name, sentAt: source.sentAt };
+    let origin: ForwardOrigin;
+    if (source.forwarded) {
+      // The forwarder may read this copy even when its original link is hidden from them.
+      const [receipt] = await chat.repository.forwardOrigins(workspace, [source.id]);
+      if (!receipt) throw new WorkspaceError("conflict", "The original forward is no longer available.");
+      origin = receipt.origin;
+      // Older receipts can point to another system-generated copy instead of its original message.
+      const visited = new Set([source.id]);
+      for (;;) {
+        if (visited.has(origin.message)) throw new WorkspaceError("conflict", "The original forward could not be determined.");
+        visited.add(origin.message);
+        const [earlier] = await chat.repository.forwardOrigins(workspace, [origin.message]);
+        if (!earlier) break;
+        origin = earlier.origin;
+      }
+    } else {
+      const room = await chat.conversation(context, conversation.id);
+      const platform = source.sender.kind === "app" && source.sender.platform;
+      origin = { ...(platform && { platform }), conversation: room.id, message: source.id, conversationName: room.name || room.people.map(person => person.name).join(", "),
+        authorName: source.sender.name, sentAt: source.sentAt };
+    }
     const previous = await chat.repository.forwardDeliveries(workspace, user, input.operation);
     const deliveries: ForwardReceipt["deliveries"] = [];
     for (const selection of destinations) {
@@ -262,7 +279,7 @@ export function chatForwarding(deps: ForwardDeps) {
       if (deps.audit) await deps.audit.add({
         id: `chat-forward:${marker}`, workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability: "chat.message.forward", outcome: "done",
         requestId: context.requestId, correlationId: context.correlationId, operationId: input.operation,
-        operation: { parent: { workspace, type: "chat.conversation", id: origin.conversation }, resource: { workspace, type: "chat.message", id: source.id },
+        operation: { parent: { workspace, type: "chat.conversation", id: conversation.id }, resource: { workspace, type: "chat.message", id: source.id },
           recipients: [place.key], ending: state, forwardedFiles: shown.files.map(file => ({ id: file.id, mode: file.mode })), ...(stored.task && { queued: stored.task }) },
       }, { ifAbsent: true });
     }

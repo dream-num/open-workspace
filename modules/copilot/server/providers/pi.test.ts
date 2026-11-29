@@ -157,16 +157,18 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
   const thread: AgentTool = { ...sheetRead, name: "mail_thread_get", capability: "mail.thread.get", input: { type: "object" },
     execute: async () => ({ text: "Read the selected mail conversation.", isError: false }) };
   const read = { id: "selected", name: thread.name, input: {} };
-  for (const mode of ["complete", "revoked", "too few turns", "partial result"]) {
-    const { models, asked } = scriptedModels([{ toolCalls: [read] }, { output: { text: "Origin on Monday." } },
-      { output: { text: "Moved to Friday." }, ...(mode === "partial result" && { finish: "length" }) }, { output: { text: "Latest plan is Friday." } }]);
+  const part = (text: string) => JSON.stringify({ subject: "Pickup", messages: [{ from: "Ada", text }] });
+  for (const mode of ["complete", "revoked", "too few turns", "partial result", "invented excerpt", "invalid final index"]) {
+    const { models, asked } = scriptedModels([{ toolCalls: [read] }, { output: { context: "Origin on Monday.", latest: "Origin on Monday." } },
+      { output: { context: "Moved to Friday.", latest: mode === "invented excerpt" ? "Unsaid." : "Moved to Friday." }, ...(mode === "partial result" && { finish: "length" }) },
+      { output: { context: 0, latest: mode === "invalid final index" ? 9 : 0 } }]);
     const { hooks, events } = recorder();
     const supplied: string[] = [];
     let transfers = 0;
     const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context,
       maxTurns: mode === "too few turns" ? 3 : 4, sourceRead: { name: thread.name, input: {}, summarizeMail(available) {
         if (available < 2) throw Error("The conversation exceeds the allowed calls.");
-        return { parts: ["Original purchase evidence.", "Late schedule evidence."], limit: 16_000 };
+        return { parts: [part("Original purchase evidence. Origin on Monday."), part("Late schedule evidence. Moved to Friday.")], limit: 16_000 };
       }, async authorize(reads) {
         if (reads.length) {
           if (++transfers === 2 && mode === "revoked") throw Error("The shared mailbox was withdrawn.");
@@ -176,9 +178,10 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
     }, [thread], hooks);
     const result = await run.done;
     assert.equal(result.state, mode === "complete" ? "done" : "failed");
-    assert.equal(result.answer, mode === "complete" ? "Latest plan is Friday." : "");
-    assert.equal(asked.length, mode === "complete" ? 4 : mode === "partial result" ? 3 : mode === "revoked" ? 2 : 1);
-    assert.doesNotMatch(JSON.stringify(events), /purchase evidence|schedule evidence|Origin on Monday|Moved to Friday/);
+    assert.equal(result.answer, mode === "complete" ? "Origin on Monday. Moved to Friday." : "");
+    assert.equal(asked.length, mode === "complete" || mode === "invalid final index" ? 4 : mode === "partial result" || mode === "invented excerpt" ? 3 : mode === "revoked" ? 2 : 1);
+    assert.doesNotMatch(JSON.stringify(events), /purchase evidence|schedule evidence|Unsaid/);
+    if (mode !== "complete") assert.ok(!events.some(event => event.type === "text.delta"));
     if (mode === "complete") {
       assert.equal(supplied.length, 4);
       assert.match(JSON.stringify(asked[1].messages), /Original purchase evidence/);

@@ -134,8 +134,8 @@ test("readiness identifies a missing owned listener and HTTP refusal without exp
   const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
   t.after(() => child.kill());
   const connection = { port: 1, user: "test", secret: "private-test-value" };
-  await assert.rejects(waitForOwnedMail(child, connection, () => assert.fail("a foreign listener must never be asked"), 750),
-    /^Stalwart did not answer the authenticated JMAP readiness check within 0\.75 seconds \(\d+ probes, waiting for the process to own its loopback listener\)\.$/);
+  await assert.rejects(waitForOwnedMail(child, connection, () => assert.fail("a foreign listener must never be asked"), 3000),
+    { message: /^Stalwart did not answer the authenticated JMAP readiness check within 3 seconds \(\d+ probes, waiting for the process to own its loopback listener\)\.$/ });
   await assert.rejects(waitForMailTest(child, connection, async () => new Response(connection.secret, { status: 401 }), 300),
     { message: /^Stalwart did not answer the authenticated JMAP readiness check within 0\.3 seconds \(\d+ probes, HTTP 401\)\.$/ });
 });

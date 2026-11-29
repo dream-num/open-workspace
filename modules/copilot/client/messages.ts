@@ -1,5 +1,7 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.suggest.summarizeUnreadChat": "Summarize unread messages",
+  "copilot.sight.unreadChat": "Can read unread messages in the selected Chat conversation when you ask",
   "copilot.admin.copilot.setup.name": "Setup help",
   "copilot.setup.help.intro": "What would you like to set up? You approve each change.",
   "copilot.setup.help.enableAbout": "Turn on Copilot for this organization using {model}. When someone asks, the model receives their question and the workspace information their tools return. Setup help also shares visible organization settings.",

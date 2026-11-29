@@ -945,12 +945,26 @@ export function createChat(deps: ChatDeps) {
       return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null };
     },
 
-    async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
+    async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
       const { conversation, member } = await within(context, input.conversation);
       if ((input.forAssistant || context.actor.agent) && conversation.encrypted) {
         throw new WorkspaceError("forbidden", "An end-to-end encrypted conversation cannot be read by an assistant.");
       }
       const limit = Math.min(Math.max(input.limit ?? PAGE, 1), 200);
+      if (input.unreadOnly) {
+        if (input.thread !== undefined || input.around !== undefined || input.before !== undefined || input.after !== undefined)
+          throw new WorkspaceError("invalid_input", "Read unread messages from the conversation without a thread or page position.");
+        const scan = () => repository.unreadMessages(context.workspace, context.actor.id, conversation.id, member.firstPosition, limit + 1);
+        const rows = await scan();
+        const messages = await messageViews(context, conversation, member, rows.slice(0, limit));
+        const current = await within(context, input.conversation);
+        if (current.member.firstPosition !== member.firstPosition || (input.forAssistant || context.actor.agent) && current.conversation.encrypted)
+          throw new WorkspaceError("forbidden", "The selected unread history is no longer available.");
+        const latest = await scan();
+        if (rows.some((row, index) => latest[index]?.id !== row.id || latest[index]?.editEvent !== row.editEvent))
+          throw new WorkspaceError("conflict", "The unread messages changed. Select the conversation again.");
+        return { messages, older: false, newer: rows.length > limit, firstPosition: member.firstPosition };
+      }
       const thread = input.thread ?? "";
       let root: ChatMessage | undefined;
       if (thread) {

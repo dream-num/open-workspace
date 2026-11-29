@@ -65,6 +65,7 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   const name = main?.name ?? main?.ref.id ?? "";
   const text = !resolved ? t("copilot.sight.none")
     : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) ? t("copilot.sight.driveDocument", { name }) : t("copilot.sight.page"))
+    : resolved.providerId === providerId("chat", "unread") && resolved.sight === "content" ? t("copilot.sight.unreadChat")
     : resolved.providerId === providerId("chat", "conversation") && resolved.sight === "content" ? t("copilot.sight.chat")
     : resolved.providerId === providerId("mail", "thread") && resolved.sight === "content" ? t("copilot.sight.mail")
     : resolved.sight === "content" ? (selection ? t("copilot.sight.selection", { name, range: selection }) : t("copilot.sight.content", { name }))
@@ -186,6 +187,8 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
 function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   if (resolved?.providerId === providerId("drive", "document")) return driveDocument(resolved) ? ["summarizeDriveDocument"] : ["whatCanYouDo"];
   if (documentPassage(resolved)) return resolved?.resources[0]?.may.edit ? ["summarizePassage", "suggestRewrite", "proofreadPassage"] : ["summarizePassage"];
+  if (resolved?.providerId === providerId("chat", "unread") && resolved.contentRefs.some(ref => ref.capability === capability("chat.message.list") && ref.input.unreadOnly === true))
+    return ["summarizeUnreadChat"];
   if (resolved?.providerId === providerId("chat", "conversation") && resolved.contentRefs.some(ref => ref.capability === capability("chat.message.list"))) {
     const view = resolved.viewState as { canDraftReply?: boolean } | undefined;
     return view?.canDraftReply ? ["summarizeChat", "draftChatReply"] : ["summarizeChat"];
@@ -306,7 +309,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   };
   // Names likely to be said, for engines that take hints: what is open (VOI-009).
   const hints = (active.resolved?.resources ?? []).flatMap((entry) => entry.name ? [entry.name.slice(0, VOICE_LIMITS.hintLength)] : []).slice(0, VOICE_LIMITS.hints);
-  const chatShortcuts = active.resolved?.providerId === "chat.conversation" ? suggestionsFor(active.resolved).filter(key => key === "summarizeChat" || key === "draftChatReply") : [];
+  const chatShortcuts = active.resolved?.moduleId === "chat" ? suggestionsFor(active.resolved).filter(key => surfaceAction(key)?.field === "chatAction") : [];
   const first = who?.principal?.user.name.split(" ")[0];
   return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>
     <ContextChip {...active}/>
@@ -322,7 +325,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
       </div>}
       {conversation.turns.map((turn) => <TurnView key={turn.run.id} turn={turn} store={store} target={Boolean(turn.run.target && !open.has(turn.run.target.resource.id))}/>)}
       {conversation.turns.length > 0 && !blocked && !going && !setupStore && chatShortcuts.length > 0 && <div className="cp-suggestions">
-        {chatShortcuts.map(key => <button key={key} type="button" className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", key)}>{t(`copilot.suggest.${key}`)}</button>)}
+        {chatShortcuts.map(key => <button key={key} type="button" className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", surfaceAction(key)?.action)}>{t(`copilot.suggest.${key}`)}</button>)}
       </div>}
       <div ref={end}/>
     </div>

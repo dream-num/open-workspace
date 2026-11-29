@@ -365,6 +365,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [threadVersion, setThreadVersion] = useState(0);
   // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
   const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation" | "signature"; mailbox: string }>();
+  const settingsWereOpen = useRef(false);
   const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
   const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
@@ -388,6 +389,11 @@ export default function WebMail({ app, route }: AppPageProps) {
   const draftMailbox = draft && mailboxes?.find((entry) => entry.address === draft.from);
   const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label]);
 
+  useEffect(() => {
+    // The native modal makes the settings button inert until React removes the dialog.
+    if (settingsWereOpen.current && !settingsDialog) document.querySelector<HTMLButtonElement>(".ml-settings .popover-trigger")?.focus();
+    settingsWereOpen.current = Boolean(settingsDialog);
+  }, [settingsDialog]);
   useEffect(() => () => { openingDraft.current++; }, [address]);
   useEffect(() => {
     if (!place.mailbox && address && mailboxes) location.replace(routeOf({ ...place, mailbox: address }));
@@ -611,10 +617,7 @@ export default function WebMail({ app, route }: AppPageProps) {
 
   if (problem) return <div className="ml-page">{bar}<p className="ml-empty" role="alert">{problem}</p></div>;
   if (!status || !mailboxes) return <div className="ml-page">{bar}<p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>;
-  const closeSettings = () => {
-    setSettingsDialog(undefined);
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".ml-settings .popover-trigger")?.focus());
-  };
+  const closeSettings = () => setSettingsDialog(undefined);
   const dialog = settingsDialog && current?.address === settingsDialog.mailbox
     ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
       ? <VacationDialog key={current.address} mailbox={current.address} zone={readerZone} onClose={closeSettings}/>

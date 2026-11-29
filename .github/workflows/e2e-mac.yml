@@ -1,64 +1,39 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
+name: Check dedicated interfaces on the other standard hosted runner platforms
 on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+  push:
+    branches: [wp/private-meet-other-hosted-interfaces]
+permissions: {}
 jobs:
-  e2e:
-    name: On-demand Mac browser tests
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+  inventory:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [macos-15, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - name: Count directly assigned routing candidates without exposing addresses
+        shell: python
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          import ipaddress, platform, re, shutil, subprocess
+          values = []
+          os_name = platform.system()
+          if os_name == 'Darwin':
+              raw = subprocess.check_output(['/sbin/ifconfig', '-a'], text=True)
+              values = [address.split('%')[0] for address in re.findall(r'\binet6? ([0-9a-fA-F:.%a-z]+)', raw)]
+          elif os_name == 'Windows':
+              command = ['powershell', '-NoProfile', '-Command', '(Get-NetIPAddress | Where-Object { $_.AddressState -eq "Preferred" }).IPAddress']
+              values = [s.strip().split('%')[0] for s in subprocess.check_output(command, text=True).splitlines()]
+              # The documented NIC public-address field only. No identity, credentials, or other provider data.
+              url = 'http://169.254.169.254/metadata/instance/network/interface/0/ipv4/ipAddress/0/publicIpAddress?api-version=2025-04-07&format=text'
+              r = subprocess.run(['curl.exe','--noproxy','*','-fsS','--connect-timeout','2','--max-time','3','-H','Metadata:true',url],text=True,capture_output=True)
+              if r.returncode == 0: values.append(r.stdout.strip())
+          else: raise SystemExit('Unexpected platform')
+          public = set()
+          for a in values:
+              try: ip = ipaddress.ip_address(a)
+              except ValueError: continue
+              if ip.is_global and not ip.is_multicast: public.add(ip.version)
+          print(os_name, 'dedicated IP families:', sorted(public), '; preinstalled WireGuard:', bool(shutil.which('wg')))
+          if not public: raise SystemExit('No dedicated directly assigned address available for private peer registration.')

@@ -5,7 +5,7 @@ import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts"
  * Recording in a meeting, as a person sees it (R5; RTC-037, RTC-041, RTC-059; docs/ui/meet.md, "Recording"). The test
  * servers have neither a media service nor a recorder, and the organization has not allowed recording: the host
  * finds the Recording panel, is told why it cannot record, and nothing pretends to record. Recording a call end to
- * end against stand-ins is apps/api/src/recording.test.ts; a browser against a real recorder is not run anywhere yet.
+ * end against stand-ins is apps/api/src/recording.test.ts. The native recorder path is in meeting-organizer-transcript.spec.ts.
  */
 
 test("a host sees why a meeting cannot be recorded, and nobody is shown a recording that is not happening (RTC-037, RTC-059)", async ({ browser }) => {

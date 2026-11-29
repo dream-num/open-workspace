@@ -448,7 +448,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             return { text: clip(JSON.stringify(live.setup), TOOL_TEXT), isError: false };
           }
           if (live.setup && (entry.oneTimeResult || entry.id === "admin.setting.change")) return { text: "The confirmed operation completed.", isError: false };
-          if (live.bounded?.summary && entry.id === "mail.thread.get") {
+          if (live.bounded?.summary && (entry.id === "mail.thread.get" || entry.id === "chat.message.list")) {
             return live.bounded.summary.capture(output, TOOL_TEXT);
           }
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
@@ -945,7 +945,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (input.slideAction) bounded = selectedSlide(input.slideAction, resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
       if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved);
-      if (input.chatAction) bounded = chatConversation(resolved);
+      if (input.chatAction) bounded = chatConversation(input.chatAction, resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
       else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
@@ -1046,7 +1046,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
-          ...(bounded.summary && { summarizeMail: bounded.summary.parts }),
+          ...(bounded.summary && { summarizeConversation: bounded.summary.parts }),
           ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
           ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),

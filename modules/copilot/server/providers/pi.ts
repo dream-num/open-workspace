@@ -5,7 +5,7 @@ import {
   type Api, type AssistantMessage, type JsonObject, type Message as PiMessage, type Model, type TextContent, type ToolCall as PiToolCall, type Usage,
 } from "@earendil-works/pi-ai";
 import type { Message, MessagePart, ModelService, ToolDefinition } from "@open-workspace/server-core/models";
-import { completeMailText, writeMailSummary } from "./mail-summary.ts";
+import { completeSummaryText, writeConversationSummary } from "./conversation-summary.ts";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "../agent.ts";
 
 /*
@@ -95,7 +95,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         if (requestedDraft) throw new Error("The reply draft could not be saved.");
         const compose = draft && !needsSource;
         const proposal = reads.length ? source?.proposal : undefined;
-        const mailSummary = source?.summarizeMail && reads.length > 0;
+        const conversationSummary = source?.summarizeConversation && reads.length > 0;
         const offered = needsSource ? tools.filter(tool => tool.name === source.name) : tools;
         let messages = modelMessages(transcript.messages);
         if (proposal === "chatReply") messages.push({ role: "user", content: "In the text field write only my reply to the last message. Respond to the sender in my own words using details of what they said." });
@@ -110,19 +110,19 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const request = { use: task.use, messages, ...(source && { authorize: () => source.authorize(reads) }),
           priority: "interactive" as const, ...(options?.signal ? { signal: options.signal } : {}) };
         const budget = task.maxTurns - modelCalls;
-        if (mailSummary && budget < 1) throw new Error("The model call limit was reached before the conversation could be summarized.");
+        if (conversationSummary && budget < 1) throw new Error("The model call limit was reached before the conversation could be summarized.");
         // One part is answered directly. A longer thread reserves its last available call for the combined answer.
-        const mail = mailSummary ? source.summarizeMail!(Math.max(1, budget - 1)) : undefined;
-        modelCalls += mail && mail.parts.length > 1 ? mail.parts.length + 1 : 1;
-        const answer = mail ? await writeMailSummary(models, { ...request, output: replyBody }, task.context, mail) : await models.generate({
+        const material = conversationSummary ? source.summarizeConversation!(Math.max(1, budget - 1)) : undefined;
+        modelCalls += material && material.parts.length > 1 ? material.parts.length + 1 : 1;
+        const answer = material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material) : await models.generate({
           ...request,
-          ...(offered.length && !proposal && !mailSummary && { tools: offered }),
+          ...(offered.length && !proposal && !conversationSummary && { tools: offered }),
           ...(proposal && { output: proposal === "slideTitle" ? slideTitle : replyBody }),
-          ...(!needsSource && !compose && !proposal && !mailSummary && { onText: add }),
+          ...(!needsSource && !compose && !proposal && !conversationSummary && { onText: add }),
         }, task.context);
         if (proposal && answer.finish !== "stop") throw new Error("The model did not complete the proposed wording.");
-        if (mailSummary) {
-          const text = completeMailText(answer);
+        if (conversationSummary) {
+          const text = completeSummaryText(answer);
           await source.authorize(reads);
           add(text);
         } else if (source && proposal === "slideTitle") {

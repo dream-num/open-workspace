@@ -66,8 +66,8 @@ export interface AgentTask {
     replyDraft?: { name: string; input: Record<string, unknown> };
     /** The selection produces a piece of text for the person to review before applying it. */
     proposal?: "chatReply" | "slideTitle";
-    /** Finish the approved Mail read with the conversation in chronological order. */
-    summarizeMail?(available: number): { parts: readonly string[]; limit: number };
+    /** Summarize the approved conversation in chronological order within the remaining model calls. */
+    summarizeConversation?(available: number): { parts: readonly string[]; limit: number };
   };
   /** How many model calls the run may make. */
   maxTurns: number;

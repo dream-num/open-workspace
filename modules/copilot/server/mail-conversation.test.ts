@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { selectedMailSummary } from "./mail-conversation.ts";
+import { threadSource } from "./mail-conversation.ts";
+import { selectedConversationSummary } from "./conversation-summary.ts";
 
 test("the chronological summary omits delivery metadata and only elides an entire known quoted body", () => {
   const original = "Supply list\nSecond line.";
@@ -8,7 +9,7 @@ test("the chronological summary omits delivery metadata and only elides an entir
   const mail = (text: string) => ({ from: "ada@example.test", text, bcc: ["private@example.test"], id: "native-only" });
   const texts = [original, "Friday." + quotation, "Background." + quotation + "\n> Different text.",
     "Forwarded.\n\nOn Sunday, Sam wrote:\n> Separate message."];
-  const summary = selectedMailSummary();
+  const summary = selectedConversationSummary(threadSource);
   const receipt = summary.capture({ subject: "Delivery", messages: texts.map(mail) }, 16_000);
   assert.doesNotMatch(receipt.text, /Delivery|Supply list|example/);
   const projected = JSON.parse(summary.parts(1).parts[0]);
@@ -19,7 +20,7 @@ test("the chronological summary omits delivery metadata and only elides an entir
 test("a long body keeps its identity, exact characters and final update across complete bounded parts", () => {
   const text = ('A\n"😀"' + "\u0001").repeat(80) + "The final date is Friday.";
   const input = { subject: "Receipts", messages: [{ from: "one", text }, { from: "two", text: "Received." }] };
-  const summary = selectedMailSummary();
+  const summary = selectedConversationSummary(threadSource);
   summary.capture(input, 140);
   assert.throws(() => summary.parts(1), /too long to summarize in full/);
   summary.capture(input, 140);
@@ -33,7 +34,7 @@ test("a long body keeps its identity, exact characters and final update across c
 });
 
 test("an exact one-part input stays whole while an extra code unit needs a second complete part", () => {
-  const summary = selectedMailSummary(), from = "a", subject = "s";
+  const summary = selectedConversationSummary(threadSource), from = "a", subject = "s";
   const source = (text: string) => ({ subject, messages: [{ from, text }] });
   const text = "x".repeat(150), limit = JSON.stringify(source(text)).length;
   summary.capture(source(text), limit);

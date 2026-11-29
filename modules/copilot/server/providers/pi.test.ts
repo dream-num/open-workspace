@@ -141,7 +141,7 @@ test("a Mail summary withholds the answer until the full response and current re
     const { hooks, events } = recorder();
     let checksAfterRead = 0;
     const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 3,
-      sourceRead: { name: thread.name, input: read.input, summarizeMail: () => ({ parts: ["The last message moved the pickup."], limit: 16_000 }), async authorize(calls) {
+      sourceRead: { name: thread.name, input: read.input, summarizeConversation: () => ({ parts: ["The last message moved the pickup."], limit: 16_000 }), async authorize(calls) {
         if (calls.length && ++checksAfterRead === 2 && outcome === "revoked") throw Error("The mailbox read grant was withdrawn.");
       } },
     }, [thread], hooks);
@@ -166,7 +166,7 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
     const supplied: string[] = [];
     let transfers = 0;
     const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context,
-      maxTurns: mode === "too few turns" ? 3 : 4, sourceRead: { name: thread.name, input: {}, summarizeMail(available) {
+      maxTurns: mode === "too few turns" ? 3 : 4, sourceRead: { name: thread.name, input: {}, summarizeConversation(available) {
         if (available < 2) throw Error("The conversation exceeds the allowed calls.");
         return { parts: [part("Original purchase evidence. Origin on Monday."), part("Late schedule evidence. Moved to Friday.")], limit: 16_000 };
       }, async authorize(reads) {
@@ -202,7 +202,7 @@ test("a substantive revision remains selectable when the final mail part only ac
   const parts = excerpts.map(text => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader", text }] }));
   const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 5,
     sourceRead: { name: sheetRead.name, input: read.input, authorize: async () => {},
-      summarizeMail: () => ({ parts, limit: 16_000 }) },
+      summarizeConversation: () => ({ parts, limit: 16_000 }) },
   }, [sheetRead], recorder().hooks);
   assert.equal((await run.done).answer, "Cargo is blankets. Pickup moved to Thursday.");
   assert.equal(asked.length, 5);

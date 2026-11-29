@@ -372,6 +372,20 @@ test("a Docs author reviews a suggested rewrite and asks to apply only that pass
   expect(requests).not.toContain(privateLine);
 });
 
+test("a document shortcut that initially receives a guess reads the selected passage before showing any answer", async ({ page, request }) => {
+  const selected = "Lena delivers the cedar samples on Friday.";
+  const { original, id } = await selectOpeningPassage(page, request, selected, "Unselected confidential figure 4718.");
+  const side = await openPanel(page);
+  await script([{ text: "Guess from the file name." }, { text: "The cedar samples arrive Friday." }]);
+  await side.getByRole("listitem").filter({ hasText: "Summarize the selected passage" }).click();
+  await expect(side.locator(".cp-text")).toHaveText("The cedar samples arrive Friday.");
+  await expect(step(page, "office.doc.read")).toContainText("Done");
+  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: { role: string; content: string }[] }[];
+  expect(requests.some(request => request.messages?.some(message => message.role === "tool" && message.content.includes(selected)))).toBe(true);
+  expect(JSON.stringify(requests)).not.toContain("4718");
+  expect(await ok(request)("office.doc.read", { id })).toBe(original);
+});
+
 test("the Docs rewrite shortcut refuses broader model requests and applies the reviewed words only on a click", async ({ page, request }) => {
   const selected = "The team will meet on Friday.";
   const revised = "We meet Friday.";

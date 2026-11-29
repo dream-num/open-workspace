@@ -52,7 +52,8 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "context">): StreamFn {
+export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "context" | "sourceRead">): StreamFn {
+  let requestedSource = false;
   return (model, transcript, options) => {
     const stream = createAssistantMessageEventStream();
     const partial: AssistantMessage = { role: "assistant", content: [], api: model.api, provider: model.provider, model: task.use, usage: zero(), stopReason: "stop", timestamp: Date.now() };
@@ -74,15 +75,24 @@ export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "
       };
       try {
         const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
+        const source = task.sourceRead;
+        const needsSource = source && !transcript.messages.some(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError);
+        if (needsSource && requestedSource) throw new Error("The selected content could not be read. Select it again and retry.");
         const answer = await models.generate({
           use: task.use, messages: modelMessages(transcript.messages), ...(tools.length ? { tools } : {}), priority: "interactive",
-          ...(options?.signal ? { signal: options.signal } : {}), onText: add,
+          ...(options?.signal ? { signal: options.signal } : {}), ...(needsSource ? {} : { onText: add }),
         }, task.context);
         // A model that did not stream gives its text at the end.
-        if (!text && answer.text) add(answer.text);
+        if (!needsSource && !text && answer.text) add(answer.text);
+        let calls = answer.toolCalls;
+        if (needsSource && !calls.length) {
+          // The user explicitly requested this selection. Run its checked capability through the ordinary tool gates.
+          requestedSource = true;
+          calls = [{ id: randomUUID(), name: source.name, input: source.input }];
+        }
         const written = text as TextContent | undefined;
         if (written) stream.push({ type: "text_end", contentIndex: partial.content.indexOf(written), content: written.text, partial });
-        for (const call of answer.toolCalls) {
+        for (const call of calls) {
           const toolCall: PiToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: (call.input && typeof call.input === "object" ? call.input : {}) as JsonObject };
           partial.content.push(toolCall);
           const at = partial.content.length - 1;
@@ -92,7 +102,7 @@ export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "
         const input = answer.usage.inputTokens ?? 0;
         const output = answer.usage.outputTokens ?? 0;
         partial.usage = { ...zero(), input, output, totalTokens: input + output };
-        partial.stopReason = answer.toolCalls.length ? "toolUse" : answer.finish === "length" ? "length" : "stop";
+        partial.stopReason = calls.length ? "toolUse" : answer.finish === "length" ? "length" : "stop";
         stream.push({ type: "done", reason: partial.stopReason, message: partial });
       } catch (error) {
         partial.stopReason = options?.signal?.aborted ? "aborted" : "error";
@@ -178,6 +188,7 @@ export function piProvider(models: ModelService): AgentProvider {
         const last = [...agent.state.messages].reverse().find((entry) => entry.role === "assistant") as AssistantMessage | undefined;
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (last?.stopReason === "error") return { answer: answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
+        if (task.sourceRead && limited && !texts.length) return { answer: "", state: "failed" as const, error: "The assistant could not finish using the selected content." };
         return { answer: answer(), state: "done" as const, ...(limited ? { error: `It stopped after ${task.maxTurns} model calls. Ask it to go on.` } : {}) };
       }, (error: unknown) => ({ answer: answer(), state: aborted ? "cancelled" as const : "failed" as const, error: error instanceof Error ? error.message : String(error) }));
       return {

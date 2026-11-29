@@ -48,6 +48,35 @@ function recorder(gate: (tool: AgentTool, input: unknown) => GateAnswer = () => 
   return { hooks, events, after };
 }
 
+test("a selected-source shortcut withholds guesses, runs the authorized read and fails closed on refusal", async () => {
+  for (const allowed of [true, false]) {
+    const { models, asked } = scriptedModels([{ text: "An ungrounded guess." }, { text: "Grounded in the selected rows." }]);
+    const { hooks, events, after } = recorder(() => allowed ? { allow: true } : { allow: false, outcome: "refused", reason: "The source was removed." });
+    const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat",
+      sourceRead: { name: sheetRead.name, input: { id: "selected" } }, maxTurns: 4, context }, [sheetRead], hooks);
+    const result = await run.done;
+    assert.equal(events.some(e => "delta" in e && e.delta.includes("guess")), false);
+    assert.doesNotMatch(JSON.stringify(events), /ungrounded/);
+    assert.equal(result.state, allowed ? "done" : "failed");
+    assert.equal(result.answer, allowed ? "Grounded in the selected rows." : "");
+    assert.equal(asked.length, allowed ? 2 : 1);
+    if (allowed) {
+      assert.deepEqual(after, [sheetRead.capability + ":ok"]);
+      assert.match(JSON.stringify(asked[1].messages.at(-1)), /selected/);
+    }
+  }
+});
+
+test("an Office shortcut that reaches its turn limit before a successful read has no answer", async () => {
+  const { models } = scriptedModels([{ text: "A guess" }]);
+  const { hooks } = recorder(() => ({ allow: false, outcome: "refused", reason: "No access" }));
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat",
+    sourceRead: { name: sheetRead.name, input: { id: "selected" } }, maxTurns: 1, context }, [sheetRead], hooks);
+  const result = await run.done;
+  assert.equal(result.state, "failed");
+  assert.equal(result.answer, "");
+});
+
 test("pi answers through the models module: the use, the conversation and the tools go to generate, the text streams back", async () => {
   const { models, asked } = scriptedModels([{ text: "The total is 3." }]);
   const { hooks, events } = recorder();

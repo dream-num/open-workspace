@@ -120,7 +120,7 @@ Proves: CAT-60 to CAT-66. A permitted mention about a workbook starts one run an
 
 The preview reads a single message under its sender's current Chat membership and resolves inside and outside recipients through their owning services. A repeated recipient is previewed once. A private Drive attachment remains a link with its unchanged permissions. The preview exposes each destination's readable links or refusal. The send path revalidates each unfinished native recipient and records provenance before live delivery. Outside tasks recheck source and audience at dispatch, retain a private attempt checkpoint, and record each terminal recipient and file mode in the audit. BAT-01/08 exercise native Me, a colleague, Slack and Feishu over HTTP and MCP on SQLite and PostgreSQL without a model. BAT-02 qualifies original uploads, committed native workbooks, stale previews after an edit, policy withdrawal and private upload staging on the Slack app, with protected links unchanged for the other recipients. The forwarding dialog and its source-link visibility are covered in production Chrome on both databases.
 
-BR9 still owns durable identity for genuine messages received through a paired outside conversation (BRG-052). The BRG-014 same-platform test depends on that real ingress.
+The private Slack profile supplies durable original attribution (BRG-052). The signed-provider HTTP/MCP case in [chat-targets.test.ts](../../apps/api/src/chat-targets.test.ts) checks a member's same-platform and internal forwarding, re-forwarding, and refusal on a different platform (BRG-014). Paired threads, edits, file posts and other receiving platforms remain open for BAT-10.
 
 ## BR7 automatic forwarding
 

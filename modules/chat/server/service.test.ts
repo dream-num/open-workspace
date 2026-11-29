@@ -62,20 +62,22 @@ for (const change of ["left the room", "left the organization", "became a guest"
     const input = { conversation: room.id, message: message.id };
     const flow = { ...as("grace"), channel: "automation" as const };
     const read = setup.provider.read.bind(setup.provider);
-    const captured = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    let captured!: () => void, release!: () => void;
+    const atProvider = new Promise<void>(resolve => { captured = resolve; });
+    const released = new Promise<void>(resolve => { release = resolve; });
     let gating = true;
     let reads = 0;
     t.mock.method(setup.provider, "read", async (...args: Parameters<typeof read>) => {
       const content = await read(...args);
       if (gating) {
         reads++;
-        captured.resolve();
-        await release.promise;
+        captured();
+        await released;
       }
       return content;
     });
     const reading = setup.call<ChatMessage>("chat.message.get", input, flow);
-    await captured.promise;
+    await atProvider;
     try {
       // Allow the concurrent writer's ordinary reads to complete on the same homeserver.
       gating = false;
@@ -91,7 +93,7 @@ for (const change of ["left the room", "left the organization", "became a guest"
       if (change === "edited") await setup.call("chat.message.edit", { ...input, text: "Updated terms" }, as("ada"));
     } finally {
       gating = true;
-      release.resolve();
+      release();
     }
     const code = await refusal(reading);
     if (change === "edited") assert.equal(code, "unavailable");

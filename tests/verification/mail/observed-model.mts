@@ -25,7 +25,17 @@ const server = serveModels(process.env.WORKSPACE_LLM_SECRET!, { ...models,
     }
     try {
       const result = await models.chat(body, signal, onText);
-      if (part) process.send?.({ type: "part-diagnostic", status: result.finish, tokens: result.usage, initial: /cobalt blankets/i.test(result.text), late: /juniper wharf/i.test(result.text) });
+      if (part || words.includes("ordered notes from every part")) {
+        const marker = (value: unknown) => typeof value === "number" ? value : {
+          cargo: /cobalt blankets/i.test(String(value)), late: /juniper wharf/i.test(String(value)), boilerplate: /original packing record/i.test(String(value)),
+        };
+        let selected;
+        try {
+          const output = JSON.parse(result.text);
+          selected = { context: marker(output.context), latest: marker(output.latest) };
+        } catch { /* The response may have been truncated. */ }
+        process.send?.({ type: "part-diagnostic", status: result.finish, tokens: result.usage, selected });
+      }
       return result;
     } catch (error) {
       if (part) process.send?.({ type: "part-diagnostic", status: error instanceof Error ? error.name : "failed" });

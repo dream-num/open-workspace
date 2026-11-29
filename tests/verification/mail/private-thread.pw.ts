@@ -147,7 +147,7 @@ test("a read-only recipient explicitly summarizes the two current messages with 
     await expect.poll(async () => (await call("copilot.run.read", { id: longRun })).run.state, { timeout: 75_000 }).toMatch(/done|failed/);
     const completed = (await call("copilot.run.read", { id: longRun })).run;
     expect(completed.state, JSON.stringify({ error: completed.error, diagnostics, stages: trace.slice(beforeParts) })).toBe("done");
-    await expect(answer).toContainText(/Juniper Wharf/i);
+    await expect(answer, JSON.stringify(diagnostics)).toContainText(/Juniper Wharf/i);
     await expect(answer).toContainText(/Thursday/i);
     await expect(answer).toContainText(/cobalt blankets/i);
     const stages = trace.slice(beforeParts);

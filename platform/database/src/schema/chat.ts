@@ -219,8 +219,8 @@ export const chatMigrations: Migration[] = [
   { id: 239, name: "chat: remember the latest task state sequence", sqlite: stateSequence, postgres: stateSequence },
   { id: 288, name: "chat: record retry-safe forwards and their original message", sqlite: forwardReceipts, postgres: forwardReceipts },
   { id: 294, name: "chat: track a conversation’s one-way forwarding rules and positions", sqlite: forwardingRules, postgres: forwardingRules },
-  { id: 298, name: "chat: pair one private platform channel with one standing rule", sqlite: privateChannelRule, postgres: privateChannelRule },
   { id: 296, name: "chat: bind a conversation to a forwarding department", sqlite: forwardDepartment, postgres: forwardDepartment },
+  { id: 298, name: "chat: pair one private platform channel with one standing rule", sqlite: privateChannelRule, postgres: privateChannelRule },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */

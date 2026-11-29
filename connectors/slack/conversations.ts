@@ -63,7 +63,7 @@ export const slackConversations: ChatConversations = {
       if ("failed" in result) return result;
       const item = result.data.user as { id?: string; team_id?: string; deleted?: boolean; is_bot?: boolean; is_app_user?: boolean; profile?: { display_name?: string; real_name?: string } } | undefined;
       if (item?.id !== user || item.team_id !== team || item.deleted !== false || item.is_bot !== false || item.is_app_user === true) return { failed: "not_in_conversation" };
-      const name = item.profile?.display_name?.trim() || item.profile?.real_name?.trim();
+      const name = [item.profile?.display_name, item.profile?.real_name].find(value => typeof value === "string" && value.trim())?.trim();
       return name && name.length <= 200 && !/[\u0000-\u001f\u007f]/.test(name) ? { name } : { failed: "not_in_conversation" };
     },
   },

@@ -129,8 +129,8 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       if (event.kind === "ignored" && row.privateChannelMessages && connector.speakerSigned) {
         const message = connector.privateMessage?.(delivery);
         const inbox = reach.inbox?.();
-        if (message && inbox && message.installation === row.installation) {
-          const binding = await inbox.binding(row.workspace, { installation: row.id, conversation: message.conversation }, message.sentAt);
+        if (message && inbox && message.installation === row.installation && row.privateChannelSince !== undefined && message.sentAt >= row.privateChannelSince) {
+          const binding = await inbox.binding(row.workspace, { installation: row.id, conversation: message.conversation }, message.sentAt, message.text.length);
           if (binding) {
             const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "private_message", state: "handed",
               privateMessage: { ...binding, installationRevision: row.updatedAt, message } });

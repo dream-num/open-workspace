@@ -132,7 +132,7 @@ export const chatPlatformConnectionsMigration: Migration = {
 };
 
 const privateChannelMessages = `
-  ALTER TABLE chat_platform_installations ADD COLUMN private_channel_messages INTEGER NOT NULL DEFAULT 0 CHECK (private_channel_messages IN (0,1));
+  ALTER TABLE chat_platform_installations ADD COLUMN private_channel_since BIGINT;
   ALTER TABLE chat_platform_deliveries ADD COLUMN private_message TEXT;`;
 export const privateChannelMessagesMigration: Migration = {
   id: 297, name: "identity: opt a Slack installation into private channel messages", sqlite: privateChannelMessages, postgres: privateChannelMessages,

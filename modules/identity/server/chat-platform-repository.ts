@@ -16,6 +16,8 @@ export interface StoredInstallation extends Omit<ChatInstallation, "installation
   /** For a connector with `tenant`: the platform's organization the first verified delivery named, which every later
    * one must name. It goes with the installation's id: another id is another app, still to be heard from. */
   tenant?: string;
+  /** Only outside posts written since the current administrator consent may enter Chat. */
+  privateChannelSince?: number;
 }
 
 /**

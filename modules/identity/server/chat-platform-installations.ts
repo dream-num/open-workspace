@@ -148,6 +148,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         if (sending && sendingMark(connector, row) !== sendingMark(connector, before)) {
           throw new WorkspaceError("conflict", "The credentials changed while the platform was identifying the bot. Try again.");
         }
+        const priorState = row.state;
         if (input.privateChannelMessages !== undefined) row.privateChannelMessages = input.privateChannelMessages;
         const from = connector.installationFrom;
         if (from !== undefined && Object.hasOwn(entered, from) && entered[from] !== row.installation) {
@@ -182,7 +183,10 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         }
         if (input.state === "off") row.state = "off";
         else if (input.state === "on" || row.state !== "off") row.state = enabledState(row, connector);
-        row.updatedAt = Math.max(now(), row.updatedAt + 1);
+        const at = now();
+        if (!row.privateChannelMessages) row.privateChannelSince = undefined;
+        else if (row.privateChannelSince === undefined || row.state !== priorState || sending) row.privateChannelSince = at;
+        row.updatedAt = Math.max(at, row.updatedAt + 1);
         await store.update(row);
         await changed(as, row, "updated");
         if (retry && sendable(connector, row)) await sender.retryIdentification(as, { id: row.id, sending: sendingMark(connector, row) }, retry);

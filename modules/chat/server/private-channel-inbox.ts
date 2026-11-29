@@ -29,7 +29,8 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
   }
 
   return {
-    async binding(workspace, address, at) {
+    async binding(workspace, address, at, textLength) {
+      if (textLength > MESSAGE_LIMIT) return;
       const row = await chat.repository.incomingRule(workspace, address);
       if (row && !row.removed && !row.flow && row.rule.state === "active" && row.activeSince <= at) return { rule: row.rule.id, version: row.version };
     },

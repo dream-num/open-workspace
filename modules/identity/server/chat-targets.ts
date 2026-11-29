@@ -549,9 +549,22 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!speaker) { await authorize(); return address; }
       const people = connector.privateSpeaker;
       const author = await sender.ask(connection, people.get(speaker), response => people.read(response, speaker, connection.installation), authorize);
-      if ("failed" in author || "kind" in author || !await sameChannel()) return;
-      await authorize();
-      return { ...address, name: author.name };
+      if ("failed" in author || "kind" in author || !connector.members) return;
+      const roster = connector.members;
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const page = await sender.ask(connection, roster.list(conversation, cursor), roster.read, authorize);
+        if ("kind" in page || "failed" in page) return;
+        if (page.members.includes(speaker)) {
+          if (!await sameChannel()) return;
+          await authorize();
+          return { ...address, name: author.name };
+        }
+        cursor = page.next;
+        if (!cursor || cursor.length > 2000 || seen.has(cursor)) return;
+        seen.add(cursor);
+      } while (cursor);
     },
     async ruleMembers(context, id, route, after, authorizeSource) {
       async function select() {

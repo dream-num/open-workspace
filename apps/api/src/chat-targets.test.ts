@@ -67,7 +67,8 @@ function platforms() {
   let onUpload: (() => Promise<void>) | undefined;
   let inChannel = true, scoped = true;
   let onRoster: (() => Promise<void>) | undefined;
-  let sharedRoster = false;
+  let sharedRoster = false, boardAuthor = true;
+  let onAuthor: (() => void) | undefined;
   let externalGroup: boolean | undefined = false;
   const rosterQueries: string[] = [];
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
@@ -119,6 +120,7 @@ function platforms() {
       if (method === "files.completeUploadExternal") { sharedFiles.push(JSON.parse(body)); return answer(200, { ok: true }); }
       if (method === "users.info") {
         const user = address.searchParams.get("user");
+        onAuthor?.();
         return answer(200, { ok: true, user: { id: user, team_id: "T0UNIVER", deleted: false, is_bot: false, profile: { display_name: "Ada Chen" } } });
       }
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
@@ -129,6 +131,11 @@ function platforms() {
           is_archived: false, is_member: inChannel, is_shared: sharedRoster, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
       }
       if (method === "conversations.members") {
+        if (address.searchParams.get("channel") === "G0BOARD01") {
+          const next = address.searchParams.get("cursor") === "private-page-2";
+          return answer(200, { ok: true, members: next && boardAuthor ? ["UOUTSIDE"] : ["U0ADA"],
+            response_metadata: { next_cursor: next ? "" : "private-page-2" } });
+        }
         assert.equal(address.searchParams.get("channel"), "C0SALES01");
         const cursor = address.searchParams.get("cursor") ?? "";
         rosterQueries.push(cursor);
@@ -158,6 +165,13 @@ function platforms() {
     return answer(200, { code: 0 });
   };
   return { transport, removed, posts, slackTexts, uploads, sharedFiles, rosterQueries,
+    removeBoardAuthorBeforeMatrixPost() {
+      let reads = 0;
+      onAuthor = () => {
+        if (++reads === 2) { boardAuthor = false; onAuthor = undefined; }
+      };
+      return () => reads;
+    },
     setExternalGroup: (external: boolean | undefined) => { externalGroup = external; },
     whileReadingMembers: (work: () => Promise<void>) => { onRoster = work; }, setSharedRoster: (value: boolean) => { sharedRoster = value; }, afterSlot: (work: () => Promise<void>) => { onSlot = work; }, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
@@ -248,11 +262,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await flush();
     assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Private after rescope"));
     stand.setSharedRoster(false);
-    assert.equal(await incoming("profile-withdrawn", stamp(), "Withdrawn"), 200);
+    const earlier = stamp();
+    assert.equal(await incoming("profile-withdrawn", earlier, "Withdrawn"), 200);
     await call(installations.update.id, { id, privateChannelMessages: false });
     await call(installations.update.id, { id, privateChannelMessages: true });
+    assert.equal(await incoming("late-before-consent", earlier, "Authored under old consent"), 200);
     await flush();
-    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Withdrawn"));
+    assert.ok(!(await history()).messages.some((item: { text: string }) => ["Withdrawn", "Authored under old consent"].includes(item.text)));
+    assert.equal(await incoming("member-removed", stamp(), "No longer in the private channel"), 200);
+    const authorReads = stand.removeBoardAuthorBeforeMatrixPost();
+    await flush();
+    assert.equal(authorReads(), 2, "withdraw during the final Matrix-facing authorization");
+    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "No longer in the private channel"));
     const logs = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.privateMessage.type, limit: 100 });
     assert.ok(logs.length >= 2);
     for (const logged of logs) assert.deepEqual(Object.keys(logged.data as object).sort(), ["delivery", "installation"]);

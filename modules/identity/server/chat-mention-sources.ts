@@ -1,14 +1,18 @@
 import { chatPlatformEvents, ownMentionCapabilities, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import { targetName } from "@open-workspace/core/recipient";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { ChatTargets } from "@open-workspace/server-core/chat-targets";
+import type { ChatTarget } from "@open-workspace/core/recipient";
+import type { PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import { RetryLater } from "@open-workspace/server-core/tasks";
+import type { StoredInstallation } from "./chat-platform-repository.ts";
+import { inAppWorkspace } from "./chat-platform-repository.ts";
 import { currentMentionLink } from "./chat-platform-grants.ts";
 import type { ChatTargetServices } from "./chat-targets.ts";
 
 /** A named source is narrower than a place to post: only the speaker's own verified mentions qualify. */
-export function mentionSourceCapabilities(chat: ChatTargetServices, targets: ChatTargets): Capability[] {
+export function mentionSourceCapabilities(chat: ChatTargetServices, visibleTargets: (as: ExecutionContext, ids: string[]) => Promise<ChatTarget[]>): Capability[] {
   async function member(as: ExecutionContext) {
     if (as.actor.kind !== "person") return;
     const role = (await chat.memberships?.roles?.(as.workspace, [as.actor.id]))?.get(as.actor.id);
@@ -20,26 +24,66 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, targets: Cha
     return Boolean(connector?.conversations?.can.mentions && connector.connect().speakerSigned);
   }
 
-  async function sources(as: ExecutionContext, targetId?: string) {
+  type SignedSpeaker = { speaker: PlatformSpeaker; item: string };
+  async function localSources(as: ExecutionContext, targetId?: string, required?: SignedSpeaker) {
     const reader = await member(as);
     if (!reader) return [];
     const links = (await chat.repository.links(as.workspace, as.actor.id)).filter(link => link.revokedAt === undefined);
     if (!links.length) return [];
-    const active = new Set<string>();
-    for (const row of await chat.repository.installations(as.workspace)) {
-      if (!signsMentions(row.platform)) continue;
-      for (const link of links.filter(link => link.speaker.platform === row.platform)) {
-        if ((await currentMentionLink(chat, row, link.speaker, chat.now()))?.account === as.actor.id) { active.add(row.id); break; }
+    const active = new Map<string, { installation: StoredInstallation; speakers: SignedSpeaker[] }>();
+    for (const installation of await chat.repository.installations(as.workspace)) {
+      if (!signsMentions(installation.platform)) continue;
+      const speakers: SignedSpeaker[] = [];
+      for (const { speaker } of links) {
+        if (speaker.platform !== installation.platform || (required && (speaker.workspace !== required.speaker.workspace ||
+            speaker.platform !== required.speaker.platform || speaker.user !== required.speaker.user))) continue;
+        const link = await currentMentionLink(chat, installation, speaker, chat.now());
+        if (link?.account === as.actor.id && (!required || link.item === required.item)) speakers.push({ speaker, item: link.item });
       }
+      if (speakers.length) active.set(installation.id, { installation, speakers });
     }
     const rows = targetId ? [await chat.targets.get(as.workspace, targetId)].filter(row => row !== undefined) : await chat.targets.list(as.workspace);
-    const ids = rows.filter(row => row.connection === "app" && row.installation && active.has(row.installation)).map(row => row.id);
-    const found: OwnMentionSource[] = [];
-    for (const target of await targets.get(reader, ids, { purpose: "flow" })) {
-      if (!("can" in target) || !target.can.mentions) continue;
-      if (!targetId && (as.delegation || as.actor.agent)) {
+    const candidates = new Map(rows.filter(row => row.connection === "app" && row.installation && row.conversation && active.has(row.installation)).map(row => [row.id, row]));
+    const found = [];
+    for (const target of await visibleTargets(reader, [...candidates.keys()])) {
+      if (!target.can.mentions) continue;
+      if (as.delegation || as.actor.agent) {
         const access = await chat.registry?.check(ownMentionCapabilities.get.id, { target: target.id }, as);
         if (!access || access.refusal) continue;
+      }
+      const row = candidates.get(target.id)!;
+      found.push({ target, conversation: row.conversation!, ...active.get(row.installation!)! });
+    }
+    return found;
+  }
+
+  async function sources(as: ExecutionContext, targetId?: string, required?: SignedSpeaker): Promise<OwnMentionSource[]> {
+    const found: OwnMentionSource[] = [];
+    for (const candidate of await localSources(as, targetId, required)) {
+      const { target, conversation, installation } = candidate;
+      const connector = chat.platforms.get(installation.platform)?.conversations;
+      if (!connector) continue;
+      if (connector.mentionAccess) {
+        async function current(linked?: SignedSpeaker) {
+          const [record] = await localSources(as, target.id, linked ?? required);
+          return record?.installation.id === installation.id && record.installation.updatedAt === installation.updatedAt && record.conversation === conversation;
+        }
+        const authorize = (linked?: SignedSpeaker) => async () => {
+          if (!await current(linked)) throw new WorkspaceError("forbidden", "The linked channel is unavailable.");
+        };
+        let admitted = false;
+        try {
+          const checked = await chat.sender.ask(installation, connector.describe(conversation), response => connector.described(response, conversation), authorize());
+          if ("failed" in checked || "kind" in checked || !inAppWorkspace(connector, installation, checked.workspace)) continue;
+          for (const linked of candidate.speakers) {
+            const permission = await chat.sender.ask(installation, connector.mentionAccess.member(conversation, linked.speaker.user),
+              connector.mentionAccess.checked, authorize(linked));
+            if (!("failed" in permission || "kind" in permission) && permission.visible && await current(linked)) { admitted = true; break; }
+          }
+        } catch (error) {
+          if (!isWorkspaceError(error) && !(error instanceof RetryLater)) throw error;
+        }
+        if (!admitted) continue;
       }
       found.push({ id: target.id, platform: target.display.platform, name: targetName(target.display) });
     }
@@ -72,9 +116,7 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, targets: Cha
     if (!installation || claim?.outcome !== "mention" || claim.state !== "handed" || !mention || mention.deliveryId !== data.deliveryId ||
       mention.directMessage || mention.outside || mention.conversation !== row.conversation || mention.installation !== installation.installation || mention.speaker.platform !== row.platform) return denied;
     const original = await chat.grants?.deliveryItem(installation.id, data.deliveryId);
-    const link = await currentMentionLink(chat, installation, mention.speaker, chat.now());
-    if (!link || link.account !== as.actor.id || original?.id !== link.item) return denied;
-    if (!(await targets.get(reader, [row.id], { purpose: "flow" })).length) return denied;
+    if (!original || !(await sources(reader, row.id, { speaker: mention.speaker, item: original.id })).length) return denied;
     return { matched: !input.contains || mention.text.toLowerCase().includes(input.contains.toLowerCase()) };
   } };
   return [list, get as unknown as Capability, match as unknown as Capability];

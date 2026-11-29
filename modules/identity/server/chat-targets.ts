@@ -18,7 +18,7 @@ import type { GuardedOutsideTransport } from "@open-workspace/server-core/outsid
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
-import { knownInstallation, type StoredInstallation } from "./chat-platform-repository.ts";
+import { knownInstallation, inAppWorkspace, type StoredInstallation } from "./chat-platform-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
 import english from "./messages.ts";
@@ -201,6 +201,7 @@ export function chatTargets(chat: ChatTargetServices) {
 
   /** Sends a text to a target, as its connection allows, and says why it was not sent (BRG-004). */
   async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>): Promise<TargetSent & { retryAfterMs?: number }> {
+    if (!abilities(row).post) return failure("not_allowed");
     if (row.connection === "webhook") {
       const webhook = platforms.webhook(row.platform);
       const kept = row.secrets[WEBHOOK_ADDRESS];
@@ -393,19 +394,20 @@ export function chatTargets(chat: ChatTargetServices) {
         const { row: installation, conversations } = await installationOf(as, input.installation);
         if (installation.platform !== input.platform) throw new WorkspaceError("invalid_input", "The installation is of another platform.");
         if ((input.link === undefined) === (input.conversationId === undefined)) throw new WorkspaceError("invalid_input", "Paste a link to the conversation, or choose it by name.");
-        const known = knownInstallation(installation);
+        let linkedWorkspace: string | undefined;
         const elsewhere = () => new WorkspaceError("invalid_input", `This conversation is in another ${conversations.name} workspace than the app's installation.`);
         let conversation = input.conversationId;
         if (input.link !== undefined) {
           const link = conversations.link(input.link);
           if (!link) throw new WorkspaceError("invalid_input", `This is not a link to a ${conversations.name} conversation the app can reach. Copy the conversation's link on ${conversations.name}, or find it by name.`);
-          if (link.workspace !== undefined && known !== undefined && link.workspace !== known) throw elsewhere();
+          if (!inAppWorkspace(conversations, installation, link.workspace)) throw elsewhere();
+          linkedWorkspace = link.workspace;
           conversation = link.conversation;
         }
         if (!conversation || !conversations.accepts(conversation)) throw new WorkspaceError("invalid_input", `This is not a ${conversations.name} conversation a target can be: choose a channel or a group.`);
         // Nothing the link or the caller says is believed: the app reads the conversation, and the platform says where it is.
-        const described = await ask(installation, conversations.describe(conversation), conversations.described);
-        if (described.workspace !== undefined && known !== undefined && described.workspace !== known) throw elsewhere();
+        const described = await ask(installation, conversations.describe(conversation), response => conversations.described(response, conversation));
+        if (!inAppWorkspace(conversations, installation, described.workspace) || (linkedWorkspace && described.workspace && linkedWorkspace !== described.workspace)) throw elsewhere();
         if (described.sharedOutside) throw new WorkspaceError("invalid_input", `This conversation is shared with another company (${conversations.name === "Slack" ? "Slack Connect" : "an outside organization"}), which is never a target. Choose one of your own workspace.`);
         row.installation = installation.id;
         row.conversation = conversation;
@@ -467,7 +469,8 @@ export function chatTargets(chat: ChatTargetServices) {
   ];
 
   /** Whether a target may be offered now: its connection is registered and on, and a webhook not found removed at its last test. */
-  async function usable(row: StoredTarget) {
+  async function usable(row: StoredTarget, source = false) {
+    if (!(source ? abilities(row).mentions : abilities(row).post)) return false;
     if (row.connection === "webhook") {
       return Boolean(platforms.webhook(row.platform) && row.secrets[WEBHOOK_ADDRESS]) && !(row.tested && !row.tested.sent && row.tested.why === "removed");
     }
@@ -581,13 +584,13 @@ export function chatTargets(chat: ChatTargetServices) {
       return queued;
     },
   };
-  async function allowed(context: ExecutionContext, ids: string[], use: ChatTargetUse) {
+  async function allowed(context: ExecutionContext, ids: string[], use: ChatTargetUse, source = false) {
     if (context.role === "guest") return [];
     const groups = groupsOf(context);
     const found: (ChatTarget & { routingVersion: string })[] = [];
     for (const id of new Set(ids)) {
       const row = await targets.get(context.workspace, id);
-      if (row && await mayUse(context, row, use, groups) && await usable(row)) {
+      if (row && await mayUse(context, row, use, groups) && await usable(row, source)) {
         // Administrators may replace a webhook under the same public name and target id. Bind a preview to its actual route.
         const routingVersion = routeOf(row);
         found.push({ ...target(row), routingVersion });
@@ -596,7 +599,7 @@ export function chatTargets(chat: ChatTargetServices) {
     return found;
   }
 
-  capabilities.push(...mentionSourceCapabilities(chat, port));
+  capabilities.push(...mentionSourceCapabilities(chat, (as, ids) => allowed(as, ids, { purpose: "flow" }, true)));
   return { capabilities, port, send };
 }
 

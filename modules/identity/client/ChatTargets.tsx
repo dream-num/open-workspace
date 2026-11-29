@@ -285,12 +285,12 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
   }
   return <>
     <h1>{name}</h1>
-    <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.test")}</h2>
+    {target.can.post && <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.test")}</h2>
       <button className="ad-button primary" onClick={() => void test()} disabled={busy}><Send size={16}/>{t("identity.platformTarget.sendTest")}</button></div>
       <p>{t("identity.platformTarget.testNote")}</p>
       <div role="status" className="id-test-result">{result ? (result.sent ? t("identity.platformTarget.sent") : <span className="ad-error">
         {t("identity.platformTarget.notSent", { reason: t(`identity.platformTarget.why.${result.why}`) })}</span>) : <TestLine tested={target.tested}/>}</div>
-    </section>
+    </section>}
     <section className="ad-card"><h2>{t("identity.platformTarget.canTitle")}</h2>
       <p>{t(target.connection === "webhook" ? "identity.platformTarget.webhookCan" : "identity.platformTarget.appCan")}</p>
       <dl className="id-abilities" aria-label={t("identity.platformTarget.canTitle")}>{targetAbilities.map(ability => <div key={ability}>

@@ -4,9 +4,12 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { discordConnector } from "@open-workspace/connector-discord";
 import { applicationId, botToken, botUserId, channelId, dmChannelId, gatewayStandIn, guildId, otherGuildId, speakerId } from "@open-workspace/connector-discord/testing";
+import { chatTargetCapabilities } from "@open-workspace/core/chat-platform-targets";
+import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testing";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
-import { chatPlatformCapabilities as ops, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { chatPlatformCapabilities as ops, chatPlatformEvents, ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { queuePlatformRequest } from "@open-workspace/identity-server";
@@ -47,11 +50,23 @@ interface Sent { method: string; path: string; body: Record<string, unknown> }
 /** Discord's REST API for one bot: who it is, where the Gateway is, a conversation with a person, and messages. */
 function restStandIn() {
   const sent: Sent[] = [];
-  let message = 0;
+  let message = 0, canRead = true;
+  let duringRead: (() => Promise<void>) | undefined;
+  const flowPosts: string[] = [];
   const transport: GuardedOutsideTransport = async request => {
+    if (request.url === webhookAddresses.teams) {
+      assert.equal(request.headers.authorization, undefined);
+      flowPosts.push(request.body);
+      return { status: 202, body: "" };
+    }
     assert.ok(request.url.startsWith(api + "/"), "Discord's connector talks to discord.com's API");
     const path = request.url.slice(api.length);
     if (request.headers.authorization !== `Bot ${botToken}`) return { status: 401, body: JSON.stringify({ message: "401: Unauthorized", code: 0 }) };
+    if (path === "/channels/" + channelId) return { status: 200, body: JSON.stringify({ id: channelId, guild_id: guildId, type: 0, name: "sales" }) };
+    if (path === `/channels/${channelId}/permissions/member/${speakerId}`) {
+      if (duringRead) { const work = duringRead; duringRead = undefined; await work(); }
+      return { status: 200, body: JSON.stringify({ permissions: canRead ? "1024" : "0" }) };
+    }
     if (path === "/users/@me") return { status: 200, body: JSON.stringify({ id: botUserId, username: "workspace", bot: true }) };
     if (path === "/applications/@me") return { status: 200, body: JSON.stringify({ id: applicationId, bot_public: true }) };
     // The speaker is a member of the company's server; nobody else is.
@@ -66,7 +81,8 @@ function restStandIn() {
     const edited = /\/messages\/(\d+)$/.exec(path)?.[1];
     return { status: 200, body: JSON.stringify({ id: edited ?? String(1500000000000000000n + BigInt(++message)), channel_id: channelId }) };
   };
-  return { transport, sent };
+  return { transport, sent, flowPosts, view: (value: boolean) => { canRead = value; },
+    whileCheckingMember: (work: () => Promise<void>) => { duringRead = work; } };
 }
 
 /** The workspace's server, with the stand-ins, and the services the test drives. */
@@ -74,13 +90,14 @@ async function workspace(t: TestContext, variables: Record<string, string>, gate
   kept: { leaseMs: number; intervalMs: number } = { leaseMs: 30_000, intervalMs: 60_000 }) {
   let tasks!: Tasks;
   let keeper!: KeptConnections;
+  let events!: Events;
   const observer: ServerModule = {
-    manifest: { id: "discordfixture", version: "0.1.0", platform: PLATFORM_API, requires: [TASKS, KEPT_CONNECTIONS] },
-    start(_context, services) { tasks = services.get(TASKS); keeper = services.get(KEPT_CONNECTIONS); return {}; },
+    manifest: { id: "discordfixture", version: "0.1.0", platform: PLATFORM_API, requires: [TASKS, KEPT_CONNECTIONS, EVENTS] },
+    start(_context, services) { tasks = services.get(TASKS); keeper = services.get(KEPT_CONNECTIONS); events = services.get(EVENTS); return {}; },
   };
   const server = await accountsServer(t, { WORKSPACE_URL: page, ...variables }, [...installed, observer],
     { outsideTransport: transport, outsideSocket: gateway.socket, keptConnections: kept });
-  return { ...server, tasks: () => tasks, keeper: () => keeper };
+  return { ...server, tasks: () => tasks, keeper: () => keeper, events: () => events };
 }
 type Workspace = Awaited<ReturnType<typeof workspace>>;
 
@@ -136,6 +153,66 @@ async function link(ws: Workspace, admin: Headers, gateway: Awaited<ReturnType<t
 }
 
 for (const engine of engines) {
+  test(`${engine}: a named Discord source starts a personal Flow only for a visible company channel and the linked person's own mention`, async t => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    if (pg) t.after(() => pg.stop());
+    const gateway = await gatewayStandIn({ heartbeatMs: 500 });
+    t.after(() => gateway.close());
+    const rest = restStandIn();
+    const ws = await workspace(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,automation,chat,slack,discord,chatwebhooks,discordfixture", WORKSPACE_WORKER: "off",
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, gateway, rest.transport);
+    const owner = await ws.person("discord-admin", "owner"), visitor = await ws.person("reader", "member");
+    const verify = async (id: string, input: object) => {
+      const result = await ws.capability(id, input, owner);
+      assert.equal(result.status, 200, id + " " + JSON.stringify(result.body)); return result.body;
+    };
+    const { id } = await setUp(ws, owner);
+    const create = { platform: "discord", connection: "app", installation: id };
+    const foreign = await ws.capability(chatTargetCapabilities.create.id, { ...create, link: `https://discord.com/channels/${otherGuildId}/${channelId}` }, owner);
+    assert.equal(foreign.status, 400);
+    const source = await verify(chatTargetCapabilities.create.id, { ...create, link: `https://discord.com/channels/${guildId}/${channelId}` });
+    assert.equal(source.display.conversation, "#sales"); assert.equal(source.can.post, false);
+    assert.deepEqual(await verify(ownMentionCapabilities.list.id, {}), []);
+    assert.equal((await verify(chatTargetCapabilities.test.id, { id: source.id })).sent, false);
+    const destination = await verify(chatTargetCapabilities.create.id, { platform: "teams", connection: "webhook", conversation: "Dispatch", address: webhookAddresses.teams });
+    await ws.keeper().round();
+    await until(async () => (await listed(ws, owner, id)).connection?.state === "connected", "Gateway connected");
+    const speaker = await link(ws, owner, gateway, rest.sent);
+    const read = async () => {
+      const result = await ws.mcp("tools/call", { name: toolName(ownMentionCapabilities.list.id), arguments: {} }, owner);
+      assert.ok(!result.body.result.isError); return JSON.parse(result.body.result.content[0].text);
+    };
+    assert.deepEqual((await read()).map((row: { id: string }) => row.id), [source.id]);
+    assert.deepEqual((await ws.capability(ownMentionCapabilities.list.id, {}, visitor)).body, []);
+    rest.view(false);
+    assert.deepEqual(await read(), [], "an organization's Discord account link does not open a hidden guild channel");
+    rest.view(true);
+    const definition = { document: { dsl: "1.0.0", namespace: "default", name: "discord-source", version: "1.0.0", metadata: { ownMention: { target: source.id, contains: "quote" } } },
+      schedule: { on: { one: { with: { type: ownMentionReceived } } } },
+      do: [{ send: { call: "chat.flowmessage.send:1@default", with: { text: "Approved quote", recipients: [{ kind: "target", id: destination.id }] } } }] };
+    const flow = await verify("automation.flow.create", { definition });
+    await verify("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+    async function drain() {
+      await ws.events().dispatch(); await ws.tasks().tick();
+    }
+    const asked = "1600000000000000022";
+    gateway.message({ id: asked, content: "<@" + botUserId + "> quote" });
+    gateway.message({ id: asked, content: "<@" + botUserId + "> quote" });
+    await until(async () => { await drain(); return rest.flowPosts.length === 1; }, "one real queued message from the personal Discord mention");
+    assert.match(rest.flowPosts[0], /Approved quote/);
+    const [entry] = await ws.database.work.outbox.list({ workspace: "default", type: ownMentionReceived, limit: 10 });
+    assert.deepEqual(await verify(ownMentionCapabilities.match.id, { target: source.id, event: entry.id }), { matched: true });
+    rest.whileCheckingMember(async () => { await verify(ops.update.id, { id, credentials: { guildIds: otherGuildId } }); });
+    assert.deepEqual(await verify(ownMentionCapabilities.match.id, { target: source.id, event: entry.id }), { matched: false });
+    assert.deepEqual(await read(), [], "a formerly permitted server has no named source");
+    await verify(ops.update.id, { id, credentials: { guildIds: guildId } });
+    rest.whileCheckingMember(async () => { await verify("identity.platform.link.remove", { speaker }); });
+    assert.deepEqual(await read(), [], "an unlink during Discord permission lookup suppresses the name");
+    await drain();
+    assert.equal(rest.flowPosts.length, 1);
+    await ws.keeper().stop();
+  });
+
   test(`${engine}: AGP-AT-09 and BAT-09 for Discord: a mention over the kept Gateway taken once and handed over as the linked speaker, a direct message, and a reply`, async t => {
     const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
     if (postgres) t.after(() => postgres.stop());

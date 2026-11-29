@@ -4,12 +4,14 @@ import { APICallError, RetryError } from "ai";
 export class ProviderFailure extends Error {
   readonly kind: "rate_limited" | "refused" | "failed" | "aborted";
   readonly status?: number;
+  readonly temporary: boolean;
   readonly retryAfterMs?: number;
-  constructor(kind: ProviderFailure["kind"], message: string, options: { status?: number; retryAfterMs?: number } = {}) {
+  constructor(kind: ProviderFailure["kind"], message: string, options: { status?: number; retryAfterMs?: number; temporary?: boolean } = {}) {
     super(message);
     this.name = "ProviderFailure";
     this.kind = kind;
     this.status = options.status;
+    this.temporary = options.temporary ?? false;
     this.retryAfterMs = options.retryAfterMs;
   }
 }
@@ -36,8 +38,8 @@ export function failureOf(error: unknown, signal?: AbortSignal): ProviderFailure
     if (status === 429) return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(error.responseHeaders) });
     if (status === 401 || status === 403) return new ProviderFailure("refused", `The provider refused the key (${status}).`, { status });
     if (status !== undefined && status >= 400 && status < 500) return new ProviderFailure("refused", `The provider did not accept the request (${status}).`, { status });
-    if (status !== undefined) return new ProviderFailure("failed", `The provider failed (${status}).`, { status });
-    return new ProviderFailure("failed", "The provider could not be reached.");
+    if (status !== undefined) return new ProviderFailure("failed", `The provider failed (${status}).`, { status, temporary: status >= 500 });
+    return new ProviderFailure("failed", "The provider could not be reached.", { temporary: true });
   }
   return new ProviderFailure("failed", "The provider could not complete the request.");
 }

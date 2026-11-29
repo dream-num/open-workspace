@@ -68,6 +68,16 @@ async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => 
 }
 const ask = (text = "What did we decide?") => ({ use: "minutes.summary", messages: [{ role: "user" as const, content: text }] });
 
+test("a failed provider deadline read inside the slot releases the waiting caller", { timeout: 3000 }, async t => {
+  const { service, repository } = await setUp();
+  const before = (await asked("gpt-4.1")).length;
+  const check = t.mock.method(repository, "resting");
+  check.mock.mockImplementationOnce(async () => undefined, 0);
+  check.mock.mockImplementationOnce(async () => { throw new Error("The model deadline store is unavailable."); }, 1);
+  await assert.rejects(service.generate(ask(), context), /deadline store is unavailable/);
+  assert.equal((await asked("gpt-4.1")).length, before);
+});
+
 test("a use is answered by its model through the connection's queue, with the sealed key, and its usage is recorded", async () => {
   const { service, repository } = await setUp();
   const answer = await service.generate(ask(), context);
@@ -121,7 +131,7 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   // It rate-limits for two minutes, past what the use waits: the fallback answers at once, and the model is left alone.
   await control("script", { model: "gpt-4.1", responses: [{ status: 429, retryAfter: 120 }] });
   assert.equal((await generate("long-limit")).text, "Answer from gpt-4.1-mini: What did we decide?");
-  assert.ok(calls.resting("c1", "gpt-4.1")! > Date.now() + 100_000);
+  assert.ok(calls.resting((await repository.models("c1")).find(entry => entry.model === "gpt-4.1")!)! > Date.now() + 100_000);
   const before = (await asked("gpt-4.1")).length;
   // This last request skips the resting primary and starts its fallback in the same millisecond.
   frozenAt = Date.now();

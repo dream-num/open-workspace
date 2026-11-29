@@ -47,12 +47,20 @@ test("one organization's tasks wait while another's run, past its share", async 
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   tasks.define(kind(async (_input, { context }) => { running.push(context.workspace); await gate; }));
-  for (let index = 0; index < 3; index++) await tasks.enqueue("test.thing.do", {}, ada);
+  for (let index = 0; index < 20; index++) await tasks.enqueue("test.thing.do", {}, ada);
   await tasks.enqueue("test.thing.do", {}, grace);
   await tasks.tick();
   assert.deepEqual(running.sort(), ["acme", "globex"]);
   release();
   await tasks.idle();
+});
+
+test("no organization takes a slot from a queue whose share is zero", async () => {
+  const { tasks } = setup({ organizationShare: 0 });
+  tasks.define(kind(async () => "should not run"));
+  const task = await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.tick();
+  assert.deepEqual([(await tasks.get(task.id))?.state, task.position], ["queued", 0]);
 });
 
 test("a full queue, or an organization's full share of it, refuses new work clearly", async () => {
@@ -140,6 +148,25 @@ test("a service that asks to be left alone is left alone, and one out of reach r
   advance(10_000); await tasks.tick(); await tasks.idle();
   now = (await tasks.get(task.id))!;
   assert.deepEqual([now.state, now.output], ["done", "ok"]);
+});
+
+test("an opted-in task can outlast its service outage while its ordinary failures keep their limit", async () => {
+  const { tasks, advance } = setup();
+  let ready = false;
+  tasks.define(kind(async () => {
+    if (!ready) throw new WorkspaceError("rate_limited", "Try again in five seconds.", { retryable: true, retryAfter: 5 });
+    return "finished";
+  }, { waitForService: true, maxAttempts: 2 }));
+  const queued = await tasks.enqueue("test.thing.do", {}, ada);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await tasks.tick(); await tasks.idle();
+    const waiting = await tasks.get(queued.id);
+    assert.deepEqual([waiting?.attempts, waiting?.state, waiting?.runAfter], [attempt, "waiting", 1000 + attempt * 5000]);
+    advance(5000);
+  }
+  ready = true;
+  await tasks.tick(); await tasks.idle();
+  assert.equal((await tasks.get(queued.id))?.state, "done");
 });
 
 test("an attempt that takes too long is stopped and tried again", async () => {

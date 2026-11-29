@@ -157,7 +157,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
    */
   machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[];
     /** How outside WebSockets are opened, and how fast kept connections change hands: the tests' stand-ins. */
-    outsideSocket?: OpenOutsideSocket; keptConnections?: { leaseMs?: number; intervalMs?: number } } = {}): Promise<WorkspaceServer> {
+    taskClock?: () => number; outsideSocket?: OpenOutsideSocket; keptConnections?: { leaseMs?: number; intervalMs?: number } } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
   const log = machine.log ?? silent;
   // What this process measures (N7): served to Prometheus only where WORKSPACE_METRICS says, counted all the same.
@@ -306,7 +306,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // A task whose step waits for a request asks where the request stands, as it starts waiting and before it runs again (AP3).
   let requests: Requests | undefined;
   const tasks = createTasks({
-    repository: database.work.tasks, modulesOff, localize, asked: async (id) => requests?.standing(id),
+    repository: database.work.tasks, now: machine.taskClock, modulesOff, localize, asked: async (id) => requests?.standing(id),
     // A machine of a cluster takes its leases under its own id, so that they go back when it is removed (N2).
     ...(config.node ? { leasePrefix: `${config.node.node}/` } : {}), ending: (task) => announce?.(task) ?? Promise.resolve(),
     // Counted once the end is committed (N7).

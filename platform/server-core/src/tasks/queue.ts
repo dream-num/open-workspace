@@ -67,6 +67,8 @@ export interface TaskKind<Input = any, Output = unknown> {
   description: string;
   /** How many attempts it gets before it fails. Default 5. */
   maxAttempts?: number;
+  /** Explicitly retryable service refusals may wait beyond the usual attempt limit. */
+  waitForService?: boolean;
   run(input: Input, run: TaskRun): Promise<Output>;
 }
 
@@ -265,7 +267,9 @@ export function createTasks(options: TaskOptions): Tasks {
   }
 
   async function view(task: TaskRecord) {
-    return viewOf(task, task.state === "queued" ? await repository.ahead(task) : undefined);
+    if (task.state !== "queued") return viewOf(task);
+    const share = Math.max(1, queues.get(task.queue)?.organizationShare ?? Number.MAX_SAFE_INTEGER);
+    return viewOf(task, await repository.ahead(task, Math.max(now(), task.runAfter), share));
   }
 
   function breaker(queue: string) {
@@ -390,9 +394,10 @@ export function createTasks(options: TaskOptions): Tasks {
       return;
     }
     // A change that was made and could not be recorded is not made a second time: the step ends as failed and says so.
-    if (final.has(code) || (error instanceof Unrecorded && error.changed) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: refusal });
+    const serviceWait = kinds.get(task.kind)?.waitForService && (unavailable || code === "rate_limited") && refusal.retryable === true;
+    if (final.has(code) || (error instanceof Unrecorded && error.changed) || (!serviceWait && task.attempts >= task.maxAttempts)) return end(task, "failed", { error: refusal });
     if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
-      const pause = error instanceof RetryLater ? error.afterMs : backoff(task.attempts);
+      const pause = error instanceof RetryLater ? error.afterMs : refusal.retryAfter !== undefined ? refusal.retryAfter * 1000 : backoff(task.attempts);
       await repository.reschedule(task.id, task.leaseOwner!, { state: "waiting", runAfter: now() + pause, error: refusal, waitingFor: message });
       return;
     }
@@ -411,19 +416,23 @@ export function createTasks(options: TaskOptions): Tasks {
         started.set(queue.name, recent);
         free = Math.min(free, queue.perMinute - recent.length);
       }
-      if (free <= 0) continue;
+      if (free <= 0 || queue.organizationShare <= 0) continue;
       const taken = await repository.atomically(async (store) => {
         const at = now();
-        const due = await store.due(queue.name, at, free * 4 + 8);
         const running = await store.running(queue.name, at);
+        const saturated = new Set(Object.keys(running).filter(workspace => running[workspace] >= queue.organizationShare));
         const chosen: TaskRecord[] = [];
-        for (const task of due) {
-          if (chosen.length >= free) break;
-          if ((running[task.workspace] ?? 0) >= queue.organizationShare) continue;
-          const owner = `${worker}:${randomUUID()}`;
-          await store.take(task.id, owner, at, at + leaseMs);
-          running[task.workspace] = (running[task.workspace] ?? 0) + 1;
-          chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
+        while (chosen.length < free) {
+          const due = await store.due(queue.name, at, free - chosen.length, [...saturated]);
+          if (!due.length) break;
+          for (const task of due) {
+            if (saturated.has(task.workspace)) continue;
+            const owner = `${worker}:${randomUUID()}`;
+            await store.take(task.id, owner, at, at + leaseMs);
+            running[task.workspace] = (running[task.workspace] ?? 0) + 1;
+            if (running[task.workspace] >= queue.organizationShare) saturated.add(task.workspace);
+            chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
+          }
         }
         return chosen;
       });

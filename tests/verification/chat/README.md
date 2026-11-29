@@ -93,6 +93,12 @@ The browser should fetch a single entry script initially and a separate SDK chun
 
 The scratch directory holds generated keys, session state and build output. Keep those files local.
 
+## Summarize the current conversation with a private model
+
+Build the desktop client with `WORKSPACE_FEATURES=chat,mail,models,copilot pnpm build`. Use the [private inference service](../../../services/llm/README.md) with the pinned models installed locally. Set `WORKSPACE_LLM_DIRECTORY` to their directory and run `pnpm exec playwright test --config=tests/verification/chat/private-summary.config.ts`. Repeat with `WORKSPACE_TEST_DATABASE_URL` pointing at a disposable PostgreSQL instance. The default uses SQLite.
+
+The check starts its own loopback model service, Matrix protocol fixture and workspace. In desktop Chrome, an invited member chooses to approve reads. Synthetic delivery details reach the model only after approval, the final visible summary includes the revised date and destination, and a marker in a different private room never reaches the model. The receipt and panel capture stay in the local Playwright output.
+
 ## Recover a limited room timeline
 
 From the repository root, start the pinned Tuwunel in a disposable test directory using `WORKSPACE_TEST_MATRIX=tuwunel MATRIX_DATA=<temporary-directory> node tests/support/matrix.mjs`. Then run `node --experimental-strip-types tests/verification/chat/probe-provider-gap.mts` against that process. Set the same `PORT` and `MATRIX_JWT_KEY` in both terminals if overriding the fixture defaults. The production provider creates a private room, records a sync checkpoint, sends 425 messages and an edit without consuming updates, and verifies the next sync returns every event in order. Stop the fixture and remove its temporary data after the run.

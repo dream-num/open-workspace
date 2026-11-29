@@ -58,7 +58,7 @@ export async function writeConversationSummary(models: Pick<ModelService, "gener
     return models.generate({ ...request, messages, output }, context);
   };
   if (parts.length === 1) return write("In the text field, write one concise paragraph in your own words. Explain the subject and current outcome, using the latest message for any changed plans. Omit headers, quotes and superseded details. The following JSON contains conversation data, oldest first.", parts[0]);
-  const notes: string[][] = [];
+  const notes: { part: number; context: string; latest: string }[] = [];
   for (const [index, source] of parts.entries()) {
     request.signal?.throwIfAborted();
     const part = JSON.parse(source) as Part;
@@ -71,17 +71,16 @@ export async function writeConversationSummary(models: Pick<ModelService, "gener
     if (quoted.some(text => text.length > 256 || !part.messages.some(message => message.text.includes(text)))) {
       throw new Error("The model's evidence does not match the selected conversation.");
     }
-    notes.push([...new Set(quoted)]);
+    notes.push({ part: index + 1, context: quoted[0], latest: quoted[1] });
   }
-  const candidates = notes.flatMap((quotes, index) => quotes.map(text => ({ part: index + 1, text })));
-  const recentFirst = [...candidates].sort((a, b) => b.part - a.part);
-  const evidence = candidates.map((quote, context) => ({ ...quote, context, latest: recentFirst.indexOf(quote) }));
-  const ordered = JSON.stringify(evidence);
+  const topics = notes.map((note, index) => ({ index, part: note.part, text: note.context }));
+  const updates = [...notes].reverse().map((note, index) => ({ index, part: note.part, text: note.latest }));
+  const ordered = JSON.stringify({ context: topics, latest: updates });
   if (ordered.length > limit) throw new Error("The evidence for this conversation exceeds the summary input budget.");
-  const indexField = evidence.length <= 64 ? { type: "integer", enum: evidence.map(item => item.context) } : { type: "integer" };
-  const result = await write("The following JSON contains ordered notes from every part of the conversation. Choose the context number for a quote explaining the topic and the latest number for the newest substantive decision. Lower latest numbers come from more recent parts. Skip signatures and later acknowledgements that add no decision. Use the number from the corresponding field.", ordered, pair(indexField, indexField));
+  const indexField = notes.length <= 64 ? { type: "integer", enum: topics.map(item => item.index) } : { type: "integer" };
+  const result = await write("The following JSON contains ordered notes from every part of the conversation. In context select an index from the context list for the subject. In latest select the index of the newest substantive update from the latest list, which is ordered newest first. Skip signatures or simple acknowledgments. Select 0 from the latest list if its first entry gives a decision or change.", ordered, pair(indexField, indexField));
   const chosen = completed(result);
   if (!("context" in chosen) || !("latest" in chosen) || typeof chosen.context !== "number" || typeof chosen.latest !== "number" ||
-      !Object.hasOwn(candidates, chosen.context) || !Object.hasOwn(recentFirst, chosen.latest)) throw new Error("The final summary does not match the evidence from the conversation.");
-  return { ...result, output: { text: [...new Set([candidates[chosen.context].text, recentFirst[chosen.latest].text])].join(" ") } };
+      !Object.hasOwn(topics, chosen.context) || !Object.hasOwn(updates, chosen.latest)) throw new Error("The final summary does not match the evidence from the conversation.");
+  return { ...result, output: { text: [...new Set([topics[chosen.context].text, updates[chosen.latest].text])].join(" ") } };
 }

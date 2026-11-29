@@ -211,7 +211,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 | Summarize an email conversation | [Google](https://support.google.com/mail/answer/16561387) | Mail / Copilot | copilot.run.start, mail.thread.get | mail-conversation.spec.ts :: COP-03: summarize only the open mail conversation and review a reply in Drafts | partial | Private Qwen in desktop Web Mail summarized the original cargo and revised pickup in an approved two-message Stalwart thread. The complete subject, senders and bodies must fit a 16,000 UTF-16-unit JSON projection. Longer conversations are tracked in [#778](https://github.com/dream-num/open-workspace/issues/778). |
 | Suggest meeting times in email | [Google](https://support.google.com/mail/answer/13469141#suggest_times_gemini) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Salesforce context for email assistance | [Google](https://support.google.com/mail/answer/15976055) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Proofread outgoing mail | [Google](https://support.google.com/mail/answer/16887555) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Proofread outgoing mail | [Google](https://support.google.com/mail/answer/16887555) | Mail / AI models | mail.draft.proofread | mail-proofreading.spec.ts :: a writer reviews, dismisses and applies corrections to the current draft without sending | partial | Desktop Chrome, native Stalwart and private Qwen exercised explicit correction on SQLite and PostgreSQL. Inline, word-by-word suggestions remain open. |
 
 ### AI features — Calendar
 

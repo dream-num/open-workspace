@@ -11,7 +11,7 @@ import { serveModels } from "../../../services/llm/server.ts";
 const directory = process.env.WORKSPACE_LLM_DIRECTORY;
 if (!directory) throw new Error("Set WORKSPACE_LLM_DIRECTORY to the checked private Qwen weights.");
 
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private Qwen proposes wording for a saved slide title", { timeout: 90_000 }, async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private Qwen proposes a saved slide title and proofreads a selected passage", { timeout: 90_000 }, async t => {
   const models = await localModels(directory);
   t.after(() => models.close());
   const key = randomBytes(32).toString("base64url");
@@ -39,6 +39,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private Q
   assert.equal((await ok("models.connection.test", { id: connection.id })).ok, true);
   await ok("models.default.set", { kind: "chat", model: { connection: connection.id, model: "qwen2.5-0.5b-instruct" } });
   await turnOnWithDefaults(call, ["copilot.assistant"]);
+  async function finished(id: string) {
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      const { run } = await ok("copilot.run.read", { id });
+      if (run.state !== "running") { assert.equal(run.state, "done", run.error); return run; }
+      assert.ok(Date.now() < deadline, "The private writing model did not finish.");
+      await wait(100);
+    }
+  }
   const { id } = await ok("office.document.create", { kind: "slide", name: "Operations" });
   const title = "This is the plan for the reopening of the East Bridge on Friday";
   const { slides } = await ok("office.slide.add", { id, slides: [{ title, body: "Private site survey", notes: "Private crew schedule" }, { title: "Warehouse inventory" }] });
@@ -51,13 +60,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private Q
     context: { schemaVersion: 1, contextId: randomUUID(), workspaceId: "default", moduleId: "office", surfaceId: "slide:" + id, resources: [file],
       capturedAt: Date.now(), providerId: "office.slide", selection: { slide: slideId },
       contentRefs: [{ resource: file, capability: "office.slide.read", input: { id, slideId, titleRevision }, description: "The saved slide title" }] } });
-  let current = run;
-  const deadline = Date.now() + 60_000;
-  while (current.state === "running" && Date.now() < deadline) {
-    await wait(100);
-    current = (await ok("copilot.run.read", { id: run.id })).run;
-  }
-  assert.equal(current.state, "done", current.error);
+  const current = await finished(run.id);
   assert.ok(current.steps.some((step: { capability: string; outcome: string }) => step.capability === "office.slide.read" && step.outcome === "done"));
   assert.match(current.answer, /bridge/i);
   assert.match(current.answer, /friday/i);
@@ -69,4 +72,21 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": private Q
   assert.equal(changed[0].elements[0].text, current.answer);
   assert.deepEqual(changed[1], slides[1]);
   t.diagnostic("Reviewed synthetic title: " + current.answer);
+
+  const selected = "The box contain six bolts.";
+  const neighbor = "Keep internal receipt 8942.";
+  const doc = await ok("office.document.create", { kind: "doc", name: "Workshop instructions", text: selected + " " + neighbor });
+  const docUnit = await app.call("POST", "/workspace-api/files/" + doc.id + "/unit", {}, owner);
+  assert.equal(docUnit.status, 200);
+  const range = { start: 0, end: selected.length, revision: docUnit.body.revision };
+  const ref = { ...file, id: doc.id };
+  const proofreading = await ok("copilot.run.start", { prompt: "Proofread the selected passage", docAction: "proofreadPassage",
+    context: { schemaVersion: 1, contextId: randomUUID(), workspaceId: "default", moduleId: "office", surfaceId: "doc:" + doc.id, resources: [ref],
+      capturedAt: Date.now(), providerId: "office.doc", selection: { start: range.start, end: range.end },
+      contentRefs: [{ resource: ref, capability: "office.doc.read", input: { id: doc.id, range }, description: "Selected passage" }] } });
+  const checked = await finished(proofreading.id);
+  assert.equal(checked.answer, "The box contains six bolts.");
+  assert.deepEqual(JSON.parse(await ok("office.doc.read", { id: doc.id })), selected + " " + neighbor);
+  await ok("office.doc.write", { id: doc.id, range, mode: "selection", text: checked.answer });
+  assert.equal(JSON.parse(await ok("office.doc.read", { id: doc.id })), checked.answer + " " + neighbor);
 });

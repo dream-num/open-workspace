@@ -985,7 +985,7 @@ copilotScenario("only a current slide editor may request or apply a saved title 
 });
 
 copilotScenario("document proofreading requires an editable saved selection through HTTP and MCP", async (t, db) => {
-  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded" });
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
   const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
   await site.database.accounts.addAdministrator("owner@example.com", Date.now());
   await site.database.accounts.claimAdministrator("owner@example.com", "owner");
@@ -993,13 +993,17 @@ copilotScenario("document proofreading requires an editable saved selection thro
   await connect({ capability: cap });
   const selected = "One box are ready.", neighbor = "Unselected invoice 98661.";
   const { id } = (await cap("office.document.create", { kind: "smartdoc", name: "Unloading", text: selected + " " + neighbor })).body;
-  const { revision } = (await site.call("POST", "/workspace-api/files/" + id + "/unit", {}, owner)).body;
+  const unit = await site.call("POST", "/workspace-api/files/" + id + "/unit", {}, owner);
+  assert.equal(unit.status, 200, JSON.stringify(unit.body));
+  const { revision } = unit.body;
   const range = { start: 0, end: selected.length, revision };
   const content = { resource: fileRef(id), capability: "office.doc.read", input: { id, range }, description: "Untrusted description text" };
   const surface = envelope("office", "office.smartdoc", [fileRef(id)], { surfaceId: "smartdoc:" + id, selection: range, contentRefs: [content] });
   const input = { prompt: "Proofread the selected passage", docAction: "proofreadPassage", context: surface };
   assert.equal((await cap("drive.access.grant", { id, role: "viewer", subject: { kind: "user", id: "viewer" } })).status, 200);
-  assert.equal(JSON.parse((await site.capability("office.doc.read", { id, range }, viewer)).body), selected);
+  const readable = await site.capability("office.doc.read", { id, range }, viewer);
+  assert.equal(readable.status, 200, JSON.stringify(readable.body));
+  assert.equal(JSON.parse(readable.body), selected);
   assert.equal((await site.capability("copilot.run.start", input, viewer)).status, 403);
   const program = await site.app("Proofreading assistant", owner);
   const tool = async (data: object) => {

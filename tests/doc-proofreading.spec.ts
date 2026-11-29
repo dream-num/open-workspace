@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { turnOnWithDefaults } from "./support/features";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
@@ -63,9 +64,17 @@ test("Docs and Smart Docs proofread an editable selection and wait for the autho
       expect(requests.at(-1)?.tools).toEqual([]);
       expect(JSON.stringify(requests.at(-1))).toContain(original);
       expect(JSON.stringify(requests)).not.toContain(neighbor);
-      await info.attach(engine + "-" + kind + "-proofreading", { body: await side.screenshot(), contentType: "image/png" });
-      await info.attach(engine + "-" + kind + "-geometry", { body: JSON.stringify({ panel: await side.boundingBox(), apply: await apply.boundingBox() }), contentType: "application/json" });
+      const screenshot = info.outputPath(engine + "-" + kind + "-proofreading.png");
+      const geometry = info.outputPath(engine + "-" + kind + "-geometry.json");
+      await side.screenshot({ path: screenshot });
+      await writeFile(geometry, JSON.stringify({ panel: await side.boundingBox(), apply: await apply.boundingBox() }));
+      await info.attach("reviewed-passage", { path: screenshot, contentType: "image/png" });
+      await info.attach("review-geometry", { path: geometry, contentType: "application/json" });
       await side.getByRole("button", { name: "Dismiss corrections" }).click();
+      await expect(apply).toHaveCount(0);
+      await side.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("button", { name: "Ask Copilot" }).click();
+      await expect(side.locator(".cp-turn").last()).toBeVisible();
       await expect(apply).toHaveCount(0);
       expect(await call("office.doc.read", { id })).toBe(body);
       await restart.click();

@@ -262,9 +262,12 @@ export async function enableCluster(config: Config, target: EnableTarget, option
   // The data, in one transaction, unless an earlier run moved it already.
   if (config.database !== "postgres" && settings.databaseUrl) {
     if (await databaseHolds(settings.databaseUrl, clusterHere(config.data)) === "empty") {
-      const report = await moveToPostgres({ directory: config.data, url: settings.databaseUrl });
-      moved.rows = report.tables.reduce((sum, table) => sum + table.rows, 0);
-      log(`Data: ${moved.rows} rows in ${report.tables.length} tables in PostgreSQL.`);
+      const destination = openBlobStores(settings.storage, config.data);
+      try {
+        const report = await moveToPostgres({ directory: config.data, url: settings.databaseUrl, objects: destination.objects });
+        moved.rows = report.tables.reduce((sum, table) => sum + table.rows, 0);
+        log(`Data: ${moved.rows} rows in ${report.tables.length} tables in PostgreSQL.`);
+      } finally { await destination.stores.close(); }
     } else log("Data: in PostgreSQL from an earlier run.");
   }
 

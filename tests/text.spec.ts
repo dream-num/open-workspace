@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { resetPreferences, setLanguage } from "./support/localization";
 import { menuItem, row, SERVER, side, startEmpty } from "./support/workspace";
@@ -292,4 +293,88 @@ test("GLB-043: a page whose deployment declares no fonts asks for none and keeps
   await expect(page.locator("style#ow-fonts")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--ow-font-family-display"))).toBe("");
   expect(elsewhere).toEqual([]);
+});
+
+test.describe("release font recovery", () => {
+  // The optional manifest serves an existing Hebrew subset. The language remains independent from the four scripts in Drive.
+  test.use({ locale: "he-IL" });
+
+  test("GAT-32: Drive draws real system glyphs when offline fonts are unavailable and recovers the local manifest on reconnect", async ({ page, request, baseURL }, info) => {
+    const samples = { Hans: "项目", Hant: "圖書", Jpan: "かな", Kore: "한글", Arab: "عمل" };
+    await folders(request, ...Object.values(samples));
+    const outside: string[] = [];
+    let attempts = 0, restored = false, faceRequests = 0;
+    const font = "Workspace Hebrew";
+    const manifest = { version: 1, sets: [{ family: font, scripts: ["Hebr"], version: "5.3.2", license: "OFL-1.1",
+      faces: [{ src: "hebrew.woff2", format: "woff2", unicodeRange: "U+0590-05FF" }] }] };
+    const origin = new URL(baseURL!).origin;
+    await page.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) {
+        outside.push(url.origin);
+        await route.abort();
+      } else if (url.pathname === "/") {
+        const response = await route.fetch();
+        const html = (await response.text()).replace("</head>", '<meta name="workspace-fonts" content="/release-fonts/manifest.json"></head>');
+        await route.fulfill({ response, body: html });
+      } else if (url.pathname === "/release-fonts/manifest.json") {
+        attempts++;
+        if (restored) await route.fulfill({ json: manifest });
+        else await route.fulfill({ status: 503, body: "Unavailable" });
+      } else if (url.pathname === "/release-fonts/hebrew.woff2") {
+        faceRequests++;
+        await route.fulfill({ path: "node_modules/@fontsource-variable/google-sans/files/google-sans-hebrew-wght-normal.woff2", contentType: "font/woff2" });
+      } else await route.continue();
+    });
+    const state = () => page.evaluate(() => (window as unknown as { openWorkspaceFonts?: { state(): { manifest?: string } } }).openWorkspaceFonts?.state().manifest);
+    await listed(page);
+    await expect.poll(state).toBe("unavailable");
+    await page.evaluate(() => document.fonts.ready);
+    const cdp = await page.context().newCDPSession(page);
+    const reports = [];
+    try {
+      await cdp.send("DOM.enable");
+      await cdp.send("CSS.enable");
+      const { root } = await cdp.send("DOM.getDocument");
+      for (const [script, value] of Object.entries(samples)) {
+        const label = name(page, value);
+        await expect(label).toBeVisible();
+        const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: `tr.dr-row[aria-label="${value}"] bdi` });
+        const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+        expect(fonts.some(face => face.glyphCount > 0 && !face.isCustomFont && !/last.?resort/i.test(face.familyName)), script).toBe(true);
+        // An installed family can still render missing glyphs. Compare distinct characters in this row's actual font stack.
+        const distinct = await label.evaluate(element => {
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 64;
+          const context = canvas.getContext("2d")!;
+          context.font = "32px " + getComputedStyle(element).fontFamily;
+          const characters = [...element.textContent!.trim()].slice(0, 2).concat("\u0378");
+          const masks = characters.map(character => {
+            context.clearRect(0, 0, 64, 64);
+            context.fillText(character, 6, 45);
+            return Array.from(context.getImageData(0, 0, 64, 64).data).filter((_, i) => i % 4 === 3).join(",");
+          });
+          return new Set(masks).size;
+        });
+        expect(distinct, script).toBe(3);
+        reports.push({ script, fonts });
+      }
+      const report = info.outputPath("rendered-system-glyphs.json");
+      await writeFile(report, JSON.stringify(reports, null, 2));
+      await info.attach("rendered-system-glyphs", { path: report, contentType: "application/json" });
+      expect(attempts).toBe(1);
+      restored = true;
+      await page.context().setOffline(true);
+      await page.context().setOffline(false);
+      await expect.poll(state).toBe("ready");
+      await expect.poll(() => page.evaluate(async family => (await document.fonts.load('16px "' + family + '"', "שלום")).length, font)).toBe(1);
+      expect(faceRequests).toBe(1);
+      expect(attempts).toBe(2);
+      await expect(name(page, samples.Arab)).toBeVisible();
+    } finally {
+      await cdp.detach();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    expect(outside).toEqual([]);
+  });
 });

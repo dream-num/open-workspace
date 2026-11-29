@@ -89,6 +89,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
 export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
   const sql = (text: string) => database.prepare(text);
   const add = sql("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES (?, ?, ?, ?, ?)");
+  const position = sql("SELECT CAST(seq AS TEXT) AS position FROM outbox WHERE workspace_id = ? AND id = ?");
   const undispatched = sql("SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT ?");
   const dispatched = sql("UPDATE outbox SET dispatched_at = ? WHERE id = ?");
   const get = sql("SELECT envelope FROM outbox WHERE id = ?");
@@ -97,6 +98,7 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
     undispatched: (limit) => (undispatched.all(limit) as { envelope: string }[]).map(envelopeOf),
     dispatched: (ids, at) => { for (const id of ids) dispatched.run(at, id); },
     get: (id) => { const row = get.get(id) as { envelope: string } | undefined; return row && envelopeOf(row); },
+    position: (workspace, id) => (position.get(workspace, id) as { position: string } | undefined)?.position,
     purge: (before) => void sql("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < ?").run(before),
     list: ({ workspace, type, before, limit }) => {
       const where = ["workspace_id = ?"];

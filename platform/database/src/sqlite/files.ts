@@ -182,6 +182,6 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     expiredUploads(now, limit) {
       return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at, id LIMIT ?").all(now, limit) as UploadRow[]).map(storedUpload);
     },
-  }, { readJoins: ["catalog", "teamDrives"] });
+  }, { readJoins: ["catalog", "teamDrives", "minutesDocument"] });
   return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };
 }

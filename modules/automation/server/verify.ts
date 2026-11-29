@@ -400,7 +400,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     if (findings.filter((finding) => finding.severity === "error").length === before) checks.push(options.registry.check(entry.id, sampled(input, entry.input as Record<string, unknown>, variables), { ...context, channel: "automation" }).then(({ refusal, findings: found }) => {
       // A rule that asks an app first before an act of this effect does not ask the flow: its steps run as its owner
       // and are the flow's (requirements for agents' permissions, section 13). The warning below says what it does.
-      const detail = refusal && typeof refusal.detail === "object" ? refusal.detail as { resolution?: string; act?: unknown; scopes?: unknown } : undefined;
+      const detail = refusal && typeof refusal.detail === "object" ? refusal.detail as { resolution?: string; act?: unknown; scopes?: unknown; fields?: unknown } : undefined;
       const asksTheApp = context.delegation !== undefined && refusal?.code === "forbidden" && detail?.resolution === "approve_yourself" && detail.act === undefined
         && detail.scopes === undefined && (entry.effect === "external" || entry.effect === "destructive");
       if (refusal && !asksTheApp) {
@@ -409,6 +409,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
           : refusal.code === "invalid_input" ? "Check the step's inputs." : "Ask an administrator, or remove the step.";
         // Values that come only at run time were stood in for: what the schema says of them is a warning.
         if (refusal.code === "invalid_input" && holdsExpression(input)) warning("input_check", refusal.message, fix, `${pointer}/with`);
+        else if (refusal.code === "not_found" && futureTargets(input, entry.acts, detail?.fields)) warning("runtime_target", "The resource ID comes from the run.", "The step will check access to the actual resource before running.", `${pointer}/with`);
         else error(`step_${refusal.code}`, refusal.message, fix, `${pointer}/with`);
       }
       for (const finding of found) error(finding.code, finding.message, finding.fix, `${pointer}/with${finding.path ?? ""}`);
@@ -428,6 +429,18 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
   if (options.starter) findings.push(...await options.starter(context, definition));
   findings.sort((left, right) => (left.severity === right.severity ? 0 : left.severity === "error" ? -1 : 1));
   return { findings, functions };
+}
+
+/** A checked operation can identify exactly which lookup failed, even when it also creates a resource. */
+function futureTargets(input: Record<string, unknown>, acts: CatalogEntry["acts"], fields: unknown) {
+  if (!acts?.length) return false;
+  const declared = acts.map(act => act.target);
+  const targets = fields === undefined ? declared : Array.isArray(fields) ? fields : [];
+  return targets.length > 0 && targets.every(field => {
+    if (typeof field !== "string" || !declared.includes(field)) return false;
+    const source = input[field];
+    return typeof source === "string" && safeReferences(source).length > 0;
+  });
 }
 
 function safeReferences(source: string) {

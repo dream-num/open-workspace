@@ -1,6 +1,6 @@
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
-import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
+import { FLOW_PERSONAL_EVENT_METADATA, flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
@@ -39,6 +39,12 @@ export const EXECUTE = "automation.run.execute";
 /** Ends a step's wait when its time comes: a `wait` is over, a `listen` or a decision gives up (F3). Defined in durable.ts. */
 export const WAIT_EXPIRE = "automation.wait.expire";
 const DAY = 24 * 60 * 60 * 1000;
+/** An older queued personal run cannot spend a new activation's consent. */
+function stillPersonal(flow: DocumentFlow | undefined, run: DocumentRun) {
+  return Boolean(flow?.enabled && run.personalActivation && flow.personalActivation === run.personalActivation
+    && flow.activeRevision === run.revision && flow.enabledBy?.id === run.actor.id);
+}
+
 /** The codes trying again cannot change: the run stops at the step and says why. */
 const FINAL = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden", "not_found", "conflict", "precondition_failed", "unsupported", "not_enabled", "not_configured"]);
 
@@ -358,6 +364,7 @@ export function startRunner(options: RunnerOptions) {
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
       const trigger = run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined;
       const flowStep = { file: run.flow, ...(trigger && { event: { type: trigger.type, subject: trigger.subject } }) };
+      const personalEvent = run.mode === "live" && run.event && definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
@@ -400,6 +407,12 @@ export function startRunner(options: RunnerOptions) {
         let jumps = 0;
         while (index < list.length) {
           if (signal.aborted) throw new WorkspaceError("unavailable", "The run was asked to stop.");
+          if (personalEvent) {
+            const active = await repository.documentFlow(run.workspace, run.flow);
+            if (!stillPersonal(active, run)) {
+              throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
+            }
+          }
           const [name, task] = entryOf(list[index]);
           const pointer = taskPointer(at, index, name);
           const flow = await one(name, task, pointer, variables, iteration);
@@ -756,6 +769,7 @@ export function startRunner(options: RunnerOptions) {
     // The ordered Chat cursor alone offers a converted rule's event to its specific, persisted Flow.
     if (event.type === "chat.forwardrule.message" && (!ruleFlow || (event.data as { flow?: string }).flow !== ruleFlow)) return;
     if ((await options.blocked(event.workspace)).includes(event.type.split(".")[0])) return;
+    let position: string | undefined;
     const candidates = ruleFlow ? [await repository.documentFlow(event.workspace, ruleFlow)] : await repository.startingDocuments(event.workspace, event.type);
     for (const flow of candidates) {
       if (!flow?.enabled) continue;
@@ -765,6 +779,13 @@ export function startRunner(options: RunnerOptions) {
       const revision = await repository.revision(flow.workspace, flow.id, flow.activeRevision);
       const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
+      const personal = revision.definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
+      if (personal) {
+        if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
+          || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;
+        position ??= await events.position(event.workspace, event.id);
+        if (!position || BigInt(position) <= BigInt(flow.personalActivation)) continue;
+      }
       // A flow on a table is started by its watch, which reads the record as its runner (F4; tables.ts), never by the event alone.
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
@@ -779,12 +800,14 @@ export function startRunner(options: RunnerOptions) {
       const at = now();
       const run: DocumentRun = {
         id: ruleFlow ? event.id : randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
+        ...(personal && { personalActivation: flow.personalActivation }),
         correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
       };
       await repository.atomically(async (store) => {
         const active = await store.documentFlow(flow.workspace, flow.id, "share");
         if (!active?.enabled || active.activeRevision !== run.revision || !active.enabledBy ||
             active.enabledBy.id !== run.actor.id || (active.enabledBy.kind ?? "person") !== (run.actor.kind ?? "person")) return;
+        if (personal && !stillPersonal(active, run)) return;
         let reason: string | undefined;
         if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";
         else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";

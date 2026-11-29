@@ -13,6 +13,8 @@ export interface OutboxRepository {
   /** Marks events as handed on. */
   dispatched(ids: string[], at: number): Promise<void>;
   get(id: string): Promise<EventEnvelope | undefined>;
+  /** The stable outbox sequence for an event of this workspace, as a decimal integer. */
+  position(workspace: string, id: string): Promise<string | undefined>;
   /** Forgets events handed on before a time. */
   purge(dispatchedBefore: number): Promise<void>;
   /** An organization's events, newest first. */
@@ -36,14 +38,16 @@ export interface OutboxRepository {
  * transaction is part of it.
  */
 export function memoryOutbox(): OutboxRepository {
-  let rows: { event: EventEnvelope; at: number; dispatchedAt?: number }[] = [];
+  let sequence = 0n;
+  let rows: { position: string; event: EventEnvelope; at: number; dispatchedAt?: number }[] = [];
   const inside = new AsyncLocalStorage<boolean>();
   let turn: Promise<unknown> = Promise.resolve();
   const store: OutboxRepository = {
-    async add(event, at) { rows.push({ event: structuredClone(event), at }); },
+    async add(event, at) { rows.push({ position: String(++sequence), event: structuredClone(event), at }); },
     async undispatched(limit) { return rows.filter((row) => row.dispatchedAt === undefined).slice(0, limit).map((row) => structuredClone(row.event)); },
     async dispatched(ids, at) { for (const row of rows) if (ids.includes(row.event.id)) row.dispatchedAt = at; },
     async get(id) { const row = rows.find((entry) => entry.event.id === id); return row && structuredClone(row.event); },
+    async position(workspace, id) { return rows.find(row => row.event.workspace === workspace && row.event.id === id)?.position; },
     async purge(before) { rows = rows.filter((row) => row.dispatchedAt === undefined || row.dispatchedAt >= before); },
     async list({ workspace, type, before, limit }) {
       const mine = rows.filter((row) => row.event.workspace === workspace && (!type || row.event.type === type));

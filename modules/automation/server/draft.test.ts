@@ -138,11 +138,11 @@ test("the templates are plans built for their reader: offered where every step i
   const { discover } = drafts([], { blocked: [] });
   const shown = await discover(ada);
   assert.deepEqual(shown.drafting, { state: "ready" });
-  assert.deepEqual(shown.templates.map((template) => [template.id, template.category, Boolean(template.definition)]), [["summarize", "ai", false], ["brief", "ai", false], ["research", "ai", false], ["new-file", "files", false]]);
+  assert.deepEqual(shown.templates.map((template) => [template.id, template.category, Boolean(template.definition)]), [["summarize", "ai", false], ["brief", "ai", false], ["research", "ai", false], ["new-file", "files", false], ["meeting-minutes", "ai", false], ["meeting-notes-doc", "files", false]]);
   assert.deepEqual(shown.templates.find((template) => template.id === "research")!.missing, ["Research in flows is turned off for your organization."]);
   assert.deepEqual(shown.templates.find((template) => template.id === "brief")!.missing, [`${aiSteps.document.id} is not installed or not offered to flows here.`]);
   // Every template is a plan of the schema a drafted one is held to, and builds where its steps exist.
-  const everything: PlanCatalog = { functions: new Map([...Object.values(aiSteps).map((step) => step.id), "office.document.create", "chat.message.send"].map((id) => [id, { id, version: 1 }])), events: new Map([["files.file.created", { type: "files.file.created" }]]), steps: 500 };
+  const everything: PlanCatalog = { functions: new Map([...Object.values(aiSteps).map((step) => step.id), "office.document.create", "chat.message.send", "minutes.summary.generate", "office.minutes.create", "minutes.summary.notify"].map((id) => [id, { id, version: 1 }])), events: new Map([["files.file.created", { type: "files.file.created" }], ["transcription.transcript.ready", { type: "transcription.transcript.ready" }], ["minutes.summary.ready", { type: "minutes.summary.ready" }]]), steps: 500 };
   for (const template of flowTemplates) {
     const built = buildPlan(template.plan, everything, "default");
     assert.deepEqual(built.problems, [], template.id);

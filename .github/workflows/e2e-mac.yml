@@ -245,7 +245,27 @@ jobs:
           (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publishers':'leon_mac','receiverBrowserOrder':['win-univer','win1']}))
           for size in [32,100,500]:
            env=dict(os.environ,MEET_RECEIVER_ROUTE='service',MEET_MEDIA_PROFILE='two-cameras',MEET_RECEIVER_PORTS=f'{first},{second}',MEET_PEOPLE=str(size),MEET_REPORT=str(report/f'meet-capacity-service-{size}.json'))
-           subprocess.run(['node','--test','tests/perf/meet-media-room.mts'],env=env,check=True)
+           logs=[]; started=time.monotonic()
+           proc=subprocess.Popen(['node','--test','tests/perf/meet-media-room.mts'],env=env)
+           while proc.poll() is None:
+            table=subprocess.check_output(['ps','-Ao','pid=,ppid=,%cpu=,rss=,comm='],text=True)
+            entries=[line.split(None,4) for line in table.splitlines() if len(line.split(None,4))==5]
+            family={str(proc.pid)}
+            while True:
+             children={pid for pid,parent,*other in entries if parent in family}
+             if children<=family: break
+             family|=children
+            totals={}
+            for pid,parent,cpu,rss,command in entries:
+             if pid not in family:continue
+             role='worker' if command.endswith('mediasoup-worker') else 'browser' if 'Chrome' in command else 'driver'
+             entry=totals.setdefault(role,{'processes':0,'rssKiB':0,'cpu':0.0})
+             entry['processes']+=1;entry['rssKiB']+=int(rss);entry['cpu']+=float(cpu)
+            logs.append({'s':round(time.monotonic()-started,1),'load':os.getloadavg()[0],'totals':totals})
+            (report/f'director-{size}.json').write_text(json.dumps(logs))
+            try: proc.wait(timeout=4)
+            except subprocess.TimeoutExpired: pass
+           if proc.returncode:raise subprocess.CalledProcessError(proc.returncode,proc.args)
           PYLOAD
       - name: Keep the two-day private performance receipt
         uses: actions/upload-artifact@v4

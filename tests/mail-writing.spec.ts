@@ -50,13 +50,46 @@ test("a writer reviews proposed text for a new email and inserts it without send
     const session = await (await page.request.get(site.origin + "/workspace-api/session")).json();
     await call("mail.admin.binding.set", { user: session.principal.user.id, address: alice, bound: true });
     const inbox = site.origin + "/#/mail/" + encodeURIComponent(alice) + "/inbox";
+    const shared = "support@openworkspace.test";
+    await call("mail.shared.create", { address: shared, name: "Support" });
+    await call("mail.shared.member.set", { mailbox: shared, user: session.principal.user.id, read: true, sendAs: false, manage: false });
+    await page.goto(site.origin + "/#/mail/" + encodeURIComponent(shared) + "/inbox");
+    await expect(page.getByRole("button", { name: "Mailbox: " + shared })).toBeVisible();
     await page.goto(inbox);
     const compose = page.getByRole("button", { name: "Compose", exact: true });
     await compose.click();
     const help = page.getByRole("button", { name: "Help me write", exact: true });
     await expect(help).toBeDisabled();
     await expect(help).toHaveAttribute("title", /.+/);
-    await page.getByRole("button", { name: "Discard draft" }).click();
+    await test.step("browser Back and Forward preserve a pending create and subsequent edits", async () => {
+      const message = page.getByRole("textbox", { name: "Message", exact: true });
+      const first = "Pending on the personal mailbox.";
+      const revised = "Edited after returning to the personal mailbox.";
+      const pending = await holdSavedDraft(page, first);
+      let firstId: string;
+      try {
+        await page.getByPlaceholder("Subject").fill("History draft");
+        await message.fill(first);
+        firstId = await pending.id;
+        await page.goBack();
+        await expect(page.getByRole("button", { name: "Mailbox: " + shared })).toBeVisible();
+        await expect(page.locator(".ml-composer")).toHaveCount(0);
+        await page.goForward();
+        await expect(message).toHaveValue(first);
+        await message.fill(revised);
+      } finally { await pending.release(); }
+      const update = page.waitForRequest(request => request.url().endsWith("/capabilities/mail.draft.save") && request.postDataJSON().text === revised);
+      await page.getByRole("button", { name: "Save & close" }).click();
+      expect((await update).postDataJSON().draft).toBe(firstId);
+      await expect(page.locator(".ml-composer")).toHaveCount(0);
+      const { messages } = await call("mail.message.search", { mailbox: alice, folder: "drafts" });
+      expect(messages).toHaveLength(1);
+      expect((await call("mail.draft.get", { mailbox: alice, draft: messages[0].id })).draft.text).toBe(revised);
+      await compose.click();
+      await expect(message).toHaveValue(revised);
+      await page.getByRole("button", { name: "Discard draft" }).click();
+      await expect(page.locator(".ml-composer")).toHaveCount(0);
+    });
 
     model = await startModelStub();
     const connection = await call("models.connection.create", { preset: "openai-compatible", name: "Mail writing model", address: model.url, key: STUB_KEY });

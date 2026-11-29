@@ -215,7 +215,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   const [sources, setSources] = useState<{ generation: number; ids: string[] }>();
   const documents = sources?.generation === active.generation ? sources.ids : [];
   const editor = active.resolved;
-  const currentDoc = editor?.providerId === "office.doc" || editor?.providerId === "office.smartdoc" ? editor.resources[0]?.ref.id : undefined;
+  const currentDoc = editor && (editor.providerId === providerId("office", "doc") || editor.providerId === providerId("office", "smartdoc")) ? editor.resources[0]?.ref.id : undefined;
   const [draft, setDraft] = useState("");
   // Whether the draft holds words the person said and kept to review: sent after editing, it is still a spoken prompt.
   const [dictated, setDictated] = useState(false);

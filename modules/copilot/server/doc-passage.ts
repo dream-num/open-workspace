@@ -60,7 +60,15 @@ export function referencedDocuments(context?: ResolvedContext) {
   context.selection = undefined;
   context.viewState = undefined;
   context.contentRefs = context.resources.map(({ ref }) => ({ resource: ref, capability: "office.doc.read", input: { id: ref.id }, description: "A selected source document" }));
+  let supplied = 0;
   return {
+    captureDocument(output: unknown, perSource: number) {
+      if (typeof output !== "string") return { text: "A selected document could not be read.", isError: true, incompleteSource: true as const };
+      const text = JSON.stringify(output);
+      supplied += text.length;
+      if (supplied > ids.size * perSource) return { text: "The selected documents are too long to read together in full. Choose shorter sources.", isError: true, incompleteSource: true as const };
+      return { text, isError: false };
+    },
     allows(entry: CatalogEntry) { return entry.id === "office.doc.read"; },
     check(capability: string, given: Record<string, unknown>) {
       if (capability !== "office.doc.read" || typeof given.id !== "string" || !ids.has(given.id) || Object.keys(given).length !== 1) {

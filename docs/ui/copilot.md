@@ -170,4 +170,4 @@ On SQLite and PostgreSQL, the private Qwen2.5-0.5B-Instruct Q4_K_M model correct
 
 ## Sources in Docs
 
-Google Docs offers Sources → Add from Drive and allows several files in a question. In Workspace the Sources disclosure sits above the existing composer. Searching and selecting documents uses the panel’s existing 14 px text, 20 px line height and 16 px side margins. Its labels remain keyboard accessible. The picker lists readable Docs and Smart Docs files. The open document is always included. [Google Docs source selection](https://support.google.com/docs/answer/14206696)
+Google Docs offers Sources → Add from Drive and allows several files in a question. In Workspace the Sources disclosure sits above the existing composer. Searching and selecting documents uses the panel’s existing 14 px text, 20 px line height and 16 px side margins. Its labels remain keyboard accessible. The picker lists readable Docs and Smart Docs files. The open document is always included. A selection that exceeds the combined reading allowance is refused before a model call. [Google Docs source selection](https://support.google.com/docs/answer/14206696)

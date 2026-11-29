@@ -147,7 +147,7 @@ interface Live {
   /** Organization settings visible to the administrator in a setup conversation. */
   setup?: SetupSettings;
   identityVersion?: number;
-  bounded?: ReturnType<typeof mailConversation>;
+  bounded?: ReturnType<typeof mailConversation> & Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument">>;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
 }
@@ -451,6 +451,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.bounded?.summary && (entry.id === "mail.thread.get" || entry.id === "chat.message.list")) {
             return live.bounded.summary.capture(output, TOOL_TEXT);
           }
+          if (live.bounded?.captureDocument && entry.id === "office.doc.read") return live.bounded.captureDocument(output, TOOL_TEXT);
           if (live.bounded && entry.id === "office.sheet.read") return selectedSheetResult(output, TOOL_TEXT);
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
@@ -808,7 +809,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const outcome = gate && !gate.allow ? gate.outcome : event.isError ? "failed" : "done";
           const reason = gate && !gate.allow ? gate.reason : event.isError ? clip(event.text, 300) : undefined;
           if (step) Object.assign(step, { outcome, endedAt: now(), ...(reason ? { reason } : {}) });
-          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" ? { summary: clip(event.text, 300) } : {}) });
+          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" && !live.bounded?.captureDocument ? { summary: clip(event.text, 300) } : {}) });
           void save(live);
         }
       },

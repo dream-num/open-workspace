@@ -1144,7 +1144,7 @@ copilotScenario("Docs reads the chosen source documents and withholds the answer
   t.after(() => model.close());
   await connect({ capability: cap }, model.url);
   const { id } = (await cap("office.document.create", { kind: "doc", name: "Agenda", text: "Warehouse Thursday 5421" })).body;
-  const { id: other } = (await cap("office.document.create", { kind: "smartdoc", name: "Order", text: "Dispatch reference 8619" })).body;
+  const { id: other } = (await cap("office.document.create", { kind: "smartdoc", name: "Order", text: "x".repeat(17_000) + "Dispatch reference 8619" })).body;
   const { id: privateId } = (await cap("office.document.create", { kind: "doc", name: "Personal", text: "Unselected private number 3094" })).body;
   const subject = { kind: "user", id: "viewer" };
   const forSources = (...ids: string[]) => ({ prompt: "Compare the two files.", docAction: "referenceDocuments",
@@ -1173,6 +1173,13 @@ copilotScenario("Docs reads the chosen source documents and withholds the answer
   assert.match(sent, /Warehouse Thursday 5421/);
   assert.match(sent, /Dispatch reference 8619/);
   assert.doesNotMatch(sent, /Unselected private number 3094/);
+  const { id: large } = (await cap("office.document.create", { kind: "doc", name: "Appendix", text: "z".repeat(33_000) + "Private appendix tail" })).body;
+  const tooLong = await cap("copilot.run.start", forSources(id, large));
+  assert.equal(tooLong.status, 200);
+  const incomplete = await until({ capability: cap }, tooLong.body.id, ended);
+  assert.deepEqual([incomplete.state, incomplete.answer], ["failed", ""]);
+  assert.match(incomplete.error!, /too long/);
+  assert.equal((await asked(model.port)).length, exchanges.length, "a partial file must never reach the model");
   let revoked = false;
   withdraw = async () => {
     assert.equal((await cap("drive.access.revoke", { id: other, subject })).status, 200);
@@ -1184,4 +1191,7 @@ copilotScenario("Docs reads the chosen source documents and withholds the answer
   const withheld = await until(asViewer, during.body.id, ended);
   assert.equal(revoked, true);
   assert.deepEqual([withheld.state, withheld.answer], ["failed", ""]);
+  const events = await site.call("GET", "/workspace-api/copilot/runs/" + during.body.id + "/events?after=0", undefined, viewer);
+  assert.equal(events.status, 200);
+  assert.doesNotMatch(JSON.stringify(events.body), /Warehouse Thursday 5421|x{30}|Dispatch reference 8619/);
 });

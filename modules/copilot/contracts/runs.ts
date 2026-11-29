@@ -186,7 +186,7 @@ export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
 export type SheetAction = typeof sheetActions[number];
 
 /** A finished proofreadPassage returns the replacement, or an empty answer when the selected text needs no change. */
-export const docActions = ["summarizePassage", "suggestRewrite", "proofreadPassage", "summarizeDriveDocument", "referenceDocuments"] as const;
+export const docActions = ["summarizePassage", "suggestRewrite", "proofreadPassage", "summarizeDriveDocument", "referenceDocuments", "inlineDocumentSummary"] as const;
 export type DocAction = typeof docActions[number];
 
 const surfaceActions = { slideAction: slideActions, docAction: docActions, chatAction: chatActions, mailAction: mailActions, sheetAction: sheetActions };
@@ -226,6 +226,16 @@ export interface DocumentPassage {
   workspace: string;
   id: string;
   range: { start: number; end: number; revision: number; segment?: string };
+}
+
+/** The acknowledged main document revision used to propose and accept an inline summary. */
+export function inlineDocument(context?: { moduleId: string; providerId?: string; contentRefs?: ContentRef[]; viewState?: unknown } | null) {
+  if (context?.moduleId !== "office" || (context.providerId !== "office.doc" && context.providerId !== "office.smartdoc")) return;
+  const ref = context.contentRefs?.find(item => item.capability === "office.doc.read" && item.input.summaryRevision !== undefined);
+  const revision = ref?.input.summaryRevision;
+  if (!ref || ref.resource.type !== "drive.file" || ref.input.id !== ref.resource.id || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  const before = (context.viewState as { beforeParagraph?: unknown } | undefined)?.beforeParagraph;
+  return { workspace: ref.resource.workspace, id: ref.resource.id, revision, ...(typeof before === "string" && before && { beforeParagraph: before }) };
 }
 
 export function documentPassage(context?: { moduleId: string; providerId?: string; selection?: unknown; contentRefs?: ContentRef[] } | null): DocumentPassage | undefined {

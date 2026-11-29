@@ -19,6 +19,8 @@ In Drive, the Gemini button at the top right opens a page of its own (`drive.goo
 
 In Workspace, select one Doc or Smart Doc in Drive, open the assistant, and choose **Summarize the selected document**. The panel names the selected file before reading it. The answer uses that document’s contents with the reader’s current access. Removing the selection also removes the shortcut. The existing panel leaves the file list visible while the reader reviews the answer.
 
+On 2026-11-29, desktop Chrome at 1440×747 CSS pixels showed the Workspace panel at (1080, 0), 360×747. With the test document “Warehouse opening” selected, its source label at (1097, 64) measured 257.69×30. The summary suggestion at (1097, 450) measured 259.58×38. The [desktop scenario](../../tests/drive-selected-document.spec.ts) measures these controls while the selected file is visible in the list.
+
 The Google Drive measurements above cover opening Ask Gemini from the header. Google also documents selecting files as sources for questions and summaries. Workspace currently supports one native text document for this shortcut. [Google Drive source and summary workflow](https://support.google.com/drive/answer/14217860?hl=en)
 
 ## Gemini in Docs, measured on 2026-11-23

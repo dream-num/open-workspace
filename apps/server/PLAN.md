@@ -15,6 +15,8 @@
 
 Track tested steps and release decisions in [#51](https://github.com/dream-num/open-workspace/issues/51).
 
+The private one-machine installer checks the speech wrapper, platform-specific native addon and selected English model before admitting a speech-only node. The operator can select the resulting private connection in Admin.
+
 ### BP1 local HTTPS
 
 - [x] Prepare one private IPv4 identity, renew its server certificate under the enrolled authority, and expose the accounts server on that address over HTTPS. See the [installation guide](../../docs/guides/installation.md#https-on-a-private-ipv4-address).

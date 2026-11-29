@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,17 +17,21 @@ import { buildService } from "../apps/server/build-service.mjs";
 import { mediaServiceClient } from "../modules/rtc/server/media-client.ts";
 import { recorderClient } from "../modules/recording/server/recorder-client.ts";
 
+const windows = process.platform === "win32";
+function runNpm(cwd, args) {
+  // On Windows the npm command is a batch file. Invoke its JavaScript and preserve argument boundaries.
+  const command = windows ? process.execPath : "npm";
+  const cli = windows ? [join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")] : [];
+  return execFileSync(command, [...cli, ...args], { cwd, encoding: "utf8" });
+}
+
 async function installedService(t, kind, environment, verify, standalone = false) {
   const prefix = await mkdtemp(join(tmpdir(), "workspace-" + kind + "-install-"));
   t.after(() => rm(prefix, { recursive: true, force: true }));
   const dist = join(prefix, "dist");
   await buildService(kind, dist, standalone);
-  const windows = process.platform === "win32";
-  // On Windows the npm command is a batch file. Run its bundled JavaScript with Node and keep arguments separate.
-  const npmProgram = windows ? process.execPath : "npm";
-  const npmCli = windows ? [join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")] : [];
   const registry = kind === "recorder" || standalone ? ["--cache", join(prefix, "npm-cache"), "--offline"] : ["--prefer-offline"];
-  const npm = (...args) => execFileSync(npmProgram, [...npmCli, ...args, ...registry], { cwd: prefix, encoding: "utf8" });
+  const npm = (...args) => runNpm(prefix, [...args, ...registry]);
   const [tarball] = JSON.parse(npm("pack", dist, "--ignore-scripts", "--json"));
   npm("install", "--prefix", prefix, "--no-audit", "--no-fund", join(prefix, tarball.filename));
   const pkg = join(prefix, "node_modules", "@open-workspace", kind + "-service");
@@ -156,4 +160,25 @@ test("the installed media package runs offline with its enrolled identity and st
     await Promise.race([running.stopped, delay(5000, undefined, { ref: false }).then(() => assert.fail("The revoked local media service is still running"))]);
     await assert.rejects(media.call("node.describe", {}));
   } finally { running.stop(); await running.stopped; }
+});
+
+
+test("the offline speech installer checks the addon before installing or enrolling a node", async t => {
+  const data = await mkdtemp(join(tmpdir(), "ows-speech-install-"));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const output = join(data, "package");
+  await buildService("speech", output);
+  const manifest = JSON.parse(await readFile(join(output, "package.json"), "utf8"));
+  const [{ filename }] = JSON.parse(runNpm(data, ["pack", output, "--ignore-scripts", "--offline", "--json"]));
+  const options = { data, role: "speech", version: manifest.version, archive: join(data, filename), assets: data };
+  await writeFile(join(data, "sherpa-onnx-node-" + manifest.openWorkspace.speech.version + ".tgz"), "unexpected archive");
+  await assert.rejects(installLocalService(options), /did not match the qualified release/);
+  assert.deepEqual(await readdir(join(data, "services", "speech", "releases")), []);
+  assert.equal(readNodeFile(join(data, "services", "speech")), undefined);
+  if (process.env.WORKSPACE_TEST_SPEECH_ASSETS) {
+    const qualified = { ...options, assets: process.env.WORKSPACE_TEST_SPEECH_ASSETS };
+    const installed = await installLocalService(qualified);
+    assert.equal(await installLocalService(qualified), installed);
+    assert.deepEqual(await readdir(join(data, "services", "speech", "releases")), [manifest.version]);
+  }
 });

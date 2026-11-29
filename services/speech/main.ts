@@ -7,6 +7,7 @@ if (!env.WORKSPACE_SPEECH_MODEL_DIRECTORY) throw new Error("Set WORKSPACE_SPEECH
 const port = Number(env.PORT ?? 3050);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be between 1 and 65535.");
 const recognize = await whisper(env.WORKSPACE_SPEECH_MODEL_DIRECTORY, env.WORKSPACE_FFMPEG || "ffmpeg");
+if (process.argv.includes("--check-model")) process.exit(0);
 const server = serveSpeech(env.WORKSPACE_SPEECH_SECRET ?? "", recognize);
 server.listen(port, env.HOST ?? "127.0.0.1");
 await once(server, "listening");

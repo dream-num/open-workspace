@@ -5,10 +5,12 @@ import { createReadStream } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { once } from "node:events";
+import { installSpeechAssets } from "./speech-assets.mjs";
 
 const execute = promisify(execFile);
 const workerName = process.platform === "win32" ? "mediasoup-worker.exe" : "mediasoup-worker";
 export const localServices = {
+  speech: { port: 3050, prefix: "WORKSPACE_SPEECH" },
   recorder: { port: 3040, url: "recording.recorderUrl", secret: "recording.recorderSecret", prefix: "WORKSPACE_RECORDING" },
   media: { port: 3030, url: "rtc.mediaUrl", secret: "rtc.mediaSecret", prefix: "WORKSPACE_RTC_MEDIA" },
 };
@@ -20,9 +22,10 @@ async function digest(file) {
 }
 
 /** Install only the known files, including notices, from a trusted release without requiring npm on the host. */
-export async function installLocalService({ data, role, archive, version, worker }) {
+export async function installLocalService({ data, role, archive, version, worker, assets }) {
   if (!archive) throw new Error("Select the " + role + " package for this release with --package FILE.tgz.");
   if (role === "media" && !worker) throw new Error("Select the matching native mediasoup worker with --worker FILE.");
+  if (role === "speech" && !assets) throw new Error("Select the directory with the pinned speech runtime and model using --assets DIRECTORY.");
   const releases = join(data, "services", role, "releases");
   await mkdir(releases, { recursive: true, mode: 0o700 });
   const stage = await mkdtemp(join(releases, ".install-"));
@@ -33,8 +36,11 @@ export async function installLocalService({ data, role, archive, version, worker
     const args = ["-xOzf", source];
     const { stdout } = await execute("tar", [...args, "package/package.json"], { encoding: "utf8" });
     const manifest = JSON.parse(stdout);
+    const deps = Object.keys(manifest.dependencies ?? {});
+    const expectedDependencies = role === "speech" ? deps.length === 1 && deps[0] === "sherpa-onnx-node" &&
+      manifest.dependencies[deps[0]] === manifest.openWorkspace?.speech?.version : !deps.length;
     if (manifest.name !== "@open-workspace/" + role + "-service" || manifest.version !== version ||
-        manifest.bin?.["open-workspace-" + role] !== "./" + entry || Object.keys(manifest.dependencies ?? {}).length ||
+        manifest.bin?.["open-workspace-" + role] !== "./" + entry || !expectedDependencies ||
         (role === "media" && !manifest.openWorkspace?.mediaWorkerVersion)) {
       throw new Error("Choose the self-contained Open Workspace " + role + " package for version " + version + ".");
     }
@@ -55,6 +61,13 @@ export async function installLocalService({ data, role, archive, version, worker
         throw new Error("Select a working mediasoup " + manifest.openWorkspace.mediaWorkerVersion + " worker for this host.");
       }
       files.push(workerName);
+    }
+    if (role === "speech") {
+      files.push(...await installSpeechAssets(stage, assets, manifest));
+      const environment = { PATH: process.env.PATH, SYSTEMROOT: process.env.SystemRoot ?? process.env.SYSTEMROOT,
+        WORKSPACE_SPEECH_MODEL_DIRECTORY: join(stage, "model") };
+      await execute(process.env.WORKSPACE_FFMPEG || "ffmpeg", ["-version"], { env: environment, timeout: 5000 });
+      await execute(process.execPath, [join(stage, entry), "--check-model"], { cwd: stage, env: environment, timeout: 30_000 });
     }
     await rm(source);
     const destination = join(releases, version);
@@ -82,7 +95,7 @@ export async function startLocalService({ data, role, version, membership, heart
   const port = Number(file.address.split(":")[1]);
   const secret = createHmac("sha256", file.privateKey).update("Open Workspace local " + role + " RPC").digest("base64url");
   const prefix = localServices[role].prefix;
-  const allowed = role === "media" ? /^WORKSPACE_RTC_(?:WORKERS|LISTEN_IP|ANNOUNCED_ADDRESS|PORTS|EXIT_ADDRESSES|CONSUMERS_PER_WORKER)$/ :
+  const allowed = role === "speech" ? /^WORKSPACE_FFMPEG$/ : role === "media" ? /^WORKSPACE_RTC_(?:WORKERS|LISTEN_IP|ANNOUNCED_ADDRESS|PORTS|EXIT_ADDRESSES|CONSUMERS_PER_WORKER)$/ :
     /^WORKSPACE_(?:RECORDING_(?:PORTS|SEGMENT_SECONDS|SESSIONS|TRACKS)|FFMPEG|FFPROBE)$/;
   const childEnv = { HOST: "127.0.0.1", PORT: String(port), [prefix + "_SECRET"]: secret };
   for (const [key, value] of Object.entries(env)) {
@@ -91,7 +104,8 @@ export async function startLocalService({ data, role, version, membership, heart
   if (role === "media") {
     childEnv.WORKSPACE_RTC_NODE = file.node;
     childEnv.MEDIASOUP_WORKER_BIN = join(release, workerName);
-  } else childEnv.WORKSPACE_RECORDING_DIRECTORY = join(dir, "sessions");
+  } else if (role === "speech") childEnv.WORKSPACE_SPEECH_MODEL_DIRECTORY = join(release, "model");
+  else childEnv.WORKSPACE_RECORDING_DIRECTORY = join(dir, "sessions");
   const child = fork(join(release, role + ".mjs"), [], { cwd: dir, env: childEnv, execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
   let timer;
   let check;
@@ -112,8 +126,18 @@ export async function startLocalService({ data, role, version, membership, heart
       check = membership.heartbeat().then(active => { if (!active) stop(); }, stop).finally(() => { check = undefined; });
     }, heartbeatMs);
     timer.unref();
-    env[prefix + "_URL"] = "http://127.0.0.1:" + port;
-    env[prefix + "_SECRET"] = secret;
+    if (role === "speech") {
+      // Only deployment administrators configure a model connection. Give the operator its key locally.
+      const staging = await mkdtemp(join(dir, ".connection-"));
+      try {
+        const keyFile = join(staging, "provider.key");
+        await writeFile(keyFile, secret, { mode: 0o600 });
+        await rename(keyFile, join(dir, "provider.key"));
+      } finally { await rm(staging, { recursive: true, force: true }); }
+    } else {
+      env[prefix + "_URL"] = "http://127.0.0.1:" + port;
+      env[prefix + "_SECRET"] = secret;
+    }
     return { stop, stopped };
   } catch (error) {
     stop();

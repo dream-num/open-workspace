@@ -28,6 +28,9 @@ On a single machine, install the optional recorder from the matching private pac
 
 To carry calls on the same host, run `open-workspace add media --package ./open-workspace-media-service-0.1.0.tgz --worker /path/to/mediasoup-worker --data ./workspace-data` and restart. Supply the [standalone media package](../../services/media/README.md) and its matching worker for the host. The control port defaults to 3030 on loopback. Set `WORKSPACE_RTC_ANNOUNCED_ADDRESS` to the address participants can reach and allow the configured media ports. The workspace manages the local signing keys. Removing the media node stops it independently of the recorder.
 
+For private English transcription, prepare the [speech package and offline assets](../../services/speech/README.md#install-beside-the-workspace). Run `open-workspace add speech --package ./open-workspace-speech-service-0.1.0.tgz --assets ./speech-assets --data ./workspace-data`, then restart. In Admin, add a private OpenAI-compatible connection at `http://127.0.0.1:3050/v1`. Its key is in `workspace-data/services/speech/provider.key`, readable only by the service account on POSIX. Choose which transcription uses may call it. Removing the speech node stops transcription independently of media and recording.
+
+
 [Design](DESIGN.md) · [Plan](PLAN.md) · [Package issue](https://github.com/dream-num/open-workspace/issues/51)
 
 ## A cluster

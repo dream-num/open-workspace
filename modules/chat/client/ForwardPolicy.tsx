@@ -98,10 +98,10 @@ export function ForwardPolicy({ conversations, onBind, onConflict }: {
         <button type="button" className="text-button" onClick={() => void save(groupSetting, departments)}>{t("chat.rules.saveDepartments")}</button>
       </fieldset>}
       {groups && bound && <fieldset><legend>{t("chat.rules.departmentBinding")}</legend>
-        <label>{t("chat.rules.bindingSource")}<select value={bound.id} onChange={event => setBindingSource(event.target.value)}>
+        <label className="ch-label">{t("chat.rules.bindingSource")}<select value={bound.id} onChange={event => setBindingSource(event.target.value)}>
           {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
         </select></label>
-        <label>{t("chat.rules.department")}<select value={bound.department ?? ""} onChange={event => void bind(bound, event.target.value || null)}>
+        <label className="ch-label">{t("chat.rules.department")}<select value={bound.department ?? ""} onChange={event => void bind(bound, event.target.value || null)}>
           <option value="">{t("chat.rules.unbound")}</option>
           {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select></label>

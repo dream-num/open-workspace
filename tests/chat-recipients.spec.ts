@@ -282,10 +282,11 @@ test("BAT-05: space managers set a standing destination, members see it and an a
     await expect(departmentPicker).toHaveValue(department.id);
     await info.attach("Conversation department", { body: await binding.screenshot(), contentType: "image/png" });
     const bounds = await departmentPicker.boundingBox();
-    expect(bounds!.height).toBeGreaterThanOrEqual(24);
+    expect(bounds!.height).toBe(40);
     await info.attach("Department control bounds", { body: JSON.stringify(bounds), contentType: "application/json" });
     await departmentPicker.focus();
-    await departmentPicker.press("Home");
+    await departmentPicker.press("n");
+    await expect(departmentPicker).toHaveValue("");
     await expect.poll(storedDepartment).toBeUndefined();
   } finally {
     await call(admin, "organization.group.delete", { id: department.id });

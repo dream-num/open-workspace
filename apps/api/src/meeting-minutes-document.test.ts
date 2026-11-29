@@ -55,7 +55,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a private
     const { transcript } = await ok("transcription.transcript.create", { recording });
     await finish("transcription.transcript.get", { transcript });
     const scripted = await fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ items: [{ kind: "decision", text: manuscript, segments: ["mic-1:0"] }] }) }] }) });
+      body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ items: [{ kind: "decision", text: manuscript, segments: ["mic-1:0"], due: null }] }) }] }) });
     assert.ok(scripted.ok, String(scripted.status));
     const { summary } = await ok("minutes.summary.generate", { transcript });
     const draft = await finish("minutes.summary.get", { summary });

@@ -51,7 +51,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
     const reader = await app.app("Read-only minutes", ada, "read");
     const checked = await app.mcp("tools/call", { name: toolName("minutes.summary.find"), arguments: { transcript } }, reader.headers);
     assert.deepEqual(JSON.parse(checked.body.result.content[0].text), { canGenerate: false });
-    const result = { items: [{ kind: "topic", text: "Budget discussion", segments: valid ? ["mic-1:0"] : ["not-from-this-meeting"] },
+    const result = { items: [{ kind: "topic", text: "Budget discussion", due: null, segments: valid ? ["mic-1:0"] : ["not-from-this-meeting"] },
       { kind: "action", text: "Bring figures", segments: ["mic-1:0"], due: { phrase: "tomorrow", segmentId: "mic-1:0" } },
       { kind: "action", text: "Review results", segments: ["mic-1:0"], due: { phrase: "next Monday", segmentId: "mic-1:0" } }] };
     await control("script", { model: "gpt-4.1", responses: [{ text: JSON.stringify(result) }] });
@@ -73,10 +73,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
       { kind: "action", text: "Review results", evidence },
     ]);
     assert.deepEqual((await app.database.work.tasks.get(summary))?.output, { summary });
-    const calls = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; tools: string[]; messages: { role: string; content: string }[] }[];
+    const calls = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; tools: string[]; responseFormat: { strict: boolean; schema: { properties: { items: { items: { required: string[]; properties: { due: { anyOf: { type: string }[] } } } } } } }; messages: { role: string; content: string }[] }[];
     const generations = calls.filter(entry => entry.path === "/v1/chat/completions");
     assert.equal(generations.length, 1);
     assert.deepEqual(generations[0].tools, []);
+    const format = generations[0].responseFormat;
+    assert.equal(format.strict, true);
+    const itemSchema = format.schema.properties.items.items;
+    assert.deepEqual([...itemSchema.required].sort(), Object.keys(itemSchema.properties).sort());
+    assert.ok(itemSchema.properties.due.anyOf.some(type => type.type === "null"));
     assert.deepEqual(JSON.parse(generations[0].messages.find(message => message.role === "user")!.content), [{ id: "mic-1:0", language: "en", text: speech }]);
     const program = await app.app("Minutes reader", ada, "read");
     const mcp = await app.mcp("tools/call", { name: toolName("minutes.summary.get"), arguments: { summary } }, program.headers);

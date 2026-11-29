@@ -107,6 +107,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
       requests.push({ path: url.pathname, model: body.model, at: Date.now(), keyed, stream: Boolean(body.stream),
         tools: (body.tools ?? []).map((offered) => offered.function?.name), messages: body.messages ?? [],
         ...(url.pathname === "/v1/embeddings" ? { input: body.input } : {}),
+        ...(body.response_format?.type === "json_schema" ? { responseFormat: body.response_format.json_schema } : {}),
         ...(url.pathname === "/v1/audio/speech" ? { input: body.input, voice: body.voice, format: body.response_format } : {}) });
       if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
       const queue = scripts.get(body.model);

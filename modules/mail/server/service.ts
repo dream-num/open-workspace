@@ -6,7 +6,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_ATTACHMENTS_LIMIT, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
+  cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_ATTACHMENTS_LIMIT, MAIL_WRITING_USE, type MailWritingInput, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
   type MailAbility, type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
   type MailDraft, type MailFolderList, type MailLabel, type MailMove,
   type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
@@ -716,21 +716,28 @@ export function createMail(deps: {
   return {
     status,
     writingAvailable,
-    async suggestDraft(context: ExecutionContext, mailbox: string, prompt: string, signal?: AbortSignal) {
+    async suggestDraft(context: ExecutionContext, input: MailWritingInput, signal?: AbortSignal) {
+      const proofread = "body" in input;
+      const capability = proofread ? "mail.draft.proofread" : "mail.draft.suggest";
       const authorize = async () => {
-        const admission = await deps.registry?.check("mail.draft.suggest", { mailbox, prompt }, context);
+        const admission = await deps.registry?.check(capability, input, context);
         if (!admission || admission.refusal) throw new WorkspaceError("forbidden", "The permission to request writing for this mailbox changed.");
-        await use(context, mailbox, "sendAs");
+        await use(context, input.mailbox, "sendAs");
       };
       await authorize();
-      if (!prompt.trim()) throw new WorkspaceError("invalid_input", "Describe the email to write.");
+      const content = proofread ? input.body : input.prompt.trim();
+      if (!content.trim()) throw new WorkspaceError("invalid_input", proofread ? "Enter a draft body to proofread." : "Describe the email to write.");
       if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable writing in Mail.");
-      const answer = await deps.models.generate({ use: MAIL_WRITING_USE, authorize, signal, messages: [
-        { role: "system", content: "Write only the plain-text body of a new email in the writer's language, following their instructions. Leave out addresses, subject and signature." },
-        { role: "user", content: prompt.trim() },
+      const instruction = proofread
+        ? "Proofread the email supplied as data in the user message. Correct spelling, grammar and punctuation in the original language. Preserve meaning, facts, tone, paragraph breaks and signature. Put the complete corrected body in the text field, including unchanged passages. If there are no mistakes, return the original body."
+        : "Write only the plain-text body of a new email in the writer's language, following their instructions. Leave out addresses, subject and signature.";
+      const output = proofread ? { type: "object", required: ["text"], additionalProperties: false, properties: { text: { type: "string" } } } : undefined;
+      const answer = await deps.models.generate({ use: MAIL_WRITING_USE, authorize, signal, ...(output && { output }), messages: [
+        { role: "system", content: instruction }, { role: "user", content },
       ] }, context).finally(authorize);
-      const text = answer.text.trim();
-      if (!text || answer.finish !== "stop" || answer.toolCalls.length) throw new WorkspaceError("unavailable", "The model did not return a complete email. Try again.");
+      const result = answer.output;
+      const text = proofread ? (result && typeof result === "object" && "text" in result ? result.text : undefined) : answer.text.trim();
+      if (typeof text !== "string" || !text.trim() || answer.finish !== "stop" || answer.toolCalls.length) throw new WorkspaceError("unavailable", "The model did not return a complete email. Try again.");
       return { text, notices: answer.notices ?? [] };
     },
 

@@ -71,6 +71,7 @@ export const mailApi = {
   delivery: (mailbox: string, message: string) => callCapability<DeliveryAnswer>("mail.delivery.get", { mailbox, message }),
   cardCheck: (mailbox: string, file: string, recipients: string[]) => callCapability<MailCardCheck>("mail.card.check", { mailbox, file, recipients }),
   // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
+  proofreadDraft: (mailbox: string, body: string) => callCapability<{ text: string; notices: string[] }>("mail.draft.proofread", { mailbox, body }),
   suggestDraft: (mailbox: string, prompt: string) => callCapability<{ text: string; notices: string[] }>("mail.draft.suggest", { mailbox, prompt }),
   saveDraft: (input: DraftSave) => callCapability<{ draft: MailDraft }>("mail.draft.save", input),
   draft: (mailbox: string, draft: string) => callCapability<{ draft: MailDraft }>("mail.draft.get", { mailbox, draft }),

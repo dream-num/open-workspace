@@ -9,7 +9,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, S
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, matchesPassage, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, matchesPassage, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
@@ -64,6 +64,7 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   const main = resolved?.resources[0];
   const name = main?.name ?? main?.ref.id ?? "";
   const text = !resolved ? t("copilot.sight.none")
+    : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) ? t("copilot.sight.driveDocument", { name }) : t("copilot.sight.page"))
     : resolved.providerId === providerId("chat", "conversation") && resolved.sight === "content" ? t("copilot.sight.chat")
     : resolved.providerId === providerId("mail", "thread") && resolved.sight === "content" ? t("copilot.sight.mail")
     : resolved.sight === "content" ? (selection ? t("copilot.sight.selection", { name, range: selection }) : t("copilot.sight.content", { name }))
@@ -169,6 +170,7 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
 
 /** What to ask first, by what is open. */
 function suggestionsFor(resolved: ResolvedContext | null | undefined) {
+  if (resolved?.providerId === providerId("drive", "document")) return driveDocument(resolved) ? ["summarizeDriveDocument"] : ["whatCanYouDo"];
   if (documentPassage(resolved)) return resolved?.resources[0]?.may.edit ? ["summarizePassage", "suggestRewrite"] : ["summarizePassage"];
   if (resolved?.providerId === providerId("chat", "conversation") && resolved.contentRefs.some(ref => ref.capability === capability("chat.message.list"))) {
     const view = resolved.viewState as { canDraftReply?: boolean } | undefined;

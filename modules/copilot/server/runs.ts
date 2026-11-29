@@ -27,7 +27,7 @@ import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet } from "./sheet-selection.ts";
-import { selectedDocument } from "./doc-passage.ts";
+import { selectedDocument, selectedDriveDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
@@ -936,7 +936,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       let bounded: Live["bounded"];
       if (input.slideAction) bounded = selectedSlide(resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
-      if (input.docAction) bounded = selectedDocument(resolved);
+      if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved);
       if (input.chatAction) bounded = chatConversation(resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";

@@ -23,6 +23,7 @@ import { readConfig, type Config } from "@open-workspace/server-core/config";
 import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { createEvents } from "@open-workspace/server-core/events";
 import { createTasks } from "@open-workspace/server-core/tasks";
+import { chatInstance, localChatBinding, localChatOrganizations } from "./local-chat.ts";
 import { handOver } from "./cluster.ts";
 import { checkTarget, enableCluster, targetEnvironment } from "./enable.ts";
 import { holdUpgradeTurn, TURN_WAIT_MS, UPGRADE_LEASE, upgradeTurn, waitUntilBack } from "./upgrade.ts";
@@ -134,13 +135,15 @@ async function joinWith(input: JoinInput, exchange: (request: JoinRequest) => Pr
 }
 
 const localRoles = ["recorder", "media", "speech"] as const;
-type LocalRole = typeof localRoles[number];
+type LocalRole = typeof localRoles[number] | "chat";
+
+function localInstance(data: string, role: LocalRole, organization?: string) {
+  if (role === "chat") return chatInstance(data, organization ?? "");
+  return { name: "local-" + role, directory: join(data, "services", role) };
+}
 
 /** Each optional service beside a one-machine workspace joins under its own one-use token. */
-export async function enrollLocalService(config: Config, role: LocalRole, port: number) {
-  const name = "local-" + role;
-  const note = "Local " + role;
-  const directory = join(config.data, "services", role);
+export async function enrollLocalService(config: Config, role: LocalRole, port: number, organization?: string) {
   if (config.node) throw new Usage("For a cluster, join the " + role + " machine with open-workspace join.");
   if (port === config.port) throw new Usage("Choose a " + role + " port different from the workspace API port.");
   const opened = await openCluster(config);
@@ -151,12 +154,25 @@ export async function enrollLocalService(config: Config, role: LocalRole, port: 
     const at = await store.now();
     const lease = await store.takeLease(lock, holder, at, at + UNREACHABLE_MS);
     if (lease.holder !== holder) throw new Usage("Another operator is installing a local service. Retry when it finishes.");
+    if (role === "chat" && organization === undefined) {
+      const organizations = await opened.database.organization.organizations();
+      if (organizations.length !== 1) throw new Usage("Select the Chat homeserver's organization with --organization ID.");
+      organization = organizations[0].id;
+    }
+    const { name, directory } = localInstance(config.data, role, organization);
+    const note = role === "chat" ? "Local chat for " + organization : "Local " + role;
     const address = `127.0.0.1:${port}`;
-    for (const other of localRoles) {
-      if (other !== role && readNodeFile(join(config.data, "services", other))?.address === address) {
-        throw new Usage("The local " + other + " already uses this port.");
+    const instances: Array<{ role: LocalRole; directory: string }> = localRoles.map(other => ({ role: other, directory: join(config.data, "services", other) }));
+    for (const org of await localChatOrganizations(config.data)) {
+      instances.push({ role: "chat", directory: chatInstance(config.data, org).directory });
+    }
+    for (const other of instances) {
+      if (other.directory !== directory && readNodeFile(other.directory)?.address === address) {
+        throw new Usage("The local " + other.role + " already uses this port.");
       }
     }
+    const binding = role === "chat" ? await localChatBinding(config, opened.database, organization!, port) : undefined;
+    const configure = await binding?.prepare();
     const member = readNodeFile(directory);
     if (member && member.address !== address) throw new Usage("This " + role + " service is already enrolled at " + member.address + ".");
     const pending = join(directory, "joining");
@@ -167,6 +183,7 @@ export async function enrollLocalService(config: Config, role: LocalRole, port: 
       if (prior?.certificate === member.certificate && prior.name === name && prior.roles.length === 1 && prior.roles[0] === role) {
         if (prior.state === "draining") throw new Usage("The local " + role + " is draining. Let it finish before enrolling it again.");
         if (prior.state === "active" && prior.expiresAt > at) {
+          await configure?.(operator().actor.id);
           rmSync(pending, { force: true });
           return;
         }
@@ -187,8 +204,15 @@ export async function enrollLocalService(config: Config, role: LocalRole, port: 
     const { token, view } = await opened.cluster.createToken(operator(), { roles: [role], uses: 1, note });
     writeFileSync(pending + ".tmp", view.id, { mode: 0o600 });
     renameSync(pending + ".tmp", pending);
-    await joinWith({ url: `http://127.0.0.1:${config.port}`, token, name, address, roles: [role],
+    const joined = await joinWith({ url: `http://127.0.0.1:${config.port}`, token, name, address, roles: [role],
       version, features: features(), data: directory }, request => opened.cluster.join(request, "127.0.0.1"));
+    try {
+      await configure?.(operator().actor.id);
+    } catch (error) {
+      // The administrator may have connected another homeserver while this node was joining.
+      await opened.cluster.remove(operator(), joined.node);
+      throw error;
+    }
     rmSync(pending, { force: true });
   } finally {
     try { await store.releaseLease(lock, holder); } finally { await opened.close(); }
@@ -196,8 +220,9 @@ export async function enrollLocalService(config: Config, role: LocalRole, port: 
 }
 
 /** The host vouches for its supervised local process only while its enrolled identity is still admitted. */
-export async function localServiceMembership(config: Config, role: LocalRole) {
-  const file = readNodeFile(join(config.data, "services", role));
+export async function localServiceMembership(config: Config, role: LocalRole, organization?: string) {
+  const { name, directory } = localInstance(config.data, role, organization);
+  const file = readNodeFile(directory);
   if (!file || config.node || config.worker === "only" || !config.roles.includes("api")) return undefined;
   if (file.address === `127.0.0.1:${config.port}`) throw new Usage("The workspace API now uses the enrolled " + role + " port.");
   const certificate = new X509Certificate(file.certificate);
@@ -205,9 +230,11 @@ export async function localServiceMembership(config: Config, role: LocalRole) {
   const opened = await openCluster(config);
   const admitted = () => opened.cluster.authenticate(certificate.serialNumber);
   const allowed = (node: Awaited<ReturnType<typeof admitted>>) => node?.id === file.node && node.certificate === file.certificate &&
-    node.name === "local-" + role && node.address === file.address && node.roles.length === 1 && node.roles[0] === role && node.state === "active";
+    node.name === name && node.address === file.address && node.roles.length === 1 && node.roles[0] === role && node.state === "active";
+  let chat: Awaited<ReturnType<typeof localChatBinding>> | undefined;
   try {
-    if (!allowed(await admitted())) {
+    if (role === "chat") chat = await localChatBinding(config, opened.database, organization!, Number(file.address.split(":")[1]));
+    if (!allowed(await admitted()) || (chat && !await chat.matches())) {
       await opened.close();
       return undefined;
     }
@@ -216,9 +243,9 @@ export async function localServiceMembership(config: Config, role: LocalRole) {
     throw error;
   }
   return {
-    file,
+    file, chat,
     async heartbeat() {
-      if (!allowed(await admitted())) return false;
+      if (!allowed(await admitted()) || (chat && !await chat.matches())) return false;
       await opened.cluster.heartbeat(file.node);
       return true;
     },

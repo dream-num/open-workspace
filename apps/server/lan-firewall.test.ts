@@ -100,7 +100,7 @@ test("firewalld renews only the acquired runtime rules, and preserves pre-existi
 test("a PF lease whose expiration won cannot readmit the LAN during a delayed publication", async () => {
   const tcp = { ...lan, protocol: "tcp", ports: "18443" };
   let now = 1000, rules = false, captured = false, admitted = false;
-  const leases = pfLeases({ now: () => now, unique: () => "private-lease", async run(path: string, args: string[], options?: { input: string }) {
+  const leases = pfLeases({ staging: tmpdir(), now: () => now, unique: () => "private-lease", async run(path: string, args: string[], options?: { input: string }) {
     const ok = { status: 0, stdout: "", stderr: "" };
     if (args[0] === "-s") return { ...ok, stdout: "Status: Enabled" };
     if (args[0] === "-sr") return { ...ok, stdout: 'anchor "open-workspace/*" all' };

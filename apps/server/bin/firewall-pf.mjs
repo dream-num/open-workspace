@@ -1,5 +1,4 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeCommand, nativeLeases } from "./firewall-leases.mjs";
 
@@ -7,9 +6,9 @@ const pfctl = "/sbin/pfctl", launchctl = "/bin/launchctl";
 const cleanup = 'delay=$(( $3 - $(/bin/date +%s) )); if [ "$delay" -gt 0 ]; then /bin/sleep "$delay"; fi; /sbin/pfctl -a "$1" -F rules && /sbin/pfctl -a "$1" -F Tables && /bin/launchctl bootout "system/$2"';
 const job = id => "org.open-workspace.firewall." + id;
 
-async function reserveExpiry(anchor, label, expires, run) {
+async function reserveExpiry(anchor, label, expires, run, staging) {
   // A privileged shell can still be in a GUI bootstrap domain. Only system launchd should revoke packet filters.
-  const directory = await mkdtemp(join(tmpdir(), "ows-lan-expiry-"));
+  const directory = await mkdtemp(join(staging, "ows-lan-expiry-"));
   try {
     const path = join(directory, "expiry.plist");
     const args = ["/bin/sh", "-c", cleanup, "ows-expire", anchor, label, String(Math.ceil(expires / 1000))];
@@ -23,7 +22,7 @@ async function reserveExpiry(anchor, label, expires, run) {
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
-export function pfLeases({ run = nativeCommand, now = Date.now, unique, hook = "open-workspace" } = {}) {
+export function pfLeases({ run = nativeCommand, now = Date.now, unique, hook = "open-workspace", staging = "/private/tmp" } = {}) {
   const parent = hook === "system" ? "com.apple" : "open-workspace";
   const leaf = id => parent + "/ows-lan-" + id;
   async function add(id, endpoints, expires) {
@@ -46,7 +45,7 @@ export function pfLeases({ run = nativeCommand, now = Date.now, unique, hook = "
     const load = await run(pfctl, ["-a", anchor, "-f", "-"], { input: ["table <ows_lan> { }", ...lines, ""].join("\n") });
     if (load.status !== 0) throw new Error("PF refused the inactive private listener rules.");
     try {
-      const expiry = await reserveExpiry(anchor, label, expires, run);
+      const expiry = await reserveExpiry(anchor, label, expires, run, staging);
       if (expiry.status !== 0 || expires <= now()) throw new Error("Could not reserve PF lease expiration.");
       const publish = await run(pfctl, ["-a", anchor, "-t", "ows_lan", "-T", "add", endpoints[0].subnet]);
       if (publish.status !== 0 || expires <= now()) throw new Error("The PF lease could not be activated in time.");

@@ -11,6 +11,7 @@ import type { CapabilityRegistry } from "@open-workspace/server-core/capabilitie
 import type { ChatForwardFile, ChatForwardReview, ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
 import type { Events } from "@open-workspace/server-core/events";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
+import { originalForwardReceipts } from "./forward-origins.ts";
 import type { ForwardDelivery, ForwardOrigin } from "./repository.ts";
 import { callerOf, type Documents, type EditorSnapshots } from "@open-workspace/server-core/documents";
 import { directKey, selfKey } from "./rules.ts";
@@ -220,18 +221,9 @@ export function chatForwarding(deps: ForwardDeps) {
     let origin: ForwardOrigin;
     if (source.forwarded) {
       // The forwarder may read this copy even when its original link is hidden from them.
-      const [receipt] = await chat.repository.forwardOrigins(workspace, [source.id]);
+      const [receipt] = await originalForwardReceipts(chat.repository, workspace, [source.id]);
       if (!receipt) throw new WorkspaceError("conflict", "The original forward is no longer available.");
       origin = receipt.origin;
-      // Older receipts can point to another system-generated copy instead of its original message.
-      const visited = new Set([source.id]);
-      for (;;) {
-        if (visited.has(origin.message)) throw new WorkspaceError("conflict", "The original forward could not be determined.");
-        visited.add(origin.message);
-        const [earlier] = await chat.repository.forwardOrigins(workspace, [origin.message]);
-        if (!earlier) break;
-        origin = earlier.origin;
-      }
     } else {
       const room = await chat.conversation(context, conversation.id);
       const platform = source.sender.kind === "app" && source.sender.platform;

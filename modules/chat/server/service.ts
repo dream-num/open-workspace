@@ -21,6 +21,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
+import { originalForwardReceipts } from "./forward-origins.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
@@ -276,7 +277,7 @@ export function createChat(deps: ChatDeps) {
     const cards = await cardsFor(context, readable.flatMap((message) => message.files));
     const mentions = readable.flatMap(message => visibleMentions(message, contentOf(contents.get(message.editEvent ?? message.eventId))));
     const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined);
-    const origins = await repository.forwardOrigins(context.workspace, readable.map(message => message.id));
+    const origins = await originalForwardReceipts(repository, workspace, readable.map(message => message.id));
     const forwardSources = new Map(await Promise.all(origins.map(async ({ message, origin }) => {
       const { conversationName, authorName, sentAt } = origin;
       const link = { conversation: origin.conversation, message: origin.message };

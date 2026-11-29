@@ -954,7 +954,7 @@ export function createMail(deps: {
       let references = before?.references;
       if (!before && input.reply) {
         const answered = await original(context, mailbox, mailbox.rights.read ? access : (await use(context, input.mailbox, "read")).access, input.reply);
-        if (input.to === undefined) to = replyRecipients(answered, mailbox.address);
+        if (input.to === undefined) to = valid(replyRecipients(answered, mailbox.address));
         if (input.subject === undefined) subject = prefixed("Re", answered.subject);
         if (answered.messageId) { inReplyTo = answered.messageId; references = [...answered.references, answered.messageId]; }
       }

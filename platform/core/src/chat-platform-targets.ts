@@ -136,6 +136,11 @@ export interface ChatConversations {
   /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
   fits?(text: string): boolean;
   files?: ConversationFiles;
+  /** One page of the authenticated app's visible conversation members. No unrequested profile lookup. */
+  members?: {
+    list(conversation: string, cursor?: string): PlatformRequest;
+    read(response: PlatformResponse): { members: string[]; next?: string } | PlatformFailure;
+  };
   /** The platform's name, as people know it. */
   readonly name: string;
   /** What a target reached through this app can do, only what the connector implements and verified (BRG-003, AGP-090). */

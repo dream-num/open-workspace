@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ProcessingState, Transcript, TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import type { ProcessingState, TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ArtifactPermissions, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
@@ -60,12 +60,12 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     if (!task || task.state === "failed") return row.completedTracks.length ? "partial" : "failed";
     return row.state;
   }
-  async function read(context: ExecutionContext, id: string): Promise<{ transcript: Transcript; call: string }> {
+  async function read(context: ExecutionContext, id: string) {
     await permissions.artifact(context, transcriptResource(context.workspace, id), "transcript.read");
     const row = await repository.get(context.workspace, id);
     if (!row) throw unavailable();
     await permissions.artifact(context, row.recordingRef, "recording.read");
-    return { transcript: { id, state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments, recordingRef: row.recordingRef, sourceRevision: row.sourceRevision }, call: row.call };
+    return { transcript: { id, state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments, recordingRef: row.recordingRef, sourceRevision: row.sourceRevision }, call: row.call, ...(row.clock && { clock: row.clock }) };
   }
   async function find(context: ExecutionContext, recording: string, sourceRevision: number) {
     await permissions.artifact(context, recordingResource(context.workspace, recording), "recording.read");
@@ -76,7 +76,7 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     const meeting = await source.describe(context, recording);
     const owner = context.actor.id, workspace = context.workspace, id = randomUUID();
     const row: TranscriptRecord = { workspace, id, call: meeting.call, owner, task: id, recordingRef: recordingResource(workspace, recording),
-      sourceRevision: meeting.revision, revision: 1, language: "und", state: "queued", segments: [], completedTracks: [] };
+      ...(meeting.clock && { clock: meeting.clock }), sourceRevision: meeting.revision, revision: 1, language: "und", state: "queued", segments: [], completedTracks: [] };
     return repository.atomically(async (store) => {
       if (!await store.add(row)) {
         const found = await store.forSource(workspace, owner, recording, meeting.revision);

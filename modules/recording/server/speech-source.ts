@@ -47,7 +47,8 @@ export function recordingSpeechSource(repository: RecordingRepository, permissio
     async describe(context, id) {
       await permissions.artifact(context, ref(context.workspace, id), "transcript.create");
       const record = await load(context, id);
-      return { recording: id, call: record.call, revision: record.revision, microphones: microphones(record) };
+      const clock = record.startedAt !== undefined && record.originTimeZone ? { startedAt: record.startedAt, timeZone: record.originTimeZone } : undefined;
+      return { recording: id, call: record.call, revision: record.revision, microphones: microphones(record), ...(clock && { clock }) };
     },
     async authorize(context, id, revision) { await jobRecording(context, id, revision); },
     async read(context, id, revision, track, signal) {

@@ -1,4 +1,5 @@
 import type { Transcript } from "@open-workspace/core/call-artifacts";
+import type { RecordingClock } from "@open-workspace/server-core/call-permissions";
 import { token } from "@open-workspace/server-core/module";
 
 export interface TranscriptRecord extends Transcript {
@@ -6,6 +7,7 @@ export interface TranscriptRecord extends Transcript {
   owner: string;
   call: string;
   task: string;
+  clock?: RecordingClock;
   /** Completed provider responses survive worker restarts and are never public task output. */
   completedTracks: string[];
 }

@@ -352,7 +352,7 @@ export function createMeetService(options: {
       if (!meeting) return undefined;
       const occurrence = meeting.end !== undefined ? occurrenceOf(meeting, at) : undefined;
       const scheduled = occurrence?.end ? { start: epochMilliseconds(occurrence.start), end: epochMilliseconds(occurrence.end), timeZone: meeting.timeZone } : undefined;
-      return { organizer: meeting.host, invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host), ...(scheduled ? { scheduled } : {}) };
+      return { organizer: meeting.host, timeZone: meeting.timeZone, invitees: [...new Set([...meeting.cohosts, ...meeting.invitees])].filter((user) => user !== meeting.host), ...(scheduled ? { scheduled } : {}) };
     },
     async callPeople(context, invitees) {
       const people = [...new Set(invitees)].filter((user) => user !== context.actor.id);

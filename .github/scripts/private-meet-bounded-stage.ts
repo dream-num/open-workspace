@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 /** Confirm the observed browsers, people and selected network path before a larger private stage. */
 export function checkBoundedStage(dir: string, people: number, versions: string[]) {
-  assert.ok([8, 32, 64].includes(people));
+  assert.ok([8, 32, 64, 76].includes(people));
   const file = join(dir, `meet-capacity-service-${people}.json`);
   const room = JSON.parse(readFileSync(file, "utf8"));
   const progress = JSON.parse(readFileSync(file + ".progress.json", "utf8"));

@@ -68,6 +68,7 @@ function platforms() {
   let inChannel = true, scoped = true;
   let onRoster: (() => Promise<void>) | undefined;
   let sharedRoster = false;
+  let externalGroup: boolean | undefined = false;
   const rosterQueries: string[] = [];
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
     // A Slack Connect channel, and a channel of another team, which a link to this workspace's address name may still reach.
@@ -88,6 +89,22 @@ function platforms() {
       uploads.push(copy);
       if (onUpload) { const run = onUpload; onUpload = undefined; await run(); }
       return answer(200, "OK");
+    }
+    if (["open.feishu.cn", "open.larksuite.com"].includes(address.hostname) && !address.pathname.includes("/bot/v2/hook/")) {
+      if (address.pathname === "/open-apis/auth/v3/tenant_access_token/internal") {
+        const credentials = JSON.parse(body);
+        assert.equal(credentials.app_secret, "test-group-secret");
+        return answer(200, { code: 0, tenant_access_token: "test-group-token", expire: 7200 });
+      }
+      assert.equal(headers.authorization, "Bearer test-group-token");
+      if (address.pathname === "/open-apis/bot/v3/info") return answer(200, { code: 0, bot: { open_id: "ou_groupbot" } });
+      if (address.pathname === "/open-apis/im/v1/chats/oc_sales") return answer(200, { code: 0, data: { name: "Group sales", external: externalGroup } });
+      if (address.pathname === "/open-apis/im/v1/chats/oc_sales/members") {
+        assert.equal(address.searchParams.get("member_id_type"), "open_id");
+        if (onRoster) { const run = onRoster; onRoster = undefined; await run(); }
+        return answer(200, { code: 0, data: { items: [{ member_id_type: "open_id", member_id: "ou_sales", name: "Sales colleague" }], has_more: false } });
+      }
+      return answer(404);
     }
     if (address.hostname === "slack.com") {
       assert.equal(headers.authorization, `Bearer ${BOT_TOKEN}`);
@@ -136,6 +153,7 @@ function platforms() {
     return answer(200, { code: 0 });
   };
   return { transport, removed, posts, slackTexts, uploads, sharedFiles, rosterQueries,
+    setExternalGroup: (external: boolean | undefined) => { externalGroup = external; },
     whileReadingMembers: (work: () => Promise<void>) => { onRoster = work; }, setSharedRoster: (value: boolean) => { sharedRoster = value; }, afterSlot: (work: () => Promise<void>) => { onSlot = work; }, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
 
@@ -477,6 +495,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(await queryRoster(rosterInput), {}, "losing the source while the provider returns its roster suppresses the collected names");
       assert.equal((await call(rosterId, rosterInput, grace)).status, 404);
       await ok("chat.forwardrule.remove", { rule: rosterRule.rule.id, expectedVersion: 1 }, bob);
+      for (const platform of ["feishu", "lark"]) {
+        const app = (await ok<{ installation: { id: string } }>(installations.create.id, { platform, appName: "Group roster" })).installation.id;
+        await ok(installations.update.id, { id: app, credentials: { appId: "cli_" + platform, appSecret: "test-group-secret", verificationToken: "test-verification", encryptKey: "test-encryption" } });
+        const group = await ok<AdministeredTarget>(ops.create.id, { platform, connection: "app", installation: app, conversationId: "oc_sales" });
+        const groupRule = await ok<RuleReceipt>("chat.forwardrule.create", { conversation: ruleSource.id, recipient: { kind: "target", id: group.id }, operation: "inspect-" + platform }, bob);
+        const selection = { conversation: ruleSource.id, rule: groupRule.rule.id, target: group.id };
+        assert.deepEqual((await queryRoster(selection)).members, ["Sales colleague (ou_sales)"]);
+        stand.whileReadingMembers(async () => { stand.setExternalGroup(true); });
+        assert.deepEqual(await queryRoster(selection), {}, "an internal group becoming external suppresses the held native roster");
+        stand.setExternalGroup(undefined);
+        assert.deepEqual(await queryRoster(selection), {}, "an unreported group visibility cannot qualify the roster");
+        stand.setExternalGroup(false);
+        await ok("chat.forwardrule.remove", { rule: groupRule.rule.id, expectedVersion: 1 }, bob);
+        await ok(ops.remove.id, { id: group.id });
+        await ok(installations.remove.id, { id: app });
+      }
       const ruleAddress = webhookAddresses.teams + "-standing-rule";
       const ruleTarget = await ok<AdministeredTarget>(ops.create.id, { platform: "teams", connection: "webhook", address: ruleAddress, conversation: "Standing sales" });
       const operation = { conversation: ruleSource.id, recipient: { kind: "target", id: ruleTarget.id }, operation: "sales-standing-target" };

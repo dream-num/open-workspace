@@ -46,11 +46,11 @@ const get = (method: string, query: Record<string, string>): PlatformRequest => 
   kind: "request", method: "GET", url: `https://slack.com/api/${method}?${new URLSearchParams(query)}`, authorization: "bearer", headers: {}, body: "",
 });
 
-function conversationOf(value: unknown): (PlatformConversation & { shared: boolean; team?: string }) | undefined {
+function conversationOf(value: unknown): (PlatformConversation & { shared?: boolean; team?: string }) | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { id, name, is_im: direct, is_ext_shared: shared, context_team_id: team } = value as Record<string, unknown>;
   if (typeof id !== "string" || !channel.test(id) || typeof name !== "string" || !name.trim() || direct === true) return undefined;
-  return { id, name: "#" + name, shared: shared === true, ...(typeof team === "string" && team ? { team } : {}) };
+  return { id, name: "#" + name, ...(typeof shared === "boolean" && { shared }), ...(typeof team === "string" && team ? { team } : {}) };
 }
 
 export const slackConversations: ChatConversations = {
@@ -78,7 +78,7 @@ export const slackConversations: ChatConversations = {
     const result = responseData(response);
     if ("failed" in result) return result;
     const found = conversationOf(result.data.channel);
-    return found ? { name: found.name, ...(found.team ? { workspace: found.team } : {}), sharedOutside: found.shared } : { failed: "unknown" };
+    return found ? { name: found.name, ...(found.team ? { workspace: found.team } : {}), sharedOutside: found.shared === true, ...(found.shared === false && { internalRoster: true }) } : { failed: "unknown" };
   },
   list: cursor => get("conversations.list", { types: "public_channel,private_channel", exclude_archived: "true", limit: "200", ...(cursor ? { cursor } : {}) }),
   listed(response: PlatformResponse): PlatformConversations | PlatformFailure {

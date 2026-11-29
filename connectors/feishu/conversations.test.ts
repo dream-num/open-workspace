@@ -16,6 +16,13 @@ test("Feishu's groups are read and listed on the service's own host", () => {
   const described = lark.describe("oc_0123abcd");
   assert.ok(described.kind === "request" && described.url === "https://open.larksuite.com/open-apis/im/v1/chats/oc_0123abcd");
   assert.deepEqual(lark.described({ status: 200, body: JSON.stringify({ code: 0, data: { name: "Sales" } }) }), { name: "Sales" });
+  for (const platform of ["feishu", "lark"] as const) {
+    const api = feishuConversations(platform);
+    const visibility = (external?: boolean) => api.described({ status: 200, body: JSON.stringify({ code: 0, data: { name: "Sales", external } }) });
+    assert.deepEqual(visibility(false), { name: "Sales", internalRoster: true });
+    assert.deepEqual(visibility(true), { name: "Sales" });
+    assert.deepEqual(visibility(), { name: "Sales" });
+  }
   assert.deepEqual(lark.described({ status: 400, body: JSON.stringify({ code: 232009 }) }), { failed: "not_in_conversation" });
   // An app without im:chat:readonly is told it lacks a permission.
   assert.deepEqual(lark.described({ status: 400, body: JSON.stringify({ code: 99991672, msg: "Access denied. One of the following scopes is required: [im:chat:readonly]" }) }), { failed: "missing_permission" });

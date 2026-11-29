@@ -41,7 +41,7 @@ export async function readTargetMembers(chat: ChatTargetServices, context: Execu
   }
   async function sameChannel() {
     const result = await chat.sender.ask(connection, connector.describe(conversation), connector.described, authorize);
-    return !("kind" in result || "failed" in result) && !result.sharedOutside &&
+    return !("kind" in result || "failed" in result) && result.internalRoster === true && !result.sharedOutside &&
       (result.workspace === undefined || result.workspace === knownInstallation(connection));
   }
   try {

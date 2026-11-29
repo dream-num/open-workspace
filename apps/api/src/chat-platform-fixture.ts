@@ -17,7 +17,7 @@ export const browserChatPlatform: ChatPlatform = {
     },
     link: () => undefined, accepts: conversation => conversation === "fixture-orders",
     describe: conversation => request({ describe: conversation }),
-    described: response => response.status === 200 && JSON.parse(response.body).name === "Orders" ? { name: "Orders" } : { failed: "not_in_conversation" },
+    described: response => response.status === 200 && JSON.parse(response.body).name === "Orders" ? { name: "Orders", internalRoster: true } : { failed: "not_in_conversation" },
   },
   installation(delivery) {
     const event = slackConnector("test-bot").read(delivery);
@@ -57,6 +57,7 @@ export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedO
     if (webhook === fixtureWebhooks.removed) return Promise.resolve({ status: 404, body: JSON.stringify({ message: "Unknown Webhook", code: 10015 }) });
     if (incoming.url !== address) return outside(incoming);
     const query = JSON.parse(incoming.body);
+    if ((query.members || query.describe) && incoming.headers.authorization === "Bearer test-revoked") return Promise.resolve({ status: 403, body: "{}" });
     if (query.members === "fixture-orders") {
       const page = query.cursor === "second" ? { members: ["Grace"] } : { members: ["Ada"], next: "second" };
       return Promise.resolve({ status: 200, body: JSON.stringify(page) });

@@ -112,6 +112,8 @@ export interface DescribedConversation {
   workspace?: string;
   /** It is shared with another company (Slack Connect), which a target may not be (requirements-chat-bridges, section 7). */
   sharedOutside?: boolean;
+  /** The platform explicitly identifies the roster as internal to its tenant. Required before reading member identities. */
+  internalRoster?: boolean;
 }
 export type PlatformConversations = { conversations: PlatformConversation[]; next?: string };
 

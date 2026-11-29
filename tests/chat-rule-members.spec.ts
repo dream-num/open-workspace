@@ -7,7 +7,8 @@ test("BRG-031: inspect the members behind a saved app destination from its space
   const key = randomUUID();
   const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
   const port = await matrix.listen(0);
-  const server = await freshServer(CORE + ",chat", "off", { WORKSPACE_TESTING: "1", WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key });
+  const server = await freshServer(CORE + ",chat", "off", { WORKSPACE_TESTING: "1", WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key })
+    .catch(async error => { await matrix.close(); throw error; });
   async function call(id: string, input: object) {
     const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input });
     expect(response.status(), id + " " + (response.ok() ? "" : await response.text())).toBe(200);

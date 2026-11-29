@@ -71,7 +71,7 @@ export function feishuConversations(platform: FeishuPlatform): ChatConversations
       const data = result.data.data as Record<string, unknown> | undefined;
       const name = data?.name;
       // No workspace is said: the installation is the app (its App ID), and the bearer it reads with is its tenant's.
-      return typeof name === "string" && name.trim() ? { name } : { failed: "unknown" };
+      return typeof name === "string" && name.trim() ? { name, ...(data?.external === false && { internalRoster: true }) } : { failed: "unknown" };
     },
     list: cursor => get("/open-apis/im/v1/chats", { page_size: "100", ...(cursor ? { page_token: cursor } : {}) }),
     listed(response: PlatformResponse): PlatformConversations | PlatformFailure {

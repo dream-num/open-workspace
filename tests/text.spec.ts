@@ -330,6 +330,8 @@ test.describe("release font recovery", () => {
     await listed(page);
     await expect.poll(state).toBe("unavailable");
     await page.evaluate(() => document.fonts.ready);
+    await page.context().setOffline(true);
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false);
     const cdp = await page.context().newCDPSession(page);
     const reports = [];
     try {
@@ -364,7 +366,6 @@ test.describe("release font recovery", () => {
       await info.attach("rendered-system-glyphs", { path: report, contentType: "application/json" });
       expect(attempts).toBe(1);
       restored = true;
-      await page.context().setOffline(true);
       await page.context().setOffline(false);
       await expect.poll(state).toBe("ready");
       await expect.poll(() => page.evaluate(async family => (await document.fonts.load('16px "' + family + '"', "שלום")).length, font)).toBe(1);

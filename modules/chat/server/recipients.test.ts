@@ -451,6 +451,28 @@ test("BAT-05: a space paused while Matrix prepares its request receives no nativ
   assert.equal(messages.messages.filter(post => post.text === "Native proposal under a revoked rule").length, 0);
 });
 
+test("an older delivery that retries after a native send leaves the next position active", async t => {
+  const { chat, provider, call, settings, registry, repository } = withDirectory();
+  const room = (name: string) => call<ConversationView>("chat.conversation.create", { kind: "space", name, people: ["grace"] }, as("ada"));
+  const source = await room("Source"), target = await room("Destination");
+  const { rule } = await call<ForwardRuleView>("chat.forwardrule.create", { conversation: source.id, operation: "replayed-position", recipient: { kind: "conversation", id: target.id } }, as("ada"));
+  const forward = chatForwarding({ chat, settings, registry, targets: () => undefined });
+  const deliveries = forwardRuleDeliveries(chat, forward, provider, () => undefined);
+  const deliver = () => deliveries.changed("acme", source.id, rule.id);
+  const post = (text: string) => call("chat.message.send", { conversation: source.id, text }, as("grace"));
+
+  await post("First");
+  const send = provider.send.bind(provider);
+  // A second worker completes the same receipt before the first worker's final authorization.
+  t.mock.method(provider, "send", async (...args: Parameters<typeof send>) => { await deliver(); return send(...args); }, { times: 1 });
+  await deliver();
+  assert.equal((await repository.forwardingRule("acme", rule.id))?.rule.state, "active");
+  await post("Next");
+  await deliver();
+  const { messages } = await call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: target.id }, as("grace"));
+  assert.deepEqual(messages.filter(message => !message.notice).map(message => message.text), ["First", "Next"]);
+});
+
 test("BAT-06: after source encryption a held flow cannot deliver earlier plaintext to a native room", async t => {
   const { chat, provider, call, settings, registry, drive, repository } = withDirectory();
   const flow = flowMessages({ chat, isOn: async () => true, registry, authorization: drive.authorization,

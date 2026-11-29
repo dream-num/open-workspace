@@ -32,7 +32,8 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
   async function stop(row: StoredForwardRule, why: RuleStopReason) {
     await repo.atomically(row.workspace, async store => {
       const live = await store.forwardingRule(row.workspace, row.rule.id);
-      if (!live || live.removed || live.version !== row.version || live.rule.state !== "active") return;
+      // A concurrent worker may have completed this position while delivery was waiting on the provider.
+      if (!live || live.removed || live.version !== row.version || live.position !== row.position || live.rule.state !== "active") return;
       const at = now();
       live.rule.state = "stopped";
       live.rule.stopped = { why, reason: forwardStopReasons[why], at };

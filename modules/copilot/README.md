@@ -19,6 +19,8 @@ In the Slides editor, `reviseSlideText` reads the selected saved text box, inclu
 
 In a saved Doc or Smart Doc the author can review a whole-body summary and accept or discard it. Refresh reads the current main body and excludes the last accepted summary. The assistant receives the checked source from Office and cannot write during generation.
 
+In Mail, **Ask about earlier mail** answers from the selected mailbox's All Mail. `copilot.mail.answer` returns an exact excerpt and the message reference that opens it. Each of up to five matching messages contributes its subject and the first 3,000 characters of its body. The caller's permissions, current matches and the cited text are checked before delivery to the configured model and before the answer is returned. This query keeps no assistant conversation history.
+
 ## Owns
 
 - `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`

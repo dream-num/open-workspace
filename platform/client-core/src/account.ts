@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { conversationRoute, documentRoute } from "@open-workspace/core/navigation";
-import type { InvitationAnswer, PendingInvitation } from "@open-workspace/core/organization";
+import { enterInvitation, type InvitationAnswer, type InvitationDestination, type PendingInvitation } from "@open-workspace/core/organization";
 import { routes, SIGN_IN_ERROR, type Session, type SignInError, type SignInMethod } from "@open-workspace/core/api";
 
 /*
@@ -97,13 +97,32 @@ export function linkRoute(route: string): { kind: "join" | "recover"; token: str
 export const signInAddress = (method: SignInMethod) => `${at(method.start ?? "")}?return=${encodeURIComponent(window.location.hash)}`;
 
 /** Works in another of one's organizations: the page starts over in it, as its files and settings are its own. */
-export async function switchWorkspace(workspace: string) {
+export async function switchWorkspace(workspace: string, keepAddress = false) {
   const response = await fetch(at(routes.sessionWorkspace), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace }),
   });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message ?? response.statusText);
-  window.location.assign(window.location.pathname + "#/");
+  if (!keepAddress) window.location.assign(window.location.pathname + "#/");
   window.location.reload();
+}
+
+// Only this tab's intention crosses its reload. The server owns the people, destination and invitation identity.
+const pendingPartner = "ow.awaitingPartner";
+export function expectPartnerArrival() {
+  try { sessionStorage.setItem(pendingPartner, crypto.randomUUID()); } catch { /* Storage may be unavailable in a private browsing context. */ }
+}
+
+/** A real authorized screen has opened; leaving the welcome before the destination loads records no arrival. */
+export async function openedPartnerPlace(destination: InvitationDestination) {
+  try {
+    const visit = sessionStorage.getItem(pendingPartner);
+    if (!visit) return;
+    const expected = destination.type === FILE_RESOURCE_TYPE ? documentRoute(destination.id) : conversationRoute(destination.id);
+    const { callCapability } = await import("./capabilities");
+    if (window.location.hash.split("?")[0] !== "#" + expected) return;
+    await callCapability(enterInvitation.id, { destination });
+    if (sessionStorage.getItem(pendingPartner) === visit) sessionStorage.removeItem(pendingPartner);
+  } catch { /* A later successful open can retry. A failed report must not block the document or space. */ }
 }
 
 /** Accepts or declines an invitation to the caller's address. Accepting moves the page into the organization joined. */
@@ -119,7 +138,9 @@ export async function answerInvitation({ id, workspace }: Pick<PendingInvitation
   const response = await fetch(at(routes.invitation(id)), { method: accept ? "POST" : "DELETE" });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message ?? response.statusText);
   if (accept) {
-    const route = invitationRoute(await response.json().catch(() => null), workspace);
+    const answer: InvitationAnswer | null = await response.json().catch(() => null);
+    const route = invitationRoute(answer, workspace);
+    if (route !== "/") expectPartnerArrival();
     // Replacing the address does not send hashchange to the old organization's mounted apps.
     window.history.replaceState(null, "", window.location.pathname + "#" + route);
     window.location.reload();

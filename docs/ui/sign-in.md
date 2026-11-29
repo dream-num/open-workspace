@@ -71,3 +71,10 @@ The account menu opens My agents ([AgentsPage.tsx](../../modules/identity/client
 | Each permission on its own, with Narrow and Take back | Grants are bound to an act on a resource and taken back one at a time (AGP-021); Google removes a connection whole |
 | Ids of the task, the operation and the grant on the page | So that a person and an administrator speak of the same record (AGP-044) |
 | In a workspace without accounts the page shows the person's own agent alone, with a note | Nothing signs in there, so no app is told apart from the person |
+
+
+### Invited account welcome
+
+The welcome after account creation uses the same measured sign-in card and the same primary button. It names the member and the organization. When Copilot has a configured model, the card also shows the agent's existing 64 px portrait and name. SUT-08 opens the production page at desktop width and at 390 × 844, checks that **Enter workspace** remains in view, and attaches both screens. This first-day page is specific to Open Workspace (SET-027).
+
+A configured organization welcome line appears as plain text below the name. The optional published skills use a labeled list with a name and description. Admin › Apps › Skills provides a named checkbox per published skill. The [production browser check](../../tests/first-day-partner.spec.ts) sets one and verifies the member sees it once after joining.

@@ -62,3 +62,6 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - Univer's own interface is left as it is
 - A menu entry is Available, Disabled with the reason, or Absent, by `docs/ui/README.md`
 - The server runs no code a client sends
+
+
+In a live native editor the header identifies the other people currently connected to this file. One person in several tabs appears once. Closing the last connection removes that person. The list comes from the SDK room and clears offline.

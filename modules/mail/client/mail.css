@@ -97,6 +97,7 @@
 .ml-message-who { display: grid; flex: 1; min-width: 0; }
 .ml-message-who strong { color: #1f1f1f; font: 700 14px/20px var(--ow-font-family-body); }
 .ml-body-text { margin: 12px 0 0 56px; color: #222; font: 13px/19.5px Arial, var(--ow-font-family-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ml-body-text a { color: var(--ow-color-primary); text-decoration: underline; }
 .ml-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 56px; padding: 0; list-style: none; }
 .ml-attachments li { display: flex; align-items: center; gap: 8px; max-width: 280px; height: 48px; padding: 0 4px 0 12px; border: 1px solid #c4c7c5; border-radius: 8px; }
 .ml-attachments.composing { margin: 8px 16px; }

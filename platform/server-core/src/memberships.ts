@@ -35,6 +35,9 @@ export interface Memberships {
   answer(person: { user: User; emailVerified: boolean }, invitation: string, accept: boolean, now: number): Promise<(WorkspaceSummary & { invitationDestination?: InvitationDestination }) | undefined>;
   /** The caller's accepted destination in their active organization, only while they can open it. */
   arrival?(context: ExecutionContext): Promise<InvitationDestination | undefined>;
+  /** Re-read the two current members and the resource both may still open for this specific accepted arrival. */
+  partnerForWork?(workspace: string, invitee: string, arrivalEvent: string): Promise<{ inviter: string; destination: InvitationDestination } | undefined>;
+
   /** The organization a deployment without accounts works in, with its one person as its owner. */
   local(): Promise<WorkspaceSummary>;
   /** Whether a group belongs to this organization. */

@@ -1,6 +1,7 @@
 // Drive's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "drive.firstDaySample": "示例",
   "drive.setup.samples": "我的云端硬盘中的示例",
   "drive.setup.samplesCreate": "创建示例文件",
   "drive.setup.samplesCreating": "正在创建文件…",

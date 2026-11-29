@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stalwartClient } from "@open-workspace/mail-server/stalwart";
 import type { MailSenderView } from "@open-workspace/core/notification";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -34,8 +38,8 @@ async function launch(context: TestContext) {
 }
 
 /** The messages in a mailbox of the stand-in, read as the instance's administrator acting as it. */
-async function inbox(url: string, address: string) {
-  const authorization = `Basic ${Buffer.from(`${address}%admin:${SECRET}`).toString("base64")}`;
+async function inbox(url: string, address: string, secret = SECRET) {
+  const authorization = `Basic ${Buffer.from(`${address}%admin:${secret}`).toString("base64")}`;
   const session = await (await fetch(`${url}/.well-known/jmap`, { headers: { authorization } })).json() as { primaryAccounts: Record<string, string> };
   const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
   const response = await fetch(`${url}/jmap/`, {
@@ -172,4 +176,85 @@ test("without the Mail module nothing offers the organization's own mail server,
   const view = await ok<MailSenderView>("outbound.sender.get", {}, hedy);
   assert.deepEqual([view.state, view.server.offered, view.server.ready], ["not_configured", false, false]);
   assert.match(view.reason!, /No app offers the organization's own mail server/);
+});
+
+
+/** The signed upstream archive is optional. The same membership and queue flow runs in ordinary CI with its local JMAP fixture. */
+async function welcomeInstance(context: TestContext) {
+  if (process.env.WORKSPACE_TEST_STALWART !== "1") return { url: await launch(context), secret: SECRET };
+  const { addMailTest, releaseUrl, startMailTest, STALWART } = await import(new URL("../../server/bin/mail.mjs", import.meta.url).href);
+  const data = await mkdtemp(join(tmpdir(), "ows-first-day-mail-"));
+  context.after(() => rm(data, { recursive: true, force: true }));
+  const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
+  const asset = STALWART.assets[`${process.platform}-${process.arch}`];
+  const checkedFetch = archive && asset ? async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    String(input) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(archive)) : fetch(input, init) : undefined;
+  const connection = await addMailTest({ data, fetch: checkedFetch, loadClient: () => import("@open-workspace/mail-server/stalwart"), log: () => {} });
+  const child = await startMailTest(data, {});
+  assert.ok(child);
+  context.after(async () => { if (child.exitCode === null) { const ended = once(child, "exit"); child.kill("SIGTERM"); await ended; } });
+  return { url: `http://127.0.0.1:${connection.port}`, secret: connection.secret as string };
+}
+
+for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-08 delivers one localized first-day message to the newly bound personal inbox`, {
+  skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
+}, async context => {
+  const { url, secret } = await welcomeInstance(context);
+  const { ok, hedy, set, person, app, tool, database: store } = await workspace(context, database, MODULES);
+  const bob = await person("bob", "member");
+  await set("mail.stalwart.mode", "test");
+  await set("mail.stalwart.url", url);
+  await set("mail.stalwart.secret", secret);
+  await set("outbound.from.address", SENDER);
+  await set("outbound.route", "server");
+  await set("workspace.mcpAdministration", true);
+  await set("notifications.mail.enabled", false);
+  await ok("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: 0 } } }, bob);
+  const administrator = await app("First-day administration", hedy, "read write administer");
+  const binding = { user: "bob", address: "bob@openworkspace.test", bound: true };
+  const started = Date.now();
+  await ok("mail.admin.binding.set", binding, hedy);
+  const repeated = await tool("mail_admin_binding_set", binding, administrator.headers);
+  assert.equal(repeated.isError, undefined, JSON.stringify(repeated.value));
+  const ours = (address: string) => inbox(url, address, secret).then(list => list.filter(message => message.subject === "欢迎来到你的 Open Workspace"));
+  const arrived = await until(() => ours(binding.address), list => list.length > 0, 55_000);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 60_000);
+  context.diagnostic(`The personal inbox contained the welcome after ${elapsed} ms.`);
+  assert.equal(arrived.length, 1);
+  assert.equal(arrived[0].from[0].email, SENDER);
+  const text = Object.values(arrived[0].bodyValues ?? {}).map(part => part.value).join("\n");
+  for (const destination of ["guide", "people", "home"]) assert.ok(text.includes(`/#/first-day/default/${destination}`));
+  assert.doesNotMatch(text, /#\/join\/|#\/recover\//);
+  const deliveries = await until(() => store.work.tasks.list({ workspace: "default", states: ["done"], limit: 100 }), rows =>
+    rows.some(task => task.idempotencyKey?.includes("mail.first-day:")));
+  assert.equal(deliveries.filter(task => task.idempotencyKey?.includes("mail.first-day:")).length, 1);
+  assert.equal((await ours("alice@openworkspace.test")).length, 0);
+  // An administrator may keep outbound mail off. The already installed local Inbox still receives the welcome.
+  await set("outbound.route", "off");
+  const local = { user: "hedy", address: "alice@openworkspace.test", bound: true };
+  const localStart = Date.now();
+  await ok("mail.admin.binding.set", local, hedy);
+  await ok("mail.admin.binding.set", local, hedy);
+  const localWelcome = await until(() => inbox(url, local.address, secret).then(list => list.filter(message => message.subject === "Welcome to your Open Workspace")), list => list.length > 0, 55_000);
+  assert.equal(localWelcome.length, 1);
+  assert.equal(localWelcome[0].from[0].email, "postmaster@openworkspace.test");
+  assert.ok(Date.now() - localStart < 60_000);
+  context.diagnostic(`The local-only inbox contained its welcome after ${Date.now() - localStart} ms with the outbound route off.`);
+  const allTasks = await store.work.tasks.list({ workspace: "default", states: ["done", "waiting", "running"], limit: 100 });
+  assert.equal(allTasks.filter(task => task.kind === "outbound.message.send" && (task.input as { to: string }).to === local.address).length, 0);
+  let loseReply = true;
+  const client = stalwartClient({ url, user: "admin", secret }, { fetch: async (input, init) => {
+    const response = await fetch(input, init);
+    if (loseReply && typeof init?.body === "string" && JSON.parse(init.body).methodCalls?.some(([method]: [string]) => method === "Email/set")) {
+      loseReply = false;
+      await response.arrayBuffer();
+      throw new Error("The test connection ended after the mailbox kept the welcome.");
+    }
+    return response;
+  } });
+  const sample = { subject: "A retried welcome", text: "Open your workspace", language: "en-US" };
+  await assert.rejects(client.welcomeLocal(local.address, "test-recovery", sample));
+  await client.welcomeLocal(local.address, "test-recovery", sample, true);
+  assert.equal((await inbox(url, local.address, secret)).filter(message => message.subject === sample.subject).length, 1);
 });

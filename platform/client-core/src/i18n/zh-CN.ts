@@ -1,6 +1,12 @@
 // The workspace's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.editor.peopleHere": "此文件中的协作者（{count}）",
+  "workspace.editor.otherPeople": "此文件中的其他协作者",
+  "workspace.firstDay.findColleague": "查找同事",
+  "workspace.firstDay.guide": "Open Workspace 入门指南",
+  "workspace.firstDay.guideText": "你可以在云端硬盘中找到文件。打开文件即可编辑，点击“共享”即可邀请同事协作。打开智能体可查看建议，并决定让它执行哪些操作。",
+  "workspace.firstDay.unavailable": "当前工作区无法打开此链接。",
   "workspace.editorActions": "更多操作",
   "workspace.embedConflict": "文件已更改。请重新加载以打开最新版本。",
   "workspace.embedFiles": "文件",
@@ -516,6 +522,10 @@ export default {
   "workspace.account.openingLink": "正在打开链接…",
   "workspace.account.linkEnded": "此链接无效",
   "workspace.account.toSignIn": "前往登录",
+  "workspace.account.organizationSkills": "组织推荐的技能",
+  "workspace.account.memberWelcome": "欢迎，{name}",
+  "workspace.account.joinedOrganization": "你已加入{organization}。",
+  "workspace.account.enterWorkspace": "进入工作区",
   "workspace.account.joinTitle": "加入 {organization}",
   "workspace.account.setupTitle": "设置你的账号",
   "workspace.account.invitedLead": "{name} 邀请你使用 Open Workspace。创建账号即可加入。",

@@ -11,7 +11,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Caller } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
-import type { FileMark, FilesRepository, OwnedFile, StoredTeamDrive } from "./repository.ts";
+import type { FileMark, FilesRepository, FirstDayPair, OwnedFile, StoredTeamDrive } from "./repository.ts";
 
 /*
  * Who may do what to the files (W5; docs/design/permissions.md). The catalog is the organization's; what a person
@@ -46,6 +46,12 @@ export function driveIdOf(catalog: WorkspaceFile[], id: string): string | undefi
   const file = byId.get(id);
   if (!file) return undefined;
   return file.kind === "project" ? id : parentsOf(byId, file).find((parent) => parent.kind === "project")?.id;
+}
+
+/** The enrolled originals that are still personal files. Copies, transfers and files in a shared Drive are ordinary entries. */
+export function firstDayOriginals(catalog: OwnedFile[], user: string, pair: FirstDayPair) {
+  return catalog.filter(file => (file.id === pair.guide && file.kind === "doc" || file.id === pair.checklist && file.kind === "sheet")
+    && file.owner === user && !isTrashed(catalog, file) && !driveIdOf(catalog, file.id));
 }
 
 /** Each file's owner and the folders above it, nearest first, from one read of the catalog. */
@@ -165,6 +171,18 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     return authorization?.protectedAmong ? authorization.protectedAmong(caller.workspace, FILE, situated) : new Set<string>();
   }
 
+  async function personalMarks(caller: Caller, catalog: OwnedFile[], id?: string) {
+    const marks: Record<string, FileMark & { firstDaySample?: true }> = await repository.marks(caller.workspace, caller.user);
+    const ownedNative = (file: OwnedFile) => file.owner === caller.user && (file.kind === "doc" || file.kind === "sheet");
+    if (!catalog.some(file => (!id || file.id === id) && ownedNative(file))) return marks;
+    const pair = await repository.firstDayPair(caller.workspace, caller.user);
+    if (!pair || await repository.firstDayWithdrawn(caller.workspace, caller.user)) return marks;
+    for (const file of firstDayOriginals(catalog, caller.user, pair)) {
+      marks[file.id] = { ...marks[file.id], firstDaySample: true };
+    }
+    return marks;
+  }
+
   function viewOf(caller: Caller, file: OwnedFile, reached: Map<string, Reach>, marks: Record<string, FileMark>, situated: Map<string, Placement>, byId: Map<string, OwnedFile>,
     shielded = new Set<string>()): FileView {
     const { owner, ownerName, driveId: _driveId, starred: _starred, openedAt: _openedAt, ...listed } = file;
@@ -247,7 +265,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const catalog = await repository.catalog(caller.workspace);
       const situated = await placements(caller, catalog);
       const reached = await reach(caller, catalog, situated);
-      const marks = await repository.marks(caller.workspace, caller.user);
+      const marks = await personalMarks(caller, catalog);
       const byId = new Map(catalog.map((file) => [file.id, file]));
       const shielded = await shieldedAmong(caller, situated);
       const views = catalog.filter((file) => reached.has(file.id)).map((file) => viewOf(caller, file, reached, marks, situated, byId, shielded));
@@ -262,7 +280,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const situated = await placements(caller, catalog);
       const reached = await reach(caller, catalog, situated);
       const byId = new Map(catalog.map((file) => [file.id, file]));
-      return reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user), situated, byId, await shieldedAmong(caller, situated)) : undefined;
+      return reached.has(id) ? viewOf(caller, file, reached, await personalMarks(caller, catalog, id), situated, byId, await shieldedAmong(caller, situated)) : undefined;
     },
     /**
      * Who a move under `parentId` (null: the top of the caller's files) would give the file to, or a higher role on it,

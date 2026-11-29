@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
-import type { MembershipOf, OrganizationRepository } from "./repository.ts";
+import { publicDestination } from "./repository.ts";
+import type { AcceptedDestination, MembershipOf, OrganizationRepository } from "./repository.ts";
 
 /*
  * The store of organizations kept in memory: a second implementation of the repository, for tests and for trying the
@@ -15,7 +16,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     members: new Map<string, Omit<Member, "name" | "email" | "picture"> & { workspace: string }>(),
     invitations: new Map<string, Invitation>(),
     destinations: new Map<string, InvitationDestination>(),
-    arrivals: new Map<string, InvitationDestination>(),
+    arrivals: new Map<string, AcceptedDestination>(),
     domains: new Map<string, OrganizationDomain>(),
     groups: new Map<string, Omit<Group, "memberCount">>(),
     administrators: new Map<string, { workspace: string; group: string; userId: string }>(),
@@ -89,8 +90,10 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       if (!there && destination) state.arrivals.set(key(workspace, userId), structuredClone(destination));
       state.members.set(key(workspace, userId), there ? { ...there, role, state: memberState } : { workspace, userId, role, state: memberState, source, joinedAt });
     },
-    arrival: async (workspace, userId) => state.members.get(key(workspace, userId))?.state === "active"
+    acceptedDestination: async (workspace, userId) => state.members.get(key(workspace, userId))?.state === "active"
       ? structuredClone(state.arrivals.get(key(workspace, userId))) : undefined,
+    arrival: async (workspace, userId) => state.members.get(key(workspace, userId))?.state === "active"
+      ? publicDestination(state.arrivals.get(key(workspace, userId))) : undefined,
     setReading: async (workspace, userId, reading) => {
       const there = state.members.get(key(workspace, userId));
       if (!there) return false;

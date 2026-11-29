@@ -38,6 +38,10 @@ The list view was first taken from the Storage page, since switching the view wo
 
 The viewer was not measured: it needs a file that is not a Google file, and none was uploaded.
 
+## First-day originals
+
+The enrolled guide and checklist carry the translated “Sample” label beside the name in list and grid views. The label uses the secondary text color and 12px text, within the existing 48px file row and card header measured above. It describes a workspace setup file and keeps its name visible after renaming.
+
 ## Behavior
 
 | Google Drive | This application |

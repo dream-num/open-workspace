@@ -83,6 +83,8 @@ Left for WA2: the activity list, which will show what the gate refused with its 
 
 ## FR3: First-hour help
 
+SET-022 / SUT-08. Following an invited member's first actual entry into a shared document or Chat space, the inviter's opted-in agent may propose a to-do related to that colleague and linked to the shared place. It asks before creating anything and rechecks both people's access when the request is approved. Duplicate arrivals identify the same request. This invitation has its own receipt and does not consume the person's first-hour offer.
+
 SET-024 / SUT-09. During the first hour after a person's agent is created, the first eligible personal Drive upload can prompt one offer to star that exact file. The person must have opted in before the upload. Their active membership, effective rules, model availability, budget and current working time allow the offer. A configured business calendar includes its holidays and exceptions. Drive supplies only the acting person's visible file metadata. The uploaded bytes never reach a model.
 
 The offer appears in Requests and its source in My agents. Approval uses the ordinary Drive operation and the original confirmation. Changes to ownership, placement or authorization can stop it. Declining makes no file and changes no star. The task remembers its published request across worker interruption and does not renew the offer after the hour ends. A person with no eligible upload, no personal opt-in or no available autonomous model receives no upload proposal. After opt-in, if an upload has not claimed the offer, the agent can propose a private Office note explaining where to review and undo its work. The same per-agent reservation covers both sources.

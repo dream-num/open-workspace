@@ -53,6 +53,8 @@ export interface SummaryItem {
   text: string;
   assigneeId?: string;
   dueDate?: string;
+  /** A deadline quoted from a cited passage. Only an editor can set the confirmed dueDate. */
+  suggestedDue?: { phrase: string; segmentId: string; date?: string };
   edited?: { by: string; at: number };
   evidence: { transcriptRevision: number; segmentId: string; startMs: number; endMs: number }[];
 }
@@ -97,6 +99,7 @@ export const summarySchema = object({
   id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" }, createDocument: { type: "boolean" } }, ["edit", "export"]),
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+    suggestedDue: object({ phrase: { type: "string", minLength: 1, maxLength: 160 }, segmentId: id, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["phrase", "segmentId"]),
     edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },
   }, ["kind", "text", "evidence"])),

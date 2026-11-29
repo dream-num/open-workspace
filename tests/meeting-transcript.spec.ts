@@ -104,7 +104,7 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     expect(saved).toBeDefined();
     const lost = { ...saved!.tracks[0], id: "lost-camera", source: "camera" as const, kind: "video" as const,
       object: undefined, segments: [], state: "failed" as const };
-    expect(await db.recordings.put({ ...saved!, state: "partial", tracks: [...saved!.tracks, lost], revision: saved!.revision + 1 }, saved!.revision)).toBe(true);
+    expect(await db.recordings.atomically(store => store.put({ ...saved!, state: "partial", tracks: [...saved!.tracks, lost], revision: saved!.revision + 1 }, saved!.revision))).toBe(true);
     await page.goto("about:blank");
     await page.goto(server.origin + "/#/file/" + partial.id);
     await expect(page.getByText("Part of this recording was lost.", { exact: false })).toBeVisible();

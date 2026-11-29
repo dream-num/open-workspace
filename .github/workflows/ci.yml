@@ -306,13 +306,11 @@ jobs:
               echo "$expected  $RUNNER_TEMP/$file" | sha256sum --check --status || return 1
               mv "$RUNNER_TEMP/$file" "$cache/$file-$tag" || return 1
             fi
-            echo "$cache/$file-$tag"
+            printf '%s=%s\n' "$repo" "$cache/$file-$tag" >> "$GITHUB_OUTPUT"
           }
-          stalwart=$(fetch_release stalwart v1.2.0 stalwart-x86_64-unknown-linux-gnu.tar.gz ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8)
-          echo "stalwart=$stalwart" >> "$GITHUB_OUTPUT"
+          fetch_release stalwart v1.2.0 stalwart-x86_64-unknown-linux-gnu.tar.gz ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8
           if [ "$NEED_VANDELAY" = "true" ]; then
-            vandelay=$(fetch_release vandelay v1.0.8 vandelay-x86_64-unknown-linux-gnu.tar.gz adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0)
-            echo "vandelay=$vandelay" >> "$GITHUB_OUTPUT"
+            fetch_release vandelay v1.0.8 vandelay-x86_64-unknown-linux-gnu.tar.gz adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0
           fi
 
       # Each selected drill still runs after archive preparation when a preceding drill fails.

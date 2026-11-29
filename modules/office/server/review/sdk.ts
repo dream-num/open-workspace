@@ -7,7 +7,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
-import type { Collaboration, SessionPipeline } from "../collaboration.ts";
+import { reviewedRevision, type Collaboration, type SessionPipeline } from "../collaboration.ts";
 import type { WorktreeEngine, WorktreeUnit } from "./engine.ts";
 import type { ReviewRepository } from "./records.ts";
 import { authorOf, mergeHidden, readsWorktree, seesMerge, worktreeHidden } from "./service.ts";
@@ -89,7 +89,10 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
       const changeset = parseChangesetToProtocol({
         unitID: at.unit, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID, sid: memberID, reqId: 1, mutations,
       });
-      const result = await asked(() => worktrees.submitChangeset({ worktreeID: at.worktree, changeset }, { ...context(caller), memberID }));
+      const call = context(caller);
+      const expectedRevision = change && "expectedRevision" in change ? change.expectedRevision : undefined;
+      const result = await asked(() => worktrees.submitChangeset({ worktreeID: at.worktree, changeset },
+        { ...call, memberID, customData: { ...call.customData, reviewedRevision: expectedRevision } }));
       if (result.status === "rejected" || result.status === "retry") throw refusal(result.error);
       return result.changeset.revision;
     },
@@ -179,6 +182,7 @@ export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { reposi
     await next();
   });
   worktrees.use("readUnitData", reading);
+  worktrees.use("commitChangeset", reviewedRevision);
   worktrees.use("submitChangeset", async (ctx, next) => {
     if (!ctx.customData.trusted) {
       const { kept } = await allowed(ctx, "edit", "You can view this worktree but not change it.");

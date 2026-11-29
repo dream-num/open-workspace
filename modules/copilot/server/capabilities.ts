@@ -222,7 +222,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
           input: promptInput,
           session: { type: "string", maxLength: 100, description: "The conversation to continue, as an earlier run answered. An id the caller has no conversation by starts a new one under it, as an AG-UI thread does; left out, a new conversation starts." },
           context: contextEnvelopeSchema,
-          slideAction: { type: "string", enum: [...slideActions], description: "Summarize only the active slide and its speaker notes by native ID. The deck and all changes are excluded." },
+          slideAction: { type: "string", enum: [...slideActions], description: "Summarize the active slide, or suggest wording for its saved title. Each action reads only its chosen source and offers no editing tool." },
           sheetAction: { type: "string", enum: [...sheetActions], description: "Read only the active worksheet or selected cells. Workbook inventory and changes are excluded." },
           docAction: { type: "string", enum: [...docActions], description: "Summarize a single selected native document in Drive, or summarize or propose wording for the selected range in the editor. Each shortcut permits only its selected read." },
           chatAction: { type: "string", enum: [...chatActions], description: "Read only the selected unencrypted Chat conversation or thread to summarize it or suggest a reply for personal review. No message is posted." },

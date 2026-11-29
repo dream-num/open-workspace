@@ -42,7 +42,7 @@ Then, what the first part left: drafts kept in the provider's Drafts (`mail.draf
 
 **Writing a new message.** The [desktop composer scenario](../../tests/mail-writing.spec.ts) covers disabled writing, the program entry point, the exact prompt sent to the model, editing during review, and saving the reviewed draft without sending. The [shared-mailbox test](../../apps/api/src/testing-mail-writing.ts) withdraws sending and delegated model permissions while a request is running or waiting.
 
-For selected-thread summaries, the [private desktop scenario](../../tests/verification/mail/README.md) exercises the approved shared-mailbox read, private Qwen, and ordinary access withdrawal. The Copilot input holds the complete bounded conversation; support for larger threads is tracked in [#778](https://github.com/dream-num/open-workspace/issues/778).
+For selected-thread summaries, the [private desktop scenario](../../tests/verification/mail/README.md) exercises the approved shared-mailbox read, private Qwen, and ordinary access withdrawal. Longer threads use one private call per 16,000-unit part and a final selection of verified source excerpts. The chronological digest retains an opening and closing passage from every part even when the model favors repeated text. Each passage holds up to 256 UTF-16 units and preserves complete graphemes. The existing Copilot turn limit governs the whole run. The scenario checks a revised pickup at the end of a larger thread, refusal before disclosure when the run lacks enough turns, and withdrawal while the first part is being read.
 
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 

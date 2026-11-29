@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { PlatformResponse } from "@open-workspace/core/chat-platform";
+import { mentionSourceCapabilities } from "./chat-mention-sources.ts";
 import {
   chatTargetCapabilities as ops, chatTargetEvents, targetFailureOf, targetFailureReasons, WEBHOOK_ADDRESS,
   type AdministeredTarget, type ChatWebhook, type PlatformConversation, type TargetAudience, type TargetFailure, type TargetSent,
@@ -568,6 +569,7 @@ export function chatTargets(chat: ChatTargetServices) {
     return found;
   }
 
+  capabilities.push(...mentionSourceCapabilities(chat, port));
   return { capabilities, port, send };
 }
 

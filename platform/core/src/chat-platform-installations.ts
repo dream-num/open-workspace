@@ -158,7 +158,7 @@ export const ownMentionCapabilities = {
   list: {
     ...personal, id: "identity.platform.mentionsource.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "identity.account" }],
-    description: "Lists named app conversations where your own linked mentions can start a Flow.",
+    description: "Lists the names of connected app conversations where your own verified mentions can start a saved Flow.",
     input: object({}), output: { type: "array", items: source },
   },
   match: {

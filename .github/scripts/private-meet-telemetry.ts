@@ -180,14 +180,20 @@ async function main(args: string[]) {
     const address = server.address();
     if (!address || typeof address === "string") throw Error("Missing loopback address");
     writeFileSync(file, String(address.port), { mode: 0o600 });
-  } else if (role === "record") {
-    const [one, two, journal, ready] = parameters;
-    if (parameters.length !== 4 || port(one) === port(two)) throw Error("Distinct receiver ports are required");
-    const tick = recorder(run, new Map([[hosts[0], port(one)], [hosts[1], port(two)]]), journal);
+  } else if (role === "record" || role === "record-single") {
+    const peers = new Map<string, number>();
+    const [journal, ready] = parameters.slice(-2);
+    const ports = parameters.slice(0, -2).map(port);
+    if (ports.length !== (role === "record-single" ? 1 : 2) || new Set(ports).size !== ports.length) throw Error("Distinct receiver ports are required");
+    ports.forEach((value, index) => peers.set(hosts[index], value));
+    const tick = recorder(run, peers, journal);
     let started = false, misses = 0;
     while (true) {
       const rows = await tick();
       const healthy = rows.every(r => !r.stale && r.sample?.browser && r.sample.state.status === "running"
+        && (r.sample.counters.memoryBytes ?? 0) < 0.95 * (r.sample.counters.memoryLimitBytes ?? Infinity)
+        && (r.sample.counters.shmUsedKiB ?? 0) < 0.95 * (r.sample.counters.shmSizeKiB ?? Infinity)
+        && (r.sample.counters.oomKills ?? 0) === 0 && (r.sample.counters.taskMaxEvents ?? 0) === 0
         && ["memoryBytes", "oomKills", "taskMaxEvents", "shmUsedKiB"].every(k => numeric(r.sample?.counters[k as Metric])));
       if (healthy && !started) { writeFileSync(ready, "ready\n", { mode: 0o600 }); started = true; }
       misses = healthy ? 0 : misses + 1;

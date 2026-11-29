@@ -13,7 +13,7 @@ function sample(host: string) {
   return {
     run, host, sampledAt: Date.now(), state: { status: "running" as const, dockerOom: false, exitCode: 0 },
     events: { listening: true, lastOomAt: null, lastDieAt: null, exitCode: null },
-    counters: { memoryBytes: 2048, oomKills: 0, taskMaxEvents: 1, shmUsedKiB: 7 },
+    counters: { memoryBytes: 2048, oomKills: 0, taskMaxEvents: 0, shmUsedKiB: 7 },
     browser: true, rendererCrashes: 1, browserDisconnects: 0, endpointCount: 32,
     extra: "never-persist-this-field",
   };

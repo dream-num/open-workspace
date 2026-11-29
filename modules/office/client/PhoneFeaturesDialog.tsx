@@ -21,6 +21,6 @@ export function PhoneFeaturesDialog({ file, onClose }: EditorDialogProps) {
       {unavailable[file.kind]?.map((feature) =>
         <li key={feature} aria-disabled="true">{t(`office.phoneFeatures.${feature}`)}</li>)}
     </ul>
-    <div className="dialog-actions"><button type="button" onClick={onClose}>{t("workspace.close")}</button></div>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.close")}</button></div>
   </Dialog>;
 }

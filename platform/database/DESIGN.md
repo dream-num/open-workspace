@@ -52,6 +52,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ### Native Office data during database conversion
 
+The [native transfer integration](src/tools/native-move.ts) discovers the preflight and transfer functions in an installed SDK. They are available in the private SDK integration build. Released 1.6.0 retains the refusal described below. The workspace snapshots the stopped native store into a private directory, supplies its Worktree reader and the catalog transaction, and verifies each attachment in the selected file store. The SDK owns the schema conversion, including verified Sheet block objects on an S3 destination. An error rolls back both sets of records. The original installation remains readable.
+
 The five [SQLite adapters](src/sqlite/collaboration.ts) share `collaboration.sqlite`. They and their [PostgreSQL counterparts](src/postgres/collaboration.ts) are pinned at Univer 1.6.0 and expose application operations on individual records. Converting a populated store requires a consistent inventory across all five and a restore operation that preserves these identities and relationships.
 
 | Store | What the public SDK can read or write | What a cross-engine transfer still needs |
@@ -69,7 +71,7 @@ The same-engine migration helpers upgrade the SDK's own schema versions. The Exc
 By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):
 
 - **The lowest PostgreSQL is 15.** The SDK's adapters need 13; 13 and 14 are past the PostgreSQL project's support. CI runs the tests and the end-to-end suite on 15, and the tests on a developer's machine start 18.
-- **The SDK's tables are not copied by the moving command.** Today they hold the records of Office conversions, which are made again. Collaborative documents (W8) would need the SDK's own export; until then a source that holds any stops the move with that reason.
+- **The SDK transfers its own tables.** The command passes its open PostgreSQL transaction to a transfer-capable SDK. An installed SDK without that capability refuses populated native stores.
 
 ## Chat platform installations and links (AP8)
 

@@ -85,6 +85,11 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
       try {
         const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
         const source = task.sourceRead;
+        const last = transcript.messages.at(-1);
+        if (source && last?.role === "toolResult" && last.toolName === source.name && last.isError &&
+            last.details && typeof last.details === "object" && "terminal" in last.details && last.details.terminal === true) {
+          throw new Error(textOf(last.content));
+        }
         const results = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry] : []) : [];
         const reads = results.map(entry => entry.toolCallId);
         const needsSource = source && !reads.length;
@@ -180,7 +185,7 @@ function piTool(tool: AgentTool): PiTool<object> {
     name: tool.name, label: tool.capability, description: tool.description, parameters: tool.input, executionMode: "sequential",
     async execute(call, params, signal) {
       const result = await tool.execute(call, params, signal ?? new AbortController().signal);
-      return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability }, isError: result.isError };
+      return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability, ...(result.terminal && { terminal: true }) }, isError: result.isError };
     },
   };
 }

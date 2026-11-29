@@ -153,6 +153,20 @@ test("a Mail summary withholds the answer until the full response and current re
   }
 });
 
+test("a terminal selected-thread read requires no second model call or partial answer", async () => {
+  const denied = "This conversation is too long to summarize in full.";
+  const thread: AgentTool = { ...sheetRead, execute: async () => ({ text: denied, isError: true, terminal: true }) };
+  const read = { id: "read", name: thread.name, input: { id: "selected" } };
+  const { models, asked } = scriptedModels([{ toolCalls: [read] }]);
+  const { hooks, events } = recorder();
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 3,
+    sourceRead: { name: thread.name, input: read.input, summarizeMail: true, authorize: async () => {} },
+  }, [thread], hooks);
+  const final = await run.done;
+  assert.deepEqual([final.state, final.answer, final.error, asked.length], ["failed", "", denied, 1]);
+  assert.equal(events.some(event => event.type === "text.delta"), false);
+});
+
 test("a personal Chat draft with an empty body or a further tool call has nothing to insert", async () => {
   const read = { id: "read", name: sheetRead.name, input: { id: "selected" } };
   for (const invalid of [{ output: { text: " " } }, { output: { text: "Unreviewed." }, toolCalls: [{ ...read, id: "extra" }] }]) {

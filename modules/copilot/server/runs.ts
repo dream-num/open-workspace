@@ -449,9 +449,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           if (live.setup && (entry.oneTimeResult || entry.id === "admin.setting.change")) return { text: "The confirmed operation completed.", isError: false };
           if (live.bounded?.summarySource && entry.id === "mail.thread.get") {
-            const text = live.bounded.summarySource(output);
-            if (text.length > TOOL_TEXT) throw new WorkspaceError("invalid_input", "The full conversation is too long for this summary.");
-            return { text, isError: false };
+            return live.bounded.summarySource(output, TOOL_TEXT);
           }
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {

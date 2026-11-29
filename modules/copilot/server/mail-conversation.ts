@@ -3,7 +3,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { MailAction, ResolvedContext } from "@open-workspace/copilot-contracts";
 
 /** Keep only the selected thread's oldest-first message bodies and authors for its summary. */
-export function summarySource(result: unknown) {
+export function summarySource(result: unknown, limit: number) {
   if (!result || typeof result !== "object" || !("subject" in result) || typeof result.subject !== "string" ||
       !("messages" in result) || !Array.isArray(result.messages) || !result.messages.length) {
     throw new WorkspaceError("invalid_input", "The selected conversation has no readable messages.");
@@ -27,7 +27,11 @@ export function summarySource(result: unknown) {
     earlier.add(full);
     return { from: message.from, text };
   });
-  return JSON.stringify({ subject: result.subject, messages });
+  const text = JSON.stringify({ subject: result.subject, messages });
+  if (text.length > limit) {
+    return { isError: true, terminal: true, text: "This conversation is too long to summarize in full. Open a shorter conversation to use this action." };
+  }
+  return { text, isError: false };
 }
 
 /** The two shortcuts act only on the open thread. Each tool still runs as the caller through ordinary Mail authorization. */

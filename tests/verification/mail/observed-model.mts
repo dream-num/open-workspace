@@ -8,7 +8,7 @@ const server = serveModels(process.env.WORKSPACE_LLM_SECRET!, { ...models,
   async chat(body, signal, onText) {
     const words = JSON.stringify(body.messages).toLowerCase();
     process.send?.({ type: "request", cargo: words.includes("solar lanterns"), update: words.includes("cedar dock"),
-      unrelated: words.includes("borealis-9437") });
+      unrelated: words.includes("borealis-9437"), oversized: words.includes("amber-6842") });
     return models.chat(body, signal, onText);
   },
 });

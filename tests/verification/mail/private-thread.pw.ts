@@ -17,7 +17,7 @@ test("a read-only recipient explicitly summarizes the two current messages with 
   const child = fork(new URL("./observed-model.mts", import.meta.url), [], { execArgv: ["--disable-warning=ExperimentalWarning"],
     stdio: ["ignore", "ignore", "inherit", "ipc"], env: { ...process.env, WORKSPACE_LLM_SECRET: secret } });
   const stopped = once(child, "exit");
-  const trace: { cargo: boolean; update: boolean; unrelated: boolean }[] = [];
+  const trace: { cargo: boolean; update: boolean; unrelated: boolean; oversized: boolean }[] = [];
   child.on("message", message => { if (message && typeof message === "object" && "type" in message && message.type === "request") trace.push(message as unknown as typeof trace[number]); });
   try {
     const [ready] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(30_000) }), stopped.then(() => { throw new Error("The private model stopped during startup."); })]);
@@ -101,6 +101,27 @@ test("a read-only recipient explicitly summarizes the two current messages with 
     await panel.screenshot({ path: capture });
     await info.attach("private-mail-thread-result", { path: receipt, contentType: "application/json" });
     await info.attach("private-mail-thread-summary", { path: capture, contentType: "image/png" });
+    const largeSubject = "Archived manifest";
+    await call("mail.message.send", { mailbox: bob, to: [shared], subject: largeSubject,
+      text: "amber-6842 " + "archived entry ".repeat(1200) + "Final update: amber-6842." });
+    let largeId: string | undefined;
+    await expect.poll(async () => {
+      largeId = (await search(shared, "inbox")).find(row => row.subject === largeSubject)?.id;
+      return Boolean(largeId);
+    }).toBe(true);
+    await page.goto("about:blank");
+    await page.goto(site.origin + "/#/mail/" + encodeURIComponent(shared) + "/inbox/" + encodeURIComponent(largeId!));
+    await expect(page.getByRole("heading", { name: largeSubject })).toBeVisible();
+    if (!await panel.isVisible()) await page.getByRole("button", { name: "Ask Copilot" }).click();
+    await action.click();
+    await expect(consent).toContainText("mail.thread.get", { timeout: 30_000 });
+    const beforeLargeRead = trace.length;
+    await consent.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(panel.getByText(/This conversation is too long to summarize in full/).first()).toBeVisible();
+    expect(trace).toHaveLength(beforeLargeRead);
+    expect(trace.every(turn => !turn.oversized && !turn.unrelated)).toBe(true);
+    await expect(panel.locator(".cp-text").filter({ hasText: "amber-6842" })).toHaveCount(0);
+
     await call("mail.shared.member.set", { ...member, read: false });
     expect([403, 404]).toContain((await invoke("mail.thread.get", args)).status());
     const turns = trace.length;

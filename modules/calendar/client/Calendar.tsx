@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import type { ManagedBooking } from "@open-workspace/calendar-contracts/booking";
+import { BookingManagement } from "./BookingManagement";
 import { useSession } from "@open-workspace/client-core/account";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -20,6 +23,7 @@ import { DueMark, TodoBlock, type GridMove } from "./TodoMarks";
 import { TodoPanel, type TodoDraft } from "./TodoPanel";
 import { todosApi, type Todo, type TodoList } from "./todos";
 import "./calendar.css";
+import "./booking.css";
 
 /*
  * Calendar, laid out as Google Calendar (docs/ui/calendar.md): the bar with Today, the arrows, the period and the
@@ -47,7 +51,25 @@ type Dialog =
 /** Someone whose free and busy is drawn beside one's own events. */
 interface Other { id: string; name: string; answer?: BusyAnswer }
 
-export default function Calendar({ app, route }: AppPageProps) {
+async function signedBooking(action: "get" | "cancel", booking: string) {
+  try { return await callCapability<ManagedBooking>("calendar.booking." + action, { booking }); }
+  catch (error) {
+    if (error instanceof CapabilityRefusal && ["forbidden", "not_found", "invalid_input"].includes(error.code)) throw 404;
+    throw error;
+  }
+}
+
+export default function Calendar(props: AppPageProps) {
+  const session = useSession();
+  const [, , view, booking] = props.route.split("?")[0].split("/");
+  if (view === "booking") {
+    return <main className="cb-guest"><BookingManagement key={[session?.principal?.workspace?.id, session?.principal?.user.id, booking].join("/")}
+      reference={booking ?? ""} request={signedBooking} signedIn/></main>;
+  }
+  return <CalendarGrid {...props}/>;
+}
+
+function CalendarGrid({ app, route }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
   const who = useSession();

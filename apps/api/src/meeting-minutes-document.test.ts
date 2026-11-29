@@ -11,7 +11,7 @@ import { accountsServer, kindGrant } from "./testing.ts";
 import { configureMinutes } from "./minutes.testing.ts";
 import { finishedRecording } from "./transcription.testing.ts";
 
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a private native Doc retains edits and refuses revoked minutes during preparation (RAT-26)", async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a private Smart Doc retains edits and refuses revoked minutes during preparation (RAT-26)", async t => {
   const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
   const stub = await startModelStub();
   t.after(() => stub.close());
@@ -72,7 +72,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a private
   assert.equal((await ok("minutes.summary.get", { summary: ready.args.summary })).documentRef.id, file);
   const opening = await ok("office.doc.read", { id: file });
   assert.match(String(opening), /Private evidence for the native minutes document/);
-  assert.match(String(opening), /1010–1080 ms · mic-1:0/);
+  assert.equal((await app.database.files.catalog("default", [file])).find(entry => entry.id === file)?.kind, "smartdoc");
+  assert.match(String(opening), /## Summary/);
+  assert.match(String(opening), /0:01\.010–0:01\.080 · mic-1:0/);
   assert.notEqual((await app.capability("office.doc.read", { id: file }, viewer)).status, 200);
   await ok("office.doc.write", { id: file, text: "The organizer edited this document." });
   const edited = await ok("office.doc.read", { id: file });

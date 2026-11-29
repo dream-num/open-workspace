@@ -232,7 +232,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Automatically take meeting notes | [Google](https://support.google.com/meet/answer/14754931) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Automatically take meeting notes | [Google](https://support.google.com/meet/answer/14754931) | Meet / Minutes | minutes.summary.generate, office.minutes.create, minutes.summary.notify | meeting-artifact-flows.spec.ts :: RAT-27: a person turns on two meeting flows and opens their cited private Doc from the bell | partial | An organizer can opt into automatic cited Smart Docs for completed transcripts. Starting notes directly in a live meeting and capturing an unrecorded meeting remain open. |
 | Improve microphone sound, appearance and lighting | [Google](https://support.google.com/meet/answer/14441737) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Mark video with a watermark | [Google](https://support.google.com/meet/answer/15481228) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Adapt audio across nearby devices | [Google](https://support.google.com/meet/answer/14263133) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |

@@ -1,5 +1,5 @@
 import type { AdmissionState, ArtifactAction, CallAction, CallPolicy, JoinGrantClaims, MediaObjectBinding, ParticipantRole } from "@open-workspace/core/call";
-import type { MeetingSummary, MinutesDocumentRequest, Transcript } from "@open-workspace/core/call-artifacts";
+import type { MinutesDocumentRequest, Transcript } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IdempotencyRepository } from "./idempotency.ts";
@@ -123,8 +123,8 @@ export interface MeetingTranscriptSource {
 export const MEETING_TRANSCRIPT_SOURCE = token<MeetingTranscriptSource>("transcription.source", "readable transcript with original recording timestamps");
 
 
-/** Resolves an exact exportable draft through current artifact and original-recording authorization. */
+/** Reads the literal Markdown export of an exact authorized draft for the Office editor. */
 export interface MeetingMinutesSource {
-  read(context: ExecutionContext, request: MinutesDocumentRequest): Promise<MeetingSummary>;
+  read(context: ExecutionContext, request: MinutesDocumentRequest): Promise<string>;
 }
 export const MEETING_MINUTES_SOURCE = token<MeetingMinutesSource>("minutes.source", "exact, authorized meeting minutes for a native document");

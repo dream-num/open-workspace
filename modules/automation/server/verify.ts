@@ -409,6 +409,10 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
           : refusal.code === "invalid_input" ? "Check the step's inputs." : "Ask an administrator, or remove the step.";
         // Values that come only at run time were stood in for: what the schema says of them is a warning.
         if (refusal.code === "invalid_input" && holdsExpression(input)) warning("input_check", refusal.message, fix, `${pointer}/with`);
+        else if (refusal.code === "not_found" && entry.acts?.length && entry.acts.every(act => {
+          const target = act.target && input[act.target];
+          return isExpression(target) && references(parse(expressionBody(target))).length > 0;
+        })) warning("runtime_target", "The resource ID comes from the run.", "The step will check access to the actual resource before running.", `${pointer}/with`);
         else error(`step_${refusal.code}`, refusal.message, fix, `${pointer}/with`);
       }
       for (const finding of found) error(finding.code, finding.message, finding.fix, `${pointer}/with${finding.path ?? ""}`);

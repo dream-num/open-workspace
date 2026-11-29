@@ -48,7 +48,7 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - Credentials are sealed on the server and never reach the browser or a log
 - Mail keeps its own meaning of access, checked on the server for each call
 
-In Web Mail, **Help me write** proposes plain text for the current composer. An administrator enables the Mail writing feature in Admin › Apps › AI models. The writer can generate new wording from instructions or select **Proofread this draft** to submit the current plain-text body. The reviewer can compare the original and corrected body, dismiss it, or apply it. Changing the text or mailbox clears the previous review. Programs use `mail.draft.suggest` for new wording and `mail.draft.proofread` for corrections.
+In Web Mail, **Help me write** proposes plain text for the current composer. An administrator enables the Mail writing feature in Admin › Apps › AI models. The writer can generate new wording from instructions or select **Proofread this draft** to submit the current plain-text body. The reviewer can include or skip individual underlined corrections by mouse or keyboard, preview the resulting body, and apply the selected changes. Changing the text or mailbox clears the previous review. Programs use `mail.draft.suggest` for new wording and `mail.draft.proofread` for corrections.
 
 The first-day welcome (FR3, SET-021) goes to an active member’s personal Stalwart Inbox. A local-only installation can deliver it without a relay. The [acceptance](../../apps/api/src/workspace-mail-stalwart.test.ts) reads it in the member’s language and checks its workspace links and retry behavior.
 

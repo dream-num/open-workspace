@@ -15,6 +15,7 @@ import type { Mention } from "./text.ts";
 
 export type { Mention } from "./text.ts";
 export * from "./forward.ts";
+export * from "./flow-message.ts";
 export * from "./forward-rules.ts";
 
 /**

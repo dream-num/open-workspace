@@ -335,8 +335,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const earlier = stamp();
     assert.equal(await incoming("profile-withdrawn", earlier, "Withdrawn"), 200);
     await call(installations.update.id, { id, privateChannelMessages: false });
-    const renewed = await call(installations.update.id, { id, privateChannelMessages: true });
-    assert.equal(await incoming("install-consent-boundary", (renewed.updatedAt / 1000).toFixed(6), "Ambiguous profile consent"), 200);
+    await call(installations.update.id, { id, privateChannelMessages: true });
+    const since = (await ws.database.chatPlatforms.installation("default", id))?.privateChannelSince;
+    assert.ok(since, "the installation recorded the new consent time");
+    assert.equal(await incoming("install-consent-boundary", (since / 1000).toFixed(6), "Ambiguous profile consent"), 200);
     assert.equal(await incoming("late-before-consent", earlier, "Authored under old consent"), 200);
     await flush();
     assert.ok(!(await history()).messages.some((item: { text: string }) => ["Withdrawn", "Authored under old consent", "Ambiguous profile consent"].includes(item.text)));

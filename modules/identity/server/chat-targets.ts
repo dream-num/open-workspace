@@ -311,15 +311,21 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!await usable(row)) return finish(failure(row.tested?.why === "removed" ? "removed" : "connection_off"));
       let files: ChatForwardFile[] | undefined;
       if (delivery) {
-        if (!review) return finish(failure("not_allowed"));
-        const verified = await chat.forward?.()?.resolve(context, id, review);
-        if (!verified) return finish(failure("not_allowed"));
-        text = verified.text;
-        files = verified.files;
+        if (use.flow) {
+          if (use.purpose !== "flow" || !await chat.forward?.()?.allowFlow?.(context, id, use, text)) return finish(failure("not_allowed"));
+        } else {
+          if (!review) return finish(failure("not_allowed"));
+          const verified = await chat.forward?.()?.resolve(context, id, review);
+          if (!verified) return finish(failure("not_allowed"));
+          text = verified.text;
+          files = verified.files;
+        }
         await saveCheckpoint({ delivery });
       }
       // Check a standing rule after credential preparation, including bearer exchange and each step of an app send.
-      const authorize = review?.rule ? async () => {
+      const authorize = use.flow ? async () => {
+        if (!await chat.forward?.()?.allowFlow?.(context, id, use, text!)) throw new WorkspaceError("forbidden", "The flow or its destination no longer permits this delivery.");
+      } : review?.rule ? async () => {
         const current = await chat.forward?.()?.resolve(context, id, review);
         if (!current || current.text !== text) throw new WorkspaceError("forbidden", "The forwarding rule no longer permits this delivery.");
       } : undefined;
@@ -533,8 +539,8 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       const queued: QueuedSend[] = [];
       for (const found of await allowed(context, ids, use)) {
-        const payload: QueuedText = { id: found.id, text: use.delivery ? "" : text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}), ...(use.delivery ? { delivery: use.delivery, review: use.review } : {}) } };
-        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context, use.delivery ? { idempotencyKey: `forward:${use.delivery}` } : {})).id });
+        const payload: QueuedText = { id: found.id, text: use.review ? "" : text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}), ...(use.delivery ? { delivery: use.delivery, ...(use.review && { review: use.review }), ...(use.flow && { flow: use.flow }) } : {}) } };
+        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context, use.delivery ? { idempotencyKey: `${use.flow ? "flow-message" : "forward"}:${use.delivery}` } : {})).id });
       }
       return queued;
     },

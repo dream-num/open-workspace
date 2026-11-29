@@ -115,3 +115,18 @@ Proves: CAT-60 to CAT-66. A permitted mention about a workbook starts one run an
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## BR3. Forwarding one message
+
+The preview reads a single message under its sender's current Chat membership and resolves inside and outside recipients through their owning services. A repeated recipient is previewed once. A private Drive attachment remains a link with its unchanged permissions. The preview exposes each destination's readable links or refusal. The send path revalidates each unfinished native recipient and records provenance before live delivery. Outside tasks recheck source and audience at dispatch, retain a private attempt checkpoint, and record each terminal recipient and file mode in the audit. BAT-01/08 exercise native Me, a colleague, Slack and Feishu over HTTP and MCP on SQLite and PostgreSQL without a model. BAT-02 qualifies original uploads, committed native workbooks, stale previews after an edit, policy withdrawal and private upload staging on the Slack app, with protected links unchanged for the other recipients. The forwarding dialog and its source-link visibility are covered in production Chrome on both databases.
+
+BR9 still owns durable identity for genuine messages received through a paired outside conversation (BRG-052). The BRG-014 same-platform test depends on that real ingress.
+
+## BR7 automatic forwarding
+
+- [x] Let a manager select a fixed destination and supervise active rules through Space settings and the published capabilities.
+- [x] Deliver new messages in order through Matrix and the outside target queue, preserve original Drive access, and stop a revoked queued send before it reaches the endpoint.
+- [x] Show members the destination in the header and notify active managers of a stopped rule. Let administrators inspect, pause and remove rules and set per-source outside policy.
+- [ ] Complete chosen-group eligibility once the [space association](https://github.com/dream-num/open-workspace/issues/506#issuecomment-7249405867) is settled.
+
+BAT-05 covers the published HTTP/MCP, two database adapters, actual provider-boundary revocation, and a three-account desktop scenario in [the Chat recipient suite](../../tests/chat-recipients.spec.ts).

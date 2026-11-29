@@ -89,7 +89,8 @@ test("a draft is kept in the mailbox's Drafts as it is written, opened again, se
   assert.equal(published.find((event) => event.type === "mail.message.sent")?.data.draft, second.draft.id);
 
   // A reply's draft keeps its conversation; a draft written in the composer goes with the message sent from it.
-  const reply = await mail.draftSave(hedy, { mailbox: BOB, reply: arrived.messages[0].id, to: [ALICE], subject: "Re: Plan", text: "Agreed" });
+  const reply = await mail.draftSave(hedy, { mailbox: BOB, reply: arrived.messages[0].id, text: "Agreed" });
+  assert.deepEqual([reply.draft.to, reply.draft.subject], [[ALICE], "Re: Plan"]);
   assert.ok(reply.draft.inReplyTo);
   await mail.reply(hedy, { mailbox: BOB, message: arrived.messages[0].id, text: "Agreed", draft: reply.draft.id, keep: [] });
   assert.equal((await mail.search(hedy, { mailbox: BOB, folder: "drafts" })).total, 0);
@@ -105,6 +106,38 @@ test("a draft is kept in the mailbox's Drafts as it is written, opened again, se
 
   // Someone who may not use a mailbox keeps no draft in it.
   await assert.rejects(mail.draftSave(as("ada"), { mailbox: ALICE, subject: "Not mine" }), code("forbidden"));
+});
+
+test("new reply drafts default independent fields from the selected message without addressing unrelated people", async (t) => {
+  const url = await launch(t);
+  const { mail } = setUp(t, url);
+  const owner = as("hedy", "owner");
+  const authorization = `Basic ${Buffer.from(`${ALICE}%admin:${SECRET}`).toString("base64")}`;
+  const session = await (await fetch(`${url}/.well-known/jmap`, { headers: { authorization } })).json() as { primaryAccounts: Record<string, string> };
+  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
+  const source = await fetch(`${url}/jmap/`, { method: "POST", headers: { authorization, "content-type": "application/json" },
+    body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId, create: {
+      received: { mailboxIds: { inbox: true }, from: [{ email: BOB }], to: [{ email: ALICE }], cc: [{ email: "copy@example.com" }],
+        replyTo: [{ email: ALICE }, { email: "incomplete@" }, { email: "review@example.com" }], subject: "Re: Budget" },
+      outgoing: { mailboxIds: { sent: true }, from: [{ email: ALICE }], to: [{ email: BOB }], replyTo: [{ email: ALICE }], subject: "Plan" },
+    } }, "seed"]] }) });
+  const { methodResponses } = await source.json() as { methodResponses: [string, { created: Record<string, { id: string }> }, string][] };
+  const { received, outgoing } = methodResponses[0][1].created;
+
+  const save = (input: Pick<Parameters<typeof mail.draftSave>[1], "draft" | "to" | "subject" | "reply">) =>
+    mail.draftSave(owner, { mailbox: ALICE, text: "Editable text", ...input }).then(result => result.draft);
+  const first = await save({ reply: received.id });
+  assert.deepEqual([first.to, first.cc, first.bcc, first.subject, first.text], [["review@example.com"], [], [], "Re: Budget", "Editable text"]);
+  assert.deepEqual((await mail.draftGet(owner, { mailbox: ALICE, draft: first.id })).draft.to, first.to);
+  const own = await save({ reply: outgoing.id });
+  assert.deepEqual([own.to, own.subject], [[BOB], "Re: Plan"]);
+  const clearRecipients = await save({ reply: received.id, to: [] });
+  assert.deepEqual([clearRecipients.to, clearRecipients.subject], [[], "Re: Budget"]);
+  const clearSubject = await save({ reply: received.id, subject: "" });
+  assert.deepEqual([clearSubject.to, clearSubject.subject], [["review@example.com"], ""]);
+  const edit = await save({ draft: first.id, reply: outgoing.id });
+  assert.deepEqual([edit.to, edit.subject, edit.inReplyTo], [[], "", first.inReplyTo]);
+  assert.equal((await mail.search(owner, { mailbox: BOB })).total, 0);
 });
 
 test("folders and labels count their mail, labels are made, put on, taken off and deleted, and mail is archived, deleted and restored", async (t) => {

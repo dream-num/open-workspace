@@ -1,5 +1,6 @@
 import { actionOfSource, type TrackSource } from "@open-workspace/core/call";
 import type { DeviceProblem } from "./devices.ts";
+import type { ReplaceMicrophone } from "./noise.ts";
 import type { CallMedia } from "./session.ts";
 
 /*
@@ -45,8 +46,8 @@ export interface LocalMediaState {
   busy: LocalSource[];
   /** What the browser stopped delivering for now. */
   suspended: ("microphone" | "camera")[];
-  /** One's own picture and screen, for the page to show. */
-  tracks: { camera?: MediaStreamTrack; screen?: MediaStreamTrack };
+  /** Local capture tracks for the preview and this device's audio controls. */
+  tracks: { microphone?: MediaStreamTrack; camera?: MediaStreamTrack; screen?: MediaStreamTrack };
   /** Which way the camera faces, where that was chosen. */
   facing?: "user" | "environment";
   /** The devices chosen, by the browser's id: what is opened next, and the speaker the call is played through. */
@@ -72,6 +73,8 @@ export interface LocalMedia {
   join(on: { microphone: boolean; camera: boolean }, choice?: LocalChoice): void;
   /** Turns the microphone or the camera on or off. */
   toggle(source: "microphone" | "camera"): Promise<void>;
+  /** Swap processing on the current microphone without replacing or unmuting its producer. */
+  replaceMicrophone: ReplaceMicrophone;
   /** Starts or stops sharing a screen. */
   share(): Promise<void>;
   /** Turns a phone's camera to face the other way, in the same producer. */
@@ -280,7 +283,7 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
         camera: tracks.has("camera") ? "on" : "off",
         screen: tracks.has("screen") ? "on" : "off",
         busy: [...busy], suspended: [...suspended],
-        tracks: { ...(tracks.has("camera") ? { camera: tracks.get("camera") } : {}), ...(tracks.has("screen") ? { screen: tracks.get("screen") } : {}) },
+        tracks: { ...(tracks.has("microphone") ? { microphone: tracks.get("microphone") } : {}), ...(tracks.has("camera") ? { camera: tracks.get("camera") } : {}), ...(tracks.has("screen") ? { screen: tracks.get("screen") } : {}) },
         ...(choice.facing ? { facing: choice.facing } : {}),
         chosen: { ...(choice.microphone ? { microphone: choice.microphone } : {}), ...(choice.camera ? { camera: choice.camera } : {}), ...(choice.speaker ? { speaker: choice.speaker } : {}) },
         ...(problem ? { problem } : {}),
@@ -314,6 +317,39 @@ export function createLocalMedia(options: LocalMediaOptions): LocalMedia {
       changed();
       try { await settle(source, using); } catch (error) { if (tracks.has(source)) muted = true; throw error; }
     }),
+    async replaceMicrophone(before, open) {
+      let installed: MediaStreamTrack | undefined;
+      await act("microphone", async using => {
+        const current = () => session === using && tracks.get("microphone") === before && !!using.state().local.microphone;
+        if (!current() || before.readyState === "ended") return;
+        unwatch.get(before)?.();
+        unwatch.delete(before);
+        const enabled = before.enabled;
+        before.stop();
+        const next = await open(current);
+        if (!current()) { next?.stop(); return; }
+        if (!next) {
+          release("microphone");
+          await using.unpublish("microphone");
+          return;
+        }
+        next.enabled = enabled;
+        try {
+          await using.replace("microphone", next);
+        } catch (error) {
+          next.stop();
+          if (current()) { release("microphone"); await using.unpublish("microphone"); }
+          throw error;
+        }
+        if (!current()) { next.stop(); return; }
+        installed = next;
+        tracks.set("microphone", next);
+        watch("microphone", next);
+        if (next.muted) suspended.add("microphone"); else suspended.delete("microphone");
+        await settle("microphone", using);
+      });
+      return installed;
+    },
     share: () => act("screen", (using) => tracks.has("screen") ? turnOff("screen", using) : turnOn("screen", using)),
     flip: () => act("camera", (using) => switchTo("camera", { camera: undefined, facing: choice.facing === "environment" ? "user" : "environment" }, using)),
     async choose(kind, device) {

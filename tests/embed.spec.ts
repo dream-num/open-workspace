@@ -300,3 +300,55 @@ test("an app opens, edits and saves a document in its WebView without a browser 
     try { if (fileId) await remove(owner, fileId); } finally { await closeAccounts(accounts); }
   }
 });
+
+test("GAT-32: a missing translated catalog preserves the embedded host check and the granted picker", async ({ browser }) => {
+  const [owner] = await prepareAccounts(browser);
+  const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
+  const files: string[] = [];
+  const setting = async () => (await call<{ key: string; own?: { value: string[]; version: number } }[]>(owner, "admin.setting.list", { scope: "organization" })).find(row => row.key === originsKey)!.own;
+  const previous = await setting();
+  const allow = (value: string[] | undefined, expectedVersion: number) => call(owner, "admin.setting.change", { key: originsKey, value, expectedVersion });
+  let installedOrigin = false, faults = 0;
+  try {
+    await page.route(PAGE + "/assets/zh-CN-*.js", async route => {
+      const response = await route.fetch();
+      if ((await response.text()).includes('"workspace.embedHostRequired"')) {
+        faults++;
+        await route.fulfill({ status: 503, body: "Unavailable" });
+      } else await route.fulfill({ response });
+    });
+    await page.goto(new URL(embedRoutes.page("editor"), PAGE).href);
+    await expect(page.getByRole("alert")).toHaveText("Open this file picker or editor from your company application.");
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    const missing = await page.evaluate(() => (globalThis as unknown as { openWorkspaceMessages: { missing(): { id: string }[] } }).openWorkspaceMessages.missing().map(row => row.id));
+    expect(missing).toContain("workspace.embedHostRequired");
+    expect(missing).not.toContain("drive.moveToTrash");
+    expect(faults).toBe(1);
+
+    await allow([...(previous?.value ?? []), audience], previous?.version ?? 0);
+    installedOrigin = true;
+    for (const name of ["Granted catalog case", "Outside catalog case"]) {
+      const file = await call<{ id: string }>(owner, "office.document.create", { kind: "sheet", name });
+      files.push(file.id);
+    }
+    const grant = await call<EmbedGrant>(owner, "workspace.embed.issue", { audience, entry: "picker", access: "read", resourceIds: [files[0]] });
+    const picker = await openFrame(page, "picker", grant);
+    await expect(picker.getByRole("heading", { name: "Select a file" })).toBeVisible();
+    await expect(picker.getByRole("button", { name: "Outside catalog case" })).toHaveCount(0);
+    await picker.getByRole("button", { name: "Granted catalog case" }).click();
+    await picker.getByRole("button", { name: "Select", exact: true }).click();
+    await expect(page.locator("output")).toContainText(files[0]);
+    expect(faults).toBeGreaterThan(1);
+
+    await page.unrouteAll({ behavior: "wait" });
+    await page.goto(new URL(embedRoutes.page("editor"), PAGE).href);
+    await expect(page.getByRole("alert")).toHaveText("请从公司应用打开文件选择器或编辑器。");
+  } finally {
+    try {
+      if (installedOrigin) await allow(previous?.value, (await setting())!.version);
+      await remove(owner, ...files);
+    } finally {
+      try { await page.unrouteAll({ behavior: "wait" }); } finally { await closeAccounts([page, owner]); }
+    }
+  }
+});

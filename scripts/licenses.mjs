@@ -91,9 +91,9 @@ export function audit(listing) {
   return refused.sort();
 }
 
-function list(root, production) {
+export function list(root, production, standalone = false) {
   // On Windows pnpm is a .cmd file, which Node starts only through a shell; the command is fixed words, given whole.
-  const text = execSync(`pnpm licenses list --json${production ? " --prod" : ""}`, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const text = execSync(`pnpm${standalone ? " --ignore-workspace" : ""} licenses list --json${production ? " --prod" : ""}`, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return JSON.parse(text);
 }
 

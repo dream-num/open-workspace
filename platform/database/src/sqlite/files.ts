@@ -20,7 +20,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       preview = excluded.preview, media_type = excluded.media_type, size = excluded.size
     WHERE files.workspace_id = excluded.workspace_id
   `);
-  const taken = database.prepare("SELECT 1 FROM files WHERE id = ?1 UNION ALL SELECT 1 FROM drive_first_day_files WHERE guide = ?1 OR checklist = ?1");
+  const taken = database.prepare("SELECT 1 FROM files WHERE id = ?1 UNION ALL SELECT 1 FROM drive_first_day_files WHERE guide = ?1 OR checklist = ?1 UNION ALL SELECT 1 FROM drive_minutes_documents WHERE file_id = ?1");
   const setOwner = database.prepare("UPDATE files SET owner = ? WHERE workspace_id = ? AND id = ?");
   const remove = database.prepare("DELETE FROM files WHERE workspace_id = ? AND id = ?");
   const marks = database.prepare("SELECT file_id, starred, opened_at FROM file_marks WHERE workspace_id = ? AND user_id = ?");
@@ -48,6 +48,14 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     },
     withdrawFirstDay(workspace, user) {
       database.prepare("INSERT INTO drive_first_day_withdrawals (workspace_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(workspace, user);
+    },
+    minutesDocument(workspace, user, summary, revision) {
+      const row = database.prepare("SELECT file_id FROM drive_minutes_documents WHERE workspace_id=? AND user_id=? AND summary_id=? AND revision=?")
+        .get(workspace, user, summary, revision) as { file_id: string } | undefined;
+      return row?.file_id;
+    },
+    rememberMinutesDocument(workspace, user, summary, revision, file) {
+      database.prepare("INSERT INTO drive_minutes_documents (workspace_id,user_id,summary_id,revision,file_id) VALUES (?,?,?,?,?)").run(workspace, user, summary, revision, file);
     },
     firstDayPair(workspace, user) {
       return database.prepare("SELECT guide, checklist FROM drive_first_day_files WHERE workspace_id = ? AND user_id = ?").get(workspace, user) as FirstDayPair | undefined;
@@ -175,5 +183,5 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at, id LIMIT ?").all(now, limit) as UploadRow[]).map(storedUpload);
     },
   }, { readJoins: ["catalog", "teamDrives"] });
-  return { ...files, checklistTransaction: files.atomically };
+  return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };
 }

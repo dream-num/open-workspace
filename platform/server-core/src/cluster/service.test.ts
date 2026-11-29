@@ -103,6 +103,17 @@ test("CL-08: a machine of another version, or with other features, is refused wi
   assert.equal((await cluster.listTokens())[0].usesLeft, 3, "a refused machine does not use the token");
 });
 
+test("CL-03: local inference receives only its llm identity and cannot acquire store credentials", async () => {
+  const { cluster, claims } = setup({ database: "sqlite", objects: "local" });
+  const token = parseJoinToken((await cluster.createToken(olga, { roles: ["llm"] })).token)!;
+  await refused(cluster.join(makeJoinRequest(token, claims(["llm", "api"])).request), "role_not_allowed");
+  const request = makeJoinRequest(token, claims(["llm"]));
+  const answer = await cluster.join(request.request);
+  const given = openJoinAnswer(answer, token, request.request.claims, request.exchangeKey)!;
+  assert.deepEqual(given.environment, {});
+  assert.deepEqual((await cluster.view()).nodes.find(node => node.id === answer.node)?.roles, ["llm"]);
+});
+
 test("CL-03: a media machine receives no database, object store or secret key; an api machine receives them", async () => {
   const { cluster, claims } = setup();
   const first = await cluster.registerFirst({ name: "first", roles: ["api", "collab", "worker"], address: "10.0.0.1:3011", publicKey: makeJoinRequest({ cluster: "c", secret: "s".repeat(20), fingerprint: "f".repeat(20) }, claims(["api"])).request.claims.publicKey });

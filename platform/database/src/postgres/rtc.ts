@@ -1,4 +1,4 @@
-import type { RtcRepository } from "@open-workspace/rtc-server/repository";
+import type { AttendanceInterval, RtcRepository } from "@open-workspace/rtc-server/repository";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
   invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
@@ -12,6 +12,29 @@ const marks = (count: number, from = 1) => Array.from({ length: count }, (_, ind
 export function postgresRtc(database: PostgresDatabase): RtcRepository {
   const one = <Row, Out>(rows: Row[], read: (row: Row) => Out) => rows[0] === undefined ? undefined : read(rows[0]);
   return repositoryOf<RtcRepository>(database, {
+    async attendanceSetting(on, ws, call) {
+      const row = (await on.query<{ enabled: number; version: number }>("SELECT enabled,version FROM rtc_attendance WHERE workspace_id=$1 AND call_id=$2", [ws, call])).rows[0];
+      return row && { enabled: !!row.enabled, version: row.version };
+    },
+    async putAttendanceSetting(on, ws, call, setting) {
+      await on.query("INSERT INTO rtc_attendance (workspace_id,call_id,enabled,version) VALUES ($1,$2,$3,$4) ON CONFLICT (workspace_id,call_id) DO UPDATE SET enabled=excluded.enabled,version=excluded.version",
+        [ws, call, Number(setting.enabled), setting.version]);
+    },
+    async openAttendance(on, e, id, at) {
+      await on.query(`INSERT INTO rtc_attendance_intervals (workspace_id,call_id,id,endpoint_id,user_id,started_at)
+        SELECT workspace_id,call_id,$3,$4,$5,$6::bigint FROM rtc_attendance WHERE workspace_id=$1 AND call_id=$2 AND enabled=1 ON CONFLICT DO NOTHING`,
+        [e.workspace, e.call, id, e.id, e.user, at]);
+    },
+    async closeAttendance(on, ws, call, at, endpoint) {
+      await on.query("UPDATE rtc_attendance_intervals SET ended_at=GREATEST(started_at,$3) WHERE workspace_id=$1 AND call_id=$2 AND ended_at IS NULL" + (endpoint ? " AND endpoint_id=$4" : ""),
+        [ws, call, at, ...(endpoint ? [endpoint] : [])]);
+    },
+    async attendanceIntervals(on, ws, call) {
+      const result = await on.query<AttendanceInterval>(`SELECT i.user_id AS "user",p.name,i.started_at AS started,i.ended_at AS ended
+        FROM rtc_attendance_intervals i JOIN rtc_participants p ON p.workspace_id=i.workspace_id AND p.call_id=i.call_id AND p.user_id=i.user_id
+        WHERE i.workspace_id=$1 AND i.call_id=$2 AND i.ended_at IS NOT NULL ORDER BY i.user_id,i.started_at,i.ended_at`, [ws, call]);
+      return result.rows.map(row => ({ ...row, started: Number(row.started), ended: Number(row.ended) }));
+    },
     binding: async (on, workspace, id) => one((await on.query<BindingRow>("SELECT * FROM rtc_room_bindings WHERE workspace_id = $1 AND call_id = $2", [workspace, id])).rows, bindingRow),
     async putBinding(on, entry) {
       await on.query(`INSERT INTO rtc_room_bindings (${bindingColumns}) VALUES (${marks(13)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${bindingUpdate}`, bindingValues(entry));

@@ -15,6 +15,12 @@ import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "
  * provider is registered and no key reaches pi. One pi `Agent` is made for a run and dropped when it ends.
  */
 
+const replyBody = { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } };
+
+function requireReplyBody(body: unknown): asserts body is { text: string } {
+  if (!body || typeof body !== "object" || !("text" in body) || typeof body.text !== "string" || !body.text.trim()) throw new Error("The model returned an empty reply draft.");
+}
+
 const zero = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
 
 /** What pi knows of the model: only the use. Which model serves it is the models module's business. */
@@ -52,7 +58,11 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "context">): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "maxTurns">): StreamFn {
+  let requestedSource = false;
+  let requestedDraft = false;
+  let modelCalls = 0;
+  const usedToolCallIds = new Set<string>();
   return (model, transcript, options) => {
     const stream = createAssistantMessageEventStream();
     const partial: AssistantMessage = { role: "assistant", content: [], api: model.api, provider: model.provider, model: task.use, usage: zero(), stopReason: "stop", timestamp: Date.now() };
@@ -74,15 +84,62 @@ export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "
       };
       try {
         const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
+        const source = task.sourceRead;
+        const reads = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry.toolCallId] : []) : [];
+        const needsSource = source && !reads.length;
+        if (needsSource && requestedSource) throw new Error("The selected content could not be read. Select it again and retry.");
+        const draft = source?.replyDraft;
+        if (requestedDraft) throw new Error("The reply draft could not be saved.");
+        const compose = draft && !needsSource;
+        const chatReply = source?.replyToChat && reads.length > 0;
+        const offered = needsSource ? tools.filter(tool => tool.name === source.name) : tools;
+        const messages = modelMessages(transcript.messages);
+        if (chatReply) messages.push({ role: "user", content: "In the text field write only my reply to the last message. Respond to the sender in my own words using details of what they said." });
+        const request = { use: task.use, messages, ...(source && { authorize: () => source.authorize(reads) }),
+          priority: "interactive" as const, ...(options?.signal ? { signal: options.signal } : {}) };
+        modelCalls += 1;
         const answer = await models.generate({
-          use: task.use, messages: modelMessages(transcript.messages), ...(tools.length ? { tools } : {}), priority: "interactive",
-          ...(options?.signal ? { signal: options.signal } : {}), onText: add,
+          ...request,
+          ...(offered.length && !chatReply && { tools: offered }),
+          ...(chatReply && { output: replyBody }),
+          ...(!needsSource && !compose && !chatReply && { onText: add }),
         }, task.context);
-        // A model that did not stream gives its text at the end.
-        if (!text && answer.text) add(answer.text);
+        if (chatReply) {
+          if (answer.toolCalls.length) throw new Error("The model returned a tool call instead of a Chat reply.");
+          const body = answer.output;
+          requireReplyBody(body);
+          add(body.text);
+        } else if (!needsSource && !compose && !text && answer.text) add(answer.text);
+        let calls = answer.toolCalls;
+        if (compose) {
+          const proposed = calls.length === 1 && calls[0].name === draft.name ? calls[0] : undefined;
+          let body = proposed?.input;
+          if (!proposed) {
+            if (modelCalls >= task.maxTurns) throw new Error("The model call limit was reached before the reply could be prepared.");
+            const result = await models.generate({ ...request,
+              messages: [...messages, { role: "user", content: "Write the actual email reply to the sender in the text field. Return only the proposed email body in that field." }],
+              output: replyBody,
+            }, task.context);
+            body = result.output;
+          }
+          requireReplyBody(body);
+          if (proposed && (("mailbox" in body && body.mailbox !== draft.input.mailbox) || ("reply" in body && body.reply !== draft.input.reply))) throw new Error("The proposed reply belongs to a different conversation.");
+          requestedDraft = true;
+          calls = [{ id: proposed?.id ?? randomUUID(), name: draft.name, input: { ...draft.input, text: body.text } }];
+        } else if (needsSource && (!calls.length || calls.some(call => tools.some(tool => tool.name === call.name && tool.name !== source.name)))) {
+          // The user explicitly requested this selection. Run its checked capability through the ordinary tool gates.
+          requestedSource = true;
+          calls = [{ id: randomUUID(), name: source.name, input: source.input }];
+        }
+        if (source) {
+          for (const call of calls) {
+            if (typeof call.id !== "string" || !call.id.trim() || usedToolCallIds.has(call.id)) throw new Error("The model returned an invalid or repeated tool call ID.");
+            usedToolCallIds.add(call.id);
+          }
+        }
         const written = text as TextContent | undefined;
         if (written) stream.push({ type: "text_end", contentIndex: partial.content.indexOf(written), content: written.text, partial });
-        for (const call of answer.toolCalls) {
+        for (const call of calls) {
           const toolCall: PiToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: (call.input && typeof call.input === "object" ? call.input : {}) as JsonObject };
           partial.content.push(toolCall);
           const at = partial.content.length - 1;
@@ -92,7 +149,7 @@ export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "
         const input = answer.usage.inputTokens ?? 0;
         const output = answer.usage.outputTokens ?? 0;
         partial.usage = { ...zero(), input, output, totalTokens: input + output };
-        partial.stopReason = answer.toolCalls.length ? "toolUse" : answer.finish === "length" ? "length" : "stop";
+        partial.stopReason = calls.length ? "toolUse" : answer.finish === "length" ? "length" : "stop";
         stream.push({ type: "done", reason: partial.stopReason, message: partial });
       } catch (error) {
         partial.stopReason = options?.signal?.aborted ? "aborted" : "error";
@@ -115,7 +172,7 @@ function piTool(tool: AgentTool): PiTool<object> {
   };
 }
 
-export function piProvider(models: ModelService): AgentProvider {
+export function piProvider(models: Pick<ModelService, "generate">): AgentProvider {
   return {
     id: "pi",
     // pi streams, calls tools and stops; a run lives in this process, so it is not resumed after a restart, and it
@@ -128,6 +185,8 @@ export function piProvider(models: ModelService): AgentProvider {
         { role: "user", content: prompt, timestamp: index },
         { role: "assistant", content: [{ type: "text", text: answer }], api: model.api, provider: model.provider, model: task.use, usage: zero(), stopReason: "stop", timestamp: index },
       ]);
+      const texts: string[] = [];
+      let savedReply: string | undefined;
       let turns = 0;
       let limited = false;
       let aborted = false;
@@ -146,9 +205,15 @@ export function piProvider(models: ModelService): AgentProvider {
         async afterToolCall({ toolCall, args, result, isError }) {
           const tool = byName.get(toolCall.name);
           if (tool) await hooks.after({ id: toolCall.id, tool, input: args }, { text: textOf(result.content), isError });
+          if (!isError && task.sourceRead?.replyDraft?.name === toolCall.name && args && typeof args === "object" && "text" in args && typeof args.text === "string") savedReply = args.text;
           return undefined;
         },
         async finishTurn({ message }) {
+          if (savedReply !== undefined) {
+            texts.push(savedReply);
+            hooks.event({ type: "text.done", message: randomUUID(), text: savedReply });
+            return { action: "end" };
+          }
           turns += 1;
           if (message.stopReason !== "toolUse" || turns < task.maxTurns) return undefined;
           limited = true;
@@ -156,7 +221,6 @@ export function piProvider(models: ModelService): AgentProvider {
         },
       });
       let message = randomUUID();
-      const texts: string[] = [];
       agent.subscribe((event) => {
         if (event.type === "message_start" && event.message.role === "assistant") message = randomUUID();
         else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
@@ -178,6 +242,7 @@ export function piProvider(models: ModelService): AgentProvider {
         const last = [...agent.state.messages].reverse().find((entry) => entry.role === "assistant") as AssistantMessage | undefined;
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (last?.stopReason === "error") return { answer: answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
+        if (task.sourceRead && limited && !texts.length) return { answer: "", state: "failed" as const, error: "The assistant could not finish using the selected content." };
         return { answer: answer(), state: "done" as const, ...(limited ? { error: `It stopped after ${task.maxTurns} model calls. Ask it to go on.` } : {}) };
       }, (error: unknown) => ({ answer: answer(), state: aborted ? "cancelled" as const : "failed" as const, error: error instanceof Error ? error.message : String(error) }));
       return {

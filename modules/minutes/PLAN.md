@@ -3,6 +3,6 @@
 | Package | Deliverable |
 | --- | --- |
 | R1 | Registered feature and public contracts; RAT-36 covers its install combinations |
-| R7 | Summary, evidence and edits |
+| R7 | Private, structured minutes and playback of verified citations work through the recording reader. Each point supports revision-checked edits and the draft can be exported as Markdown or copied into a private editable Doc with its source citations. Cited relative deadlines use the retained recording zone, and an editor can confirm or clear the action’s date and owner. Opening an older transcript also opens the minutes and native Doc bound to that version. Generating from a correction makes a separate private draft. |
 
 RAT-36 covers installation with and without this feature. See the [requirements and acceptance scenarios](../../docs/requirements-rtc-meet.md).

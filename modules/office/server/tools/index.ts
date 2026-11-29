@@ -1,9 +1,11 @@
+import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { minutesDocumentTool } from "./minutes-document.ts";
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, DOCUMENTS, FIRST_DAY_FILES } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
 import { IDENTITY } from "@open-workspace/server-core/identity";
@@ -21,7 +23,7 @@ import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, type OfficeKind } from "./define.ts";
-import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
+import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
@@ -80,8 +82,14 @@ const sheetView = {
   required: ["sheets", "sheet", "range", "values"],
 };
 
+const documentRange = {
+  type: "object", required: ["start", "end", "revision"], additionalProperties: false,
+  description: "The editor's selection in UTF-16 offsets, start inclusive and end exclusive, in its saved revision.",
+  properties: { start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 1 }, revision: { type: "integer", minimum: 0 }, segment: { type: "string", description: "A header or footer id. Omit for the main body." } },
+};
+
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -151,14 +159,14 @@ export const office: ServerModule = {
         const content = await initialContent(license, file, { rows, text });
         return documents.create(owner, file, content, (entry) => savedResult(entry.id, entry));
       }),
-      capability<{ id: string; sheet?: string; range?: string }>({
+      capability<{ id: string; sheet?: string; range?: string; sheetId?: string; includeSheets?: boolean }>({
         ...query, id: "office.sheet.read",
         acts: [{ act: "read", resource: "drive.file", target: "id" }],
-        description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell.",
-        input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." } } },
+        description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell. Set includeSheets to false to omit the workbook inventory.",
+        input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." }, sheetId: { type: "string", minLength: 1, description: "Stable native worksheet id. If a name is given, it must still belong to this id." }, includeSheets: { type: "boolean", description: "Include worksheet names and dimensions. Defaults to true." } } },
         output: sheetView,
-      }, ({ id: given, sheet: name, range }, context) => inWorkbook(context, given, undefined,
-        (_api, workbook) => readSheet(workbook, present(name), present(range)))),
+      }, ({ id: given, sheet: name, range, sheetId, includeSheets }, context) => inWorkbook(context, given, undefined,
+        (_api, workbook) => readSheet(workbook, present(name), present(range), { sheetId, includeSheets }))),
       capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
         ...command, id: "office.sheet.write", acts: [{ act: "edit", resource: "drive.file", target: "id" }], idempotent: true,
         description: "Writes rows of cells into a spreadsheet, starting at one cell and going right and down. A cell is text, a number, true or false, or null to empty it; text that starts with = is a formula. A sheet that is named and does not exist is added. Answers with the cells written, formulas worked out.",
@@ -190,30 +198,35 @@ export const office: ServerModule = {
         output: { type: "object", properties: { sheets: sheetView.properties.sheets }, required: ["sheets"] },
       }, ({ id: given, sheet: name, change, at, count, name: title }, context) => inWorkbook(context, given, "office.sheet.reshape",
         (api, workbook) => reshape(api, workbook, present(name), change, { at, count, name: present(title) }))),
-      capability<{ id: string }>({
+      capability<{ id: string; range?: DocumentRange }>({
         ...query, id: "office.doc.read",
         acts: [{ act: "read", resource: "drive.file", target: "id" }],
-        description: "Reads the text of a doc or a smart doc, a paragraph per line. Headings start with #. Lists and tables come as plain lines, a line per item or cell.",
-        input: { type: "object", required: ["id"], properties: { id } },
+        description: "Reads a doc or smart doc. With an editor selection, returns only its plain text at the given revision. Without one, returns the whole document, a paragraph per line, headings starting with #, and lists and tables as lines.",
+        input: { type: "object", required: ["id"], properties: { id, range: documentRange } },
         output: { type: "string" },
-      }, async ({ id: given }, context) => {
+      }, async ({ id: given, range }, context) => {
         const file = await fileOf(context, given, "doc", "smartdoc");
-        const { snapshot } = await (collaboration ?? documents).read(callerOf(context), file.id);
+        const { snapshot, revision } = await (collaboration ?? documents).read(callerOf(context), file.id);
+        if (range) {
+          requireRangeRevision(range, revision);
+          return selectedText(snapshot, range);
+        }
         const text = snapshot === undefined ? "" : textOf(snapshot);
         // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
         return text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
       }),
-      capability<{ id: string; text: string; mode?: "append" | "replace" }>({
+      capability<{ id: string; text: string; mode?: "append" | "replace" | "selection"; range?: DocumentRange }>({
         ...command, id: "office.doc.write", idempotent: false,
         acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-        description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. Answers with the document's text afterwards.",
+        description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. With an editor range, rewrites only that passage at its saved revision and returns only the replacement. Other modes answer with the whole document text.",
         input: {
           type: "object", required: ["id", "text"],
-          properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace"], description: "Left out, it is append." } },
+          properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace", "selection"], description: "Defaults to selection with a range, otherwise append." }, range: documentRange },
         },
         output: { type: "string" },
-      }, async ({ id: given, text: content, mode = "append" }, context) => {
-        const written = present(content);
+      }, async ({ id: given, text: content, range, mode = range ? "selection" : "append" }, context) => {
+        if ((mode === "selection") !== Boolean(range)) throw new WorkspaceError("invalid_input", "Selection mode requires a range. Other modes do not accept a range.");
+        const written = present(range ? content.replace(/\r\n?/g, "\n") : content);
         if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");
         const owner = callerOf(context);
         const file = await fileOf(context, given, "doc", "smartdoc");
@@ -221,6 +234,7 @@ export const office: ServerModule = {
           const { snapshot: before, revision } = await collaboration.read(owner, file.id);
           const document = openDocument(api, file.id, file.name, before);
           const { mutations } = await recorded(api, async () => {
+            if (range) return revisePassage(document, range, written, revision);
             if (mode !== "replace") return appendText(document, written);
             // The new content is made beside the document, then put in its place as one edit.
             const scratch = `${file.id}-${randomUUID()}`;
@@ -229,7 +243,7 @@ export const office: ServerModule = {
             await replaceContent(api, document, next);
           });
           const changes = ofUnit(mutations, file.id);
-          const output = textOf(document.save());
+          const output = range ? written : textOf(document.save());
           if (changes.length) await submitToolChange(collaboration, context, file.id, changes, revision, { capability: "office.doc.write", kind: file.kind }, output);
           return output;
         });
@@ -243,11 +257,12 @@ export const office: ServerModule = {
           } else {
             document = before !== undefined ? openDocument(api, file.id, file.name, before)
               : modern ? emptySmartDocument(api, file.id, file.name) : newDocument(api, file.id, file.name, undefined);
-            appendText(document, written);
+            if (range) revisePassage(document, range, written, revision);
+            else appendText(document, written);
           }
           // What is replaced is the text; what else the file carried, such as its comments, stays with it.
           const snapshot = keepResources(document.save(), before);
-          const output = textOf(snapshot);
+          const output = range ? written : textOf(snapshot);
           await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision, async (entry) => {
             await savedResult(entry.id, output);
             await changed(context, "office.doc.write", entry, contentRevision(entry));
@@ -294,6 +309,8 @@ export const office: ServerModule = {
     const reopen = firstDay && tasks ? liveChecklists({ files: firstDay, documents, collaboration: main, tasks, events, license,
       setup: () => services.find(SETUP), identity: () => services.find(IDENTITY) }) : undefined;
     const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license, setup: () => services.find(SETUP), reopen }) : [];
-    return { capabilities: [...queued, ...own, ...review, ...samples] };
+    const minutes = services.find(MINUTES_DOCUMENTS);
+    const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
+    return { capabilities: [...queued, ...own, ...review, ...samples, ...meetingDocuments] };
   },
 };

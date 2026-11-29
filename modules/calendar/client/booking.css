@@ -1,0 +1,22 @@
+.cb-guest { box-sizing: border-box; min-height: 100dvh; padding: 48px 24px; color: var(--ow-color-on-surface); background: var(--ow-color-surface, #fff); font: 400 16px/1.5 var(--ow-font-family-body); }
+.cb-panel { box-sizing: border-box; width: min(100%, 864px); margin: 0 auto; padding: 32px 40px; border: 1px solid var(--ow-color-outline-variant); border-radius: 16px; overflow-wrap: anywhere; }
+.cb-panel h1, .cb-panel h2 { margin: 0 0 12px; font-family: var(--ow-font-family-display); font-weight: 500; }
+.cb-panel h1 { font-size: 28px; line-height: 36px; }
+.cb-panel h2 { margin-top: 24px; font-size: 20px; line-height: 28px; }
+.cb-panel p { margin: 8px 0 16px; }
+.cb-description { white-space: pre-wrap; }
+.cb-panel label { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 500; }
+.cb-panel input, .cb-panel select { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 12px; min-height: 44px; border: 1px solid var(--ow-color-outline); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
+.cb-panel button { min-height: 44px; padding: 7px 16px; border: 1px solid var(--ow-color-outline); border-radius: 22px; background: transparent; color: var(--ow-color-primary, #0b57d0); font: 500 14px/20px var(--ow-font-family-body); cursor: pointer; }
+.cb-panel button:focus-visible, .cb-panel input:focus-visible, .cb-panel select:focus-visible { outline: 2px solid var(--ow-color-primary, #0b57d0); outline-offset: 2px; }
+.cb-panel .cb-primary { border-color: transparent; background: var(--ow-color-primary, #0b57d0); color: var(--ow-color-on-primary, #fff); }
+.cb-panel button:disabled { opacity: .55; cursor: default; }
+.cb-panel form { display: grid; gap: 16px; max-width: 500px; }
+.cb-settings { display: grid; grid-template-columns: minmax(140px, 200px) minmax(180px, 280px); gap: 16px; margin-top: 24px; }
+.cb-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.cb-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; }
+@media (max-width: 540px) {
+  .cb-guest { padding: 16px 12px; }
+  .cb-panel { padding: 20px 16px; }
+  .cb-settings { grid-template-columns: 1fr; gap: 12px; }
+}

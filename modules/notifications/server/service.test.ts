@@ -249,6 +249,21 @@ test("the notification is rendered in the recipient's language and zone", async 
   await assert.rejects(service.notify(as("ada"), { recipients: ["bob"], app: "calendar", category: "invitation", key: "k", title: { id: "calendar.nothing" } }), /is in no catalog/);
 });
 
+test("one stored notification formats its count for each reader's region (GAT-09)", async (context) => {
+  const { service, close } = await setUp();
+  context.after(close);
+  service.catalog("calendar", { "en-US": { "calendar.guests": "{count, plural, one {# guest} other {# guests}}" } });
+  await service.notify(as("ada"), {
+    recipients: ["bob", "carol"], app: "calendar", category: "invitation", key: "guests",
+    title: { id: "calendar.guests", params: { count: 1003 } },
+  });
+  for (const [user, region, expected] of [["bob", "de-DE", "1.003 guests"], ["carol", "en-US", "1,003 guests"]]) {
+    const localization = deriveContext({ uiLocale: "en-US", formatLocale: region, timeZone: "UTC" }).context;
+    const { notifications } = await service.list(as(user, { localization }), {});
+    assert.equal(notifications[0].title, expected);
+  }
+});
+
 test("a call rings on a closed phone and stops ringing: a VoIP push for CallKit, a time-sensitive alert without it, a data message on Android (RTC-056)", async (context) => {
   const { service, work, clock, close } = await setUp();
   context.after(close);

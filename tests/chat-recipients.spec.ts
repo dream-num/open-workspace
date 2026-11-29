@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * The conversation with oneself (BRG-012) and the recipient picker every app shares (BRG-011), as people see them in
@@ -141,3 +141,144 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await ada.setViewportSize({ width: 1440, height: 900 });
   });
 }
+
+test("BRG-010 and BRG-015: forward one private message with a note, preview it and open its source only as a reader", async ({ browser }, info) => {
+  const [, ada, grace] = accounts;
+  const own = await call<Conversation>(ada, "chat.conversation.self", {});
+  const text = `Source for forwarding ${Date.now()}`;
+  const file = await make(ada, "doc", `Private figures ${Date.now()}`);
+  const sent = await call<Message>(ada, "chat.message.send", { conversation: own.id, text, files: [file] });
+  await visit(ada, `#/chat/c/${encodeURIComponent(own.id)}?message=${encodeURIComponent(sent.id)}`);
+  const source = message(timeline(ada), text);
+  await source.hover();
+  await source.getByRole("button", { name: "More options" }).click();
+  const forwardAction = source.getByRole("button", { name: "Forward", exact: true });
+  await expect(forwardAction).toBeVisible();
+  const menu = source.locator(".ch-forward-options .popover-items");
+  expect((await menu.boundingBox())!.width).toBeGreaterThanOrEqual(183);
+  await forwardAction.click();
+  const dialog = ada.getByRole("dialog", { name: "Forward", exact: true });
+  const picker = dialog.getByRole("combobox", { name: "Recipients" });
+  await picker.click();
+  await dialog.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
+  await picker.fill("Grace Hopper");
+  await dialog.getByRole("option").filter({ hasText: "Grace Hopper" }).first().click();
+  const note = `Please look at these numbers ${sent.id}`;
+  await dialog.getByRole("textbox", { name: "Add a note (optional)" }).fill(note);
+  await dialog.getByRole("button", { name: "Preview forward" }).click();
+  const colleague = dialog.getByRole("region", { name: "Grace Hopper" });
+  await expect(colleague).toContainText(note);
+  await expect(colleague).toContainText(text);
+  await expect(colleague).toContainText("Some recipients may need access to this file.");
+  await info.attach("forward-preview", { contentType: "image/png", body: await dialog.screenshot() });
+  await dialog.getByRole("button", { name: "Send forward" }).click();
+  await expect(colleague.getByRole("status")).toHaveText("Delivered");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  const selfCopy = message(timeline(ada), note);
+  await expect(selfCopy).toContainText("Forwarded from");
+  await expect(selfCopy.getByRole("link", { name: "Open original message" })).toHaveAttribute("href", new RegExp(encodeURIComponent(sent.id)));
+  const rooms = await call<(Conversation & { people: { name: string }[] })[]>(grace, "chat.conversation.list", {});
+  const direct = rooms.find(room => room.kind === "direct" && room.people.some(person => person.name === "Ada Lovelace"))!;
+  await visit(grace, `#/chat/c/${encodeURIComponent(direct.id)}`);
+  const received = message(timeline(grace), note);
+  await expect(received).toContainText(text);
+  await expect(received).toContainText("Forwarded from");
+  await expect(received.getByRole("link", { name: "Open original message" })).toHaveCount(0);
+  const protectedLink = received.locator(`a[href*="/file/${file}"]`);
+  const anonymous = await browser.newPage();
+  try {
+    await anonymous.goto((await protectedLink.getAttribute("href"))!);
+    await expect(anonymous.getByRole("link", { name: "Continue with Test directory" })).toBeVisible();
+  } finally { await anonymous.close(); await remove(ada, file); }
+});
+
+test("BRG-035: an administrator saves forward size and target policy independently on a phone", async ({}, info) => {
+  const [hedy] = accounts;
+  await hedy.setViewportSize({ width: 390, height: 844 });
+  await visit(hedy, "#/admin/p/chat.overview");
+  const policy = hedy.getByRole("region", { name: "Forwarding file copies" });
+  const all = policy.getByRole("checkbox", { name: "All targets that accept file copies" });
+  const limit = policy.getByRole("spinbutton", { name: "Maximum bytes per file (0 for links only)" });
+  await expect(all).toBeVisible();
+  const originalAll = await all.isChecked();
+  const originalSize = await limit.inputValue();
+  async function clickSave(name: string) {
+    const response = hedy.waitForResponse(reply => reply.url().includes("/capabilities/admin.setting.change") && reply.request().method() === "POST");
+    await policy.getByRole("button", { name }).click();
+    expect((await response).ok()).toBe(true);
+    await expect(limit).toBeEnabled();
+  }
+  try {
+    await all.setChecked(!originalAll);
+    await limit.fill("65536");
+    await clickSave("Save file size limit");
+    await expect(all).toBeChecked({ checked: !originalAll });
+    await clickSave("Save allowed targets");
+    await visit(hedy, "#/admin/p/chat.overview");
+    await expect(limit).toHaveValue("65536");
+    await expect(all).toBeChecked({ checked: !originalAll });
+    const bounds = await policy.boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+    await info.attach("forward-copy-policy-phone", { contentType: "image/png", body: await policy.screenshot() });
+  } finally {
+    await all.setChecked(originalAll);
+    await clickSave("Save allowed targets");
+    await limit.fill(originalSize);
+    await clickSave("Save file size limit");
+  }
+});
+
+test("BAT-05: space managers set a standing destination, members see it and an administrator pauses it", async ({}, info) => {
+  const [admin, manager, member] = accounts;
+  const name = `Sales ${Date.now()}`;
+  const colleague = (await call<{ results: { id: string }[] }>(manager, "organization.people.search", { query: "Grace Hopper", kinds: ["person"] })).results[0];
+  const source = await call<Conversation>(manager, "chat.conversation.create", { kind: "space", name, people: [colleague.id] });
+  const destination = await call<Conversation>(manager, "chat.conversation.create", { kind: "space", name: `${name} reports`, people: [colleague.id] });
+  await Promise.all([visit(manager, `#/chat/c/${source.id}`), visit(member, `#/chat/c/${source.id}`)]);
+  const managerHeader = manager.locator(".ch-conversation-head");
+  await managerHeader.getByRole("button", { name: "More options" }).click();
+  await manager.getByRole("button", { name: "Space settings" }).click();
+  await manager.getByRole("dialog", { name: "Space settings" }).getByRole("button", { name: "Automatic forwarding" }).click();
+  const panel = manager.getByRole("dialog", { name: "Automatic forwarding" });
+  await panel.getByRole("combobox", { name: "Forward new messages to" }).fill(destination.name);
+  await panel.getByRole("option").filter({ hasText: destination.name }).click();
+  await panel.getByRole("button", { name: "Enable forwarding" }).click();
+  await expect(panel).toContainText(`${name} → ${destination.name}`);
+  await expect(panel).toContainText("Grace Hopper");
+  await expect(panel).toContainText("Ada Lovelace");
+  const dialogBounds = await panel.boundingBox();
+  expect(dialogBounds!.width).toBeGreaterThan(200);
+  await info.attach("Automatic forwarding settings", { body: await panel.screenshot(), contentType: "image/png" });
+  await panel.getByRole("button", { name: "Close" }).click();
+  const badge = member.locator(".ch-conversation-head").getByRole("button", { name: `Forwarding to ${destination.name}` });
+  await expect(badge).toBeVisible();
+  const header = member.locator(".ch-conversation-head");
+  const heading = await header.getByRole("heading", { name, exact: true }).boundingBox();
+  const frame = await header.boundingBox();
+  const badgeBounds = await badge.boundingBox();
+  expect(heading!.y).toBeGreaterThanOrEqual(frame!.y);
+  expect(badgeBounds!.y + badgeBounds!.height).toBeLessThanOrEqual(frame!.y + frame!.height);
+  await badge.click();
+  const readonly = member.getByRole("dialog", { name: "Automatic forwarding" });
+  await expect(readonly.getByRole("button", { name: "Pause forwarding" })).toHaveCount(0);
+  await readonly.getByRole("button", { name: "Close" }).click();
+  const text = `Live message ${name}`;
+  const box = manager.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill(text); await box.press("Enter");
+  await expect.poll(async () => (await call<{ messages: Message[] }>(member, "chat.message.list", { conversation: destination.id })).messages.filter(post => post.text === text).length).toBe(1);
+  await visit(admin, "#/admin/p/chat.overview");
+  const routes = admin.getByRole("group", { name: "Allowed destinations", exact: true });
+  await routes.getByRole("checkbox", { name: "Any target its own audience allows" }).uncheck();
+  const sources = routes.getByRole("combobox", { name: "Source conversation", exact: true });
+  await sources.selectOption(source.id);
+  await expect(sources).toHaveValue(source.id);
+  await expect(sources.locator("option").filter({ hasText: destination.name })).toHaveCount(1);
+  // The source filter is only a local draft. The organization's persisted policy is untouched by this browser.
+  const adminRule = admin.getByRole("listitem").filter({ hasText: `${name} → ${destination.name}` });
+  await adminRule.getByRole("button", { name: "Pause forwarding" }).click();
+  await expect(adminRule).toContainText("Paused");
+  await expect(badge).toHaveCount(0);
+  await adminRule.getByRole("button", { name: "Remove", exact: true }).click();
+  await adminRule.getByRole("button", { name: "Remove this rule" }).click();
+  await expect(adminRule).toHaveCount(0);
+});

@@ -107,12 +107,18 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     one.add(first.entry);
     two.add(second.entry);
     first.failing.add("a");
-    await one.round();
-    await until(() => first.holds() === 1, "held once");
+    // As in the worker, take another round when a slow acquisition outlives its local deadline.
+    await until(async () => {
+      await one.round();
+      return first.holds() === 1;
+    }, "held once");
     // The first is not renewed again: paused, cut off, or killed without giving its lease back.
     await wait(leaseMs + 20);
-    await two.round();
-    await until(() => second.open.has("a"), "the second takes it over once the lease lapsed");
+    const takeOver = async () => {
+      await two.round();
+      return second.open.has("a");
+    };
+    await until(takeOver, "the second takes it over once the lease lapsed");
     assert.ok(second.fences.get("a")![0] > first.fences.get("a")![0]);
     // When the first wakes from its wait, its deadline has passed: it opens nothing again.
     first.failing.delete("a");
@@ -120,7 +126,7 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     assert.equal(first.holds(), 1, "never held again");
     assert.deepEqual(one.held("test"), []);
     // Its next round finds the lease another's, renewed meanwhile, and touches nothing.
-    await two.round();
+    await until(takeOver, "the second holds the renewed lease");
     await one.round();
     assert.equal((await two.leaseOf("test", "a"))?.holder, "two");
     assert.equal(first.open.size, 0);

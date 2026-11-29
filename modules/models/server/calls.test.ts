@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
@@ -40,6 +40,7 @@ const uses = new Map([
   declared({ id: "minutes.summary", kind: "chat", label: "Summaries", description: "Summarizes a meeting." }),
   declared({ id: "knowledge.embedding", kind: "embedding", label: "Search", description: "Turns passages into vectors.", priority: "batch" }),
   declared({ id: "translation.document", kind: "translation", label: "Document translation", description: "Translates content." }),
+  declared({ id: "transcription.speech", kind: "transcription", label: "Recording", description: "Transcribes a recorded meeting.", priority: "batch" }),
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
   declared({ id: "copilot.speech", kind: "speech", label: "Read aloud", description: "Reads an answer aloud." }),
 ]);
@@ -366,4 +367,59 @@ test("a speech model that fails is not answered for: the next model of the use r
   // By which of the use's models each attempt was, since two attempts may be recorded within one millisecond.
   assert.deepEqual((await repository.usage("default", { limit: 10 })).sort((left, right) => left.attempt - right.attempt).map((record) => [record.attempt, record.model, record.outcome]),
     [[0, "tts-1", "failed"], [1, "tts-1-hd", "done"]]);
+});
+
+
+test("a changed source stops a queued text prompt before either provider receives it", async () => {
+  const { service } = await setUp();
+  const before = [await asked("gpt-4.1"), await asked("gpt-4.1-mini")];
+  await assert.rejects(service.generate({ use: "minutes.summary", messages: [{ role: "user", content: "A private opening." }],
+    authorize: async () => { throw new WorkspaceError("forbidden", "The shared source changed."); } }, context), { code: "forbidden" });
+  assert.deepEqual([await asked("gpt-4.1"), await asked("gpt-4.1-mini")], before);
+});
+
+test("a recording job sends its Opus file to the selected speech queue and retains measured usage and provider anchors", async () => {
+  const { service, calls, repository } = await setUp();
+  const model = "whisper-1", use = "transcription.speech";
+  await repository.putModel({ connection: "c1", model, name: "Recording speech", capabilities: ["transcription"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use, model: { connection: "c1", model }, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  // 120 ms of mono silence encoded with the same Ogg/Opus muxer used by the recorder.
+  const bytes = Buffer.from("T2dnUwACAAAAAAAAAADoUpjmAAAAADbUWz8BE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAOhSmOYBAAAArdm46gE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAwAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABLgXAAAAAAAA6FKY5gIAAADNDswsBwMDAwMDAwP4//74//74//74//74//74//74//4=", "base64");
+  const audio = { bytes, mediaType: "audio/ogg" as const, durationMs: 120, authorize: async () => {} };
+  const job = { ...context, taskId: "recording-speech" };
+  await assert.rejects(service.transcribe({ use, audio }, context), /PCM/);
+  await assert.rejects(calls.recording({ use, audio }, job, 10, () => {}), /PCM/);
+  await assert.rejects(service.transcribe({ use, audio: { ...audio, bytes: bytes.subarray(8) } }, job), /Opus/);
+  assert.deepEqual(await asked(model), []);
+  let entered!: () => void, release!: () => void;
+  const reviewing = new Promise<void>(resolve => { entered = resolve; });
+  const changed = new Promise<void>(resolve => { release = resolve; });
+  const revoked = service.transcribe({ use, audio: { ...audio, authorize: async () => {
+    entered();
+    await changed;
+    throw new WorkspaceError("forbidden", "Recording access was removed.");
+  } } }, job);
+  await reviewing;
+  assert.deepEqual(await asked(model), []);
+  release();
+  await assert.rejects(revoked, /Recording access was removed/);
+  assert.deepEqual(await asked(model), []);
+  const answer = await service.transcribe({ use, audio }, job);
+  assert.deepEqual(answer, { text: "A short meeting.", language: "en", seconds: 0.12, segments: [{ start: 0.01, end: 0.08, text: "A short meeting." }] });
+  const requests = await control("requests") as { model: string; file: string; digest: string; granularity: string[] }[];
+  assert.equal(requests.length, 1);
+  const [usage] = await repository.usage("default", { limit: 1 });
+  assert.deepEqual([usage.use, usage.module, usage.outcome, usage.audioSeconds], [use, "transcription", "done", 0.12]);
+  assert.equal(requests[0].digest, createHash("sha256").update(bytes).digest("hex"));
+  assert.deepEqual(requests[0].granularity, ["segment"]);
+  assert.match(requests[0].file, /\.ogg$/);
+});
+
+test("a text model cannot receive a private transcript after its source was withdrawn", async () => {
+  const { service } = await setUp();
+  const model = "gpt-4.1";
+  const before = await asked(model);
+  await assert.rejects(service.generate({ use: "minutes.summary", messages: [{ role: "user", content: "Private meeting contents." }],
+    authorize: async () => { throw new WorkspaceError("forbidden", "Transcript access was withdrawn."); } }, context), { code: "forbidden" });
+  assert.deepEqual(await asked(model), before);
 });

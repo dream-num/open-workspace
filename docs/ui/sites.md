@@ -91,3 +91,6 @@ Built with S2 on 2026-11-24. The reference named for it is Google Sites with an 
 
 Not compared with a Google product: all of it. To compare when a Google account can be read: Google Sites' Insert › Sheets dialog and its embedded range at 1440×900 and 390×844, for the dialog's width and the frame the range is shown in.
 
+
+
+In desktop Chrome at 1440 × 900, the GAT-23 visitor test chose Arabic, Persian and English on the same published Site. The bounding boxes of its two column headers reversed horizontally in the right-to-left languages. The first and last glyphs of a Latin-first reference stayed in left-to-right order and those of a Persian-first reference stayed in right-to-left order in all three presentations. The containing workspace remained left to right. [Release qualification](../parity/release-languages.md#mixed-text-in-a-published-site)

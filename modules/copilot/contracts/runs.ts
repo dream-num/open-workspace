@@ -171,7 +171,64 @@ export type RunEventType = RunEvent["type"];
  */
 export interface AgentSupports { streaming: boolean; tools: boolean; state: boolean; cancel: boolean; resume: boolean }
 
+/** A Mail shortcut restricts the run to the selected conversation and never offers a send action. */
+export const mailActions = ["summarizeConversation", "draftReply"] as const;
+export type MailAction = typeof mailActions[number];
+
+/** Chat shortcuts read only the chosen timeline or thread. A reply stays with its author until they choose to send it. */
+export const chatActions = ["summarizeChat", "draftChatReply"] as const;
+export type ChatAction = typeof chatActions[number];
+
+export const slideActions = ["summarizeSlide"] as const;
+export type SlideAction = typeof slideActions[number];
+
+export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
+export type SheetAction = typeof sheetActions[number];
+
+export const docActions = ["summarizePassage", "suggestRewrite"] as const;
+export type DocAction = typeof docActions[number];
+
+const surfaceActions = { slideAction: slideActions, docAction: docActions, chatAction: chatActions, mailAction: mailActions, sheetAction: sheetActions };
+export type SurfaceAction = DocAction | ChatAction | MailAction | SheetAction | SlideAction;
+
+export function surfaceAction(key: string) {
+  for (const [field, actions] of Object.entries(surfaceActions)) {
+    const action = actions.find(value => value === key);
+    if (action) return { field, action };
+  }
+}
+
+export interface DocumentPassage {
+  workspace: string;
+  id: string;
+  range: { start: number; end: number; revision: number; segment?: string };
+}
+
+export function documentPassage(context?: { moduleId: string; providerId?: string; selection?: unknown; contentRefs?: ContentRef[] } | null): DocumentPassage | undefined {
+  const source = context?.contentRefs?.[0];
+  if (context?.moduleId !== "office" || (context.providerId !== "office.doc" && context.providerId !== "office.smartdoc") ||
+      context.contentRefs?.length !== 1 || source?.capability !== "office.doc.read" || source.resource.type !== "drive.file" ||
+      source.input.id !== source.resource.id || !source.input.range || typeof source.input.range !== "object") return;
+  const { start, end, revision, segment } = source.input.range as Record<string, unknown>;
+  if (typeof start !== "number" || !Number.isSafeInteger(start) || start < 0 || typeof end !== "number" || !Number.isSafeInteger(end) || end <= start ||
+      typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0 || (segment !== undefined && (typeof segment !== "string" || !segment))) return;
+  const selected = context.selection as Record<string, unknown> | undefined;
+  if (selected?.start !== start || selected.end !== end || selected.segment !== segment) return;
+  return { workspace: source.resource.workspace, id: source.resource.id, range: { start, end, revision, ...(typeof segment === "string" ? { segment } : {}) } };
+}
+
+export function matchesPassage(expected: DocumentPassage, input: Record<string, unknown>) {
+  const range = input.range as Record<string, unknown> | undefined;
+  return input.id === expected.id && range?.start === expected.range.start && range.end === expected.range.end &&
+    range.revision === expected.range.revision && range.segment === expected.range.segment;
+}
+
 export interface StartRun {
+  slideAction?: SlideAction;
+  sheetAction?: SheetAction;
+  docAction?: DocAction;
+  chatAction?: ChatAction;
+  mailAction?: MailAction;
   prompt: string;
   /** How the prompt was given; `text` when left out. */
   input?: PromptInput;

@@ -136,7 +136,8 @@ export interface Authorization {
   /** An administrator gives a subject a role, as a manager would, with no role on the resource themselves: to add a manager, say. */
   administerGrant(context: ExecutionContext, resource: ResourceRef, subject: Subject, role: Role): Promise<AccessList>;
   /** An administrator removes a subject's direct role, as a manager would. */
-  administerRevoke(context: ExecutionContext, resource: ResourceRef, subject: Subject): Promise<AccessList>;
+  /** Drive clears a new owner's redundant named grant after a handover without revoking access in a restored backup. */
+  administerRevoke(context: ExecutionContext, resource: ResourceRef, subject: Subject, reason?: "ownership-transfer"): Promise<AccessList>;
   /**
    * What a subject was given a role on by name, across every type of resource, for the organization's owners and
    * administrators: what a service account reaches, as Admin lists it (decision 0056). Names and ids only: none of

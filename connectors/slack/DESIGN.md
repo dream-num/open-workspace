@@ -56,3 +56,7 @@ The installation scopes the delivery claim, and the speaker's own team scopes ac
 ## Open
 
 A live Slack installation still needs to confirm the generated request URL and the envelopes Slack sends for ordinary mentions, retries and Slack Connect channels. The receiver has been exercised with signed fixtures.
+
+### File copies in a forwarded conversation
+
+A target reached by the installed Slack app can also receive an explicitly selected Drive upload. Its setup requests `files:write`. Existing installations require the updated scopes on Slack. The connector requests a private slot, checks the returned file id and HTTPS upload origin, sends the approved bytes without a bearer on the signed upload URL, and shares the staged files together in one channel message. The sender checks content length, SHA-256, source access and the current target/organization policy. A revoked selection leaves a staged file unshared. An incoming webhook carries links only. [Request an upload slot](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/) · [Complete the upload](https://docs.slack.dev/reference/methods/files.completeUploadExternal/)

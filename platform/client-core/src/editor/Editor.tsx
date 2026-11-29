@@ -11,7 +11,7 @@ import { coverAfterEditing } from "../covers";
 import { appName, appOfKind, describe, editorFor, kindById, messagesOf, returnLabel, type FileViewProps } from "../apps";
 import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
-import { can, formatActivity, type Kind, type WorkspaceFile } from "../model";
+import { can, formatActivity, portableSnapshot, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere, useSession } from "../account";
 import { PanelButtons } from "../panels";
 import { provideSurface } from "../surface";
@@ -132,6 +132,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     return loaded?.session.collaboration?.people?.(setPeople);
   }, [loaded]);
 
+  const [saveState, setSaveState] = useState<SaveState>("saved");
   const workspace = useSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   // What is selected in the open file, for a reader such as Copilot: the editor says it when it can (surface.ts).
   useEffect(() => {
@@ -140,14 +141,14 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     const app = appOfKind(kind);
     const ref = { workspace, type: FILE_RESOURCE, id: file.id };
     return provideSurface(() => {
-      const own = describe();
+      const own = describe(saveState === "saved");
       return {
         moduleId: app?.service ?? app?.id ?? "workspace", surfaceId: `${kind}:${file.id}`, resources: [ref], revision: String(contentRevision(file)),
         providerId: own.providerId, ...(own.selection === undefined ? {} : { selection: own.selection }), ...(own.viewState === undefined ? {} : { viewState: own.viewState }),
         ...(own.contentRefs?.length ? { contentRefs: own.contentRefs.map((entry) => ({ ...entry, resource: ref })) } : {}),
       };
     }, "editor");
-  }, [loaded, file, kind, workspace]);
+  }, [loaded, file, kind, workspace, saveState]);
   const [stage, setStage] = useState(0);
   const [, setRevision] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -163,7 +164,6 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
-  const [saveState, setSaveState] = useState<SaveState>("saved");
   const [title, setTitle] = useState(file.name);
   const [attempt, setAttempt] = useState(0);
   /** How often the document was opened again by itself after a conflict with the server. */
@@ -580,7 +580,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     if (!loaded) return;
     await flushRef.current();
     await requireFileAccess("canDownload");
-    download(new Blob([JSON.stringify({ sdk: "1.6.0", kind, name: file.name, data: loaded.session.save() }, null, 2)], { type: "application/json" }),
+    download(new Blob([portableSnapshot(kind, file.name, loaded.session.save())], { type: "application/json" }),
       `${file.name}.univer.json`);
   }
   /** Saves pending edits, runs `next`, then navigates to the route it returns. */
@@ -675,7 +675,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     // Taking the changes out as a file is a download: the file's settings decide it, and the server is asked again.
     download: async () => {
       await requireFileAccess("canDownload");
-      download(new Blob([JSON.stringify({ sdk: "1.6.0", kind, name: file.name, data: await draftContent() }, null, 2)], { type: "application/json" }),
+      download(new Blob([portableSnapshot(kind, file.name, await draftContent())], { type: "application/json" }),
         `${copyName}.univer.json`);
     },
     review: () => setUnsaved({ reason: offered?.reason ?? "conflict", place: "kept", preview: offered?.preview ?? "", live: false, open: true }),

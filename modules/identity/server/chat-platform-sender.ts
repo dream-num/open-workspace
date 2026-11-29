@@ -83,7 +83,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
   }
 
   async function transmit<T extends object>(platform: ChatPlatformConnector, request: Extract<PlatformRequest, { kind: "request" }>,
-    credentials: PlatformCredentials, interpret: (response: PlatformResponse) => T | PlatformFailure): Promise<T | PlatformFailure> {
+    credentials: PlatformCredentials, interpret: (response: PlatformResponse) => T | PlatformFailure, authorize?: () => Promise<void>): Promise<T | PlatformFailure> {
     let response;
     let result: T | PlatformFailure;
     // The bearer goes only to the origins the connector names, whatever a request was built from.
@@ -96,6 +96,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
       if (bearer.failed === "unavailable") throw new WorkspaceError("unavailable", "The chat platform could not answer the request.");
       return bearer;
     }
+    if (authorize) await authorize();
     try {
       response = await transport({ method: request.method, url: request.url, body: request.body,
         headers: { ...request.headers, ...presented(platform, bearer) }, timeoutMs: ATTEMPT_TIMEOUT });
@@ -124,19 +125,19 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
   }
 
   /** A send, in the two steps of a platform that opens the conversation first (Discord's and Teams' private message), or in one. */
-  async function sendSteps(platform: ChatPlatformConnector, request: Extract<PlatformRequest, { kind: "request" }>, credentials: PlatformCredentials) {
+  async function sendSteps(platform: ChatPlatformConnector, request: Extract<PlatformRequest, { kind: "request" }>, credentials: PlatformCredentials, authorize?: () => Promise<void>) {
     const next = platform.next;
-    if (request.pending === undefined || !next) return transmit(platform, request, credentials, response => platform.sent(response, request));
+    if (request.pending === undefined || !next) return transmit(platform, request, credentials, response => platform.sent(response, request), authorize);
     let following: Extract<PlatformRequest, { kind: "request" }> | undefined;
     const opened = await transmit(platform, request, credentials, response => {
       const read = next(response, request);
       if ("failed" in read) return read;
       following = read;
       return { message: "opened" };
-    });
+    }, authorize);
     if ("failed" in opened) return opened;
     const second = following!;
-    return transmit(platform, second, credentials, response => platform.sent(response, second));
+    return transmit(platform, second, credentials, response => platform.sent(response, second), authorize);
   }
 
   /**
@@ -192,7 +193,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     await tasks.enqueue(revokedNotice, { platform: row.platform, installation: knownInstallation(row) ?? row.appName }, as);
   }
 
-  async function sendNow(id: string, request: Extract<PlatformRequest, { kind: "request" }>, context: ExecutionContext, deliveryId?: string) {
+  async function sendNow(id: string, request: Extract<PlatformRequest, { kind: "request" }>, context: ExecutionContext, deliveryId?: string, authorize?: () => Promise<void>) {
     const { row, credentials } = await repository.atomically(async store => {
       const row = await store.installation(context.workspace, id);
       if (row?.state !== "active" || !sendable(connector(row), row)) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
@@ -204,7 +205,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     });
     const platform = connector(row);
     if (!platform.sendsWith.every(id => credentials[id] !== undefined)) throw new WorkspaceError("not_configured", "The installation lacks what it sends with.");
-    const result = await sendSteps(platform, request, credentials);
+    const result = await sendSteps(platform, request, credentials, authorize);
     if ("failed" in result && result.failed === "revoked") {
       await repository.atomically(async store => {
         const current = await store.installation(context.workspace, id);

@@ -499,7 +499,7 @@ function run(name, args, who, responses, created) {
         const email = keep(account, {
           mailboxIds: value.mailboxIds ?? {}, keywords: value.keywords ?? {}, messageId: value.messageId ?? [`${randomUUID()}@stand-in`],
           inReplyTo: value.inReplyTo ?? undefined, references: value.references ?? undefined,
-          from: value.from ?? [], to: value.to ?? [], cc: value.cc ?? [], bcc: value.bcc ?? [], subject: value.subject ?? "", text, preview: text.slice(0, 256),
+          from: value.from ?? [], to: value.to ?? [], cc: value.cc ?? [], bcc: value.bcc ?? [], replyTo: value.replyTo, subject: value.subject ?? "", text, preview: text.slice(0, 256),
           attachments: files, receivedAt: value.receivedAt ? new Date(value.receivedAt).toISOString() : new Date().toISOString(),
           // Its own Date as written, with the sender's offset, and the languages its text declares (G7).
           ...(value.sentAt ? { sentAt: value.sentAt } : {}), ...(language ? { language } : {}),

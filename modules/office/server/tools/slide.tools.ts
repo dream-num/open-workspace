@@ -44,19 +44,19 @@ const presentationView = {
     },
   },
 };
-const slide = { type: ["integer", "string"], description: "The slide: its number, counted from 1, or its id." };
+const slide = { type: ["integer", "string"], description: "Use a slide ID from office.slide.read, or its position as an integer counted from 1. A string that matches an ID addresses that slide." };
 
 export function slideTools(kit: ToolKit): Capability[] {
   return [
-    capability<{ id: string }>({
+    capability<{ id: string; slideId?: string }>({
       ...query, id: "office.slide.read",
       acts: [{ act: "read", resource: "drive.file", target: "id" }],
-      description: "Reads a presentation: its slides in order, each with its layout, its speaker notes and what is on it, from back to front: placeholders with what they hold (title, body), text, shapes and pictures, each with its text and where it is. Answers with the presentation's name, the size of a slide and the slides.",
-      input: { type: "object", required: ["id"], properties: { id } },
+      description: "Reads a presentation: its slides in order, each with its layout, its speaker notes and what is on it, from back to front: placeholders with what they hold (title, body), text, shapes and pictures, each with its text and where it is. Answers with the presentation's name, the size of a slide and the slides. Give slideId to read only that native slide by its exact ID.",
+      input: { type: "object", required: ["id"], properties: { id, slideId: { type: "string", minLength: 1, description: "Exact native slide ID; positions are not accepted here." } } },
       output: presentationView,
-    }, async ({ id: given }, context) => {
+    }, async ({ id: given, slideId }, context) => {
       const file = await kit.fileOf(context, given, "slide");
-      return kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation));
+      return kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation, slideId));
     }),
     capability<{ id: string; slides: NewSlide[]; at?: number }>({
       ...command, id: "office.slide.add", idempotent: false,

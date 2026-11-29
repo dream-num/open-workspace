@@ -30,6 +30,11 @@ export const fileSavedEvent = {
  */
 export type Kind = string;
 
+/** The portable Univer snapshot downloaded by the editor or shared as an explicitly authorized file copy. */
+export function portableSnapshot(kind: string, name: string, data: unknown) {
+  return JSON.stringify({ sdk: "1.6.0", kind, name, data }, null, 2);
+}
+
 /** Folders and shared drives hold other files. No app opens them: a file list shows what is inside. */
 export const containers = {
   folder: { label: "Folder", plural: "Folders", title: "Untitled folder", color: "#826429" },

@@ -1,3 +1,4 @@
+import { portableSnapshot } from "@open-workspace/core/files";
 import { randomUUID } from "node:crypto";
 import { DocumentFlavor, getBasesEmptySnapshot, getDocsEmptySnapshot, LocaleType, type IMutationInfo, type IWorkbookData } from "@univerjs/core";
 import {
@@ -431,6 +432,27 @@ export function setUpCollaboration(options: CollaborationOptions) {
     }
   }
 
+  async function download(caller: Caller, id: string) {
+    const file = await documents?.find(caller, id);
+    if (!documents || !file || file.source || !Object.hasOwn(unitTypes, file.kind)) return undefined;
+    if (!await documents.allowed(caller, id, "export")) return undefined;
+    await documents.protect?.(caller, id, "export");
+    const current = await unitOf(id);
+    let snapshot: unknown;
+    if (current) {
+      if (current.file?.workspace !== caller.workspace || current.file.kind !== file.kind) return undefined;
+      const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type: current.unit.type, revision: 0 },
+        { userID: caller.user, customData: { context: caller.context, admitted: true } });
+      snapshot = await dataOf(current.unit.type, loaded);
+    } else {
+      // A preview cannot initialize an unopened template or convert an imported workbook on the sender's behalf.
+      if (file.importName) return undefined;
+      snapshot = (await documents.read(caller, id)).snapshot;
+    }
+    if (snapshot === undefined || snapshot === null || !await documents.allowed(caller, id, "export")) return undefined;
+    return { name: `${file.name}.univer.json`, content: Buffer.from(portableSnapshot(file.kind, file.name, snapshot)) };
+  }
+
   /* ---- Drive's copy of each document, a moment after its last change ---- */
   const waiting = new Map<string, { timer: NodeJS.Timeout; by: Caller }>();
   const writing = new Set<Promise<void>>();
@@ -484,7 +506,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
   }
 
   return {
-    collaboration, allowed, dataOf, exportSource: presentationExportSource(service, materializer),
+    collaboration, allowed, dataOf, download, exportSource: presentationExportSource(service, materializer),
     async close() {
       clearInterval(sweep);
       for (const [unitID, { timer, by }] of waiting) {

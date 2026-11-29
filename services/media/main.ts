@@ -9,6 +9,13 @@ import { serveMedia } from "./server.ts";
  * secret is the one the workspace has as `rtc.mediaSecret`; it is read here and never printed.
  */
 
+// The offline installer checks the worker protocol before committing an immutable release on this host.
+if (process.argv[2] === "--check-worker") {
+  const engine = await createMediasoupEngine({ workers: 1, listenIp: "127.0.0.1", ports: [40000, 40199] });
+  try { (await engine.createRoom(0, () => {})).close(); } finally { await engine.close(); }
+  process.exit(0);
+}
+
 const env = process.env;
 const fail = (message: string): never => { console.error(message); process.exit(1); };
 const secret = env.WORKSPACE_RTC_MEDIA_SECRET?.trim() ?? "";
@@ -47,9 +54,14 @@ const engine = await createMediasoupEngine({
 });
 const service = createMediaService({
   engine, nodeId: env.WORKSPACE_RTC_NODE?.trim() || hostname(),
-  consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500), exitAddresses: exitAddresses(),
+  consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500), singleRouterReceivers: whole("WORKSPACE_RTC_SINGLE_ROUTER_RECEIVERS", 16), exitAddresses: exitAddresses(),
 });
 const app = serveMedia({ service, secret, log });
 const port = await app.listen(whole("PORT", 3030, 0), env.HOST ?? "127.0.0.1");
 console.log(`The media service listens on port ${port} with ${engine.workers} worker${engine.workers === 1 ? "" : "s"} (${engine.name} ${engine.version}).`);
-for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => { void app.close().then(() => process.exit(0)); });
+const stop = () => { void app.close().then(() => process.exit(0)); };
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, stop);
+if (process.send) {
+  process.once("disconnect", stop);
+  process.send("ready");
+}

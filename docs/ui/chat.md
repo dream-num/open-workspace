@@ -156,3 +156,21 @@ BR1 ([requirements-chat-bridges.md](../requirements-chat-bridges.md), BRG-011, B
 The recipient picker (`platform/client-core/src/people/RecipientPicker.tsx`) takes the rows, headings and list of the mention picker measured above: rows 44px, a 32px picture or tile, the name 14px/20px and a second line 12px/16px, headings 500 14px/20px `#444746`, the current row `#e1e3e1`, "No more results" in `#747775`. A space is a tile with radius 8px on `#f0f4f9`, as in the drawer. Its field holds the chosen recipients as chips 28px high, radius 14px, on Chat's people field (44px high, radius 8px). In Chat's "Find a chat" dialog the list stands in place under the field.
 
 **Not compared.** Google Chat's and Slack's conversation with oneself (Slack's "you" row and its "Send to yourself"), Google Chat's "Find people, spaces and apps" and Slack's "Share message" picker were not opened or measured for BR1: the machine it was built on had no access to the products. A later reading should measure the share pickers' row heights and section headings and Slack's own-conversation header, and record them here.
+
+### Forwarding a single message
+
+The desktop message toolbar puts Forward in More options. The popup follows the measured Google Chat More menu above (183px minimum width, 16px corners, 8px vertical padding and 32px rows). The recipient field uses the workspace's shared picker. Before sending, the sender reviews the rendered text and the access of each attachment for each destination. A delivered native copy includes the original conversation, author and local time. Its source link is visible to readers who can still open the original.
+
+The organization’s file-copy controls are in Admin › Apps › Chat. The target list uses the same platform and conversation names as the recipient picker. The size and target settings each have their own Save action. At 390px viewport width the form fits without horizontal overflow. The browser test attaches the preview and the phone policy screen to the test report.
+
+### Automatic forwarding
+
+More options → Space settings → Automatic forwarding opens the standing-rule dialog. Managers choose a destination from the shared recipient picker. The settings show the source, one-way direction, source members and any destination membership the viewer may see. Every member sees the active destination beside the member count. Admin → Apps → Google Chat offers the list of rules and lets administrators pause or remove them without entering the conversation.
+
+In the private desktop capture at 1440 × 900 the settings dialog measured 453 × 470 CSS pixels around the two-person source and destination. Its Close button was 40 pixels high. The conversation header measured 65 pixels including its border. Both its heading and its forwarding status fit inside that height. The recipient field uses the shared picker and the space settings use the existing Chat dialog. Google Chat's measured space header, menu and settings appear above. This cross-platform standing-rule control has no directly measured Google equivalent.
+
+## Reviewing an assistant reply in desktop Chat
+
+Google's desktop Chat help describes opening Ask Gemini from the top right, requesting a summary and inserting a suggestion into Chat. Google's current account variants differ in whether they use the side panel. The direct-message header and summary entry of the observed Google Chat are measured above. [Google Chat Help](https://support.google.com/chat/answer/15345722)
+
+Open Workspace reuses its existing Ask Copilot panel. In the production desktop browser at 1440×900 CSS pixels, the open panel measured 360×900 and its “Use in Chat draft” button measured 327×38. Selecting the suggestion appended the answer to the existing personal draft. Two signed-in members verified that the edited text reached the recipient only after a separate Send. The [browser qualification](../../tests/chat-assistant.spec.ts) attaches its measured controls and desktop capture. The live paid Google assistant control was not measured in this qualification.

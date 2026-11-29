@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
-import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
+import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
+import { chatForwarding } from "./forward.ts";
+import { forwardDestinationKey, forwardPolicySettings, type ForwardRuleView, type ChatMessage, type ConversationView, type ForwardPreview } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { peopleCapabilities, type PeopleSearchInput } from "@open-workspace/core/people";
 import { webhookAbilities, type ChatTarget, type RecipientSearchResult } from "@open-workspace/core/recipient";
-import type { ChatTargets } from "@open-workspace/server-core/chat-targets";
+import type { ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
 import { matchesName } from "./recipients.ts";
 import { selfKey } from "./rules.ts";
 import { as, chatFor, KEY, people, startHomeserver } from "./testing-setup.ts";
@@ -247,4 +249,201 @@ test("one's own conversation is kept when its person leaves the organization, an
   assert.equal((await setup.chat.retain("acme")).removed, 1);
   const left = await setup.call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: own.id }, as("ada"));
   assert.deepEqual(left.messages.map((message) => message.text), ["fresh note"]);
+});
+
+test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers no outside delivery for an encrypted message", async () => {
+  const target: ChatTarget = { id: "sales", platform: "slack", connection: "app", kind: "conversation",
+    display: { workspace: "Univer", platform: "Slack", conversation: "#sales" }, can: { ...webhookAbilities, files: true } };
+  const sent: string[] = [];
+  const targets: ChatTargets = { mine: async () => [], conversations: async () => [target], people: async () => [],
+    get: async (_context, ids) => ids.includes(target.id) ? [target] : [], send: async () => { sent.push("sent"); return []; } };
+  const { call, repository, drive, chat, settings, registry } = withDirectory({}, targets);
+  const source = await call<ConversationView>("chat.conversation.create", { kind: "space", name: "Planning", people: ["grace", "hedy"], allowsGuests: true }, as("ada"));
+  const direct = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  drive.add("budget", "ada", "Budget.xlsx");
+  const posted = await call<ChatMessage>("chat.message.send", { conversation: source.id, text: "Can we review this?", files: ["budget"] }, as("ada"));
+  const picks = { conversation: source.id, message: posted.id, note: "For Monday", recipients: [
+    { recipient: { kind: "me" } }, { recipient: { kind: "member", id: "ada" } }, { recipient: { kind: "member", id: "grace" } },
+    { recipient: { kind: "conversation", id: direct.id } }, { recipient: { kind: "target", id: target.id } },
+  ] };
+  const preview = () => call<ForwardPreview>("chat.forward.preview", picks, as("ada"));
+  const first = await preview();
+  assert.equal(first.destinations.length, 3);
+  assert.deepEqual(first.destinations.map(result => result.files[0].allCanOpen), [true, false, false]);
+  assert.ok(first.destinations.every(result => result.files[0].url === "https://workspace.example.test/#/file/budget"));
+  assert.ok(first.destinations.every(result => result.text.includes("For Monday") && result.text.includes("Can we review this?")));
+  assert.equal((await preview()).preview, first.preview);
+  assert.equal(await refusal(call("chat.forward.preview", { ...picks, recipients: [
+    { recipient: { kind: "me" } }, { recipient: { kind: "member", id: "ada" }, copies: ["budget"] },
+  ] }, as("ada"))), "invalid_input");
+  const outside = await call<ForwardPreview>("chat.forward.preview",
+    { ...picks, recipients: [{ recipient: { kind: "target", id: target.id }, copies: ["budget"] }] }, as("ada"));
+  assert.ok(outside.destinations[0].refusal);
+  let contents = Buffer.from("old");
+  const permitsCopies = chatForwarding({ chat, settings, registry, targets: () => targets, copyAllowed: async () => true,
+    documents: { ...drive.documents, bytes: async () => ({ key: "private-storage-key", type: "application/octet-stream", size: contents.length, sha256: createHash("sha256").update(contents).digest("hex") }) } });
+  const copy = { ...picks, recipients: [{ recipient: { kind: "target" as const, id: target.id }, copies: ["budget"] }] };
+  const mixed = { ...copy, recipients: [{ recipient: { kind: "me" as const } }, ...copy.recipients] };
+  const mixedPreview = await permitsCopies.preview(as("ada"), mixed);
+  assert.equal(await refusal(permitsCopies.send(as("ada"), { ...mixed, preview: mixedPreview.preview, operation: "mixed-forward" })), "unsupported");
+  assert.deepEqual(await repository.forwardDeliveries("acme", "ada", "mixed-forward"), [], "unsupported copies fail before any recipient is sent a message");
+  const shownCopy = await permitsCopies.preview(as("ada"), copy);
+  assert.equal(shownCopy.destinations[0].files[0].mode, "copy");
+  contents = Buffer.from("new");
+  assert.notEqual((await permitsCopies.preview(as("ada"), copy)).preview, shownCopy.preview);
+  assert.ok(!JSON.stringify(shownCopy).includes("private-storage-key"));
+  const raw = await repository.conversation("acme", source.id);
+  assert.ok(raw);
+  await repository.putConversation({ ...raw, encrypted: true });
+  const encrypted = await preview();
+  assert.equal(encrypted.destinations[2].refusal, "encrypted");
+  assert.equal(encrypted.destinations[2].text, "");
+  assert.notEqual(encrypted.preview, first.preview);
+  const guest = await call<ForwardPreview>("chat.forward.preview", { ...picks, recipients: [picks.recipients[4]] }, as("hedy"));
+  assert.equal(guest.destinations[0].refusal, "guest");
+  assert.deepEqual(sent, []);
+});
+
+test("an edit during native fan-out prevents the next recipient from receiving the earlier approved text", async () => {
+  const { call, chat, repository, registry, settings } = withDirectory();
+  const own = await call<ConversationView>("chat.conversation.self", {}, as("ada"));
+  const direct = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  const source = await call<ChatMessage>("chat.message.send", { conversation: own.id, text: "Original figures" }, as("ada"));
+  let sends = 0;
+  const forwarding = chatForwarding({ chat: { ...chat, async send(...args) {
+    const posted = await chat.send(...args);
+    sends++;
+    if (sends === 1) await call("chat.message.edit", { conversation: own.id, message: source.id, text: "Corrected figures" }, as("ada"));
+    return posted;
+  } }, settings, registry, targets: () => undefined });
+  const input = { conversation: own.id, message: source.id, recipients: [{ recipient: { kind: "me" as const } }, { recipient: { kind: "conversation" as const, id: direct.id } }] };
+  const { preview } = await forwarding.preview(as("ada"), input);
+  assert.equal(await refusal(forwarding.send(as("ada"), { ...input, preview, operation: "hold-first-send" })), "conflict");
+  assert.equal(sends, 1);
+  assert.equal((await repository.forwardDeliveries("acme", "ada", "hold-first-send")).length, 1);
+});
+
+test("space rules expose only fixed destinations, fence changes and recheck source and destination policy", async () => {
+  const sales: ChatTarget = { id: "sales", platform: "slack", connection: "webhook", kind: "conversation", display: { platform: "Slack", conversation: "#sales" }, can: { ...webhookAbilities } };
+  const targets: ChatTargets = { mine: async () => [], conversations: async () => [sales], people: async () => [],
+    get: async (_context, ids) => ids.includes(sales.id) ? [sales] : [], send: async () => assert.fail("changing a rule does not post a message") };
+  const { call, settingsValues, registry } = withDirectory({}, targets);
+  const room = await call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "hedy"], allowsGuests: true }, as("ada"));
+  const entry = { conversation: room.id, recipient: { kind: "target", id: sales.id }, operation: "enable-sales" };
+  const create = () => call<ForwardRuleView>("chat.forwardrule.create", entry, as("ada"));
+  const first = await create();
+  assert.equal(first.version, 1);
+  assert.deepEqual(first.destinations, [{ recipient: entry.recipient, name: "Slack · #sales" }]);
+  assert.deepEqual(await create(), first);
+  assert.equal(registry.definitions().find(cap => cap.id === "chat.forwardrule.create")?.openWorld, true);
+  const listed = (actor: ExecutionContext) => call<{ rules: ForwardRuleView[] }>("chat.forwardrule.list", { conversation: room.id }, actor);
+  assert.deepEqual((await listed(as("grace"))).rules, [first]);
+  assert.equal(await refusal(listed(as("bob"))), "not_found");
+  assert.equal(await refusal(call("chat.forwardrule.create", { ...entry, operation: "not-manager" }, as("grace"))), "forbidden");
+  assert.equal(await refusal(call("chat.forwardrule.supervise", {}, as("grace"))), "forbidden");
+  const admin = { ...as("bob"), role: "admin" as const };
+  assert.deepEqual((await call<{ rules: ForwardRuleView[] }>("chat.forwardrule.supervise", {}, admin)).rules, [first]);
+  const paused = await call<ForwardRuleView>("chat.forwardrule.pause", { rule: first.rule.id, expectedVersion: 1 }, admin);
+  assert.equal(paused.rule.paused?.by, "bob");
+  assert.equal(await refusal(call("chat.forwardrule.resume", { rule: first.rule.id, expectedVersion: 2 }, admin)), "not_found");
+  assert.equal(await refusal(call("chat.forwardrule.resume", { rule: first.rule.id, expectedVersion: 1 }, as("ada"))), "conflict");
+  const resume = () => call<ForwardRuleView>("chat.forwardrule.resume", { rule: first.rule.id, expectedVersion: 2 }, as("ada"));
+  const offered = async () => (await call<RecipientSearchResult>("chat.recipient.search", { purpose: "rule", from: room.id, kinds: ["target"] }, as("ada"))).results.map(result => result.id);
+  settingsValues[forwardPolicySettings.scope] = "groups";
+  assert.deepEqual(await offered(), []);
+  assert.equal(await refusal(resume()), "forbidden");
+  settingsValues[forwardPolicySettings.scope] = "all";
+  settingsValues[forwardPolicySettings.guests] = false;
+  assert.equal(await refusal(resume()), "forbidden");
+  settingsValues[forwardPolicySettings.guests] = true;
+  settingsValues[forwardPolicySettings.destinations] = [forwardDestinationKey("other", sales.id)];
+  assert.equal(await refusal(resume()), "forbidden");
+  settingsValues[forwardPolicySettings.destinations] = [forwardDestinationKey(room.id, sales.id)];
+  assert.deepEqual(await offered(), [sales.id]);
+  assert.equal((await resume()).rule.state, "active");
+  await call("chat.forwardrule.remove", { rule: first.rule.id, expectedVersion: 3 }, admin);
+  assert.deepEqual((await listed(as("grace"))).rules, []);
+  assert.equal(await refusal(create()), "conflict");
+});
+
+test("BAT-05: one outside delivery at a time, with revocation through pending dispatch and encryption", async t => {
+  const target: ChatTarget = { id: "sales", platform: "slack", connection: "webhook", kind: "conversation", display: { platform: "Slack", conversation: "#sales" }, can: { ...webhookAbilities } };
+  const queue = new Map<string, { actor: ExecutionContext; use: ChatTargetUse }>();
+  const targets: ChatTargets = { mine: async () => [], conversations: async () => [target], people: async () => [], get: async () => [{ ...target, routingVersion: "destination-1" }],
+    async send(actor, ids, _text, use) {
+      assert.deepEqual(ids, ["sales"]);
+      assert.equal(use.purpose, "rule");
+      assert.equal(actor.actor.kind, "system");
+      assert.equal(actor.actor.id, `rule:${use.rule?.id}`);
+      queue.set(use.delivery!, { actor, use });
+      return [{ target: "sales", task: use.delivery! }];
+    } };
+  const { call, deliveries, repository, ruleNotices, roles, of } = withDirectory({}, targets);
+  const room = await call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob"] }, as("ada"));
+  await call("chat.member.update", { conversation: room.id, user: "bob", role: "manager" }, as("ada"));
+  const posted = (text: string) => call<ChatMessage>("chat.message.send", { conversation: room.id, text }, as("grace"));
+  await posted("Earlier private history");
+  const made = await call<ForwardRuleView>("chat.forwardrule.create", { conversation: room.id, operation: "stand-up-orders", recipient: { kind: "target", id: "sales" } }, as("ada"));
+  const first = await posted("First new message"), second = await posted("Second new message");
+  const drain = () => deliveries.changed("acme", room.id, made.rule.id);
+  await Promise.all([drain(), drain()]);
+  assert.equal(queue.size, 1);
+  const earliest = [...queue.values()][0];
+  assert.equal(earliest.use.message, first.id);
+  assert.deepEqual(await deliveries.resolve(earliest.actor, target.id, earliest.use.review!), { text: "First new message" });
+  await drain();
+  assert.equal(queue.size, 1);
+  await Promise.all([deliveries.finished(earliest.actor, target.id, earliest.use.review!, { sent: true }), deliveries.finished(earliest.actor, target.id, earliest.use.review!, { sent: true })]);
+  await drain();
+  assert.equal(queue.size, 2);
+  const next = [...queue.values()][1];
+  assert.equal(next.use.message, second.id);
+  const admin = { ...as("bob"), role: "admin" as const };
+  await call("chat.forwardrule.pause", { rule: made.rule.id, expectedVersion: 1 }, admin);
+  assert.equal(await deliveries.resolve(next.actor, target.id, next.use.review!), undefined);
+  await deliveries.finished(next.actor, target.id, next.use.review!, { sent: false, why: "not_allowed" });
+  await posted("During pause");
+  await call("chat.forwardrule.resume", { rule: made.rule.id, expectedVersion: 2 }, as("ada"));
+  await drain();
+  assert.equal(queue.size, 2);
+  await posted("After resume");
+  await drain();
+  const third = [...queue.values()][2];
+  assert.deepEqual(await deliveries.resolve(third.actor, target.id, third.use.review!), { text: "After resume" });
+  const before = await repository.conversation("acme", room.id);
+  await repository.putConversation({ ...before!, encrypted: true });
+  const write = repository.atomically.bind(repository);
+  const waiting = t.mock.method(repository, "atomically", <T>(workspace: string, change: (store: typeof repository) => Promise<T>) => {
+    roles.delete("bob"); // The member leaves while the stop is waiting to enter the write transaction.
+    return write(workspace, change);
+  });
+  assert.equal(await deliveries.resolve(third.actor, target.id, third.use.review!), undefined);
+  assert.equal((await repository.forwardingRule("acme", made.rule.id))?.rule.stopped?.why, "encrypted");
+  waiting.mock.restore();
+  const stopped = of("chat.forwardrule.changed").filter(row => (row.data as { state: string }).state === "stopped");
+  assert.equal(stopped.length, 1);
+  assert.deepEqual(ruleNotices.map(notice => [notice.recipients, notice.body?.id, notice.link]), [[["ada"], "chat.ruleStopped.encrypted", `/#/chat/c/${room.id}`]]);
+});
+
+test("BAT-05: a space paused while Matrix prepares its request receives no native copy", async () => {
+  const { chat, provider, call, settings, registry } = withDirectory();
+  const makeSpace = (name: string) => call<ConversationView>("chat.conversation.create", { kind: "space", name, people: ["grace"] }, as("ada"));
+  const source = await makeSpace("Native source"), destination = await makeSpace("Native destination");
+  const made = await call<ForwardRuleView>("chat.forwardrule.create", { conversation: source.id, operation: "held-native-rule", recipient: { kind: "conversation", id: destination.id } }, as("ada"));
+  const forward = chatForwarding({ chat, settings, registry, targets: () => undefined });
+  let entered!: () => void, release!: () => void;
+  const preparing = new Promise<void>(resolve => { entered = resolve; });
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  const deliveries = forwardRuleDeliveries(chat, forward, {
+    ...provider,
+    async send(...args) { entered(); await paused; return provider.send(...args); },
+  }, () => undefined);
+  await call("chat.message.send", { conversation: source.id, text: "Native proposal under a revoked rule" }, as("grace"));
+  const work = deliveries.changed("acme", source.id, made.rule.id);
+  try {
+    await preparing;
+    await call("chat.forwardrule.pause", { rule: made.rule.id, expectedVersion: 1 }, as("ada"));
+  } finally { release(); await work; }
+  const messages = await call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: destination.id }, as("grace"));
+  assert.equal(messages.messages.filter(post => post.text === "Native proposal under a revoked rule").length, 0);
 });

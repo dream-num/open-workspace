@@ -1,3 +1,4 @@
+import type { Formatters as IcuFormatters } from "intl-messageformat";
 import type { LocalDateTime, LocalizationContext, PlainDate, PlainTime } from "@open-workspace/core/localization";
 import { atTime, localDateTime, localMilliseconds, parseLocalDateTime } from "./time.ts";
 
@@ -11,6 +12,8 @@ import { atTime, localDateTime, localMilliseconds, parseLocalDateTime } from "./
 export type InstantValue = number | string | Date;
 
 export interface Formatters {
+  /** ICU messages use the same number and date formats as values elsewhere on the page. */
+  messages: { key: string; formatters: IcuFormatters };
   /** A date and time in the context's zone. `options` may not set `timeZone`: the context decides it. */
   dateTime(value: InstantValue, options?: Omit<Intl.DateTimeFormatOptions, "timeZone">): string;
   number(value: number, options?: Intl.NumberFormatOptions): string;
@@ -51,6 +54,14 @@ export function formatters(context: LocalizationContext): Formatters {
     return known;
   }
   const locale = localeOf(context);
+  const numbers = new Map<string, Intl.NumberFormat>();
+  const numberFormat = (options: Intl.NumberFormatOptions = {}) => {
+    const id = JSON.stringify(options);
+    let format = numbers.get(id);
+    if (!format) numbers.set(id, format = new Intl.NumberFormat(locale, options));
+    return format;
+  };
+  const plurals = new Map<string, Intl.PluralRules>();
   const dates = new Map<string, Intl.DateTimeFormat>();
   const dateFormat = (options: Intl.DateTimeFormatOptions = {}) => {
     const id = JSON.stringify(options);
@@ -73,8 +84,19 @@ export function formatters(context: LocalizationContext): Formatters {
     return `${parts.year.padStart(4, "0")}-${parts.month}-${parts.day}`;
   };
   const made: Formatters = {
+    messages: { key, formatters: {
+      // FormatJS passes ICU options through to the native formatter, including options newer than the TS library.
+      getNumberFormat: (_, options) => numberFormat(options as Intl.NumberFormatOptions),
+      getDateTimeFormat: (_, options) => dateFormat(options),
+      getPluralRules(languages, options) {
+        const id = JSON.stringify([languages, options]);
+        let rules = plurals.get(id);
+        if (!rules) plurals.set(id, rules = new Intl.PluralRules(languages, options));
+        return rules;
+      },
+    } },
     dateTime: (value, options) => dateFormat(options).format(toDate(value)),
-    number: (value, options) => new Intl.NumberFormat(locale, options).format(value),
+    number: (value, options) => numberFormat(options).format(value),
     list: (values, options) => new Intl.ListFormat(locale, options).format(values),
     relative: (value, unit, options) => new Intl.RelativeTimeFormat(locale, options).format(value, unit),
     day,

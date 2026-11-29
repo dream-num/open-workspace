@@ -13,6 +13,9 @@ import { createConfiguration } from "@open-workspace/server-core/config/service"
 import { createRegistry, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { memoryIdempotency } from "@open-workspace/server-core/idempotency";
 import type { AgentProvider, AgentRun } from "./agent.ts";
+import { createRequests } from "@open-workspace/server-core/requests";
+import { memoryRequests } from "@open-workspace/server-core/requests/memory";
+import { piProvider } from "./providers/pi.ts";
 import { copilotCapabilities } from "./capabilities.ts";
 import type { Contexts } from "./context.ts";
 import { createReadAloud } from "./speech.ts";
@@ -344,6 +347,60 @@ test("a delegated tool uses its current grant role and scopes", async () => {
   assert.equal(observed?.role, "member");
   assert.deepEqual(observed?.scopes, ["read"]);
   assert.equal(observed?.delegation?.grant, via.grant);
+});
+
+test("a queued model call rechecks the delegated grant and any new confirmation before sending selected cells", async () => {
+  for (const change of ["none", "withdraw", "item", "ask", "confirmed"] as const) {
+    let current = true, ask = change === "confirmed", reads = 0;
+    const sent: string[] = [];
+    const via = { grant: "cells-grant", client: "client", name: "Writing companion" };
+    const ref = { workspace: ada.workspace, type: "drive.file", id: "budget" };
+    const selection = { sheet: "Budget", sheetId: "sheet-1", range: "A1" };
+    const source = { resource: ref, capability: "office.sheet.read", input: { id: ref.id, ...selection }, description: "Selected cell" };
+    const surface = { schemaVersion: 1 as const, workspaceId: ada.workspace, contextId: "selected", moduleId: "office", surfaceId: "sheet:budget",
+      providerId: "office.sheet", resources: [ref], selection, contentRefs: [source], capturedAt: Date.now() };
+    const requests = createRequests({ repository: memoryRequests() });
+    const catalog = createRegistry({ requests });
+    const item = { id: "read-item", grant: via.grant, acts: ["read"], resource: { kind: "test.fixture" }, confirm: false, source: "consent" as const, grantedBy: ada.actor.id, createdAt: 1 };
+    catalog.registerGrantStore({ items: async () => reads && change === "item" ? [] : [item], consume: async () => {}, bindTask: async () => {} });
+    catalog.registerAgentPolicy({ decide: async () => ({ decision: ask ? "ask" : "allowed", because: "This read needs confirmation.", rule: { key: "read", level: "organization" } }) });
+    catalog.register([{ definition: {
+      id: source.capability, module: "office", version: 1, kind: "query", description: "Reads selected cells.",
+      acts: [{ act: "read", resource: "test.fixture" }], input: { type: "object" }, output: { type: "object" },
+      channels: ["http", "mcp", "automation"], requires: { scopes: ["read"] }, effect: "none", execution: "inline", idempotent: true,
+    }, run() { reads++; return { value: "private-cell-721" }; } }]);
+    const provider = piProvider({ async generate(input) {
+      if (reads) {
+        current = change !== "withdraw";
+        ask = change === "ask" || change === "confirmed";
+      }
+      await input.authorize?.();
+      sent.push(JSON.stringify(input.messages));
+      return { text: reads ? "The selected cell was read." : "A guess.", toolCalls: [], finish: "stop", usage: {} };
+    } });
+    const runs = createRuns({ registry: catalog, repository: memoryCopilot(), profiles, settings, provider, requests,
+      delegation: async () => current ? { kind: "person", user: ada.actor, scopes: ["read"], via, workspace: { id: ada.workspace, name: "Home", role: "member" } } : null,
+      contexts: { resolve: async () => ({ ...surface, sight: "content", resources: [{ ref, may: { read: true, edit: false } }], refused: [], note: "" }), revisionOf: async () => undefined },
+    });
+    const context = { ...ada, delegation: via };
+    try {
+      const run = await runs.start({ prompt: "Explain this cell", sheetAction: "explainSelection", context: surface }, context);
+      for await (const event of runs.follow(run.id, 0, context, AbortSignal.timeout(5_000))) {
+        if (event.type === "ask") {
+          assert.equal(change, "confirmed");
+          await runs.answer(run.id, event.ask.id, true, ada);
+        }
+        if (event.type === "run.finished") break;
+      }
+      const allowed = change === "none" || change === "confirmed";
+      const result = await runs.read(run.id, context);
+      assert.equal(reads, 1, "the read succeeded before the next call acquired its slot");
+      assert.equal(result.state, allowed ? "done" : "failed", result.error);
+      assert.equal(sent.length, allowed ? 2 : 1);
+      assert.equal(sent.some(message => message.includes("private-cell-721")), allowed);
+      if (!allowed) assert.equal(result.answer, "");
+    } finally { runs.close(); }
+  }
 });
 
 function catalogTool(id: string, module: string, kind: "query" | "command" = "query"): Partial<CatalogEntry> {

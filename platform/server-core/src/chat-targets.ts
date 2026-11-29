@@ -1,5 +1,5 @@
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
-import type { ChatTarget, RecipientPurpose } from "@open-workspace/core/recipient";
+import type { ChatTarget, RecipientPurpose, RecipientRef } from "@open-workspace/core/recipient";
 import { token } from "./module.ts";
 
 /*
@@ -38,6 +38,10 @@ export interface ChatTargetUse {
   from?: string;
   /** For a forward: the message forwarded, in `from`. */
   message?: string;
+  /** Private retry key resolved by the forwarding service for exactly one concrete destination. */
+  delivery?: string;
+  /** One approved concrete destination, re-read by Chat immediately before the outside connection sends. */
+  review?: ChatForwardReview;
   /**
    * For a conversation's rule: the rule and the person who created it. Set by the server-side caller that runs the
    * rule (Chat's rule service, Flows), never taken from a client's input. A rule's sends run as the rule itself
@@ -54,6 +58,10 @@ export interface ChatTargetQuery extends ChatTargetUse {
 }
 
 export interface ChatTargets {
+  /** A webhook can impose a smaller text or encoded byte limit than native Chat. */
+  fits?(target: ChatTarget, text: string): boolean;
+  /** Current reason a standing rule lost its previously authorized destination. Only the rule itself can ask. */
+  ruleRefusal?(context: ExecutionContext, target: string, use: ChatTargetUse): Promise<"targetRemoved" | "connectionOff" | "policy" | undefined>;
   /** The caller's own accounts on platforms that allow a direct message to them, linked by signing in: "Me on Feishu". */
   mine(context: ExecutionContext, use: ChatTargetUse): Promise<ChatTarget[]>;
   /** Outside conversations the caller may send to whose names match. */
@@ -64,7 +72,7 @@ export interface ChatTargets {
    * The targets and outside people of these ids the caller may send to for this use now, as sending checks them
    * again (BR3): an id the caller may not use, or that is gone, is left out, as an unknown one is.
    */
-  get(context: ExecutionContext, ids: string[], use: ChatTargetUse): Promise<(ChatTarget | OutsidePerson)[]>;
+  get(context: ExecutionContext, ids: string[], use: ChatTargetUse): Promise<((ChatTarget | OutsidePerson) & { routingVersion?: string })[]>;
   /**
    * Queues a text for each of these targets the caller may send to for this use now, as `get` answers them; the
    * others are left out. Each send is checked again when it runs (who sends, the audience, the connection), and waits
@@ -85,3 +93,22 @@ export const ruleActorId = (rule: string) => `rule:${rule}`;
 
 /** The identity module provides it once chat platform connections have targets (BR2). */
 export const CHAT_TARGETS = token<ChatTargets>("workspace.chat-targets", "the outside chat targets and people a person may send to", "on-use");
+
+export interface ChatForwardReview {
+  /** Private standing authority, created only by Chat. A pause, removal, or resume invalidates this version. */
+  rule?: { id: string; version: number; position: number };
+  conversation: string; message: string; recipient: RecipientRef; copies: string[]; note?: string; fingerprint: string; operation: string;
+  files: { id: string; mode: "link" | "copy" }[];
+}
+export interface ChatForwardFile {
+  name: string; size: number; sha256: string;
+  /** Opens the exact immutable Drive object pinned by the preview. */
+  open(): Promise<AsyncIterable<Uint8Array>>;
+}
+export interface ChatForwardDispatch {
+  /** Revalidates current membership, source, Drive links/copies, target audience and shown content. */
+  resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string; files?: ChatForwardFile[] } | undefined>;
+  /** A durable terminal delivery lets an ordered rule advance. A lost answer stops the rule without posting twice. */
+  finished?(context: ExecutionContext, target: string, review: ChatForwardReview, result: { sent: true } | { sent: false; why: string }): Promise<void>;
+}
+export const CHAT_FORWARD_DISPATCH = token<ChatForwardDispatch>("workspace.chat-forward-dispatch", "revalidate a reviewed outside forward before delivering it");

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { ChevronDown, ChevronRight, Clock3, Link, ListChecks, Plus, Repeat, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
@@ -108,6 +109,7 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
           : <input className="cal-new-list-field" aria-label={t("calendar.tasks.listName")} placeholder={t("calendar.tasks.listName")} autoFocus value={newList}
             onChange={(change) => setNewList(change.target.value)} onBlur={() => setNewList(undefined)}
             onKeyDown={(key) => {
+              if (composing(key)) return;
               if (key.key === "Escape") setNewList(undefined);
               if (key.key === "Enter" && newList.trim()) { const title = newList.trim(); setNewList(undefined); void todosApi.createList(title).then(() => load(), fail); }
             }}/>}
@@ -210,6 +212,7 @@ function ListCard({ list, name, todos, stepsOf, zone, today, onOpen, onChanged, 
       : <input className="cal-add-field" aria-label={t("calendar.tasks.addTitle")} placeholder={t("calendar.tasks.addTitle")} autoFocus value={adding}
         onChange={(change) => setAdding(change.target.value)} onBlur={() => { if (!adding?.trim()) setAdding(undefined); }}
         onKeyDown={(key) => {
+          if (composing(key)) return;
           if (key.key === "Escape") setAdding(undefined);
           if (key.key === "Enter" && adding?.trim()) {
             const title = adding.trim();

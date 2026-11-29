@@ -590,6 +590,9 @@ importers:
       sqlite-vec:
         specifier: 0.1.9
         version: 0.1.9
+      uqr:
+        specifier: 0.1.3
+        version: 0.1.3
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -1022,6 +1025,9 @@ importers:
 
   modules/calendar/client:
     dependencies:
+      '@open-workspace/calendar-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/client-core':
         specifier: workspace:*
         version: link:../../../platform/client-core
@@ -1032,8 +1038,17 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/intl
 
+  modules/calendar/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
   modules/calendar/server:
     dependencies:
+      '@open-workspace/calendar-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
@@ -1301,6 +1316,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1478,6 +1496,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1548,6 +1569,9 @@ importers:
       '@open-workspace/meet-server':
         specifier: workspace:*
         version: link:../../modules/meet/server
+      '@open-workspace/minutes-server':
+        specifier: workspace:*
+        version: link:../../modules/minutes/server
       '@open-workspace/models-server':
         specifier: workspace:*
         version: link:../../modules/models/server
@@ -1560,6 +1584,9 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/transcription-server':
+        specifier: workspace:*
+        version: link:../../modules/transcription/server
       '@open-workspace/recording-server':
         specifier: workspace:*
         version: link:../../modules/recording/server
@@ -6132,6 +6159,9 @@ packages:
     hasBin: true
     peerDependencies:
       browserslist: '>= 4.21.0'
+
+  uqr@0.1.3:
+    resolution: {integrity: sha512-0rjE8iEJe4YmT9TOhwsZtqCMRLc5DXZUI2UEYUUg63ikBkqqE5EYWaI0etFe/5KUcmcYwLih2RND1kq+hrUJXA==}
 
   uri-js-replace@1.0.1:
     resolution: {integrity: sha512-W+C9NWNLFOoBI2QWDp4UT9pv65r2w5Cx+3sTYFvtMdDBxkKt1syCqsUdSFAChbEe1uK5TfS04wt/nGwmaeIQ0g==}
@@ -13433,6 +13463,8 @@ snapshots:
       browserslist: 4.29.6
       escalade: 3.2.0
       picocolors: 1.1.1
+
+  uqr@0.1.3: {}
 
   uri-js-replace@1.0.1: {}
 

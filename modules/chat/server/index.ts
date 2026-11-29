@@ -1,19 +1,25 @@
+import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
+import { ruleStoppedMessages } from "./forward-rule-notices.ts";
+import { chatForwardRules } from "./forward-rules.ts";
+import { chatForwarding } from "./forward.ts";
 import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CHAT_POSTS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
-import { CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { CHAT_FORWARD_DISPATCH, CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
-import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -44,7 +50,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [BLOB_STORAGE, CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -109,6 +115,30 @@ export const chat: ServerModule = {
     const search = chatSearch(service, repository, provider);
     // Outside targets come from the identity module's connections once they have them (BR2); until then none.
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
+    const blobs = services.find(BLOB_STORAGE)?.area("blobs");
+    const forward = chatForwarding({ editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), copyAllowed: settings.copyAllowed, chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
+    const rules = chatForwardRules(service, forward, events);
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("chat", ruleStoppedMessages);
+    const memberships = services.find(MEMBERSHIPS);
+    const roles = memberships?.roles?.bind(memberships);
+    const readMembership = memberships?.withTransactionReads?.bind(memberships);
+    const deliveries = forwardRuleDeliveries(service, forward, provider, () => services.find(CHAT_TARGETS), events, Date.now,
+      notifications && roles && readMembership ? {
+        notify: notifications.notify.bind(notifications),
+        roles: (workspace, users) => readMembership(() => roles(workspace, users)),
+      } : undefined);
+    services.provide(CHAT_FORWARD_DISPATCH, {
+      resolve: (context, target, review) => review.rule ? deliveries.resolve(context, target, review) : forward.resolveDispatch(context, target, review),
+      finished: deliveries.finished,
+    });
+    events?.subscribe({ name: "chat.forwardRules", types: ["chat.message.created", "chat.forwardrule.progressed", "chat.conversation.changed", "chat.member.added", "chat.member.changed", "chat.member.removed"],
+      async handle(event) {
+        if (!await isOn(event.workspace)) return;
+        const { conversation, rule } = event.data as { conversation: string; rule?: string };
+        await deliveries.changed(event.workspace, conversation, rule);
+      },
+    });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
     // Where the content index is installed, messages are a source of it (KG1); without it nothing changes.
     services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider));
@@ -136,7 +166,7 @@ export const chat: ServerModule = {
       retention.unref();
     }
     return {
-      capabilities: chatCapabilities(service, { search, recipients, settings, provider, repository, ...(calls ? { calls } : {}) }),
+      capabilities: chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }),
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

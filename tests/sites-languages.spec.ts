@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, type APIRequestContext } from "@playwright/test";
 
 /*
@@ -63,4 +64,66 @@ test("an editor declares a Site's languages, and a visitor reads it in English o
   await expect(rows.nth(1).getByRole("cell").nth(1)).toHaveText(/^1[\u202f\u00a0 ]234,5$/);
   await expect(rows.nth(1).getByRole("cell").nth(2)).toHaveText("24 nov. 2026");
   await expect(rows.nth(1).getByRole("cell").nth(2)).toHaveAttribute("data-value", "2026-11-24");
+});
+
+test("GAT-23: a visitor's RTL Site isolates bound text and downloads the original values", async ({ page, request }, info) => {
+  const tag = Date.now().toString(36);
+  const names = ["PO-42 (مراجعة)", "گزارش (PO-43)"];
+  const sheet = await capability<{ id: string }>(request, "office.document.create", {
+    kind: "sheet", name: `Mixed records ${tag}`, rows: [["Reference", "Amount"], [names[0], 1234.5], [names[1], 680]],
+  });
+  const site = await capability<{ id: string; version: number }>(request, "sites.project.create", {
+    name: `Regional records ${tag}`, files: [{ path: "index.html",
+      content: '<h1>Records</h1><div data-workspace-list="records"></div><button data-workspace-download="records">CSV</button>' }],
+  });
+  const version = await capability<{ version: number }>(request, "sites.draft.update", { site: site.id, baseVersion: site.version,
+    settings: { languages: { supported: ["en-US", "ar-SA", "fa-IR"], default: "en-US", routing: "single" } } });
+  await capability(request, "sites.binding.create", { site: site.id, baseVersion: version.version, binding: {
+    name: "records", source: sheet.id, target: { range: "A1:B3" }, allow: { download: true },
+    fields: [{ header: "Reference" }, { header: "Amount", type: "number" }],
+  } });
+  const address = `records-${site.id.slice(0, 12)}`;
+  await capability(request, "sites.release.publish", { site: site.id, address });
+  await page.goto(`/s/${address}`);
+  const frame = page.locator("iframe.ss-frame").contentFrame();
+  const rows = frame.getByRole("row");
+  for (const locale of ["ar-SA", "fa-IR", "en-US"]) {
+    const direction = locale === "en-US" ? "ltr" : "rtl";
+    await page.getByLabel("Language of this Site").selectOption(locale);
+    await expect(frame.locator("html")).toHaveAttribute("lang", locale);
+    await expect(frame.locator("html")).toHaveAttribute("dir", direction);
+    await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
+    const headers = rows.first().getByRole("columnheader");
+    await expect(headers.nth(0).getByText("Reference", { exact: true })).toHaveCSS("direction", "ltr");
+    const reference = await headers.nth(0).boundingBox();
+    const amount = await headers.nth(1).boundingBox();
+    expect(reference && amount && reference.x > amount.x).toBe(direction === "rtl");
+    for (const [index, value] of names.entries()) {
+      const cell = rows.nth(index + 1).getByRole("cell").first();
+      await expect(cell).toHaveAttribute("data-value", value);
+      const text = cell.getByText(value, { exact: true });
+      await expect(text).toHaveCSS("direction", index ? "rtl" : "ltr");
+      await expect(text).toHaveCSS("unicode-bidi", "isolate");
+      const [first, last] = await text.evaluate(element => {
+        const value = element.firstChild!;
+        const position = (start: number) => {
+          const range = document.createRange();
+          range.setStart(value, start);
+          range.setEnd(value, start + 1);
+          return range.getBoundingClientRect().x;
+        };
+        return [position(0), position(value.textContent!.length - 1)];
+      });
+      expect(first < last).toBe(index === 0);
+    }
+    const shownAmount = await page.evaluate(tag => new Intl.NumberFormat(tag).format(1234.5), locale);
+    const number = rows.nth(1).getByRole("cell").nth(1);
+    await expect(number).toHaveText(shownAmount);
+    await expect(number).toHaveAttribute("data-value", "1234.5");
+    if (locale === "ar-SA") await info.attach("Arabic bound records", { body: await frame.getByRole("table").screenshot(), contentType: "image/png" });
+    const download = page.waitForEvent("download");
+    await frame.getByRole("button", { name: "CSV" }).click();
+    const saved = await (await download).path();
+    expect(await readFile(saved!, "utf8")).toBe(`Reference,Amount\r\n${names[0]},1234.5\r\n${names[1]},680\r\n`);
+  }
 });

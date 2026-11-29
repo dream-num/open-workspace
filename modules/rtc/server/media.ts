@@ -91,6 +91,30 @@ const producerView = (object: MediaObjectRecord): ProducerView => ({
 /** How long an intent may wait for its confirmation before `reconcile` takes it for abandoned, in milliseconds. */
 const PENDING_MS = 30_000;
 
+/** Read the room's changes once per signaling pass; only the receiving endpoint sees its own closed handles. */
+export async function roomMediaChanges(repository: Pick<RtcRepository, "mediaObjectsSince">, workspace: string, call: string, oldest: number, state: Pick<CallMediaState, "mediaEpoch" | "mediaVersion">) {
+  const rows = await repository.mediaObjectsSince(workspace, call, oldest);
+  const objects = rows.filter(row => row.mediaEpoch === state.mediaEpoch && row.version <= state.mediaVersion);
+  return (endpoint: string, since: number, known: Set<string>): SignalingChange[] => {
+    const changes: SignalingChange[] = [];
+    for (const object of objects) {
+      if (object.version <= since) continue;
+      if (object.kind === "producer" && visible(object)) {
+        changes.push({ type: known.has(object.id) ? "producer.changed" : "producer.added", producer: producerView(object) });
+        known.add(object.id);
+      } else if (object.kind === "producer" && object.handle) {
+        known.delete(object.id);
+        changes.push({ type: "producer.removed", producer: object.id, reason: object.closeReason ?? "closed" });
+      } else if (object.endpoint === endpoint && !visible(object) && object.handle) {
+        // One's own objects that ended without one's asking: a transport whose connection the service lost, a consumer whose track is gone.
+        if (object.kind === "consumer") changes.push({ type: "consumer.closed", consumer: object.id, producer: object.producer!, reason: object.closeReason ?? "closed" });
+        else if (object.kind === "transport") changes.push({ type: "transport.closed", transport: object.id, reason: object.closeReason ?? "closed" });
+      }
+    }
+    return changes;
+  };
+}
+
 export interface CallMediaOptions {
   repository: RtcRepository;
   configuration: ConfigurationService;
@@ -677,25 +701,8 @@ export function createCallMedia({ repository, configuration, permissions, events
         return { over: !call || callOver(call.state), ready: !!call && binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, mediaEpoch: call?.mediaEpoch ?? 0, mediaVersion: binding?.version ?? 0, revision: call?.revision ?? 0, endpoints };
       });
     },
-    /** What changed in the call's media after a version, as this session sees it. `known` holds the producers it was told of. */
-    async changes(session: MediaSession, since: number, mediaEpoch: number, known: Set<string>): Promise<SignalingChange[]> {
-      const changes: SignalingChange[] = [];
-      for (const object of await repository.mediaObjectsSince(session.workspace, session.call, since)) {
-        if (object.mediaEpoch !== mediaEpoch) continue;
-        if (object.kind === "producer" && visible(object)) {
-          changes.push({ type: known.has(object.id) ? "producer.changed" : "producer.added", producer: producerView(object) });
-          known.add(object.id);
-        } else if (object.kind === "producer" && object.handle) {
-          known.delete(object.id);
-          changes.push({ type: "producer.removed", producer: object.id, reason: object.closeReason ?? "closed" });
-        } else if (object.endpoint === session.endpoint && !visible(object) && object.handle) {
-          // One's own objects that ended without one's asking: a transport whose connection the service lost, a consumer whose track is gone.
-          if (object.kind === "consumer") changes.push({ type: "consumer.closed", consumer: object.id, producer: object.producer!, reason: object.closeReason ?? "closed" });
-          else if (object.kind === "transport") changes.push({ type: "transport.closed", transport: object.id, reason: object.closeReason ?? "closed" });
-        }
-      }
-      return changes;
-    },
+    changesAfter: (workspace: string, call: string, oldest: number, state: CallMediaState) =>
+      roomMediaChanges(repository, workspace, call, oldest, state),
 
     /**
      * Opens a session's media. A page that was loaded again has nothing left of what the endpoint had, so that is

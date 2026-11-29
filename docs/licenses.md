@@ -50,6 +50,8 @@ Knowledge search uses SQLite FTS5 and the native `sqlite-vec@0.1.9` extension (M
 
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 
+The installed server command uses `uqr` 0.1.3 (MIT) to encode a private certificate enrollment URL as a QR code. It is pure JavaScript, has no dependencies and occupies 79,278 unpacked bytes. Node has no QR encoder. The browser entry does not import it. [Upstream implementation and license](https://github.com/unjs/uqr)
+
 ## Planned
 
 What the designs name, with the license it comes under. "Ours" is code or binaries the project ships; "theirs" is a server a company runs, reached over its protocol.
@@ -58,8 +60,8 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | --- | --- | --- | --- | --- |
 | Vercel AI SDK, `ai` and `@ai-sdk/*` | Calling models (A1) | Apache-2.0 | Ours | Installed with A1, above |
 | `@openrouter/ai-sdk-provider` | OpenRouter | Apache-2.0 | Ours | Not needed so far: A1 reaches OpenRouter through `@ai-sdk/openai-compatible` |
-| node-llama-cpp | `services/llm` (A4) | MIT | Ours | Planned |
-| sherpa-onnx, onnxruntime | `services/speech` (R6) | Apache-2.0, MIT | Ours | Planned |
+| node-llama-cpp 3.22.4 | The optional [local model service](../services/llm/README.md) (A4) | MIT | Ours | Installed only by the service, with the prebuilt host binding and no CUDA or Vulkan packages. The two optional GGUF weights are Apache-2.0 and individually pinned in the [catalog](../services/llm/catalog.ts). |
+| sherpa-onnx, onnxruntime | `services/speech` (R6) | Apache-2.0, MIT | Ours | The optional service alone pins `sherpa-onnx-node` 2.0.3 and its matching native package. The Mac ARM64 native package is 34,909,193 bytes unpacked. Node 24 and a separately installed FFmpeg are required. The [operator-selected Whisper model](../services/speech/README.md) is MIT and downloaded separately. |
 | mediasoup | The optional media service `services/media` (R3) | ISC | Ours | Installed with R3, above, in the service alone |
 | mediasoup-client | Calls in the page (R3) | ISC | Ours | Installed on 2026-11-24, 3.26.0, with `awaitqueue`, `fake-mediastreamtrack`, `h264-profile-level-id` and `sdp-transform` (ISC or MIT), `@lukeed/uuid` and `@lukeed/csprng` (MIT) and `supports-color` 11 (MIT); loaded with `import()` when a call starts, never in the first script |
 | libmediasoupclient | Calls in the native apps (R10) | ISC | Ours | Planned |

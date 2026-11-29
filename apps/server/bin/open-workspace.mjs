@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { localServices, installLocalService, startLocalService } from "./local-service.mjs";
+import { installChat, startChat } from "./chat.mjs";
+import { existsSync } from "node:fs";
+import { createHmac } from "node:crypto";
 import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { loadLicense, saveLicense } from "./license.mjs";
@@ -21,7 +25,7 @@ if (command === "start" || command.startsWith("--")) {
     },
   });
   if (values.help) {
-    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace admin first EMAIL [--data DIRECTORY]\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace https export --out FILE.cer|FILE.crt|FILE.mobileconfig [--data DIRECTORY]\nopen-workspace https enroll --out FILE.svg [--format cer|mobileconfig] [--port PORT] [--data DIRECTORY]\nopen-workspace firewall show|watch [--data DIRECTORY] [--port HTTPS_PORT] [--backend auto|firewalld|ufw|pf|windows] [--pf-hook open-workspace|system]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add chat [--organization ID] [--archive FILE.zst] [--port PORT] [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace add llm --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add speech --package FILE.tgz --assets DIRECTORY [--port PORT] [--data DIRECTORY]\nopen-workspace add media --package FILE.tgz --worker FILE [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
     if (process.env.WORKSPACE_AUTH?.trim() === "local") {
@@ -33,7 +37,7 @@ if (command === "start" || command.startsWith("--")) {
     const { featureCatalog, featureOf, installed } = await import("../runtime/apps/api/src/modules.js");
     const prepared = await prepareStart({
       data: values.data, features: values.features, yes: values.yes, answers: values.answers,
-      port: values.port, env: process.env, catalog: featureCatalog, io: nodeIo(), locale: process.env.LANG ?? "",
+      port: values.port, env: process.env, catalog: featureCatalog, io: nodeIo(),
       modules: installed.map(module => ({ id: module.manifest.id, feature: featureOf[module.manifest.id], testing: module.manifest.testing, planned: module.manifest.state === "planned" })),
     });
     const configuredUrl = process.env.WORKSPACE_URL?.trim();
@@ -53,11 +57,48 @@ if (command === "start" || command.startsWith("--")) {
       process.env.WORKSPACE_EXCHANGE_UNIT_RUNTIME ??= "in-process";
     }
     const { secretKey } = await import("../runtime/platform/server-core/src/config/secrets.js");
-    secretKey(process.env.WORKSPACE_SECRET_KEY, join(process.env.WORKSPACE_DATA, "secret.key"));
+    const installationKey = secretKey(process.env.WORKSPACE_SECRET_KEY, join(process.env.WORKSPACE_DATA, "secret.key"));
     // The local mail test, where `add mail --test` set it up, runs beside the server and is given to it as settings.
     await startMailTest(process.env.WORKSPACE_DATA, process.env);
-    let lan;
+    const { readNodeFile } = await import("../runtime/platform/server-core/src/cluster/node-file.js");
     const { readConfig, serviceLanHttps } = await import("../runtime/platform/server-core/src/config.js");
+    for (const [role, service] of Object.entries(localServices)) {
+      if (service.url && (settings?.[service.url] || settings?.[service.secret] || process.env[service.prefix + "_URL"] || process.env[service.prefix + "_SECRET"])) continue;
+      try {
+        if (!readNodeFile(join(prepared.data, "services", role))) continue;
+        const { localServiceMembership } = await import("../runtime/apps/api/src/cluster-cli.js");
+        const { HEARTBEAT_MS } = await import("../runtime/platform/core/src/cluster.js");
+        const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+        const membership = await localServiceMembership(readConfig(), role);
+        if (membership) {
+          const running = await startLocalService({ data: prepared.data, role, version, membership, heartbeatMs: HEARTBEAT_MS, env: process.env });
+          void running.stopped.catch(error => console.error("The local " + role + " could not close: " + error.message));
+          if (role === "media" && !settings?.["rtc.grantKey"] && !process.env.WORKSPACE_RTC_GRANT_KEY) {
+            process.env.WORKSPACE_RTC_GRANT_KEY = createHmac("sha256", installationKey).update("Open Workspace local RTC join grants").digest("base64url");
+          }
+        }
+      } catch (error) { console.error("The local " + role + " is unavailable: " + error.message); }
+    }
+    if ((process.env.WORKSPACE_MODULES ?? "").split(",").includes("chat")) {
+      const { localChatOrganizations } = await import("../runtime/apps/api/src/local-chat.js");
+      const { localServiceMembership } = await import("../runtime/apps/api/src/cluster-cli.js");
+      const { HEARTBEAT_MS } = await import("../runtime/platform/core/src/cluster.js");
+      const config = readConfig();
+      const organizations = await localChatOrganizations(prepared.data).catch(error => {
+        console.error("Local Chat enrollment could not be read: " + error.message);
+        return [];
+      });
+      for (const organization of organizations) {
+        try {
+          const membership = await localServiceMembership(config, "chat", organization);
+          if (membership) {
+            const running = await startChat({ data: prepared.data, membership, heartbeatMs: HEARTBEAT_MS, env: process.env });
+            void running.stopped.catch(() => console.error("The local Chat homeserver could not close."));
+          }
+        } catch (error) { console.error("The local Chat homeserver is unavailable: " + error.message); }
+      }
+    }
+    let lan;
     const serviceHttps = values.service && serviceLanHttps(process.env, settings);
     if (values["lan-https"] || serviceHttps) {
       const { prepareLanListener } = await import("../runtime/apps/api/src/lan-https.js");
@@ -75,6 +116,59 @@ if (command === "start" || command.startsWith("--")) {
       await announceReady(process.env.WORKSPACE_DATA, release, process.env.HOST ?? "127.0.0.1", Number(process.env.PORT ?? 3010));
     }
   }
+} else if (command === "admin" && args[1] === "first") {
+  const { positionals, values } = parseArgs({ args: args.slice(2), allowPositionals: true, options: { data: { type: "string" } } });
+  if (positionals.length !== 1) throw new Error("Use open-workspace admin first EMAIL [--data DIRECTORY].");
+  const { installationAccountSettings } = await import("../runtime/apps/cli/src/installer.js");
+  const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
+  const { nameFirstAdministrator } = await import("../runtime/apps/api/src/first-administrator.js");
+  const config = readConfig({ ...process.env, ...installationAccountSettings(process.env), WORKSPACE_DATA: dataPath(values.data) });
+  try {
+    console.log(await nameFirstAdministrator(config, positionals[0]));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+} else if (command === "https" && args[1] === "enroll") {
+  const { values } = parseArgs({ args: args.slice(2), options: {
+    data: { type: "string" }, out: { type: "string" }, format: { type: "string", default: "cer" }, port: { type: "string" },
+  } });
+  const { readLanAddress } = await import("../runtime/platform/server-core/src/tls/lan.js");
+  const { shareLanEnrollment } = await import("./lan-code.mjs");
+  const data = dataPath(values.data);
+  const result = await shareLanEnrollment(data, await readLanAddress(data), values);
+  console.log("Open the QR code on the installation computer: " + resolve(values.out) +
+    "\nRetrieve the public certificate once: " + result.url +
+    "\nCompare this SHA-256 fingerprint on the receiving device before granting trust: " + result.fingerprint +
+    "\nCtrl+C cancels the transfer.");
+} else if (command === "https" && args[1] === "export") {
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, out: { type: "string" } } });
+  if (!values.out) throw new Error("Supply --out FILE.cer, FILE.crt or FILE.mobileconfig for the device to enroll.");
+  const { readLanAddress } = await import("../runtime/platform/server-core/src/tls/lan.js");
+  const { exportLanRoot } = await import("./lan-enrollment.mjs");
+  const data = dataPath(values.data);
+  const fingerprint = await exportLanRoot(data, await readLanAddress(data), resolve(values.out));
+  console.log("Public enrollment file: " + resolve(values.out) + "\nVerify the installation's SHA-256 fingerprint: " + fingerprint);
+} else if (command === "firewall" && ["show", "watch"].includes(args[1])) {
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, port: { type: "string" }, backend: { type: "string", default: "auto" }, "pf-hook": { type: "string" } } });
+  const { readLanAddress } = await import("../runtime/platform/server-core/src/tls/lan.js");
+  const { readNodeFile } = await import("../runtime/platform/server-core/src/cluster/node-file.js");
+  const { listenerRules, watchFirewall } = await import("./lan-firewall.mjs");
+  const settings = { data: dataPath(values.data), port: Number(values.port ?? process.env.PORT ?? 3010), readAddress: readLanAddress, readNode: readNodeFile,
+    async describe(url, secret) {
+      const { mediaServiceClient } = await import("../runtime/modules/rtc/server/media-client.js");
+      return mediaServiceClient({ url, secret, timeoutMs: 2000 }).call("node.describe", {});
+    } };
+  const current = () => listenerRules(settings);
+  if (args[1] === "show") console.log(JSON.stringify(await current(), null, 2));
+  else {
+    const { selectFirewall } = await import("./firewall-host.mjs");
+    const leases = await selectFirewall(values.backend, { pfHook: values["pf-hook"] });
+    const stopped = new AbortController();
+    process.once("SIGTERM", () => stopped.abort());
+    process.once("SIGINT", () => stopped.abort());
+    await watchFirewall(current, stopped.signal, () => console.error("Private firewall admission is paused. Check the enrolled address and the selected host firewall."), leases);
+  }
 } else if (command === "https" && ["init", "renew"].includes(args[1])) {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, ...(args[1] === "init" ? { ip: { type: "string" } } : {}) } });
   const data = dataPath(values.data);
@@ -85,7 +179,7 @@ if (command === "start" || command.startsWith("--")) {
     console.log("Public certificate: " + join(directory, "root.pem") + "\nSHA-256: " + fingerprint + "\nServer certificate and key: " + join(directory, "server.pem"));
   } else {
     await renewLanHttps(data);
-    console.log("Local HTTPS certificate renewed. Reload the TLS listener to use it.");
+    console.log("Local HTTPS certificate renewed. A running LAN listener reloads it automatically.");
   }
 } else if (command === "license" && args[1] === "set") {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, file: { type: "string" } } });
@@ -108,6 +202,47 @@ if (command === "start" || command.startsWith("--")) {
     envFile: values["env-file"] && resolve(values["env-file"]),
   });
   console.log("Open Workspace service installed.");
+} else if (command === "add" && Object.hasOwn(localServices, args[1])) {
+  const role = args[1];
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, package: { type: "string" }, port: { type: "string" },
+    ...(role === "media" && { worker: { type: "string" } }),
+    ...((role === "speech" || role === "llm") && { assets: { type: "string" } }),
+  } });
+  const port = Number(values.port ?? localServices[role].port);
+  if ((values.port && !/^\d+$/.test(values.port)) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("The " + role + " port must be between 1 and 65535.");
+  const data = dataPath(values.data);
+  const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
+  const { enrollLocalService } = await import("../runtime/apps/api/src/cluster-cli.js");
+  await loadLicense(data, process.env);
+  await installLocalService({ data, role, archive: values.package, version, worker: values.worker, assets: values.assets });
+  await enrollLocalService(readConfig({ ...process.env, WORKSPACE_DATA: data }), role, port);
+  console.log("The " + role + " service is installed and enrolled. Start or restart the workspace to run it.");
+  if (role === "speech" || role === "llm") console.log("In Admin, add a private OpenAI-compatible connection at http://127.0.0.1:" + port + "/v1 using the key in " + join(data, "services", role, "provider.key") + ".");
+} else if (command === "add" && args[1] === "chat") {
+  const { values } = parseArgs({ args: args.slice(2), options: {
+    data: { type: "string" }, port: { type: "string" }, archive: { type: "string" }, organization: { type: "string" },
+  } });
+  const port = Number(values.port ?? 6167);
+  if ((values.port && !/^\d+$/.test(values.port)) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("The Chat port must be between 1 and 65535.");
+  const data = dataPath(values.data);
+  const { DEPLOYMENT_FILE, INSTALLATION_FILE, modulesOf } = await import("../runtime/apps/cli/src/installer.js");
+  const { featureOf, installed } = await import("../runtime/apps/api/src/modules.js");
+  const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
+  const { enrollLocalService } = await import("../runtime/apps/api/src/cluster-cli.js");
+  const env = { ...process.env, WORKSPACE_DATA: data };
+  if (!env.WORKSPACE_CONFIG_FILE && existsSync(join(data, DEPLOYMENT_FILE))) env.WORKSPACE_CONFIG_FILE = join(data, DEPLOYMENT_FILE);
+  if (!env.WORKSPACE_MODULES && existsSync(join(data, INSTALLATION_FILE))) {
+    const installation = JSON.parse(await readFile(join(data, INSTALLATION_FILE), "utf8"));
+    const entries = installed.map(({ manifest }) => ({ id: manifest.id, feature: featureOf[manifest.id], testing: manifest.testing, planned: manifest.state === "planned" }));
+    env.WORKSPACE_MODULES = modulesOf(entries, new Set(installation.features)).join(",");
+  }
+  await loadLicense(data, env);
+  const config = readConfig(env);
+  if (config.modules && !config.modules.includes("chat")) throw new Error("Install the Chat feature for this workspace first.");
+  await installChat({ data, archive: values.archive });
+  await enrollLocalService(config, "chat", port, values.organization);
+  console.log("The private Chat homeserver is enrolled. Start or restart the workspace to run it.");
 } else if (command === "add" && args[1] === "mail") {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, test: { type: "boolean" } } });
   if (!values.test) throw new Error("Only the local test can be added on this machine for now: open-workspace add mail --test. Connect a mail server of your own in Admin › Apps › Mail.");

@@ -1,9 +1,15 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup, type LookupAddress } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
-import type { GuardedOutsideTransport } from "../outside-transport.ts";
+import type { GuardedOutsideTransport, OutsideUpload } from "../outside-transport.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CLOUDEVENTS_JSON, SECRET_PREFIX, webhookHeaders } from "@open-workspace/core/subscription";
 
@@ -225,14 +231,28 @@ export const send: Transport = outgoing => requestOnce(outgoing, "POST", false);
 const bodyLimit = 64 * 1024;
 type BodyAnswer = Answer & { body?: string };
 
-export const sendPublic: GuardedOutsideTransport = async ({ url, headers, method, body, timeoutMs }) => {
+export const sendPublic: GuardedOutsideTransport = async ({ url, headers, method, body, upload, timeoutMs }) => {
+  if (upload && (body || method !== "POST" || !Number.isSafeInteger(upload.size) || upload.size < 0 || !/^[0-9a-f]{64}$/.test(upload.sha256))) throw new WorkspaceError("invalid_input", "Invalid file upload.");
   if (Buffer.byteLength(body) > bodyLimit) throw new WorkspaceError("invalid_input", "The outside request exceeds the body limit.");
-  const answer = await requestOnce({ address: url, headers, body, timeoutMs, rules: { privateNetworks: false, loopback: false } }, method, true);
+  const outgoing = { address: url, headers, body, timeoutMs, rules: { privateNetworks: false, loopback: false } };
+  const answer = upload ? await sendApprovedUpload(outgoing, upload) : await requestOnce(outgoing, method, true);
   if (answer.status === undefined || answer.body === undefined) throw new WorkspaceError("unavailable", "The public HTTPS service could not deliver a bounded response.");
   return { status: answer.status, body: answer.body, retryAfterMs: answer.retryAfterMs };
 };
 
-function requestOnce(outgoing: Outgoing, method: string, keepBody: boolean): Promise<BodyAnswer> {
+/** The entire approved file must match before any part of it leaves the workspace. */
+async function sendApprovedUpload(outgoing: Outgoing, upload: OutsideUpload): Promise<BodyAnswer> {
+  const directory = await mkdtemp(join(tmpdir(), "workspace-upload-"));
+  const path = join(directory, "bytes");
+  try {
+    await pipeline(Readable.from(verifiedUpload(upload)), createWriteStream(path, { flags: "wx", mode: 0o600 }));
+    return await requestOnce(outgoing, "POST", true, { path, size: upload.size });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+function requestOnce(outgoing: Outgoing, method: string, keepBody: boolean, upload?: { path: string; size: number }): Promise<BodyAnswer> {
   return new Promise((resolve) => {
     const started = performance.now();
     const ended = (answer: Omit<BodyAnswer, "durationMs">) => resolve({ ...answer, durationMs: Math.round(performance.now() - started) });
@@ -248,11 +268,12 @@ function requestOnce(outgoing: Outgoing, method: string, keepBody: boolean): Pro
       ended({ error: `${host} is ${why(addressKind(host))}, which deliveries do not go to.` });
       return;
     }
+    let written: Promise<void> | undefined;
     const made = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
       method, lookup: guardedLookup(outgoing.rules), timeout: outgoing.timeoutMs,
       // A public-only caller must never borrow a webhook socket opened under another address policy.
       agent: outgoing.rules.privateNetworks || outgoing.rules.loopback ? undefined : false,
-      headers: { ...outgoing.headers, "content-length": String(Buffer.byteLength(outgoing.body)), "user-agent": "OpenWorkspace-Webhooks/1.0" },
+      headers: { ...outgoing.headers, "content-length": String(upload?.size ?? Buffer.byteLength(outgoing.body)), "user-agent": "OpenWorkspace-Webhooks/1.0" },
     }, (response: IncomingMessage) => {
       const wait = retryAfter(response.headers["retry-after"]);
       const status = { status: response.statusCode, ...(wait !== undefined ? { retryAfterMs: wait } : {}) };
@@ -266,7 +287,10 @@ function requestOnce(outgoing: Outgoing, method: string, keepBody: boolean): Pro
           response.destroy();
         } else if (keepBody) chunks.push(chunk);
       });
-      response.on("end", () => { if (keepBody) ended({ ...status, body: Buffer.concat(chunks).toString("utf8") }); });
+      response.on("end", () => {
+        if (keepBody) void Promise.resolve(written).then(() => ended({ ...status, body: Buffer.concat(chunks).toString("utf8") }),
+          () => ended({ error: "The approved file upload did not finish." }));
+      });
       response.on("error", () => ended({ error: "The response was interrupted." }));
       response.on("close", () => clearTimeout(limit));
     });
@@ -277,6 +301,23 @@ function requestOnce(outgoing: Outgoing, method: string, keepBody: boolean): Pro
       clearTimeout(limit);
       ended({ error: error.code && error.code !== "EREFUSEDADDRESS" ? `${error.code}: ${error.message}` : error.message });
     });
-    made.end(outgoing.body);
+    if (upload) {
+      written = pipeline(createReadStream(upload.path), made);
+      void written.catch(() => made.destroy(new Error("The file could not be sent as approved.")));
+    } else made.end(outgoing.body);
   });
+}
+
+
+/** Never stage more than the reviewed length and require its full digest before the private file can be sent. */
+async function* verifiedUpload(upload: OutsideUpload) {
+  const digest = createHash("sha256");
+  let size = 0;
+  for await (const bytes of upload.bytes) {
+    size += bytes.length;
+    if (size > upload.size) throw new Error("The file exceeded its approved size.");
+    digest.update(bytes);
+    yield bytes;
+  }
+  if (size !== upload.size || digest.digest("hex") !== upload.sha256) throw new Error("The file changed after approval.");
 }

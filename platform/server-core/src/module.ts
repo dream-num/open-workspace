@@ -66,8 +66,9 @@ export interface ServerContext {
   /**
    * Whether the organization has the module on (EXT-11). `allow` already refuses a module's routes where it is off;
    * a module that serves through a transport of its own, such as a WebSocket, asks this before it lets a caller in.
+   * Use fresh inside the transaction that commits an unsigned public action after asynchronous preparation.
    */
-  isOn(workspace: string): Promise<boolean>;
+  isOn(workspace: string, options?: { fresh: true }): Promise<boolean>;
   /**
    * The manifests of the modules the server loaded, in the order they start, for a module that serves what the others
    * declare, as the models module lists every module's uses of models. Set by the host.
@@ -263,14 +264,14 @@ export type RequestPrincipal = Principal & { [principalLocalization]?: Localizat
  * provided by a module that starts after the others.
  */
 export function createContext(config: Config, app: FastifyInstance, identity: () => Identity,
-  modulesOff?: (workspace: string) => Promise<ReadonlySet<string>>, localize?: LocalizationResolver, admitRoute?: AdmitRoute): HostContext {
+  modulesOff?: (workspace: string, options?: { fresh: true }) => Promise<ReadonlySet<string>>, localize?: LocalizationResolver, admitRoute?: AdmitRoute): HostContext {
   app.decorateRequest("principal", null);
   async function localized(principal: Principal): Promise<RequestPrincipal> {
     if (!principal.workspace || !localize) return principal;
     const localization = await localize({ workspace: principal.workspace.id, user: principal.user.id });
     return { ...principal, [principalLocalization]: localization };
   }
-  const isOn = async (module: string | undefined, workspace: string) => !module || !(await modulesOff?.(workspace))?.has(module);
+  const isOn = async (module: string | undefined, workspace: string, options?: { fresh: true }) => !module || !(await modulesOff?.(workspace, options))?.has(module);
   const allow = (module?: string) => (scope: Scope, programs?: ProgramRoute): preHandlerAsyncHookHandler => async (request, reply) => {
     const principal = await identity().identify(request.raw);
     if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
@@ -306,7 +307,7 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
     },
     allow: allow(),
     isOn: async () => true,
-    of: (module) => ({ ...context, allow: allow(module), isOn: (workspace) => isOn(module, workspace) }),
+    of: (module) => ({ ...context, allow: allow(module), isOn: (workspace, options) => isOn(module, workspace, options) }),
     signedIn: () => async (request, reply) => {
       const principal = await identity().identify(request.raw);
       if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });

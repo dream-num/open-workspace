@@ -13,7 +13,8 @@ const source = readManifest(root, "apps/server");
 const output = join(here, "dist");
 const temp = await mkdtemp(join(here, ".pack-"));
 const internals = new Map();
-const dependencies = {};
+// The QR encoder is loaded only by the installed enrollment command, outside the compiled API graph.
+const dependencies = { uqr: main.dependencies.uqr };
 const versions = new Map(Object.entries(main.dependencies));
 const compiled = new Set();
 const builtins = new Set(builtinModules);
@@ -64,7 +65,7 @@ async function compile(path) {
 }
 
 try {
-  for (const entry of ["apps/api/src/main.ts", "apps/api/src/cluster-cli.ts", "apps/api/src/lan-https.ts", "apps/cli/src/main.ts", "apps/cli/src/installer.ts", "platform/server-core/src/tls/lan.ts"]) await compile(join(root, entry));
+  for (const entry of ["apps/api/src/main.ts", "apps/api/src/first-administrator.ts", "apps/api/src/cluster-cli.ts", "apps/api/src/lan-https.ts", "apps/cli/src/main.ts", "apps/cli/src/installer.ts", "platform/server-core/src/tls/lan.ts"]) await compile(join(root, entry));
   // Exchange loads its native PDF binding at runtime when the PDF adapter is registered.
   if (dependencies["@univerjs-pro/exchange-node"]) {
     dependencies["@univerjs-pro/exchange-pdf-node-binding"] = versions.get("@univerjs-pro/exchange-pdf-node-binding");

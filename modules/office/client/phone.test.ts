@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import type { Plugin, PluginCtor, Univer } from "@univerjs/core";
-import { phonePlugins, pluginsForPhone, registerForPhone, type PhonePlugins } from "./phone.ts";
+import { phonePlugins, pluginsForPhone, presetsForPhone, registerForPhone, type PhonePlugins } from "./phone.ts";
 
 /*
  * The editors on a phone (MW2): each desktop plugin is swapped for its mobile part by name, a plugin without an
@@ -21,6 +21,28 @@ test("a phone swaps an interface for its mobile part, keeps what draws nothing a
   const config = { historyServerUrl: "/universer-api/history" };
   assert.deepEqual(pluginsForPhone(phone, [workbench, core, grid, [history, config], notes]),
     [mobileWorkbench, core, mobileGrid, [mobileHistory, config]]);
+});
+
+test("the native Docs and Sheets workbenches expose their compact editing history while desktop keeps its own toolbar", () => {
+  const { UniverUIPlugin, UniverMobileUIPlugin } = require("@univerjs/ui") as typeof import("@univerjs/ui");
+  const { UniverDocsCorePreset } = require("@univerjs/preset-docs-core") as typeof import("@univerjs/preset-docs-core");
+  const { UniverSheetsCorePreset } = require("@univerjs/preset-sheets-core") as typeof import("@univerjs/preset-sheets-core");
+  const phone = phonePlugins([], { desktop: UniverUIPlugin, mobile: UniverMobileUIPlugin });
+  const container = "office-history";
+  const presets = [
+    UniverDocsCorePreset({ container, header: false, toolbar: false, footer: false }),
+    UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true }),
+  ];
+  for (const desktop of presets) {
+    const original = desktop.plugins.find(entry => Array.isArray(entry) && entry[0] === UniverUIPlugin);
+    assert.ok(Array.isArray(original));
+    const [mounted] = presetsForPhone(phone, [desktop]);
+    const compact = mounted.plugins.find(entry => Array.isArray(entry) && entry[0] === UniverMobileUIPlugin);
+    assert.ok(Array.isArray(compact));
+    assert.deepEqual(compact[1], { ...original[1], header: true, toolbar: true });
+    assert.equal(original[1].toolbar, false);
+    assert.equal(compact[1].container, container);
+  }
 });
 
 test("an editor that registers plugins one by one registers their mobile parts on a phone", () => {

@@ -296,17 +296,21 @@ test("postgres: CL-05: every machine upgraded one at a time while people send co
   assert.deepEqual(gateway.gateway.current().api.map((entry) => entry.name).sort(), ["first", "second"]);
 
   // A bounded number of distinct commands can await their worker. Keep sending through the gateway even when it is full.
-  const sent: { n: number; attempts: number; status: number; task: unknown }[] = [];
+  const sent: { n: number; attempts: number; status: number; task: unknown; reason?: string }[] = [];
   const principals = new Set<string | undefined>();
   let next = 0;
   const send = async (n: number) => {
     const answered = await untilAnswered(() => ask(gateway.port, "POST", "/workspace-api/capabilities/upgradefixture.work.start", { ...olga, "idempotency-key": `n7-${n}` }, { n }));
-    sent.push({ n, attempts: answered.attempts, status: answered.last.status, task: answered.last.body?.task });
+    const { status, body } = answered.last;
+    sent.push({ n, attempts: answered.attempts, status, task: body?.task, ...(status !== 200 && { reason: body?.message }) });
+    return status === 200;
   };
   work = (async () => {
+    let lastAnswered: number | undefined;
     while (working) {
-      // At the high-water mark, replay the last request with its original key instead of growing the backlog.
-      await send(next - runs.size < 4 ? next++ : next - 1);
+      // The offline-peer probe also allocates keys. Only replay a command this client has already heard back from.
+      const n: number = lastAnswered === undefined || next - runs.size < 4 ? next++ : lastAnswered;
+      if (await send(n)) lastAnswered = n;
       const session = await untilAnswered(() => ask(gateway.port, "GET", "/workspace-api/session", olga));
       principals.add(session.last.body?.principal?.user?.id);
       await wait(20);

@@ -1,8 +1,13 @@
 import type { PlatformResponse } from "@open-workspace/core/chat-platform";
 import { token } from "./module.ts";
 
+/** A pinned private file already authorized for one connector upload. The complete contents must match this digest before any byte leaves the workspace. */
+export interface OutsideUpload {
+  bytes: AsyncIterable<Uint8Array>; size: number; sha256: string;
+}
+
 export interface GuardedOutsideTransport {
-  (request: { method: string; url: string; headers: Record<string, string>; body: string; timeoutMs: number }): Promise<PlatformResponse & { retryAfterMs?: number }>;
+  (request: { method: string; url: string; headers: Record<string, string>; body: string; upload?: OutsideUpload; timeoutMs: number }): Promise<PlatformResponse & { retryAfterMs?: number }>;
 }
 
 /** A single request to public HTTPS, with bounded request and response bodies and no redirect following. */

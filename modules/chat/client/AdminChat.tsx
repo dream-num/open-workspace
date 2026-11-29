@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { AdminForwardRules } from "./ForwardRules";
+import { ForwardPolicy } from "./ForwardPolicy";
 import "./chat.css";
 
 /*
@@ -20,10 +22,24 @@ export default function AdminChat() {
   const [overview, setOverview] = useState<Overview>();
   const [conversations, setConversations] = useState<Listed[]>();
   const [error, setError] = useState("");
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const request = useRef(0);
+  const readConversations = useCallback(async (after?: string) => {
+    const current = ++request.current;
+    setLoading(true);
+    try {
+      const batch = await callCapability<Listed[]>("chat.admin.conversation.list", { limit: 200, ...(after && { after }) });
+      if (current !== request.current) return;
+      setConversations(previous => after ? [...previous ?? [], ...batch] : batch);
+      setMore(batch.length === 200);
+    } catch (failure) { if (current === request.current) setError(errorText(failure)); }
+    finally { if (current === request.current) setLoading(false); }
+  }, []);
   const load = useCallback(() => {
     void callCapability<Overview>("chat.admin.overview.get").then(setOverview, (failure) => setError(errorText(failure)));
-    void callCapability<Listed[]>("chat.admin.conversation.list", { limit: 200 }).then(setConversations, () => setConversations([]));
-  }, []);
+    void readConversations();
+  }, [readConversations]);
   useEffect(load, [load]);
   const act = (work: Promise<unknown>) => void work.then(load, (failure) => setError(errorText(failure)));
   const kind = (value: string) => value === "space" ? t("chat.adminSpace") : value === "group" ? t("chat.adminGroup") : value === "self" ? t("chat.adminSelf") : t("chat.adminDirect");
@@ -39,6 +55,9 @@ export default function AdminChat() {
       <dt>{t("chat.adminHolds")}</dt><dd>{t("chat.adminCounts", { conversations: overview.conversations, messages: overview.messages })}</dd>
       <dt>{t("chat.adminBackup")}</dt><dd>{overview.lastBackup ? formatWhen(overview.lastBackup, locale) : t("chat.adminNoBackup")}</dd>
     </dl>}
+    <ForwardPolicy conversations={(conversations ?? []).map(room => ({ id: room.id, name: room.name || room.members.map(member => member.name).join(", ") || room.id }))}/>
+    {more && <button type="button" className="text-button" disabled={loading} onClick={() => void readConversations(conversations?.at(-1)?.id)}>{t("chat.rules.moreConversations")}</button>}
+    <AdminForwardRules/>
     <h2>{t("chat.adminConversations")}</h2>
     {conversations && !conversations.length && <p className="ad-message">{t("chat.adminNone")}</p>}
     {conversations && conversations.length > 0 && <table className="ad-table" aria-label={t("chat.adminConversations")}>

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -179,11 +180,11 @@ test("without the Mail module nothing offers the organization's own mail server,
 });
 
 
-/** The signed upstream archive is optional. The same membership and queue flow runs in ordinary CI with its local JMAP fixture. */
-async function welcomeInstance(context: TestContext) {
-  if (process.env.WORKSPACE_TEST_STALWART !== "1") return { url: await launch(context), secret: SECRET };
-  const { addMailTest, releaseUrl, startMailTest, STALWART } = await import(new URL("../../server/bin/mail.mjs", import.meta.url).href);
-  const data = await mkdtemp(join(tmpdir(), "ows-first-day-mail-"));
+/** Use the checksum-verified Stalwart release when requested. Ordinary CI exercises the same workflow with a local JMAP fixture. */
+async function localMailInstance(context: TestContext) {
+  if (process.env.WORKSPACE_TEST_STALWART !== "1") return { url: await launch(context), secret: SECRET, bobPassword: "bob-secret" };
+  const { addMailTest, releaseUrl, startMailTest, waitForMailTest, STALWART } = await import(new URL("../../server/bin/mail.mjs", import.meta.url).href);
+  const data = await mkdtemp(join(tmpdir(), "ows-application-mail-"));
   context.after(() => rm(data, { recursive: true, force: true }));
   const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
   const asset = STALWART.assets[`${process.platform}-${process.arch}`];
@@ -193,13 +194,14 @@ async function welcomeInstance(context: TestContext) {
   const child = await startMailTest(data, {});
   assert.ok(child);
   context.after(async () => { if (child.exitCode === null) { const ended = once(child, "exit"); child.kill("SIGTERM"); await ended; } });
-  return { url: `http://127.0.0.1:${connection.port}`, secret: connection.secret as string };
+  await waitForMailTest(child, connection);
+  return { url: `http://127.0.0.1:${connection.port}`, secret: connection.secret as string, bobPassword: connection.passwords.bob as string };
 }
 
 for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-08 delivers one localized first-day message to the newly bound personal inbox`, {
   skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
 }, async context => {
-  const { url, secret } = await welcomeInstance(context);
+  const { url, secret } = await localMailInstance(context);
   const { ok, hedy, set, person, app, tool, database: store } = await workspace(context, database, MODULES);
   const bob = await person("bob", "member");
   await set("mail.stalwart.mode", "test");
@@ -257,4 +259,85 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-0
   await assert.rejects(client.welcomeLocal(local.address, "test-recovery", sample));
   await client.welcomeLocal(local.address, "test-recovery", sample, true);
   assert.equal((await inbox(url, local.address, secret)).filter(message => message.subject === sample.subject).length, 1);
+});
+
+/** A separate mail client reads the real recipient's Inbox using that person's own local mailbox login. */
+async function bookingInbox(url: string, address: string, password: string) {
+  const headers = { authorization: `Basic ${Buffer.from(`${address}:${password}`).toString("base64")}`, "content-type": "application/json" };
+  const session = await fetch(`${url}/.well-known/jmap`, { headers });
+  assert.equal(session.status, 200);
+  const mail = "urn:ietf:params:jmap:mail";
+  const { primaryAccounts } = await session.json() as { primaryAccounts: Record<string, string> };
+  const accountId = primaryAccounts[mail];
+  assert.ok(accountId);
+  async function get<T>(calls: unknown[], method: string) {
+    const reply = await fetch(`${url}/jmap/`, { method: "POST", headers,
+      body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", mail], methodCalls: calls }) });
+    assert.equal(reply.status, 200);
+    const { methodResponses } = await reply.json() as { methodResponses: [string, unknown, string][] };
+    for (const [name] of methodResponses) assert.notEqual(name, "error");
+    const result = methodResponses.find(([name]) => name === method);
+    assert.ok(result);
+    return result[1] as T;
+  }
+  const folders = await get<{ list: { id: string; role?: string }[] }>([["Mailbox/get", { accountId, ids: null, properties: ["id", "role"] }, "boxes"]], "Mailbox/get");
+  const folder = folders.list.find(box => box.role === "inbox");
+  assert.ok(folder);
+  return async () => {
+    type Message = { subject: string; from: { email: string }[]; to: { email: string }[]; bodyValues: Record<string, { value: string }> };
+    const messages = await get<{ list: Message[] }>([["Email/query", { accountId, filter: { inMailbox: folder.id } }, "found"],
+      ["Email/get", { accountId, "#ids": { resultOf: "found", name: "Email/query", path: "/ids" },
+        properties: ["subject", "from", "to", "bodyValues"], fetchTextBodyValues: true }, "messages"]], "Email/get");
+    return messages.list;
+  };
+}
+
+for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-04 a guest receives one booking, Meet and private change link in their own inbox`, {
+  skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
+}, async context => {
+  const mailbox = await localMailInstance(context);
+  const { ok, hedy, set, call, database: store } = await workspace(context, database, `${MODULES},calendar,todos,rtc,meet`);
+  await set("mail.stalwart.mode", "test");
+  await set("mail.stalwart.url", mailbox.url);
+  await set("mail.stalwart.secret", mailbox.secret);
+  await set("outbound.from.address", SENDER);
+  await set("outbound.route", "server");
+  const read = await bookingInbox(mailbox.url, "bob@openworkspace.test", mailbox.bobPassword);
+  const date = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
+  const calendar = "primary:hedy", title = "Guest appointment";
+  const { id, version } = await ok<{ id: string; version: number }>("calendar.appointment.create", { calendar, settings: {
+    title, timeZone: "UTC", durationMinutes: 30, minimumLeadMinutes: 0, advanceDays: 14, bufferMinutes: 0,
+    windows: [{ weekday: new Date(`${date}T12:00:00Z`).getUTCDay() || 7, startMinute: 540, endMinute: 570 }],
+  } }, hedy);
+  const live = await ok<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id, expectedVersion: version }, hedy);
+  const guest = { requestId: randomUUID(), expectedVersion: live.version, start: `${date}T09:00:00Z`, name: "Bob", email: "bob@openworkspace.test" };
+  const reserve = () => call("POST", `/workspace-api/bookings/${live.publicId}`, guest);
+  const tasks = async () => (await store.work.tasks.list({ workspace: "default", limit: 100 })).filter(task => task.kind === "outbound.message.send");
+  const before = new Set((await tasks()).map(task => task.id));
+  const first = await reserve();
+  assert.equal(first.status, 200);
+  const replay = await reserve();
+  assert.equal(replay.status, 200);
+  assert.deepEqual(replay.body, first.body);
+  const confirmations = async () => (await read()).filter(email => email.subject === `${title} — booking confirmation`);
+  await until(async () => (await confirmations()).length, count => count > 0);
+  await until(async () => (await tasks()).filter(task => !before.has(task.id)).map(task => task.state),
+    states => states.length === 1 && states[0] === "done");
+  const messages = await confirmations();
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages[0].from.map(item => item.email), [SENDER]);
+  assert.deepEqual(messages[0].to.map(item => item.email), [guest.email]);
+  const text = Object.values(messages[0].bodyValues).map(part => part.value).join("\n");
+  const meet = /#\/meet\/([a-z]{3}-[a-z]{4}-[a-z]{3})/.exec(text)?.[1];
+  const token = /#\/bookings\/manage\/([A-Za-z0-9_-]{43})/.exec(text)?.[1];
+  assert.ok(meet && token);
+  const { meeting } = await ok<{ meeting: { id: string; host: { id: string } } }>("meet.meeting.get", { code: meet }, hedy);
+  assert.equal(meeting.host.id, "hedy");
+  const list = await ok<{ occurrences: { event: string }[] }>("calendar.event.list", { calendars: [calendar], from: `${date}T00:00:00Z`, to: `${date}T23:59:59Z`, timeZone: "UTC" }, hedy);
+  assert.equal(list.occurrences.length, 1);
+  const event = await ok<{ attachments: object[] }>("calendar.event.get", { event: list.occurrences[0].event }, hedy);
+  assert.deepEqual(event.attachments, [{ type: "meet.meeting", id: meeting.id }]);
+  const changed = await call("POST", "/workspace-api/bookings/manage/cancel", { token });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.cancelled, true);
 });

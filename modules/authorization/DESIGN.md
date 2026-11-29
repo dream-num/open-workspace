@@ -80,3 +80,5 @@ Whom a call reaches is checked against an item's audience in `server/audience.ts
 - How long a decision may be cached, and what clears it
 - EN2: an approval names the protected place it was asked for; a file under two protected places needs an approval for each. A copy of protected content made inside the workspace (Make a copy) asks what an export asks, and the copy is protected only if it lands under a protected place.
 - EN2: an open collaboration connection keeps the context it opened with; it stays open while the key's standing has a proof from the last five minutes, which the page's requests renew. Asking the connection itself for a new proof needs a message the collaboration protocol does not have.
+
+RTC hand moderation names each selected user and the revision the host observed. An audience-limited program grant covers the command only when it covers every named member. RTC verifies those same users in the current call under its write transaction.

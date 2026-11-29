@@ -1,10 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { composing } from "@open-workspace/client-core/text";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Building, CalendarDays, Clock3, Globe, Lock, Repeat, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import { addDays, dateOf, timeOf } from "@open-workspace/intl/time";
+import { addDays, createTimeService, dateOf, timeOf } from "@open-workspace/intl/time";
 import { CalendarRefusal, calendarApi, members, type CalendarView, type EventView, type Member, type Occurrence, type Scope, type TimeInput, type Visibility } from "./api";
+import type { SchedulingAnswer } from "@open-workspace/calendar-contracts/scheduling";
+import { SchedulingSuggestion } from "./SchedulingSuggestion";
 import { repeatChoices } from "./layout";
 
 /*
@@ -39,8 +42,11 @@ export function ScopeDialog({ title, onChoose, onClose, choices = ["this", "foll
 const pad = (value: number) => String(value).padStart(2, "0");
 const clock = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`;
 
-export function EventDialog({ draft, event, occurrence, calendars, zone, onClose, onSaved }: {
-  draft?: Draft; event?: EventView; occurrence?: Occurrence; calendars: CalendarView[]; zone: TimeZoneId;
+const wallClock = createTimeService();
+const minuteOf = (clockTime: string) => Number(clockTime.slice(0, 2)) * 60 + Number(clockTime.slice(3, 5));
+
+export function EventDialog({ me, draft, event, occurrence, calendars, zone, onClose, onSaved }: {
+  me: string; draft?: Draft; event?: EventView; occurrence?: Occurrence; calendars: CalendarView[]; zone: TimeZoneId;
   onClose: () => void; onSaved: (message: string) => void;
 }) {
   const t = useT();
@@ -80,10 +86,25 @@ export function EventDialog({ draft, event, occurrence, calendars, zone, onClose
   const repeats = repeatChoices(startDate as PlainDate);
   const known = repeats.find((entry) => entry.rule === rule);
 
+  const [applied, setApplied] = useState<{ exact: Extract<SchedulingAnswer, { state: "suggested" }>; start: string; end: string; zone: string }>();
+  const duration = minuteOf(endTime) - minuteOf(startTime);
+  const suggest = !event && !allDay && !rule && startDate === endDate && duration > 0 && guests.length === 1 && guests[0].id !== me
+    && writable.some(entry => entry.id === calendar && entry.primary && entry.owner.id === me);
+  function applyTime(exact: Extract<SchedulingAnswer, { state: "suggested" }>) {
+    const start = wallClock.toLocal(exact.start, timeZone).slice(0, 16), end = wallClock.toLocal(exact.end, timeZone).slice(0, 16);
+    setStartDate(start.slice(0, 10)); setEndDate(end.slice(0, 10));
+    setStartTime(start.slice(11)); setEndTime(end.slice(11));
+    setApplied({ exact, start, end, zone: timeZone });
+    setChoices(undefined); setChoice(undefined);
+  }
   const snapshot = () => JSON.stringify([allDay, startDate, endDate, startTime, endTime, timeZone]);
   const initial = useRef(snapshot());
   const timeInput = (): TimeInput => {
     if (allDay) return { kind: "allDay", start: startDate, end: addDays(endDate < startDate ? startDate : endDate, 1) };
+    if (!rule && applied && applied.zone === timeZone && applied.start === `${startDate}T${startTime}` && applied.end === `${endDate}T${endTime}`
+      && (wallClock.resolve(applied.start, timeZone).kind === "repeated" || wallClock.resolve(applied.end, timeZone).kind === "repeated")) {
+      return { kind: "instant", start: applied.exact.start, end: applied.exact.end };
+    }
     const dst: DstPolicy | undefined = choices && choice
       ? { skipped: choices.kind === "skipped" ? choice as DstPolicy["skipped"] : "shiftForward", repeated: choices.kind === "repeated" ? choice as DstPolicy["repeated"] : "earlier" }
       : time?.kind === "zoned" ? time.dst : undefined;
@@ -184,13 +205,15 @@ export function EventDialog({ draft, event, occurrence, calendars, zone, onClose
       <div className="cal-row"><Users size={20} aria-hidden/>
         <div className="cal-fields cal-guests">
           <input list={`${heading}-people`} aria-label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} value={guest} onChange={(change) => setGuest(change.target.value)}
-            onKeyDown={(key) => { if (key.key === "Enter") { key.preventDefault(); addGuest(); } }} onBlur={() => guest && addGuest()}/>
+            onKeyDown={(key) => { if (key.key === "Enter" && !composing(key)) { key.preventDefault(); addGuest(); } }} onBlur={() => guest && addGuest()}/>
           <datalist id={`${heading}-people`}>{directory.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
           {guests.length > 0 && <ul aria-label={t("calendar.guests")}>
             {guests.map((entry) => <li key={entry.id}>{entry.name ?? entry.id}
               <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })} onClick={() => setGuests(guests.filter((other) => other.id !== entry.id))}><X size={14}/></button>
             </li>)}
           </ul>}
+          {suggest && <SchedulingSuggestion key={JSON.stringify([me, calendar, guests[0].id, startDate, startTime, endTime, timeZone])}
+            input={{ guest: guests[0].id, date: startDate, timeZone, preferredStart: startTime, durationMinutes: duration }} apply={applyTime}/>}
         </div>
       </div>
       <div className="cal-row"><Building size={20} aria-hidden/>

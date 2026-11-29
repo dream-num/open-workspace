@@ -197,6 +197,9 @@ export const exchange: ServerModule = {
     const worktreeGuard = guardWorktrees(worktreeService, { repository: reviews, documents, ...(pipeline ? { pipeline } : {}) });
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
     services.provide(EDITOR_SNAPSHOTS, {
+      async download(caller, id) {
+        if (await isOn(caller.workspace)) return collaborating.download(caller, id);
+      },
       async read(caller, id) {
         if (!await isOn(caller.workspace)) throw new WorkspaceError("not_enabled", turnedOffReason("exchange"));
         return collaborating.collaboration.read(caller, id);

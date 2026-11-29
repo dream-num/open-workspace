@@ -38,6 +38,8 @@ import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-p
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
+import { MEETING_SUMMARIES } from "@open-workspace/minutes-server/repository";
+import { TRANSCRIPTS } from "@open-workspace/transcription-server/repository";
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
@@ -284,16 +286,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The modules everything stands on cannot be turned off, whatever the setting holds.
   const essential = new Set(["workspace", ...all.filter(({ manifest }) => manifest.essential).map(({ manifest }) => manifest.id)]);
   // Asked for every call, task and event, so kept for a few seconds, and dropped on every machine when it changes (N3).
+  const currentServicesOff = async (workspace: string): Promise<ReadonlySet<string>> =>
+    new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
   const servicesOff = createCache({
     notices, topic: noticeTopics.settings, ttlMs: 5_000,
-    load: async (workspace): Promise<ReadonlySet<string>> =>
-      new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter((id) => !essential.has(id))),
+    load: currentServicesOff,
     keysOf(key) {
       const changed = readSettingNotice(key);
       return changed.key !== "workspace.servicesOff" ? [] : changed.organization ? [changed.organization] : "all";
     },
   });
-  const modulesOff = (workspace: string) => servicesOff.get(workspace);
+  const modulesOff = (workspace: string, options?: { fresh: true }) => options?.fresh ? currentServicesOff(workspace) : servicesOff.get(workspace);
   const localize: LocalizationResolver = async (subject) => await started?.find(LOCALIZATION)?.resolve(subject) ?? productLocalization;
   // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
   // still belong to its organization: their membership is looked up again before each attempt. One an app asked for
@@ -486,6 +489,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(SITES_REPOSITORY, database.sites)
     .bind(TRANSLATION_REPOSITORY, database.translations)
     .bind(RECORDING_REPOSITORY, database.recordings)
+    .bind(TRANSCRIPTS, database.transcripts)
+    .bind(MEETING_SUMMARIES, database.minutes)
     .bind(OFFICE_REPOSITORY, database.office)
     .bind(COPILOT_REPOSITORY, database.copilot)
     .bind(CONFIG_REPOSITORY, database.config)

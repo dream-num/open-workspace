@@ -21,6 +21,8 @@ export interface OutboundMail {
    * A workspace-scoped key lets an outbox subscriber reserve the same delivery across event replay.
    */
   send(message: OutboundMessage, options?: { idempotencyKey: string }): Promise<void>;
+  /** Resolve the organization’s route before a caller takes its write lock. The returned function queues sealed mail in that caller’s transaction. */
+  prepare?(workspace: string): Promise<(message: Omit<OutboundMessage, "workspace">) => Promise<void>>;
   /**
    * Whether mail leaves now: the organization's when `workspace` is given, otherwise mail that belongs to no
    * organization. A provider without it sends whenever it is present. Added by K3.

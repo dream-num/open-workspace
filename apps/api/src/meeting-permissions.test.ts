@@ -41,13 +41,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
       operations.register("transcription.transcript", { async get(ws, id) {
         if (ws === workspace && id === transcript.id) return { resource: transcript, callId: call.id, owner: "participant", revision: 1, source: recording };
       } });
-      operations.registerJobs({ async grant(ws, taskId) { return ws === workspace && grant.taskId === taskId ? grant : undefined; },
+      operations.registerJobs("speech", { async grant(ws, taskId) { return ws === workspace && grant.taskId === taskId ? grant : undefined; },
         async regionAllows() { return mayProcess; } });
       return {};
     },
   };
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_RECORDING_ALLOWED: "true",
-    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed.map(m => m.manifest.id === "rtc" ? calls : m), fixture]);
+    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed.filter(m => m.manifest.id !== "transcription" && m.manifest.id !== "minutes").map(m => m.manifest.id === "rtc" ? calls : m), fixture]);
   if (pg) t.after(() => pg.stop());
   // A finished recording of the call, owned by "owner", at revision 2, as the recording module keeps one (R5).
   await app.database.recordings.add({ workspace, id: recording.id, call: call.id, origin: { type: origin.type, id: origin.id }, mode: "audio", state: "ready",

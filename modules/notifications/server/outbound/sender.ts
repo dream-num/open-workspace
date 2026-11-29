@@ -164,8 +164,16 @@ export function createSender(options: SenderOptions): Sender {
   });
 
   async function queue(workspace: string, message: Omit<OutboundMessage, "workspace">, context: ExecutionContext, maxAttempts?: number, key?: string) {
+    await requireRoute(workspace);
+    return queuePrepared(message, context, maxAttempts, key);
+  }
+
+  async function requireRoute(workspace: string) {
     const resolved = await resolve(workspace);
     if (resolved.problem) throw new WorkspaceError("not_configured", `This organization sends no mail: ${resolved.problem}`, { hint: "An administrator chooses how mail leaves in Admin › Apps › Workspace mail." });
+  }
+
+  async function queuePrepared(message: Omit<OutboundMessage, "workspace">, context: ExecutionContext, maxAttempts?: number, key?: string) {
     const content = { subject: message.subject, text: message.text, ...(message.calendar ? { calendar: message.calendar } : {}) };
     // A message may carry a single-use link: it waits sealed, as a secret is, and is forgotten once it is sent.
     const input: SendInput = {
@@ -238,6 +246,10 @@ export function createSender(options: SenderOptions): Sender {
   });
 
   const port: Required<OutboundMail> = {
+    async prepare(workspace) {
+      await requireRoute(workspace);
+      return async message => { await queuePrepared(message, systemContext(workspace)); };
+    },
     async send(message, options) {
       if (!message.workspace) throw new WorkspaceError("not_configured", "Mail that belongs to no organization is not sent: the workspace's own mail leaves as an organization chose.");
       const { workspace, ...rest } = message;

@@ -1,3 +1,6 @@
+import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
+import { chatForwardRules } from "./forward-rules.ts";
+import { chatForwarding } from "./forward.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { FileCapabilities } from "@open-workspace/core/access";
@@ -10,6 +13,7 @@ import { createRegistry } from "@open-workspace/server-core/capabilities";
 import type { Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ChatTargets } from "@open-workspace/server-core/chat-targets";
+import type { NotificationRequest } from "@open-workspace/core/notification";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { ChatCalls } from "./calls.ts";
@@ -151,8 +155,18 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   drive.follow(async (conversation) => (await repository.members("acme", conversation)).filter((member) => member.state === "active").map((member) => member.user));
   const search = chatSearch(chat, repository, provider);
   const recipients = chatRecipients({ chat, settings, registry, targets: () => options.targets });
-  registry.register(chatCapabilities(chat, { search, recipients, settings, provider, repository, calls: options.calls }));
+  const forward = chatForwarding({ chat, settings, registry, documents: drive.documents, targets: () => options.targets, origin: "https://workspace.example.test" });
+  const ruleNotices: NotificationRequest[] = [];
+  const deliveries = forwardRuleDeliveries(chat, forward, provider, () => options.targets, events, options.now, {
+    async notify(_context, request) { ruleNotices.push(request); return { told: request.recipients }; },
+    async roles(_workspace, users) {
+      if (!insideTransaction()) throw new Error("A manager is checked inside the transaction that stops the rule.");
+      return new Map(users.flatMap(user => roles.has(user) ? [[user, roles.get(user)!] as const] : []));
+    },
+  });
+  const rules = chatForwardRules(chat, forward, events, options.now);
+  registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls }));
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
-  return { chat, call, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry };
+  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry };
 }

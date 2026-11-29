@@ -64,7 +64,8 @@ function platforms() {
   const slackPosts: { channel: string; thread_ts?: string; text: string; ts: string; blocks: object[]; parse: string; link_names: boolean }[] = [];
   const uploads: Buffer[] = [];
   const sharedFiles: { files: { id: string; title: string }[]; initial_comment: string }[] = [];
-  let slackLimit = false;
+  let slackLimit = false, losePostAnswer = false, delayReceipt = false;
+  const receiptLookups: string[] = [];
   let onSlot: (() => Promise<void>) | undefined;
   let onUpload: (() => Promise<void>) | undefined;
   let inChannel = true, scoped = true;
@@ -153,6 +154,19 @@ function platforms() {
         return answer(200, { ok: true, members: cursor === "page2" ? ["W0GRACE"] : ["U0ADA"], response_metadata: { next_cursor: cursor ? "" : "page2" } });
       }
       if (method === "conversations.list") return answer(200, { ok: true, channels });
+      if (method === "conversations.history" || method === "conversations.replies") {
+        const channel = address.searchParams.get("channel"), thread = address.searchParams.get("ts");
+        assert.equal(channel, "G0BOARD01");
+        assert.equal(method, thread ? "conversations.replies" : "conversations.history");
+        const messages = slackPosts.filter(post => post.channel === channel && (post.thread_ts ?? null) === thread)
+          .map(post => ({ ...post, type: "message", user: "U0BOT" }));
+        receiptLookups.push(method);
+        if (delayReceipt) { delayReceipt = false; return answer(200, { ok: true, messages: [] }); }
+        if (!address.searchParams.has("cursor")) return answer(200, { ok: true,
+          messages: messages.map(post => ({ ...post, user: "UOTHER", ts: "1700000000.111111" })), response_metadata: { next_cursor: "second-page" } });
+        assert.equal(address.searchParams.get("cursor"), "second-page");
+        return answer(200, { ok: true, messages });
+      }
       if (method === "chat.postMessage") {
         if (slackLimit) { slackLimit = false; return { status: 429, body: JSON.stringify({ ok: false, error: "ratelimited" }), retryAfterMs: 1000 }; }
         if (!inChannel) return answer(200, { ok: false, error: "not_in_channel" });
@@ -160,6 +174,7 @@ function platforms() {
         const ts = Math.floor(Date.now() / 1000) + "." + String((Date.now() % 1000) * 1000 + slackPosts.length % 1000).padStart(6, "0");
         slackTexts.push(payload.text);
         slackPosts.push({ ...payload, ts });
+        if (losePostAnswer) { losePostAnswer = false; throw new Error("Response lost after commit"); }
         return answer(200, { ok: true, ts });
       }
       return answer(404);
@@ -192,6 +207,7 @@ function platforms() {
       return () => reads;
     },
     limitNextPost() { slackLimit = true; },
+    loseNextPostAnswer(delayed = false) { losePostAnswer = true; delayReceipt = delayed; }, receiptLookups,
     removeBoardAuthorBeforeMatrixPost() {
       let reads = 0;
       onAuthor = () => {
@@ -349,15 +365,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await flush();
     assert.equal((await replies(root.id)).length, 1);
     assert.equal(stand.slackPosts.length, 1, "neither incoming post echoed to Slack");
+    stand.loseNextPostAnswer();
     await call("chat.message.send", { conversation: room.id, thread: root.id, text: "Native reply to Slack root" }, reader);
     await flush();
     assert.equal(stand.slackPosts.at(-1)?.channel, "G0BOARD01");
     assert.equal(stand.slackPosts.at(-1)?.thread_ts, pastRoot);
+    assert.deepEqual(stand.receiptLookups, ["conversations.replies", "conversations.replies"]);
+    stand.loseNextPostAnswer(true);
     const nativeRoot = await call("chat.message.send", { conversation: room.id, text: "Parent from native Chat" }, reader);
     await flush();
     const posted = stand.slackPosts.at(-1)!;
     assert.ok(posted.text.includes("Parent from native Chat"));
     assert.equal(posted.thread_ts, undefined);
+    const recoveryDeadline = Date.now() + 10_000;
+    while (stand.receiptLookups.length < 5 && Date.now() < recoveryDeadline) { await new Promise(resolve => setTimeout(resolve, 100)); await flush(); }
+    assert.deepEqual(stand.receiptLookups.slice(2), ["conversations.history", "conversations.history", "conversations.history"]);
+    assert.equal(stand.slackPosts.length, 3, "a retry reads back the posted root without posting a second time");
     const replyTs = Math.floor(Date.now() / 1000 + 1) + ".000020";
     await incoming("reply-to-accepted-native-root", replyTs, "Slack reply to native root", testSecret, posted.ts);
     await flush();

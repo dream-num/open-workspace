@@ -74,13 +74,16 @@ export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedO
         body = { ok: true, channel: { id: "GBR9BOARD", name: "review-board", context_team_id: "TBR9TEAM", is_private: true,
           is_im: false, is_mpim: false, is_archived: false, is_member: true, is_shared: false, is_ext_shared: false } };
       if (url.origin === "https://slack.com" && url.pathname === "/api/conversations.members" && url.searchParams.get("channel") === "GBR9BOARD")
-        body = { ok: true, members: ["UBR9VISITOR"] };
+        body = { ok: true, members: ["UBR9VISITOR", "UBR9PEER"] };
       if (url.origin === "https://slack.com" && url.pathname === "/api/chat.postMessage" && incoming.method === "POST") {
         const sent = JSON.parse(incoming.body);
         if (sent.channel === "GBR9BOARD" && /^\d+\.\d{6}$/.test(sent.thread_ts)) body = { ok: true, ts: (Date.now() / 1000).toFixed(6) };
       }
-      if (url.origin === "https://slack.com" && url.pathname === "/api/users.info" && url.searchParams.get("user") === "UBR9VISITOR")
-        body = { ok: true, user: { id: "UBR9VISITOR", team_id: "TBR9TEAM", is_bot: false, deleted: false, profile: { display_name: "Alex Stone" } } };
+      if (url.origin === "https://slack.com" && url.pathname === "/api/users.info" && ["UBR9VISITOR", "UBR9PEER"].includes(url.searchParams.get("user") ?? "")) {
+        const user = url.searchParams.get("user");
+        body = { ok: true, user: { id: user, team_id: "TBR9TEAM", is_bot: false, deleted: false,
+          profile: { display_name: user === "UBR9PEER" ? "Robin Lane" : "Alex Stone" } } };
+      }
       return Promise.resolve({ status: 200, body: JSON.stringify(body) });
     }
     if (webhook === fixtureWebhooks.accepting) return Promise.resolve({ status: 200, body: JSON.stringify({ id: "1" }) });

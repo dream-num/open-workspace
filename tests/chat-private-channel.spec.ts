@@ -78,10 +78,13 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     }
     const child = (Date.now() / 1000 + 0.001).toFixed(6);
     await deliver("EvBR9Reply", child, "Please use the east entrance.", parent);
-    await deliver("EvBR9", parent, "The private shipment arrives on Friday.");
+    const shown = "The private shipment arrives on Friday. Ask @Robin Lane.";
+    await deliver("EvBR9", parent, "The private shipment arrives on Friday. Ask <@UBR9PEER>.");
     const post = page.getByRole("log", { name: "Messages", exact: true }).getByRole("article").filter({ hasText: "The private shipment arrives on Friday." });
     await expect(post.getByText("Alex Stone (Slack)", { exact: true })).toBeVisible();
     await expect(post.getByRole("link", { name: /Alex Stone/ })).toHaveCount(0);
+    await expect(post.getByText(shown, { exact: true })).toBeVisible();
+    await expect(post.getByRole("link", { name: /Robin Lane/ })).toHaveCount(0);
     const author = post.getByText("Alex Stone (Slack)", { exact: true });
     const label = await author.boundingBox();
     expect(label!.width).toBeGreaterThan(30);
@@ -109,11 +112,13 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await dialog.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
     await dialog.getByRole("button", { name: "Preview forward" }).click();
     await expect(dialog.getByText("Alex Stone (Slack)", { exact: false }).first()).toBeVisible();
+    await expect(dialog.getByText(shown, { exact: true })).toBeVisible();
+    await info.attach("Plain name in native forward preview", { body: await dialog.screenshot(), contentType: "image/png" });
     await dialog.getByRole("button", { name: "Send forward" }).click();
     await expect(dialog.getByRole("status").filter({ hasText: "Delivered" })).toBeVisible();
     const personal = await call("chat.conversation.self", {});
     await page.goto(origin + "/#/chat/c/" + encodeURIComponent(personal.id));
     await expect(page.locator(".ch-forward-origin")).toContainText("Alex Stone (Slack)");
-    await expect(page.getByText("The private shipment arrives on Friday.", { exact: true })).toBeVisible();
+    await expect(page.getByText(shown, { exact: true })).toBeVisible();
   } finally { try { await gateway.close(0); await server.stop(); } finally { await matrix.close(); } }
 });

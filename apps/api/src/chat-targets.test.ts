@@ -61,7 +61,7 @@ function platforms() {
   const removed = new Set<string>();
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   const slackTexts: string[] = [];
-  const slackPosts: { channel: string; thread_ts?: string; text: string; ts: string }[] = [];
+  const slackPosts: { channel: string; thread_ts?: string; text: string; ts: string; blocks: object[]; parse: string; link_names: boolean }[] = [];
   const uploads: Buffer[] = [];
   const sharedFiles: { files: { id: string; title: string }[]; initial_comment: string }[] = [];
   let slackLimit = false;
@@ -72,6 +72,8 @@ function platforms() {
   let sharedRoster = false, boardAuthor = true;
   let onChannelInfo: (() => Promise<void>) | undefined;
   let onAuthor: (() => void) | undefined;
+  let peerVisible = true, onPeer: (() => void) | undefined;
+  const profileReads: string[] = [];
   let externalGroup: boolean | undefined = false;
   const rosterQueries: string[] = [];
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
@@ -123,8 +125,12 @@ function platforms() {
       if (method === "files.completeUploadExternal") { sharedFiles.push(JSON.parse(body)); return answer(200, { ok: true }); }
       if (method === "users.info") {
         const user = address.searchParams.get("user");
-        onAuthor?.();
-        return answer(200, { ok: true, user: { id: user, team_id: "T0UNIVER", deleted: false, is_bot: false, profile: { display_name: "Ada Chen" } } });
+        assert.ok(user);
+        profileReads.push(user);
+        if (user === "UOUTSIDE") onAuthor?.();
+        if (user === "U0ADA") onPeer?.();
+        return answer(200, { ok: true, user: { id: user, team_id: user === "UWRONGTEAM" ? "TOTHER" : "T0UNIVER", deleted: false, is_bot: false,
+          profile: { display_name: user === "U0ADA" ? "Robin Lane" : "Ada Chen" } } });
       }
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
       if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
@@ -137,7 +143,7 @@ function platforms() {
       if (method === "conversations.members") {
         if (address.searchParams.get("channel") === "G0BOARD01") {
           const next = address.searchParams.get("cursor") === "private-page-2";
-          return answer(200, { ok: true, members: next && boardAuthor ? ["UOUTSIDE"] : ["U0ADA"],
+          return answer(200, { ok: true, members: next ? (boardAuthor ? ["UOUTSIDE"] : []) : (peerVisible ? ["U0ADA", "UWRONGTEAM"] : ["UWRONGTEAM"]),
             response_metadata: { next_cursor: next ? "" : "private-page-2" } });
         }
         assert.equal(address.searchParams.get("channel"), "C0SALES01");
@@ -178,6 +184,12 @@ function platforms() {
       let count = 0;
       onChannelInfo = async () => { if (++count === 2) { onChannelInfo = undefined; await effect(); } };
       return () => count;
+    },
+    profileReads,
+    removePeerBeforeMatrixPost() {
+      let reads = 0;
+      onPeer = () => { if (++reads === 2) { peerVisible = false; onPeer = undefined; } };
+      return () => reads;
     },
     limitNextPost() { slackLimit = true; },
     removeBoardAuthorBeforeMatrixPost() {
@@ -237,8 +249,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await call("chat.message.send", { conversation: room.id, thread: earlierNative.id, text: "An unrelated old thread" }, reader);
     await flush();
     assert.equal(stand.slackPosts.length, 0, "a reply to an unpaired historical root stays inside the workspace");
-    const words = "The blue cedar shipment leaves Friday.";
-    const incoming = async (delivery: string, ts: string, text = words, secret = testSecret, thread?: string) => {
+    const rawWords = "Ask <@U0ADA> and <@U0ADA|Spoofed>. Copy <@UNSEEN> and <@UWRONGTEAM>.";
+    const words = "Ask @Robin Lane and @Robin Lane. Copy @\u2026 and @\u2026.";
+    const incoming = async (delivery: string, ts: string, text = rawWords, secret = testSecret, thread?: string) => {
       const body = JSON.stringify({ type: "event_callback", event_id: delivery, team_id: "T0UNIVER", is_ext_shared_channel: false,
         event: { type: "message", channel_type: "group", channel: "G0BOARD01", user: "UOUTSIDE", ts, text, ...(thread && { thread_ts: thread }) } });
       const sig = signed(body, String(Math.floor(Date.now() / 1000)), secret);
@@ -257,6 +270,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const received = (await history()).messages.filter((item: { text: string }) => item.text === words);
     assert.equal(received.length, 1);
     const original = received[0];
+    assert.deepEqual(original.mentions, []);
+    assert.equal(original.everyone, false);
+    assert.ok(!stand.profileReads.includes("UNSEEN"), "a nonmember is never looked up in the outside directory");
     assert.deepEqual(original.sender, { id: "rule:" + rule.rule.id, kind: "app", name: "Ada Chen (Slack)", platform: "slack" });
     assert.equal((await ws.capability("chat.message.get", { conversation: room.id, message: original.id }, other)).status, 404);
     assert.equal(stand.slackTexts.length, 0, "the incoming message looped back to its source");
@@ -270,6 +286,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await call("chat.message.forward", { ...sameInput, preview: preview.preview, operation: "same-platform-forward" }, reader);
     await flush();
     assert.deepEqual(stand.slackTexts, ["Ada Chen (Slack)\n" + words]);
+    assert.equal(stand.slackPosts[0].parse, "none");
+    assert.equal(stand.slackPosts[0].link_names, false);
+    assert.deepEqual(stand.slackPosts[0].blocks, [{ type: "rich_text", elements: [{ type: "rich_text_section",
+      elements: [{ type: "text", text: "Ada Chen (Slack)\n" + words }] }] }]);
     const internal = await call("chat.conversation.create", { kind: "space", name: "Internal handover", people: ["native-reader"] });
     const toNative = { ...input, recipients: [target("conversation", internal.id)] };
     const approved = await call("chat.forward.preview", toNative, reader);
@@ -277,6 +297,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const native = await mcp("chat.message.forward", { ...toNative, operation: "within-the-workspace", preview: approved.preview });
     const copied = await mcp("chat.message.get", { conversation: internal.id, message: native.deliveries[0].message });
     assert.equal(copied.forwarded.authorName, "Ada Chen (Slack)");
+    assert.equal(copied.text, words);
+    assert.deepEqual(copied.mentions, []);
     const bounced = await mcp("chat.forward.preview", { conversation: internal.id, message: copied.id, recipients: [target("target", different.id)] });
     assert.equal(bounced.destinations[0].refusal, "platform");
     // A signed reply may be delivered before its root. It never becomes a main-timeline post.
@@ -342,6 +364,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await incoming("late-before-consent", earlier, "Authored under old consent"), 200);
     await flush();
     assert.ok(!(await history()).messages.some((item: { text: string }) => ["Withdrawn", "Authored under old consent", "Ambiguous profile consent"].includes(item.text)));
+    assert.equal(await incoming("peer-removed", stamp(), "Before final delivery <@U0ADA>.", testSecret, pastRoot), 200);
+    const peerReads = stand.removePeerBeforeMatrixPost();
+    await flush();
+    assert.equal(peerReads(), 2);
+    assert.ok(!(await replies(root.id)).some(item => item.text.includes("Before final delivery")), "a withdrawn member's display name is never released");
     assert.equal(await incoming("member-removed", stamp(), "No longer in the private channel", testSecret, pastRoot), 200);
     const authorReads = stand.removeBoardAuthorBeforeMatrixPost();
     await flush();

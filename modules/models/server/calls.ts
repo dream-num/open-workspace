@@ -394,13 +394,6 @@ export function createCalls(options: CallsOptions): Calls {
       await record(call, candidate, attempt, started, "rate_limited", detail);
       return { ok: false, outcome: "rate_limited", detail, retryAfterMs: until - started };
     }
-    if (call.translate?.authorize) {
-      try { await call.translate.authorize(); }
-      catch (error) {
-        const denied = error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
-        return { ok: false, outcome: "cancelled", detail: "The translation was stopped before contacting the provider.", denied };
-      }
-    }
     const preset = presetOf(connection.preset);
     const address = connection.address ?? preset?.address;
     if (!preset || !address) {
@@ -412,6 +405,14 @@ export function createCalls(options: CallsOptions): Calls {
     const endpoint: Endpoint = { family: preset.family, address, ...(key ? { key } : {}) };
     const provider = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
+    const authorizeSource = call.generate?.authorize ?? call.translate?.authorize;
+    if (authorizeSource) {
+      try { await authorizeSource(); }
+      catch (error) {
+        const denied = error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
+        return { ok: false, outcome: "cancelled", detail: "The operation stopped before contacting the provider.", denied };
+      }
+    }
     try {
       if (call.operation === "translate") {
         const answer = await translateWith(endpoint, provider, model.model, call.translate!, signal);

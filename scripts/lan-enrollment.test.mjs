@@ -31,6 +31,15 @@ test("NIT-02: device enrollment exports only the checked public root and preserv
   await assert.rejects(exportLanRoot(data, ip, join(data, "other.crt")), /do not match/);
 });
 
+test("an enrollment URL accepts the enrolled literal host with the default HTTP port omitted", async () => {
+  const { isEnrollmentHost } = await import("../apps/server/bin/lan-code.mjs");
+  const ip = "192.168.1.2";
+  assert.equal(isEnrollmentHost(new URL("http://" + ip + ":80/file").host, ip, 80), true);
+  assert.equal(isEnrollmentHost(ip + ":80", ip, 80), true);
+  assert.equal(isEnrollmentHost(ip, ip, 8080), false);
+  assert.equal(isEnrollmentHost("other.example:80", ip, 80), false);
+});
+
 test("NIT-02: QR enrollment serves one public file at the enrolled private address", async t => {
   const { networkInterfaces } = await import("node:os");
   const { once } = await import("node:events");

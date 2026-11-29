@@ -8,6 +8,10 @@ import { publicLanEnrollment } from "./lan-enrollment.mjs";
 
 const types = { cer: "application/pkix-cert", mobileconfig: "application/x-apple-aspen-config" };
 
+export function isEnrollmentHost(host, ip, port) {
+  return host === ip + ":" + port || (port === 80 && host === ip);
+}
+
 export async function shareLanEnrollment(data, ip, { out, format = "cer", port }) {
   if (!out || extname(out).toLowerCase() !== ".svg") throw new Error("Supply --out FILE.svg for the enrollment QR code.");
   if (!Object.hasOwn(types, format)) throw new Error("Choose the cer or mobileconfig enrollment format.");
@@ -17,7 +21,7 @@ export async function shareLanEnrollment(data, ip, { out, format = "cer", port }
   let claimed = false;
   const server = createServer((request, response) => {
     response.setHeader("connection", "close");
-    if (claimed || request.url !== path || request.headers.host !== ip + ":" + server.address().port ||
+    if (claimed || request.url !== path || !isEnrollmentHost(request.headers.host, ip, server.address().port) ||
         (request.method !== "GET" && request.method !== "HEAD")) {
       response.writeHead(404).end();
       return;
@@ -34,7 +38,7 @@ export async function shareLanEnrollment(data, ip, { out, format = "cer", port }
   });
   server.listen(Number(port ?? 0), ip);
   await once(server, "listening");
-  const url = "http://" + ip + ":" + server.address().port + path;
+  const url = new URL(path, "http://" + ip + ":" + server.address().port).href;
   try {
     await writeFile(out, renderSVG(url, { border: 4 }), { flag: "wx", mode: 0o600 });
   } catch (error) { server.close(); throw error; }

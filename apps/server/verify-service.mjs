@@ -126,12 +126,34 @@ try {
   assert.ok(owner.user.id);
   const first = await readlink(join(host.directory, "current"));
   const file = await invoke("drive.folder.create", { name: "Installed service restart" });
+  const locale = "zh-CN";
+  const packEntry = { source: "Move to trash", text: "移入归档回收站" };
+  const pack = await invoke("localization.catalog.publish", {
+    locale, expectedVersion: 0, entries: { "drive.moveToTrash": { ...packEntry, reviewed: true } },
+  });
+  assert.equal(pack.reviewed, 1);
+  const chosenFormats = { uiLocale: locale, formatLocale: "de-DE", timeZone: "Asia/Tokyo" };
+  const initial = await invoke("localization.preferences.get", {});
+  const changes = Object.fromEntries(Object.entries(chosenFormats).map(([field, value]) =>
+    [field, { value, expectedVersion: initial.preferences[field].version }]));
+  const applied = await invoke("localization.preferences.update", { changes });
+  assert.match(applied.context.catalogRevision, /^pack:zh-CN:1:/u);
   const key = await readFile(join(data, "secret.key"));
   async function checkData() {
     assert.equal((await principal(lanCookie ?? cookie))?.user.id, owner.user.id);
     assert.equal(await principal(), null);
     assert.ok((await invoke("drive.file.list", {})).some(saved => saved.id === file.id && saved.name === file.name));
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
+    const { context, preferences } = await invoke("localization.preferences.get", {});
+    for (const [field, value] of Object.entries(chosenFormats)) {
+      assert.equal(context[field], value);
+      assert.equal(preferences[field].own, value);
+      assert.equal(preferences[field].version, applied.preferences[field].version);
+    }
+    assert.equal(context.catalogRevision, applied.context.catalogRevision);
+    const texts = await invoke("localization.catalog.texts", { locale, version: pack.version });
+    assert.equal(texts.hash, pack.hash);
+    assert.deepEqual(texts.entries["drive.moveToTrash"], packEntry);
   }
   await shutdown();
   await boot();
@@ -194,7 +216,7 @@ try {
     await checkData();
     console.log("The service's LAN HTTPS opt-in, renewal, upgrade, rollback and opt-out passed without changing system trust.");
   }
-  console.log("The real staged service resumed its data after reboot and after a replacement exited during startup.");
+  console.log("The staged service kept the signed-in session, file, selected language, format, time zone and published pack after restart and failed-upgrade rollback (GAT-32).");
 } finally {
   await shutdown();
   await rm(root, { recursive: true, force: true });

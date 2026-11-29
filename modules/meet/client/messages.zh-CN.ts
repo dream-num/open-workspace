@@ -211,6 +211,7 @@ export default {
   "meet.transcript.download": "下载字幕 (.vtt)",
   "meet.transcript.title": "转写文字",
   "meet.transcript.destination": "贵组织的语音模型将处理此录音中的麦克风音轨。",
+  "meet.transcript.queueFull": "转写队列已满，未能自动转写。队列有空位后，可以再次请求转写。",
   "meet.transcript.generate": "生成转写文字",
   "meet.transcript.endpoint": "麦克风 {endpoint}",
   "meet.transcript.silence": "未识别到语音。",

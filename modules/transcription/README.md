@@ -12,7 +12,7 @@ Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery 
 
 Selecting Transcription installs Recording and AI models. The transcript belongs to the recording it derives from and has its own permissions.
 
-An administrator can choose a speech model, enable meeting transcription in Admin, and set `recording.transcription` to `ready` or `ready-or-partial`. When the person who starts the recording also organizes the meeting, finishing it requests a private transcript in that person's name. If Drive is installed, the transcript uses the revision filed in Drive. Both the recording and transcript remain subject to their own access rules. A co-host starting someone else's meeting can still request a transcript manually with the required recording permission.
+An administrator can choose a speech model, enable meeting transcription in Admin, and set `recording.transcription` to `ready` or `ready-or-partial`. When the person who starts the recording also organizes the meeting, finishing it requests a private transcript in that person's name. If Drive is installed, the transcript uses the revision filed in Drive. Both the recording and transcript remain subject to their own access rules. If the queue was full at the start, the saved recording tells the organizer and offers the usual Generate transcript action. A co-host starting someone else's meeting can still request a transcript manually with the required recording permission.
 
 ## Verify the private speech queue
 

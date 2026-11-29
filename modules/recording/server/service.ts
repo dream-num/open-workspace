@@ -225,8 +225,8 @@ export function createRecordings(options: RecordingServiceOptions) {
         if (setting && setting !== "off") park = parkTranscription;
       }
       let optionalRefusal: unknown;
-      const add = (prepare?: typeof parkTranscription) => repository.atomically(async (store) => {
-        const kept = await store.add(record);
+      const add = (admission: NonNullable<RecordingRecord["transcription"]>, prepare?: typeof parkTranscription) => repository.atomically(async (store) => {
+        const kept = await store.add({ ...record, transcription: admission });
         if (kept.id === record.id) {
           if (prepare) {
             try { await prepare(context, record.id); }
@@ -236,10 +236,10 @@ export function createRecordings(options: RecordingServiceOptions) {
         }
         return kept;
       });
-      const added = await add(park).catch(error => {
+      const added = await add(park ? "follows" : parkTranscription ? "not_requested" : "not_configured", park).catch(error => {
         // Optional work can be refused, for example at the queue limit. Its transaction rolled back; capture still starts.
         if (error !== optionalRefusal || !isWorkspaceError(error) || !["rate_limited", "forbidden", "not_enabled", "not_configured"].includes(error.code)) throw error;
-        return add();
+        return add(error.code === "rate_limited" ? "queue_full" : "not_requested");
       });
       follow(added.workspace, added.id);
     }
@@ -542,18 +542,19 @@ export function createRecordings(options: RecordingServiceOptions) {
     const state: RecordingState = failure || !kept.length ? "failed" : complete ? "ready" : "partial";
     const reason = failure ?? (state === "failed" ? "No valid media was recorded." : state === "partial" ? "Some of the recording could not be kept; its gaps are marked." : recording.reason);
     const after = await transcriptionSetting(recording.workspace) ?? "off";
-    const transcription: RecordingView["transcription"] = state === "failed" ? undefined : after === "off" ? "not_configured"
-      : state === "ready" || after === "ready-or-partial" ? "follows" : "not_for_partial";
+    let transcription = recording.transcription ?? "not_requested";
+    if (after === "off") transcription = "not_configured";
+    else if (state === "partial" && after !== "ready-or-partial") transcription = "not_for_partial";
     for (;;) {
       const fresh = await repository.get(recording.workspace, recording.id);
       if (!fresh || fresh.state !== "finalizing") return { state: fresh?.state ?? "deleted" };
       const at = now();
       const next: RecordingRecord = { ...fresh, state, tracks, objects: kept, gaps: gapsOf(valid, 0, duration), durationMs: duration, endedAt: at,
-        revision: fresh.revision + 1, updatedAt: at, ...(reason ? { reason } : {}), ...(transcription ? { transcription } : {}) };
+        revision: fresh.revision + 1, updatedAt: at, ...(reason ? { reason } : {}), transcription: state === "failed" ? undefined : transcription };
       const saved = await repository.atomically(async (store) => {
         if (!await changed(store, next, fresh.revision)) return false;
         await events.publish(system(next.workspace), `recording.recording.${state}`, { recording: next.id, call: next.call, state, revision: next.revision,
-          ...(reason ? { reason } : {}), ...(transcription ? { transcription } : {}) }, { subject: next.id });
+          ...(reason ? { reason } : {}), ...(next.transcription && { transcription: next.transcription }) }, { subject: next.id });
         return true;
       });
       if (saved) return { state };
@@ -752,8 +753,8 @@ export function createRecordings(options: RecordingServiceOptions) {
 
   return {
     status, start, stop, get, list, object, export: exportOf, share, delete: deleteOne, finalize, sweep, recover, retain, follow,
-    /** Follows the recordings of a call whose media may have changed, at once. */
     automatic,
+    /** Follows the recordings of a call whose media may have changed, at once. */
     async changed(workspace: string, call: string) {
       const current = await repository.current(workspace, call);
       if (current) await follow(workspace, current.id);

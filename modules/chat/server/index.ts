@@ -3,6 +3,7 @@ import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flo
 import { flowMessages } from "./flow-messages.ts";
 import { forwardRuleDeliveries } from "./forward-rule-deliveries.ts";
 import { ruleStoppedMessages } from "./forward-rule-notices.ts";
+import { privateChannelInbox } from "./private-channel-inbox.ts";
 import { chatForwardRules } from "./forward-rules.ts";
 import { chatForwarding } from "./forward.ts";
 import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
@@ -11,7 +12,7 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CHAT_POSTS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
-import { CHAT_FORWARD_DISPATCH, CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
+import { CHAT_PRIVATE_INBOX, CHAT_FORWARD_DISPATCH, CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -53,7 +54,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [{ ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [{ ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -121,6 +122,7 @@ export const chat: ServerModule = {
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
     const blobs = services.find(BLOB_STORAGE)?.area("blobs");
     const forward = chatForwarding({ editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), copyAllowed: settings.copyAllowed, chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
+    services.provide(CHAT_PRIVATE_INBOX, privateChannelInbox(service, forward, provider, isOn));
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", ruleStoppedMessages);
     const memberships = services.find(MEMBERSHIPS);

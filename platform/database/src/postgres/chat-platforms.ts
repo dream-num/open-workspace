@@ -64,7 +64,7 @@ export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformR
       return (await on.query(setConnectionStatement(index => "$" + index), setConnectionValues(row))).rowCount === 1;
     },
     async claim(on, row) {
-      return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;
+      return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state, private_message) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;
     },
     async takeSignature(on, installation, hash, at) {
       return (await on.query(signatures.take, [installation, hash, at])).rowCount === 1;

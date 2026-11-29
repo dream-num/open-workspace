@@ -1,4 +1,4 @@
-import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformPrivateMessage, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -36,7 +36,8 @@ export interface StoredChatDelivery {
   installationId: string;
   deliveryId: string;
   receivedAt: number;
-  outcome: "mention" | PlatformIgnoreReason;
+  outcome: "mention" | "private_message" | PlatformIgnoreReason;
+  privateMessage?: { rule: string; version: number; installationRevision: number; message: PlatformPrivateMessage };
   mention?: PlatformMention;
   state: "handed" | "ignored";
 }

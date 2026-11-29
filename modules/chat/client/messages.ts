@@ -17,6 +17,8 @@ export default {
   "chat.rules.source": "Source conversation",
   "chat.rules.moreConversations": "Load more conversations",
   "chat.rules.saveRoutes": "Save allowed destinations",
+  "chat.rules.receivePrivateText": "Also receive new text from this private Slack channel in this space",
+  "chat.rules.receivingPrivateText": "New private Slack channel posts appear in this space with their original author.",
   "chat.rules.title": "Automatic forwarding",
   "chat.rules.direction": "{source} → {target}",
   "chat.rules.state.active": "Forwarding new messages",

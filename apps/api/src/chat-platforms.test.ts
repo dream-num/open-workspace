@@ -155,7 +155,7 @@ for (const engine of engines) {
     assert.equal(refused.body.result.structuredContent.detail.resolution, "approve_yourself");
     assert.equal((await call(ops.remove.id, { id: key })).body.removed, true);
     const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
-    assert.equal(events.length, 9);
+    assert.equal(events.length, 12);
     const audit = await ws.database.work.audit.list({ workspace: "default", limit: 100 });
     assert.ok(audit.some(entry => entry.capability === ops.update.id && entry.outcome === "done"));
     assert.ok(ws.lines.length > 0);

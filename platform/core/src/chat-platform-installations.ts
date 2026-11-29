@@ -141,6 +141,11 @@ export const chatPlatformEvents = {
     description: "A connection the workers keep for an installation was connected, or is reconnecting with its reason. Every change of its state, not each message it carries.",
     data: object({ id, platform: id, installation: id, state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons } }, ["id", "platform", "installation", "state"]),
   },
+  privateMessage: {
+    type: "identity.platform.privatechannel.received", version: 1,
+    description: "A signed ordinary private-channel message was admitted to an explicitly paired Chat room. Its text and speaker stay in the private delivery store.",
+    data: object({ installation: id, delivery: id }),
+  },
   ownMention: {
     type: ownMentionReceived, version: 1, resource: "identity.account",
     description: "A linked person mentioned an installed chat app. Flows must match the stored receipt against their selected source. The event contains no message or grant.",

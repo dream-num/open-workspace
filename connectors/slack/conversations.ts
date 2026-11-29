@@ -56,6 +56,17 @@ function conversationOf(value: unknown): (PlatformConversation & { shared?: bool
 export const slackConversations: ChatConversations = {
   name: "Slack",
   files: slackFiles,
+  privateSpeaker: {
+    get: user => get("users.info", { user }),
+    read(response, user, team) {
+      const result = responseData(response);
+      if ("failed" in result) return result;
+      const item = result.data.user as { id?: string; team_id?: string; deleted?: boolean; is_bot?: boolean; is_app_user?: boolean; profile?: { display_name?: string; real_name?: string } } | undefined;
+      if (item?.id !== user || item.team_id !== team || item.deleted !== false || item.is_bot !== false || item.is_app_user === true) return { failed: "not_in_conversation" };
+      const name = item.profile?.display_name?.trim() || item.profile?.real_name?.trim();
+      return name && name.length <= 200 && !/[\u0000-\u001f\u007f]/.test(name) ? { name } : { failed: "not_in_conversation" };
+    },
+  },
   members: {
     list: (conversation, cursor) => get("conversations.members", { channel: conversation, limit: "200", ...(cursor && { cursor }) }),
     read(response) {
@@ -78,7 +89,11 @@ export const slackConversations: ChatConversations = {
     const result = responseData(response);
     if ("failed" in result) return result;
     const found = conversationOf(result.data.channel);
-    return found ? { name: found.name, ...(found.team ? { workspace: found.team } : {}), sharedOutside: found.shared === true, ...(found.shared === false && { internalRoster: true }) } : { failed: "unknown" };
+    const channel = result.data.channel as Record<string, unknown> | undefined;
+    const privateChannel = found && channel?.is_private === true && channel.is_im === false && channel.is_mpim === false &&
+      channel.is_member === true && channel.is_archived === false && channel.is_ext_shared === false && channel.is_shared === false &&
+      channel.is_pending_ext_shared !== true && found.team ? found.id : undefined;
+    return found ? { name: found.name, ...(privateChannel && { privateChannel }), ...(found.team ? { workspace: found.team } : {}), sharedOutside: found.shared === true, ...(found.shared === false && { internalRoster: true }) } : { failed: "unknown" };
   },
   list: cursor => get("conversations.list", { types: "public_channel,private_channel", exclude_archived: "true", limit: "200", ...(cursor ? { cursor } : {}) }),
   listed(response: PlatformResponse): PlatformConversations | PlatformFailure {

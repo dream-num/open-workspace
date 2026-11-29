@@ -94,9 +94,10 @@ function RuleRows({ rows, manager, admin, reload }: { rows: ForwardRuleView[]; m
       {entry.destinations.map(dest => !admin && dest.recipient.kind === "target"
         ? <PlatformMembers key={entry.version + ":" + dest.recipient.id} entry={entry} target={dest.recipient.id} name={dest.name}/>
         : <p key={dest.recipient.id}>{t("chat.rules.destinationMembers", { name: dest.name, people: dest.members ? dest.members.join(", ") || t("chat.rules.noMembers") : t("chat.rules.unknown") })}</p>)}
+      {entry.receivePrivateText && <p>{t("chat.rules.receivingPrivateText")}</p>}
       {entry.flow && <p>{manager ? <a href={`#/flows/f/${encodeURIComponent(entry.flow)}`}>{t("chat.rules.openFlow")}</a> : t("chat.rules.managedInFlows")}</p>}
       {(manager || admin) && <div className="ch-dialog-actions">
-        {manager && !entry.flow && <button type="button" className="text-button" disabled={busy} onClick={() => void customize(entry)}>{t("chat.rules.customize")}</button>}
+        {manager && !entry.flow && !entry.receivePrivateText && <button type="button" className="text-button" disabled={busy} onClick={() => void customize(entry)}>{t("chat.rules.customize")}</button>}
         {entry.rule.state === "active" && <button type="button" className="text-button" disabled={busy} onClick={() => void change(entry, "pause")}>{t("chat.rules.pause")}</button>}
         {manager && entry.rule.state !== "active" && <button type="button" className="text-button" disabled={busy} onClick={() => void change(entry, "resume")}>{t("chat.rules.resume")}</button>}
         {removing?.id === entry.rule.id && removing.version === entry.version ? <>
@@ -112,6 +113,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
   const { rows, error, reload } = useRules(room.id);
   const [people, setPeople] = useState<string[]>();
   const [selection, choose] = useState<{ person: Recipient; operation: string }>();
+  const [incoming, setIncoming] = useState(false);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [examples, setExamples] = useState<ChatMessage[]>([]);
@@ -151,7 +153,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
     const person = selection?.person;
     if (running.current || !selection || !shown || shown.refusal || !person?.id || person.kind === "me") return;
     running.current = true; setBusy(true); setProblem("");
-    try { await callCapability(forwardingRules.create.id, { conversation: room.id, recipient: { kind: person.kind, id: person.id }, operation: selection.operation }); choose(undefined); reload(); }
+    try { await callCapability(forwardingRules.create.id, { conversation: room.id, recipient: { kind: person.kind, id: person.id }, operation: selection.operation, ...(incoming && { receivePrivateText: true }) }); choose(undefined); reload(); }
     catch (failure) { setProblem(errorText(failure)); }
     finally { running.current = false; setBusy(false); }
   }
@@ -164,7 +166,10 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
       <p>{t("chat.rules.sourceMembers", { source: room.name, people: people?.join(", ") || t("chat.rules.unknown") })}</p>
       <RuleRows rows={rows} manager={manager} reload={reload}/>
       {manager && <><RecipientPicker label={t("chat.rules.target")} placeholder={t("chat.rules.target")} purpose="rule" from={room.id} disabled={busy} chosen={selection ? [selection.person] : []}
-        onPick={person => choose({ person, operation: messageId() })} onRemove={() => choose(undefined)}/>
+        onPick={person => { setIncoming(false); choose({ person, operation: messageId() }); }} onRemove={() => { setIncoming(false); choose(undefined); }}/>
+        {selection?.person.target?.platform === "slack" && selection.person.target.connection === "app" &&
+          <label className="ch-label"><input type="checkbox" disabled={busy} checked={incoming} onChange={event => setIncoming(event.currentTarget.checked)}/>
+            {t("chat.rules.receivePrivateText")}</label>}
         {selection && <section aria-label={t("chat.rules.preview")}>
           <label className="ch-label">{t("chat.rules.exampleMessage")}<select value={message} onChange={event => selectMessage(event.target.value)}>
             <option value="">{t("chat.rules.writeExample")}</option>

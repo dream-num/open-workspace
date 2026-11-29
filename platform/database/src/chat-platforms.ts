@@ -8,7 +8,7 @@ interface InstallationRow {
 }
 interface DeliveryRow {
   installation_id: string; delivery_id: string; received_at: number | string;
-  outcome: StoredChatDelivery["outcome"]; mention: string | null; state: StoredChatDelivery["state"];
+  private_message: string | null; outcome: StoredChatDelivery["outcome"]; mention: string | null; state: StoredChatDelivery["state"];
 }
 
 export const installationRow = (r: InstallationRow): StoredInstallation => ({
@@ -20,13 +20,13 @@ export const installationRow = (r: InstallationRow): StoredInstallation => ({
 });
 export const deliveryRow = (r: DeliveryRow): StoredChatDelivery => ({
   installationId: r.installation_id, deliveryId: r.delivery_id, receivedAt: Number(r.received_at),
-  outcome: r.outcome, ...(r.mention === null ? {} : { mention: JSON.parse(r.mention) }), state: r.state,
+  ...(r.private_message && { privateMessage: JSON.parse(r.private_message) }), outcome: r.outcome, ...(r.mention === null ? {} : { mention: JSON.parse(r.mention) }), state: r.state,
 });
 export const installationValues = (r: StoredInstallation) => [r.id, r.workspace, r.platform, r.installation, r.botUserId ?? null,
   JSON.stringify(r.credentials), r.state, r.createdBy, r.createdAt, r.updatedAt, r.appName, r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.tenant ?? null, r.privateChannelMessages ? 1 : 0];
 export const updateValues = (r: StoredInstallation) => [r.installation, r.botUserId ?? null, JSON.stringify(r.credentials), r.state, r.updatedAt,
   r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.tenant ?? null, r.privateChannelMessages ? 1 : 0, r.workspace, r.id];
-export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state];
+export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state, r.privateMessage ? JSON.stringify(r.privateMessage) : null];
 
 /** A signature that covers its time and not the body (DingTalk's) is taken once per installation, by its hash. */
 export function signatureStatements(slot: (index: number) => string) {

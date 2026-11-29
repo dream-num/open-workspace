@@ -92,6 +92,10 @@ export async function loadLocale(locale: Locale = current) {
           if (!id.startsWith(`${namespace}.`)) throw new Error(`The message "${id}" is outside its namespace "${namespace}".`);
           into.set(id, text);
         }
+      }, (error: unknown) => {
+        if (tag === FALLBACK_LANGUAGE) throw error;
+        // A translated chunk can be unavailable while its English source and the other modules are intact.
+        fetched.delete(key);
       });
       fetched.set(key, done);
       done.catch(() => fetched.delete(key));

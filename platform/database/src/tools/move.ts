@@ -1,9 +1,10 @@
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
 import Database from "libsql";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
+import { inspectNativeMove, prepareNativeMove } from "./native-move.ts";
+import type { CollaborationObjects } from "../objects.ts";
 import { openPostgres } from "../postgres/database.ts";
 
 /*
@@ -12,8 +13,7 @@ import { openPostgres } from "../postgres/database.ts";
  * both sides. The source is only read. Uploaded bytes stay where they are, in the data directory, which the server
  * keeps using on PostgreSQL.
  *
- * Every populated native Office store needs a lossless SDK transfer. Only an absent or empty initialized
- * Office database can accompany the workspace table copy on this release.
+ * Populated native Office stores move in the same transaction when the installed SDK supports their format.
  *
  *   WORKSPACE_DATA=.data WORKSPACE_DATABASE_URL=postgres://… pnpm db:move
  */
@@ -26,31 +26,11 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /** Both conversion entry points check the same native store before writing to any destination. */
 export function collaborationMoveProblem(directory: string): string | undefined {
-  const filename = resolve(directory, "collaboration.sqlite");
-  let sdk: DatabaseSync | undefined;
-  try {
-    if (!lstatSync(filename, { throwIfNoEntry: false })) return;
-    sdk = new DatabaseSync(filename, { readOnly: true });
-    // Discover and inspect the tables in one SQLite read snapshot. A new SDK table with data also blocks conversion.
-    sdk.exec("BEGIN");
-    const tables = sdk.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name <> 'collaboration_schema_versions' ORDER BY name").all();
-    if (tables.some(table => table.name === "collaboration_units")) {
-      const units = sdk.prepare("SELECT COUNT(*) AS units FROM collaboration_units").get()?.units;
-      if (units) return `The Univer Server SDK keeps ${units} collaborative document${units === 1 ? "" : "s"} here, which this command cannot move yet. Keep this installation on SQLite with a verified backup.`;
-    }
-    for (const table of tables) {
-      if (table.name !== "collaboration_units" && sdk.prepare(`SELECT 1 FROM ${quote(String(table.name))} LIMIT 1`).get()) {
-        return "The local Office collaboration store contains SDK data that cannot be moved to PostgreSQL. Keep this installation on SQLite with a verified backup.";
-      }
-    }
-  } catch {
-    return "The local Office collaboration store could not be inspected. Verify the SQLite backup before converting this installation.";
-  } finally {
-    sdk?.close();
-  }
+  const plan = inspectNativeMove(directory);
+  return plan.state === "refused" ? plan.reason : undefined;
 }
 
-export async function moveToPostgres(options: { directory: string; url: string }): Promise<MoveReport> {
+export async function moveToPostgres(options: { directory: string; url: string; objects?: CollaborationObjects }): Promise<MoveReport> {
   const filename = resolve(options.directory, "workspace.sqlite");
   if (!existsSync(filename)) throw new MoveRefused(`There is no workspace.sqlite in ${options.directory}: set WORKSPACE_DATA to the data directory of the installation to move.`);
   const source = new Database(filename, { readonly: true });
@@ -61,11 +41,13 @@ export async function moveToPostgres(options: { directory: string; url: string }
     if (applied.join() !== expected.join()) {
       throw new MoveRefused("The SQLite database is not at this release's schema. Start the server of this release on it once, stop it, and move again.");
     }
-    const problem = collaborationMoveProblem(options.directory);
-    if (problem) throw new MoveRefused(problem);
+    const plan = inspectNativeMove(options.directory);
+    if (plan.state === "refused") throw new MoveRefused(plan.reason);
 
     const target = await openPostgres(options.url, workspaceMigrations, { max: 1 });
+    let native: Awaited<ReturnType<typeof prepareNativeMove>> | undefined;
     try {
+      if (plan.state === "transfer") native = await prepareNativeMove(options.directory, target, options.objects);
       const client = await target.pool.connect();
       try {
         await client.query("BEGIN");
@@ -76,6 +58,7 @@ export async function moveToPostgres(options: { directory: string; url: string }
         }
         const seeded = (await client.query<{ id: string }>("SELECT id FROM workspaces")).rows.map((row) => row.id);
         if (seeded.some((id) => id !== "default")) throw new MoveRefused("The PostgreSQL database already holds workspace data (in workspaces). Move into an empty database.");
+        await native?.run(client);
         await client.query("DELETE FROM workspaces");
         for (const table of workspaceTables) {
           const columns = (source.prepare(`PRAGMA table_info(${quote(table)})`).all() as { name: string }[]).map((column) => column.name);
@@ -110,7 +93,7 @@ export async function moveToPostgres(options: { directory: string; url: string }
       }
       return { tables };
     } finally {
-      await target.close();
+      try { await native?.close(); } finally { await target.close(); }
     }
   } finally {
     source.close();

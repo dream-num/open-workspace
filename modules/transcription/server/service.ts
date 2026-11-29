@@ -7,6 +7,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService, TranscriptResult } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
+import { mergeWindowPassages } from "./window-passages.ts";
 import { revisionOf } from "./revisions.ts";
 import type { TranscriptRecord, TranscriptRepository } from "./repository.ts";
 
@@ -19,20 +20,34 @@ const recordingResource = (workspace: string, id: string) => ({ workspace, id, t
 const unavailable = () => new WorkspaceError("not_found", "This transcript is not available.");
 const changed = () => new WorkspaceError("conflict", "The recording or its transcript changed during processing.");
 
-const checkpointOf = (part: RecordedMicrophone) => part.segment === undefined ? part.track : JSON.stringify([part.track, part.segment]);
+const checkpointOf = (part: RecordedMicrophone) => {
+  if (part.window !== undefined) return JSON.stringify([part.track, "window", part.window]);
+  return part.segment === undefined ? part.track : JSON.stringify([part.track, part.segment]);
+};
 
 /** Keep a partially committed track on its original plan across worker restarts or code updates. */
 export function pendingMicrophones(meeting: RecordedMeeting, checkpoints: string[]) {
   const completed = new Set(checkpoints);
-  const joined = new Map(meeting.joinedMicrophones?.map(mic => [mic.track, mic]));
-  for (const part of meeting.microphones) if (completed.has(checkpointOf(part))) joined.delete(part.track);
+  const plans = new Map<string, RecordedMicrophone[]>();
+  for (const mic of meeting.joinedMicrophones ?? []) plans.set(mic.track, [mic]);
+  for (const window of meeting.speechWindows ?? []) {
+    const plan = plans.get(window.track);
+    if (plan) plan.push(window);
+    else plans.set(window.track, [window]);
+  }
+  for (const part of meeting.microphones) if (completed.has(checkpointOf(part))) plans.delete(part.track);
   const pending: RecordedMicrophone[] = [];
+  const usedPlans = new Set<string>();
   for (const part of meeting.microphones) {
-    const selected = joined.get(part.track) ?? part;
-    const key = checkpointOf(selected);
-    if (!completed.has(key) && !completed.has(part.track)) {
-      pending.push(selected);
-      completed.add(key);
+    if (completed.has(part.track) || usedPlans.has(part.track)) continue;
+    const plan = plans.get(part.track);
+    if (plan) usedPlans.add(part.track);
+    for (const selected of plan ?? [part]) {
+      const key = checkpointOf(selected);
+      if (!completed.has(key)) {
+        pending.push(selected);
+        completed.add(key);
+      }
     }
   }
   return pending;
@@ -48,9 +63,9 @@ export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResu
       throw new WorkspaceError("unsupported", "The speech model returned a timestamp outside the recorded track.");
     }
     const part = track.segment;
-    const segmentId = part === undefined ? `${track.track}:${index}` : `${track.track}:${part}:${index}`;
+    const segmentId = track.window !== undefined ? `${track.track}:window:${track.window}:${index}` : part === undefined ? `${track.track}:${index}` : `${track.track}:${part}:${index}`;
     // A recognizer's anonymous speaker numbers belong to the submitted object.
-    const label = segment.speaker === undefined ? undefined : part === undefined ? String(segment.speaker) : `${part + 1}.${segment.speaker}`;
+    const label = segment.speaker === undefined ? undefined : track.window !== undefined ? `w${track.window + 1}.${segment.speaker}` : part === undefined ? String(segment.speaker) : `${part + 1}.${segment.speaker}`;
     return { segmentId, sourceTrack: track.track, ...(part !== undefined && { sourceSegment: part }), speaker: { endpointId: track.endpoint, ...(label && { label }) },
       startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language: segment.language ?? language,
       ...(segment.evidence && { evidence: segment.evidence }) };
@@ -151,9 +166,13 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     for (const track of pendingMicrophones(meeting, row.completedTracks)) {
       const checkpoint = checkpointOf(track);
       await authorize();
-      const bytes = await source.read(serviceContext, recordingRef.id, sourceRevision, track.track, signal, track.segment);
-      const result = await models.transcribe({ use: speechUse, audio: { bytes, mediaType: "audio/ogg", durationMs: track.durationMs, authorize }, priority: "batch", signal }, context);
-      const segments = [...row.segments, ...anchoredSpeech(track, result)].sort((a, b) => a.startMs - b.startMs || a.segmentId.localeCompare(b.segmentId));
+      const bytes = await source.read(serviceContext, recordingRef.id, sourceRevision, track.track, signal, track.window === undefined ? track.segment : { window: track.window });
+      const result = await models.transcribe({ use: speechUse, audio: { bytes, mediaType: track.window === undefined ? "audio/ogg" : "audio/flac", durationMs: track.durationMs, authorize }, priority: "batch", signal }, context);
+      const heard = anchoredSpeech(track, result);
+      const before = track.window === undefined || track.window === 0 ? undefined :
+        meeting.speechWindows?.find(p => p.track === track.track && p.window === track.window! - 1);
+      const combined = before ? mergeWindowPassages(row.segments, heard, track.track, track.offsetMs, before.offsetMs + before.durationMs) : [...row.segments, ...heard];
+      const segments = combined.sort((a, b) => a.startMs - b.startMs || a.segmentId.localeCompare(b.segmentId));
       const languages = new Set(segments.map(segment => segment.language));
       row = await commit(row, { ...row, revision: row.revision + 1, state: "running", language: languages.size === 1 ? segments[0].language : languages.size ? "mul" : "und",
         completedTracks: [...row.completedTracks, checkpoint], segments });

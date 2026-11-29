@@ -15,3 +15,16 @@ test("a continuous microphone is submitted once unless an older worker already c
   assert.deepEqual(pendingMicrophones(meeting, ["mic"]), [other]);
   assert.deepEqual(pendingMicrophones({ ...meeting, joinedMicrophones: undefined }, ["other", JSON.stringify(["mic", 1])]), [first]);
 });
+
+test("a resumed window does not repeat its predecessor or reinterpret an older original-part checkpoint", () => {
+  const first = { track: "mic", endpoint: "mic-user", object: "part", segment: 0, offsetMs: 100, durationMs: 600_000 };
+  const last = { ...first, segment: 1, object: "part2", offsetMs: 600_100 };
+  const windows = [0, 1, 2].map(window => ({ track: "mic", endpoint: "mic-user", window, object: "window-" + window,
+    offsetMs: 100 + window * 570_000, durationMs: 600_000 }));
+  const meeting: RecordedMeeting = { recording: "rec", revision: 3, call: "call", microphones: [first, last], speechWindows: windows };
+  assert.deepEqual(pendingMicrophones(meeting, []), windows);
+  assert.deepEqual(pendingMicrophones(meeting, ['["mic","window",0]']), windows.slice(1));
+  assert.deepEqual(pendingMicrophones(meeting, ['["mic",0]']), [last]);
+  assert.deepEqual(pendingMicrophones(meeting, ["mic"]), []);
+  assert.deepEqual(pendingMicrophones({ ...meeting, microphones: windows }, ['["mic","window",0]']), windows.slice(1));
+});

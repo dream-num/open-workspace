@@ -22,6 +22,7 @@ async function samplesOf(file: File, ffmpeg: string, signal: AbortSignal) {
   const bytes = Buffer.from(await file.arrayBuffer());
   let format: string;
   if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WAVE") format = "wav";
+  else if (bytes.toString("ascii", 0, 4) === "fLaC") format = "flac";
   else if (bytes.toString("ascii", 0, 4) === "OggS") format = "ogg";
   else if (bytes.length >= 4 && bytes.readUInt32BE(0) === 0x1a45dfa3) format = "matroska";
   else if (bytes.toString("ascii", 4, 8) === "ftyp") format = "mov";

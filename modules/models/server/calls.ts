@@ -616,12 +616,22 @@ export function createCalls(options: CallsOptions): Calls {
     requireTranscription(input.use);
     if (!("bytes" in input.audio)) throw new WorkspaceError("unsupported", "Pass the audio bytes of the recording.");
     // A recorder job supplies measured, stored Opus audio. Public voice uploads still require decoded PCM within their limit.
-    if (input.audio.mediaType === "audio/ogg" && "durationMs" in input.audio && context.taskId && maxSeconds === Infinity) {
+    if ((input.audio.mediaType === "audio/ogg" || input.audio.mediaType === "audio/flac") && "durationMs" in input.audio && context.taskId && maxSeconds === Infinity) {
       const { bytes, durationMs } = input.audio;
       const header = 27 + (bytes[26] ?? 0);
-      if (typeof input.audio.authorize !== "function" || !Number.isSafeInteger(durationMs) || durationMs <= 0 || Buffer.from(bytes.subarray(0, 4)).toString("ascii") !== "OggS" ||
-          Buffer.from(bytes.subarray(header, header + 8)).toString("ascii") !== "OpusHead") {
-        throw new WorkspaceError("invalid_input", "A recorded track needs a measured duration and Ogg Opus audio.");
+      const signature = Buffer.from(bytes.subarray(0, 4)).toString("ascii");
+      let valid = signature === "OggS" && Buffer.from(bytes.subarray(header, header + 8)).toString("ascii") === "OpusHead";
+      if (input.audio.mediaType === "audio/flac") {
+        // STREAMINFO stores the sample rate and exact 36-bit playable sample count, before the first audio frame.
+        valid = false;
+        if (signature === "fLaC" && bytes.length > 42 && (bytes[4] & 127) === 0 && bytes[5] === 0 && bytes[6] === 0 && bytes[7] === 34) {
+          const info = Buffer.from(bytes.subarray(18, 26)).readBigUInt64BE();
+          const rate = Number(info >> 44n), samples = Number(info & 0xfffffffffn);
+          valid = rate > 0 && Math.round(samples * 1000 / rate) === durationMs && bytes.length <= 25_000_000 && durationMs <= 30 * 60_000;
+        }
+      }
+      if (typeof input.audio.authorize !== "function" || !Number.isSafeInteger(durationMs) || durationMs <= 0 || !valid) {
+        throw new WorkspaceError("invalid_input", "A recorded track needs verified, timed Opus or FLAC audio.");
       }
       return await call("transcribe", input.use, context, { file: bytes, recordedSeconds: durationMs / 1000, authorize: input.audio.authorize,
         language: input.language, hints: input.hints, priority: "batch", signal: input.signal }, selected) as TranscriptResult;

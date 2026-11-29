@@ -527,7 +527,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     stand.setSharedRoster(false);
     await incoming("before-install-reactivates", stamp(), "Pending approval from the old installation consent");
     await flush();
-    assert.ok((await heldRuns()).some((run: { state: string }) => run.state === "waiting"));
+    assert.deepEqual((await heldRuns()).map((run: { state: string }) => run.state).sort(), ["failed", "waiting"]);
     const earlier = stamp();
     assert.equal(await incoming("profile-withdrawn", earlier, "Withdrawn"), 200);
     await call(installations.update.id, { id, privateChannelMessages: false });

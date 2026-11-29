@@ -48,11 +48,14 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
       if (message.text.length > MESSAGE_LIMIT) return;
       const selected = await active(workspace, address, message.sentAt);
       if (!selected || selected.row.rule.id !== binding.rule || selected.row.version !== binding.version) return;
-      const { row, room, target, context, route } = selected;
+      const { row, room, target, route } = selected;
       const privateChannel = forward.targets()?.privateChannel;
       if (!privateChannel) return;
       const messageId = (outside: string) => "bridge-" + createHash("sha256").update(JSON.stringify([workspace, address.installation, address.conversation, outside])).digest("hex");
       const id = messageId(message.message);
+      // Separate Slack posts start separate event chains. Retries of the same original keep their identity.
+      const requestId = message.change ? id + ":" + message.change + ":" + message.sequence : id;
+      const context = { ...selected.context, requestId, correlationId: requestId };
       async function parent() {
         if (!message.thread) return;
         const found = await chat.repository.message(workspace, nativeRoot ?? messageId(message.thread));

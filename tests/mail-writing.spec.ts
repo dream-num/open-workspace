@@ -66,6 +66,7 @@ test("a writer reviews proposed text for a new email and inserts it without send
       const first = "Pending on the personal mailbox.";
       const revised = "Edited after returning to the personal mailbox.";
       const pending = await holdSavedDraft(page, first);
+      const update = page.waitForRequest(request => request.url().endsWith("/capabilities/mail.draft.save") && request.postDataJSON().text === revised);
       let firstId: string;
       try {
         await page.getByPlaceholder("Subject").fill("History draft");
@@ -78,7 +79,6 @@ test("a writer reviews proposed text for a new email and inserts it without send
         await expect(message).toHaveValue(first);
         await message.fill(revised);
       } finally { await pending.release(); }
-      const update = page.waitForRequest(request => request.url().endsWith("/capabilities/mail.draft.save") && request.postDataJSON().text === revised);
       await page.getByRole("button", { name: "Save & close" }).click();
       expect((await update).postDataJSON().draft).toBe(firstId);
       await expect(page.locator(".ml-composer")).toHaveCount(0);

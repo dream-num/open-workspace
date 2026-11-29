@@ -104,3 +104,7 @@ Reports that summarize file content and other kinds of scheduled team work need 
 - My agents keeps no second log: what an agent did is the audit's record of it. Nothing of a call's input or output, and no credential, is in it
 - A resource in the activity is named only where its reader may see it now, read as the reader through the catalog
 - What a person's agents may do, and taking it back, is the person's own to decide: no agent and no app is shown another's permissions or undoes for its person
+
+**Receiving ordinary Slack text.** Admin → Chat platforms → an installation has a private-channel receiving option. Save it, update and reinstall that app’s manifest in Slack, and add the app to the private channel. An authorized space manager must then explicitly pair a named channel. Closing the installation or turning off this option withdraws queued deliveries. The installation stores qualified incoming text in its private delivery record under the existing retention policy. Outbox and audit records carry identifiers. [Connector setup](../../connectors/slack/README.md).
+
+For an opted-in private Slack pair, Identity stores each accepted message’s Slack timestamp and Chat ID under the installation, channel and rule. Pending signed replies are indexed by that same parent. Committing its receipt wakes those replies using only the delivery and installation IDs. The database move preserves the association and pending deliveries. A lost Slack response leaves the thread’s external identity unknown, and the rule stops without posting another copy.

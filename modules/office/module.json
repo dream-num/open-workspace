@@ -9,6 +9,38 @@
     "zh-CN": {
       "name": "文档、表格、幻灯片等",
       "description": "基于 Univer 的编辑器：文档、表格、幻灯片、智能文档、多维表、白板和 PDF，支持 Office 导入导出。"
+    },
+    "zh-TW": {
+      "name": "文件、試算表、簡報等編輯器",
+      "description": "使用 Univer 編輯文件、試算表、簡報、智慧文件、智慧表格、白板和 PDF，並匯入與匯出 Office 檔案。"
+    },
+    "ja-JP": {
+      "name": "ドキュメント、スプレッドシート、スライドなど",
+      "description": "Univer で文書、表計算、プレゼンテーション、スマート文書、スマートテーブル、ホワイトボード、PDF を編集し、Office ファイルを読み書きできます。"
+    },
+    "ko-KR": {
+      "name": "문서, 스프레드시트, 프레젠테이션 등",
+      "description": "Univer에서 문서, 스프레드시트, 프레젠테이션, 스마트 문서, 스마트 표, 화이트보드, PDF를 편집하고 Office 파일을 가져오거나 내보냅니다."
+    },
+    "de-DE": {
+      "name": "Dokumente, Tabellen, Präsentationen und mehr",
+      "description": "Mit Univer Dokumente, Tabellen, Präsentationen, intelligente Dokumente und Tabellen, Whiteboards und PDFs bearbeiten sowie Office-Dateien importieren und exportieren."
+    },
+    "fr-FR": {
+      "name": "Documents, feuilles de calcul, présentations et plus",
+      "description": "Les éditeurs Univer prennent en charge les documents, feuilles de calcul, présentations, documents et tableaux intelligents, tableaux blancs et PDF, ainsi que l’importation et l’exportation de fichiers Office."
+    },
+    "es-ES": {
+      "name": "Documentos, hojas de cálculo, presentaciones y más",
+      "description": "Edita documentos, hojas de cálculo, presentaciones, documentos y tablas inteligentes, pizarras y PDF con Univer. Importa y exporta archivos de Office."
+    },
+    "pt-BR": {
+      "name": "Documentos, planilhas, apresentações e mais",
+      "description": "Edite documentos, planilhas, apresentações, documentos e tabelas inteligentes, quadros brancos e PDFs com o Univer. Importe e exporte arquivos do Office."
+    },
+    "ar-SA": {
+      "name": "المستندات والجداول والعروض وغيرها",
+      "description": "حرّر المستندات وجداول البيانات والعروض التقديمية والمستندات والجداول الذكية واللوحات البيضاء وملفات PDF باستخدام Univer، واستورد ملفات Office وصدّرها."
     }
   }
 }

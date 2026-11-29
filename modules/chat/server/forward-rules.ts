@@ -17,8 +17,8 @@ const denied = () => new WorkspaceError("forbidden", "Only a current manager of 
 const outside = (recipient: RuleRecipient) => recipient.kind === "target" || recipient.kind === "outsidePerson";
 export const forwardRuleVersion = (row: Pick<StoredForwardRule, "version" | "flow">) => row.version + (row.flow ? 1 : 0);
 export const ruleOfFlow = (file: string) => /^chat-rule-([a-f0-9]{64})-[a-f0-9-]{36}$/.exec(file)?.[1];
-const publicView = ({ rule, version, sourceName, destinations, flow }: StoredForwardRule): ForwardRuleView => ({
-  rule, version: forwardRuleVersion({ version, flow }), sourceName, destinations, ...(flow && { flow }),
+const publicView = ({ rule, version, sourceName, destinations, flow, incoming }: StoredForwardRule): ForwardRuleView => ({
+  rule, version: forwardRuleVersion({ version, flow }), sourceName, destinations, ...(flow && { flow }), ...(incoming && { receivePrivateText: true }),
 });
 
 export const forwardStopReasons: Record<RuleStopReason, string> = {
@@ -78,24 +78,28 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     return { preview: createHash("sha256").update(JSON.stringify([conversation, destination.key, example])).digest("hex"),
       destinations: [{ recipient, name: destination.name, text: fits ? example : "", files: [], ...(!fits && { refusal: "textLimit" as const }) }] };
   }
-  async function create(context: ExecutionContext, conversation: string, recipient: RuleRecipient, operation: string) {
+  async function create(context: ExecutionContext, conversation: string, recipient: RuleRecipient, operation: string, receivePrivateText = false) {
     const original = await manager(repo, context, conversation);
     const id = createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, operation])).digest("hex");
     const existing = (row: StoredForwardRule) => {
       const destination = row.rule.recipients[0];
-      if (row.removed || row.rule.source.conversation !== conversation || destination.kind !== recipient.kind || destination.id !== recipient.id) throw stale();
+      if (row.removed || Boolean(row.incoming) !== receivePrivateText || row.rule.source.conversation !== conversation || destination.kind !== recipient.kind || destination.id !== recipient.id) throw stale();
       return row;
     };
     const known = await repo.forwardingRule(context.workspace, id);
     if (known) return publicView(existing(known));
     const dest = await place(context, conversation, recipient, Boolean(original.encrypted));
+    const incoming = receivePrivateText && recipient.kind === "target" && dest.routingVersion
+      ? await forward.targets()?.privateChannel?.(context, recipient.id, dest.routingVersion, async () => { await manager(repo, context, conversation); }) : undefined;
+    if (receivePrivateText && !incoming) throw new WorkspaceError("forbidden", "Only an opted-in private Slack channel can bring text into this space.");
     const row = await repo.atomically(context.workspace, async store => {
       const source = await manager(store, context, conversation);
       if (source.encrypted && outside(recipient)) throw new WorkspaceError("forbidden", forwardStopReasons.encrypted);
       const prior = await store.forwardingRule(context.workspace, id);
       if (prior) return existing(prior);
+      if (incoming && await store.incomingRule(context.workspace, incoming)) throw new WorkspaceError("conflict", "That private channel is already paired to a rule.");
       const at = now();
-      const made: StoredForwardRule = { workspace: context.workspace, sourceName: source.name, version: 1,
+      const made: StoredForwardRule = { ...(incoming && { incoming }), workspace: context.workspace, sourceName: source.name, version: 1,
         position: await store.nextPosition(context.workspace), activeSince: at, ...(dest.routingVersion && { routingVersion: dest.routingVersion }),
         rule: { id, source: { conversation }, recipients: [recipient], direction: "one-way", state: "active", fields: ["text", "files"],
           createdBy: context.actor.id, createdAt: at, changedAt: at }, destinations: [{ recipient, name: dest.name }] };
@@ -167,6 +171,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     const read = async (store: ChatRepository) => {
       const row = await store.forwardingRule(context.workspace, id);
       if (!row || row.removed) throw absent();
+      if (row.incoming) throw new WorkspaceError("unsupported", "An incoming private-channel pairing cannot be moved into a Flow.");
       await manager(store, context, row.rule.source.conversation);
       if (!await handover.member(context.workspace, context.actor.id)) throw denied();
       return row;

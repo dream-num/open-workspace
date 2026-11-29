@@ -130,3 +130,23 @@ const connections = (time: string) => `
 export const chatPlatformConnectionsMigration: Migration = {
   id: 272, name: "identity: the connections the workers keep for chat installations", sqlite: connections("INTEGER"), postgres: connections("BIGINT"),
 };
+
+const privateChannelMessages = `
+  ALTER TABLE chat_platform_installations ADD COLUMN private_channel_since BIGINT;
+  ALTER TABLE chat_platform_deliveries ADD COLUMN private_message TEXT;`;
+export const privateChannelMessagesMigration: Migration = {
+  id: 297, name: "identity: opt a Slack installation into private channel messages", sqlite: privateChannelMessages, postgres: privateChannelMessages,
+};
+
+const privateThreads = `
+  CREATE TABLE chat_platform_message_pairs (
+    installation_id TEXT NOT NULL REFERENCES chat_platform_installations(id) ON DELETE CASCADE,
+    conversation TEXT NOT NULL, rule_id TEXT NOT NULL, outside_message TEXT NOT NULL, native_message TEXT NOT NULL,
+    PRIMARY KEY(installation_id, conversation, rule_id, outside_message),
+    UNIQUE(installation_id, conversation, rule_id, native_message)
+  );
+  ALTER TABLE chat_platform_deliveries ADD COLUMN private_parent TEXT;
+  CREATE INDEX chat_platform_private_children ON chat_platform_deliveries(installation_id, private_parent, delivery_id) WHERE private_parent IS NOT NULL;`;
+export const privateThreadsMigration: Migration = {
+  id: 299, name: "identity: pair native and Slack messages within one private receiving rule", sqlite: privateThreads, postgres: privateThreads,
+};

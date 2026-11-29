@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "任务",
       "description": "人和智能体记下的待办：清单、截止日期与计划时间、重复、子任务、相关成员及来源。"
+    },
+    "zh-TW": {
+      "name": "工作事項",
+      "description": "使用者和代理程式可管理清單、期限、預定時間、重複排程、子步驟、相關成員及每項工作的來源。"
+    },
+    "ja-JP": {
+      "name": "タスク",
+      "description": "人やエージェントがリスト、期限、予定日時、繰り返し、手順、関係者、各タスクの作成元を管理します。"
+    },
+    "ko-KR": {
+      "name": "할 일",
+      "description": "사람과 에이전트가 목록, 기한, 예정 시간, 반복 일정, 단계, 관련 구성원과 각 할 일의 출처를 관리합니다."
+    },
+    "de-DE": {
+      "name": "Aufgaben",
+      "description": "Menschen und Agenten verwalten Listen, Fristen, geplante Zeiten, Wiederholungen, Teilschritte, beteiligte Personen und die Herkunft jeder Aufgabe."
+    },
+    "fr-FR": {
+      "name": "Tâches",
+      "description": "Les personnes et les agents gèrent les listes, échéances, horaires prévus, récurrences, étapes, membres concernés et origine de chaque tâche."
+    },
+    "es-ES": {
+      "name": "Tareas",
+      "description": "Las personas y los agentes gestionan listas, plazos, horarios previstos, repeticiones, pasos, miembros relacionados y el origen de cada tarea."
+    },
+    "pt-BR": {
+      "name": "Tarefas",
+      "description": "Pessoas e agentes gerenciam listas, prazos, horários previstos, repetições, etapas, membros envolvidos e a origem de cada tarefa."
+    },
+    "ar-SA": {
+      "name": "المهام",
+      "description": "يدير الأشخاص والوكلاء قوائم المهام ومواعيد استحقاقها وأوقاتها المقررة وتكرارها وخطواتها وأعضاءها المعنيين ومصدر كل مهمة."
     }
   }
 }

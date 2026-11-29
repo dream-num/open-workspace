@@ -120,12 +120,13 @@ test("a conventional AAC MP4 can seek back after its final sample table without 
 
 test("an estimated voice needs a majority interval and no competing speaker", () => {
   assert.deepEqual(speakerChanges([{ start: 0, end: 3, speaker: 0 }, { start: 2, end: 2.5, speaker: 1 }, { start: 2.8, end: 4, speaker: 2 }, { start: 5, end: 7, speaker: 0 }]), [4.5]);
-  const passages: SpeechSegment[] = [[0, 2], [2, 3], [3, 4], [5, 6]].map(([start, end]) => ({ start, end, text: "Words." }));
+  const passages: SpeechSegment[] = [[0, 2], [2, 3], [3, 4], [5, 6], [6, 7]].map(([start, end]) => ({ start, end, text: "Words." }));
   labelPassages(passages, [
     { start: 0.1, end: 2, speaker: 4 }, { start: 2, end: 3, speaker: 4 }, { start: 2.7, end: 2.9, speaker: 2 },
-    { start: 3, end: 3.5, speaker: 1 },
+    { start: 3, end: 3.5, speaker: 1 }, { start: 6, end: 6.5, speaker: 4 }, { start: 6.5, end: 7, speaker: 2 },
   ]);
-  assert.deepEqual(passages.map(passage => passage.speaker), ["speaker_4", undefined, undefined, undefined]);
+  assert.deepEqual(passages.map(passage => passage.speaker), ["speaker_4", undefined, undefined, undefined, undefined]);
+  assert.deepEqual(passages.map(passage => passage.marks), [undefined, ["overlap", "uncertainSpeaker"], ["uncertainSpeaker"], undefined, ["uncertainSpeaker"]]);
 });
 
 const fourSpeakers = process.env.WORKSPACE_SPEECH_DIARIZATION_SAMPLE;
@@ -134,9 +135,13 @@ test("the public four-speaker Mandarin recording returns anonymous estimates and
   const service = await setup(t, recognize, "sherpa-whisper-tiny");
   const response = await service.transcribe(new Blob([await readFile(fourSpeakers!)], { type: "audio/wav" }), "zh");
   assert.equal(response.status, 200);
-  const { segments } = await response.json() as { segments: { start: number; end: number; speaker: string }[] };
+  const { segments } = await response.json() as { segments: { start: number; end: number; speaker: string; marks?: SpeechSegment["marks"] }[] };
   const labels = new Set(segments.map(part => part.speaker));
   assert.ok(labels.delete("unknown"), "the model must leave the ambiguous passages unattributed");
+  const uncertain = segments.filter(part => part.marks?.includes("uncertainSpeaker"));
+  assert.ok(uncertain.length > 0);
+  assert.ok(uncertain.every(part => part.speaker === "unknown"));
+  t.diagnostic(JSON.stringify({ passages: segments.length, uncertain: uncertain.length, overlap: segments.filter(part => part.marks?.includes("overlap")).length }));
   assert.equal(labels.size, 4);
   assert.ok([...labels].every(label => /^speaker_\d+$/.test(label)));
   assert.ok(segments.every(part => part.end > part.start && part.start >= 0 && part.end <= 57));

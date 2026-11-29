@@ -2,14 +2,16 @@ name: Qualify private desktop HTTPS trust
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
     paths:
       - ".github/workflows/desktop-trust.yml"
       - "scripts/test-desktop-trust.ts"
       - "apps/server/bin/lan-enrollment.mjs"
       - "platform/server-core/src/tls/**"
+      - "!**/*.md"
 
 concurrency:
-  group: desktop-trust-${{ github.event.pull_request.number || github.ref }}
+  group: desktop-trust-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -17,6 +19,7 @@ permissions:
 
 jobs:
   desktop-trust:
+    if: github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base))
     strategy:
       fail-fast: false
       matrix:

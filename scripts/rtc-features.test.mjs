@@ -27,7 +27,7 @@ test("the installer tells the person choosing Meet or Recording that it needs Ca
   const stdin = new PassThrough();
   stdin.setRawMode = () => {};
   let screen = "";
-  const selection = choose(definitions, selected, { stdin, stdout: { columns: 160, write: text => { screen += text; } } });
+  const selection = choose(definitions, selected, { stdin, stdout: { columns: 160, write: text => { screen += text; } } }, "en-US");
   stdin.end("\r");
   assert.deepEqual(await selection, selected);
   assert.match(screen, /Meet \([^)]*needs Calls|会议 \([^)]*需要 通话/);

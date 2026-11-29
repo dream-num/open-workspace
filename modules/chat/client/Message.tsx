@@ -27,7 +27,7 @@ export function Avatar({ person, size = 32 }: { person: ChatPerson & { kind?: st
 
 export function AuthorName({ author }: { author: ChatAuthor }) {
   const t = useT();
-  return <>{author.name}{author.kind === "app" && <span className="ch-app-label">{t("chat.appLabel")}</span>}</>;
+  return <>{author.name}{author.kind === "app" && !author.platform && <span className="ch-app-label">{t("chat.appLabel")}</span>}</>;
 }
 
 export function External() {

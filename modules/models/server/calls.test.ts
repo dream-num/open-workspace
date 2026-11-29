@@ -426,6 +426,15 @@ test("a recording job sends its Opus file to the selected speech queue and retai
   const bytes = Buffer.from("T2dnUwACAAAAAAAAAADoUpjmAAAAADbUWz8BE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAOhSmOYBAAAArdm46gE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAwAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABLgXAAAAAAAA6FKY5gIAAADNDswsBwMDAwMDAwP4//74//74//74//74//74//74//4=", "base64");
   const audio = { bytes, mediaType: "audio/ogg" as const, durationMs: 120, authorize: async () => {} };
   const job = { ...context, taskId: "recording-speech" };
+  // The same silent original, losslessly compressed. Only the recorded task may send it and its measured sample count must agree.
+  const window = { ...audio, mediaType: "audio/flac" as const, bytes: Buffer.from("ZkxhQwAAACISABIAAAAMAAAMC7gBcAAAFoAfZSle2i9+UeGrKwg6qDGohAAADgYAAABmZm1wZWcAAAAA//haDADVAAAAAJTa//g6DAEXAAAAAM9+", "base64") };
+  await assert.rejects(service.transcribe({ use, audio: window }, context), /PCM/);
+  await assert.rejects(service.transcribe({ use, audio: { ...window, durationMs: 119 } }, job), { code: "invalid_input" });
+  await assert.rejects(service.transcribe({ use, audio: { ...window, bytes: window.bytes.subarray(0, 42) } }, job), { code: "invalid_input" });
+  await assert.rejects(service.transcribe({ use, audio: { ...window, authorize: async () => {
+    throw new WorkspaceError("forbidden", "Window source withdrawn.");
+  } } }, job), { code: "forbidden" });
+
   await assert.rejects(service.transcribe({ use, audio }, context), /PCM/);
   await assert.rejects(calls.recording({ use, audio }, job, 10, () => {}), /PCM/);
   await assert.rejects(service.transcribe({ use, audio: { ...audio, bytes: bytes.subarray(8) } }, job), /Opus/);
@@ -444,7 +453,8 @@ test("a recording job sends its Opus file to the selected speech queue and retai
   await assert.rejects(revoked, /Recording access was removed/);
   assert.deepEqual(await asked(model), []);
   const answer = await service.transcribe({ use, audio }, job);
-  assert.deepEqual(answer, { text: "A short meeting.", language: "en", seconds: 0.12, segments: [{ start: 0.01, end: 0.08, text: "A short meeting." }] });
+  assert.deepEqual(answer, { text: "A short meeting.", language: "en", seconds: 0.12, segments: [{ start: 0.01, end: 0.08, text: "A short meeting.",
+    evidence: { model: "whisper-1", whisper: { avg_logprob: -0.3, no_speech_prob: 0 } } }] });
   const requests = await control("requests") as { model: string; file: string; digest: string; granularity: string[] }[];
   assert.equal(requests.length, 1);
   const [usage] = await repository.usage("default", { limit: 1 });

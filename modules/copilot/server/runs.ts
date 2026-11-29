@@ -26,7 +26,7 @@ import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from 
 import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
-import { selectedSheet } from "./sheet-selection.ts";
+import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
 import { selectedDocument, selectedDriveDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
@@ -448,9 +448,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             return { text: clip(JSON.stringify(live.setup), TOOL_TEXT), isError: false };
           }
           if (live.setup && (entry.oneTimeResult || entry.id === "admin.setting.change")) return { text: "The confirmed operation completed.", isError: false };
-          if (live.bounded?.summarySource && entry.id === "mail.thread.get") {
-            return live.bounded.summarySource(output, TOOL_TEXT);
+          if (live.bounded?.summary && (entry.id === "mail.thread.get" || entry.id === "chat.message.list")) {
+            return live.bounded.summary.capture(output, TOOL_TEXT);
           }
+          if (live.bounded && entry.id === "office.sheet.read") return selectedSheetResult(output, TOOL_TEXT);
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
           forgetTaskReads(live.record);
@@ -858,6 +859,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       await store.putSession({ ...session, updatedAt: record.endedAt! });
       await events?.publish(live.base, "copilot.run.ended", { run: record.id, session: record.session, state: record.state }, { subject: record.session });
     }).catch(() => save(live));
+    live.bounded?.summary?.clear();
     live.ended = true;
     const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
     emit(live, { type: "run.finished", state: live.record.state, ...(proposal ? { identityProposal: proposal } : {}), ...(live.record.error ? { error: live.record.error } : {}) });
@@ -939,12 +941,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (input.docAction === "summarizeDriveDocument" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
         throw new WorkspaceError("forbidden", "Select exactly one document and its content in Drive before summarizing it.");
       }
+      if (input.docAction === "proofreadPassage" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
+        throw new WorkspaceError("forbidden", "Select exactly one saved passage to proofread.");
+      }
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
       let bounded: Live["bounded"];
       if (input.slideAction) bounded = selectedSlide(input.slideAction, resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
-      if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved);
-      if (input.chatAction) bounded = chatConversation(resolved);
+      if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved, input.docAction === "proofreadPassage");
+      if (input.chatAction) bounded = chatConversation(input.chatAction, resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
       else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
@@ -1045,9 +1050,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (input.mailAction === "draftReply" && !draft) throw new WorkspaceError("forbidden", "A reply draft cannot be saved in this mailbox.");
         const sourceRead = bounded && selectedTool && selectedInput && selectionRead ? {
           name: selectedTool.name, input: selectedInput,
-          ...(input.mailAction === "summarizeConversation" && { summarizeMail: true }),
+          ...(bounded.summary && { summarizeConversation: bounded.summary.parts }),
+          ...(input.chatAction === "summarizeChat" && { quoteChatMessages: true }),
           ...(input.chatAction === "draftChatReply" && { proposal: "chatReply" as const }),
           ...(input.slideAction === "suggestSlideTitle" && { proposal: "slideTitle" as const }),
+          ...(input.docAction === "proofreadPassage" && { proofreading: { policy: profile.policy?.text, preferences: preferences.value } }),
           ...(draft && { replyDraft: { name: draft.name, input: { mailbox: selectedInput.mailbox, reply: selectedInput.message } } }),
           async authorize(readCalls: readonly string[]) {
             const refusal = await checkAction(live, selectedTool, selectedInput);
@@ -1055,6 +1062,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             const actor = acting(live);
             const current = await contexts.resolve(input.context!, actor);
             if (input.slideAction === "suggestSlideTitle") selectedSlide(input.slideAction, current);
+            if (input.docAction === "proofreadPassage") selectedDocument(current, true);
             const ref = selectionRead.resource;
             if (!current.contentRefs.some(entry => entry.capability === selectionRead.capability &&
                 entry.resource.workspace === ref.workspace && entry.resource.type === ref.type && entry.resource.id === ref.id)) {

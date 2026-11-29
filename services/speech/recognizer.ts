@@ -13,7 +13,7 @@ export async function installedWhisper(directory: string): Promise<WhisperVarian
   return files.includes("tiny.en-encoder.int8.onnx") ? "tiny.en" : "tiny";
 }
 
-export interface SpeechSegment { start: number; end: number; text: string; language?: string; speaker?: string }
+export interface SpeechSegment { start: number; end: number; text: string; language?: string; speaker?: string; marks?: ("overlap" | "uncertainSpeaker")[] }
 export interface Recognition { text: string; language: string; duration: number; segments: SpeechSegment[] }
 export type Recognize = (file: File, signal: AbortSignal, language?: string) => Promise<Recognition>;
 
@@ -22,6 +22,7 @@ async function samplesOf(file: File, ffmpeg: string, signal: AbortSignal) {
   const bytes = Buffer.from(await file.arrayBuffer());
   let format: string;
   if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WAVE") format = "wav";
+  else if (bytes.toString("ascii", 0, 4) === "fLaC") format = "flac";
   else if (bytes.toString("ascii", 0, 4) === "OggS") format = "ogg";
   else if (bytes.length >= 4 && bytes.readUInt32BE(0) === 0x1a45dfa3) format = "matroska";
   else if (bytes.toString("ascii", 4, 8) === "ftyp") format = "mov";

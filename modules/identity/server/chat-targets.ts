@@ -12,16 +12,17 @@ import { administers } from "@open-workspace/core/organization";
 import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import { ruleActorId, type ChatForwardDispatch, type ChatForwardFile, type ChatForwardReview, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
+import { ruleActorId, type ChatForwardDispatch, type ChatForwardFile, type ChatForwardReview, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type PrivateChannelAddress, type QueuedSend } from "@open-workspace/server-core/chat-targets";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
-import { knownInstallation, inAppWorkspace, type StoredInstallation } from "./chat-platform-repository.ts";
+import { knownInstallation, inAppWorkspace, type StoredInstallation, type PlatformMessagePair } from "./chat-platform-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
 import english from "./messages.ts";
+import { recordPrivatePair } from "./chat-private-pairs.ts";
 import { readTargetMembers } from "./chat-target-members.ts";
 import chinese from "./messages.zh-CN.ts";
 
@@ -200,7 +201,7 @@ export function chatTargets(chat: ChatTargetServices) {
   }
 
   /** Sends a text to a target, as its connection allows, and says why it was not sent (BRG-004). */
-  async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>): Promise<TargetSent & { retryAfterMs?: number }> {
+  async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>, pair?: { thread?: string }): Promise<TargetSent & { retryAfterMs?: number; remote?: string }> {
     if (row.connection === "app" && platforms.get(row.platform)?.conversations?.can.post === false) return failure("not_allowed");
     if (row.connection === "webhook") {
       const webhook = platforms.webhook(row.platform);
@@ -232,11 +233,11 @@ export function chatTargets(chat: ChatTargetServices) {
     }
     const installation = row.installation ? await repository.installation(as.workspace, row.installation) : undefined;
     if (!installation || installation.state !== "active" || !row.conversation) return failure("connection_off");
-    const request = sender.connector(installation).answer({ conversation: row.conversation, text });
+    const request = sender.connector(installation).answer({ conversation: row.conversation, text, ...(pair?.thread && { thread: pair.thread }) });
     if (request.kind === "unsupported") return failure("unknown");
     try {
       const result = await sender.sendNow(installation.id, request, as, undefined, authorize);
-      return "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true };
+      return "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true, ...(pair && { remote: result.message }) };
     } catch (error) {
       if (error instanceof WorkspaceError && error.code === "forbidden") return failure("not_allowed");
       if (error instanceof RetryLater) return { ...failure("rate_limited"), retryAfterMs: error.afterMs };
@@ -291,7 +292,9 @@ export function chatTargets(chat: ChatTargetServices) {
       let text = input.text;
       if (typeof id !== "string" || typeof text !== "string" || !isUse(use)) throw new WorkspaceError("invalid_input", "A send to a chat target is queued through CHAT_TARGETS.send, with what it is for.");
       const review = use.review, delivery = use.delivery;
-      async function finish(result: TargetSent) {
+      type PairReceipt = { ids: PlatformMessagePair; root: boolean };
+      async function finish(result: TargetSent, pair?: PairReceipt) {
+        if (result.sent && pair) await recordPrivatePair(repository, events, context, pair.ids, pair.root);
         if (review?.rule && delivery && typeof id === "string") await chat.forward?.()?.finished?.(context, id, review, result);
         if (review && delivery && chat.audit) {
           await chat.audit.add({ id: `chat-forward-result:${delivery}`, workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel,
@@ -304,13 +307,15 @@ export function chatTargets(chat: ChatTargetServices) {
         return result;
       }
       // A webhook has no way to look up a lost answer. After a worker dies in flight, do not post a second copy.
-      const prior = checkpoint as { delivery?: string; result?: TargetSent } | undefined;
-      if (delivery && prior?.delivery === delivery) return finish(prior.result ?? failure("unknown"));
+      const prior = checkpoint as { delivery?: string; result?: TargetSent; pair?: PairReceipt } | undefined;
+      if (delivery && prior?.delivery === delivery) return finish(prior.result ?? failure("unknown"), prior.pair);
       const row = await targets.get(context.workspace, id);
       if (!row) return finish(failure("removed"));
       if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return finish(failure("not_allowed"));
       if (!await usable(row)) return finish(failure(row.tested?.why === "removed" ? "removed" : "connection_off"));
       let files: ChatForwardFile[] | undefined;
+      let pair: (PrivateChannelAddress & { root?: string }) | undefined;
+      let thread: string | undefined;
       if (delivery) {
         if (use.flow) {
           if (use.purpose !== "flow" || !await chat.forward?.()?.allowFlow?.(context, id, use, text)) return finish(failure("not_allowed"));
@@ -320,6 +325,19 @@ export function chatTargets(chat: ChatTargetServices) {
           if (!verified) return finish(failure("not_allowed"));
           text = verified.text;
           files = verified.files;
+          pair = verified.pair;
+          if (pair) {
+            if (!review.rule || row.connection !== "app" || row.platform !== "slack" || pair.installation !== row.installation ||
+                pair.conversation !== row.conversation) return finish(failure("not_allowed"));
+            if (pair.root) {
+              thread = await repository.pairByNative(pair.installation, pair.conversation, review.rule.id, pair.root);
+              // Native projection can arrive while the parent acceptance is still committing its exact Slack identity.
+              if (!thread) {
+                if (task.attempts >= task.maxAttempts) return finish(failure("unknown"));
+                throw new RetryLater("The private reply is waiting for its paired parent.", 1000);
+              }
+            }
+          }
         }
         await saveCheckpoint({ delivery });
       }
@@ -340,7 +358,7 @@ export function chatTargets(chat: ChatTargetServices) {
           caller = { ...context, role };
         }
         const allowed = await chat.forward?.()?.resolve(caller, id, review);
-        if (!allowed || allowed.text !== text) throw new WorkspaceError("forbidden", "The source no longer permits this delivery.");
+        if (!allowed || allowed.text !== text || allowed.pair?.root !== pair?.root || allowed.pair?.installation !== pair?.installation || allowed.pair?.conversation !== pair?.conversation) throw new WorkspaceError("forbidden", "The source no longer permits this delivery.");
       } : undefined;
       // This known pre-send failure may retry like a rate limit. A lost post must remain ambiguous.
       const confirm = use.flow?.mention && authorize ? async () => {
@@ -352,15 +370,21 @@ export function chatTargets(chat: ChatTargetServices) {
           throw error;
         }
       } : authorize;
-      const result: TargetSent & { retryAfterMs?: number } = files?.length && confirm
-        ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, confirm);
+      const result: TargetSent & { retryAfterMs?: number; remote?: string } = files?.length && confirm
+        ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, confirm, pair ? { thread } : undefined);
       if (!result.sent && result.why === "rate_limited") {
         if (delivery) await saveCheckpoint({});
         throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
       }
       const receipt: TargetSent = result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
-      if (delivery) await saveCheckpoint({ delivery, result: receipt });
-      return finish(receipt);
+      let accepted: PairReceipt | undefined;
+      if (result.sent && pair && review?.rule) {
+        if (!result.remote || !/^\d{1,12}\.\d{6}$/.test(result.remote)) return finish(failure("unknown"));
+        accepted = { ids: { installation: pair.installation, conversation: pair.conversation, rule: review.rule.id,
+          outside: result.remote, native: review.message }, root: !pair.root };
+      }
+      if (delivery) await saveCheckpoint({ delivery, result: receipt, ...(accepted && { pair: accepted }) });
+      return finish(receipt, accepted);
     },
   });
 
@@ -532,6 +556,86 @@ export function chatTargets(chat: ChatTargetServices) {
 
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
   const port: ChatTargets = {
+    async pairedParent(workspace, address, rule, native) {
+      if (!await repository.installation(workspace, address.installation)) return;
+      return repository.pairByNative(address.installation, address.conversation, rule, native);
+    },
+    async privateChannel(context, id, route, authorizeSource, post) {
+      async function selection() {
+        if (context.actor.kind !== "person" || context.role === "guest") return;
+        const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
+        if (!role || role === "guest") return;
+        const target = await targets.get(context.workspace, id);
+        if (!target || target.platform !== "slack" || target.connection !== "app" || !target.installation || !target.conversation ||
+            routeOf(target) !== route || !await mayUse({ ...context, role }, target, { purpose: "rule" }, groupsOf(context))) return;
+        const connection = await repository.installation(context.workspace, target.installation);
+        if (!connection?.privateChannelMessages || post && connection.updatedAt !== post.installationRevision || connection.state !== "active" || connection.platform !== target.platform) return;
+        return { connection, conversation: target.conversation };
+      }
+      const chosen = await selection();
+      const connector = platforms.get("slack")?.conversations;
+      if (!chosen || !connector?.privateSpeaker) return;
+      const { connection, conversation } = chosen;
+      async function authorize() {
+        await authorizeSource();
+        const live = await selection();
+        if (!live || live.connection.id !== connection.id || live.connection.updatedAt !== connection.updatedAt || live.conversation !== conversation)
+          throw new WorkspaceError("forbidden", "The private channel is no longer authorized.");
+      }
+      async function sameChannel() {
+        const info = await sender.ask(connection, connector!.describe(conversation), connector!.described, authorize);
+        return !("failed" in info || "kind" in info) && info.workspace === connection.installation && info.privateChannel === conversation;
+      }
+      if (!await sameChannel()) return;
+      const address = { installation: connection.id, conversation };
+      if (!post) { await authorize(); return address; }
+      const { speaker, text } = post;
+      const people = connector.privateSpeaker, roster = connector.members;
+      if (!roster) return;
+      const references = people.personReferences?.(text) ?? [];
+      const requested = new Set([speaker, ...references.map(ref => ref.user)]);
+      const visiblePeople = async () => {
+        const visible = new Set<string>(), visited = new Set<string>();
+        let cursor: string | undefined;
+        do {
+          const page = await sender.ask(connection, roster.list(conversation, cursor), roster.read, authorize);
+          if ("kind" in page || "failed" in page) return;
+          for (const user of page.members) if (requested.has(user)) visible.add(user);
+          if (!page.next || visible.size === requested.size) return visible;
+          if (page.next.length > 2000 || visited.has(page.next)) return;
+          visited.add(page.next);
+          cursor = page.next;
+        } while (cursor);
+      };
+      const visible = await visiblePeople();
+      if (!visible?.has(speaker)) return;
+      const names = new Map<string, string>();
+      for (const user of visible) {
+        const profile = await sender.ask(connection, people.get(user), response => people.read(response, user, connection.installation), authorize);
+        if (!("failed" in profile) && !("kind" in profile)) names.set(user, profile.name);
+      }
+      const name = names.get(speaker);
+      if (!name) return;
+      // Membership may change during profile lookup. Recheck before putting a name in the message.
+      const current = await visiblePeople();
+      if (!current?.has(speaker) || !await sameChannel()) return;
+      await authorize();
+      if (!references.length) return { ...address, name, text };
+      const hidden = "@\u2026";
+      // Reserve the whole source prose and one neutral label per reference before expanding any names.
+      let remaining = post.textLimit - text.length + references.reduce((space, ref) => space + ref.end - ref.start - hidden.length, 0);
+      let rendered = "", start = 0;
+      for (const ref of references) {
+        const mentioned = current.has(ref.user) ? names.get(ref.user) : undefined;
+        const named = mentioned ? "@" + mentioned : hidden;
+        const extra = named.length - hidden.length;
+        const label = extra <= remaining ? named : hidden;
+        remaining -= label.length - hidden.length;
+        rendered += text.slice(start, ref.start) + label;
+        start = ref.end;
+      }
+      return { ...address, name, text: rendered + text.slice(start) };
+    },
     async ruleMembers(context, id, route, after, authorizeSource) {
       async function select() {
         if (context.actor.kind !== "person" || context.role === "guest") return;

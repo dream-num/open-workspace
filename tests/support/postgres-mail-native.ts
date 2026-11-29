@@ -7,7 +7,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
-import { STALWART, waitForOwnedMail } from "../../apps/server/bin/mail.mjs";
+import { nativeMailTestEnv, recoveryAdmin, STALWART, waitForOwnedMail } from "../../apps/server/mail.testing.mjs";
 
 const run = promisify(execFile);
 type Connection = { port: number; user: string; secret: string };
@@ -53,8 +53,8 @@ export async function copyMailDatabase(source: string, target: string, dump: str
 export async function postgresMail(root: string, seed: string, local: Connection, source: string, target: string) {
   const binary = join(seed, "mail", "stalwart-" + STALWART.version, "stalwart");
   const origin = "http://127.0.0.1:" + local.port;
-  const environment = { PATH: process.env.PATH, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: origin,
-    STALWART_RECOVERY_ADMIN: local.user + ":" + local.secret };
+  const environment = { ...nativeMailTestEnv, PATH: process.env.PATH, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: origin,
+    STALWART_RECOVERY_ADMIN: recoveryAdmin(local) };
   const offline = { ...environment, STALWART_RECOVERY_MODE: "true", STALWART_RECOVERY_MODE_BIND: "127.0.0.1", STALWART_RECOVERY_MODE_PORT: String(local.port) };
   const exported = join(root, "seed-export");
   await run(binary, ["--config", join(seed, "mail/config.json"), "--export", exported], { cwd: join(seed, "mail"), env: offline, timeout: 60_000 });

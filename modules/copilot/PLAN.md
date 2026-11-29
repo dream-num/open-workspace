@@ -1,6 +1,6 @@
 # Copilot: implementation plan
 
-Docs and Smart Docs offer a read-only summary or rewrite proposal for an acknowledged selection. The server gives the chosen model only that passage read. The author can replace the matching saved selection with the reviewed plain text; a changed selection or revision requires a fresh proposal.
+Docs and Smart Docs offer a summary, a rewrite proposal or reviewed spelling and grammar corrections for an acknowledged selection. The server gives the chosen model only that passage read. The author can replace the matching saved selection with the reviewed plain text; a changed selection or revision requires a fresh proposal.
 
 Slides editors can request wording for the plain-text title of the active slide. The model must read the title at the saved revision. Only the author’s **Replace slide title** action writes it, subject to current edit permission and the same revision.
 

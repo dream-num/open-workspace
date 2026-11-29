@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -49,9 +49,10 @@ async function verifyRecording(t: TestContext, engine: "sqlite" | "postgres", se
   t.diagnostic(JSON.stringify({ durationMs, segments: expected.length, firstMs: expected[0].startMs, lateMs: late.startMs, lastMs: expected.at(-1)?.endMs }));
 }
 
-async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: Buffer, durationMs: number, recognize: Awaited<ReturnType<typeof whisper>>, parts?: SpeechFixturePart[]) {
+async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: Buffer, durationMs: number, recognize: Awaited<ReturnType<typeof whisper>>, parts?: SpeechFixturePart[], joined = false) {
   const received: Recognition[] = [];
-  const submissions = parts ?? [{ audio, durationMs, startMs: 1000 }];
+  const individual = joined ? undefined : parts;
+  const submissions = individual ?? [{ audio, durationMs, startMs: parts?.[0].startMs ?? 1000 }];
   const key = randomBytes(32).toString("hex");
   const service = serveSpeech(key, async (file, signal, language) => {
     assert.equal(createHash("sha256").update(Buffer.from(await file.arrayBuffer())).digest("hex"), createHash("sha256").update(submissions[received.length].audio).digest("hex"));
@@ -100,8 +101,9 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
     const voices = [...new Set(result.segments.map(segment => segment.speaker).filter(Boolean))];
     return result.segments.map((segment, index) => {
       const label = String(voices.indexOf(segment.speaker) + 1);
-      return { segmentId: parts ? `mic-1:${i}:${index}` : "mic-1:" + index, sourceTrack: "mic-1", ...(parts && { sourceSegment: i }),
-        speaker: { endpointId: "room-mic", ...(segment.speaker && { label: parts ? `${i + 1}.${label}` : label }) },
+      return { segmentId: individual ? `mic-1:${i}:${index}` : "mic-1:" + index, sourceTrack: "mic-1", ...(individual && { sourceSegment: i }),
+        speaker: { endpointId: "room-mic", ...(segment.speaker && { label: individual ? `${i + 1}.${label}` : label }) },
+        ...(segment.marks?.length && { evidence: { model, marks: segment.marks } }),
         language: segment.language ?? "en", text: segment.text.trim(),
         startMs: submissions[i].startMs + Math.round(segment.start * 1000), endMs: submissions[i].startMs + Math.round(segment.end * 1000) };
     });
@@ -117,6 +119,29 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  if (!bilingual) test(engine + ": a continuous recorder cut keeps a word on one source interval (RTC-045)", { timeout: 90_000 }, async t => {
+    const scratch = await mkdtemp(join(tmpdir(), "meet-speech-boundary-"));
+    t.after(() => rm(scratch, { recursive: true, force: true }));
+    const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg", ffprobe = process.env.WORKSPACE_FFPROBE || "ffprobe";
+    const full = join(scratch, "full.ogg"), joined = join(scratch, "joined.ogg"), parts: SpeechFixturePart[] = [];
+    await run(ffmpeg, ["-v", "error", "-i", join(directory, "test_wavs", "0.wav"), "-map", "0:a", "-c:a", "libopus", full]);
+    await run(ffmpeg, ["-v", "error", "-i", full, "-map", "0:a", "-c", "copy", "-f", "segment", "-segment_times", "1.27", "-reset_timestamps", "1", join(scratch, "part-%d.ogg")]);
+    const duration = async (path: string) => Math.round(1000 * Number((await run(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path])).stdout.trim()));
+    let startMs = 1000;
+    for (const name of ["part-0.ogg", "part-1.ogg"]) {
+      const path = join(scratch, name), durationMs = await duration(path);
+      parts.push({ audio: await readFile(path), durationMs, startMs });
+      startMs += durationMs;
+    }
+    const list = join(scratch, "parts.txt");
+    await writeFile(list, "file 'part-0.ogg'\nfile 'part-1.ogg'\n");
+    await run(ffmpeg, ["-v", "error", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-f", "ogg", joined]);
+    const recognize = await whisper(directory, ffmpeg, variant);
+    const { expected } = await fromQueue(t, engine, await readFile(joined), await duration(joined), recognize, parts, true);
+    assert.equal(expected.map(p => p.text).join(" ").match(/\bnightfall\b/gi)?.length, 1);
+    assert.ok(expected.some(p => p.startMs < parts[1].startMs && p.endMs > parts[1].startMs && /nightfall/i.test(p.text)));
+    t.diagnostic(JSON.stringify({ cutMs: parts[1].startMs, passages: expected.length, endMs: expected.at(-1)?.endMs }));
+  });
   const sample = process.env.WORKSPACE_SPEECH_DIARIZATION_SAMPLE;
   if (sample && bilingual) test(engine + ": four voices on one microphone remain anonymous through HTTP and MCP (RAT-24)", { timeout: 120_000 }, async t => {
     const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";
@@ -129,7 +154,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(voices.delete(undefined), "ambiguous words retain only the microphone");
     assert.deepEqual([...voices].sort(), ["1", "2", "3", "4"]);
     assert.ok(expected.every(segment => segment.speaker.endpointId === "room-mic"));
-    t.diagnostic(JSON.stringify({ durationMs, passages: expected.length, attributed: expected.filter(p => p.speaker.label).length, voices: voices.size }));
+    const uncertain = expected.filter(p => p.evidence?.marks.includes("uncertainSpeaker"));
+    assert.ok(uncertain.length && uncertain.every(p => p.speaker.label === undefined));
+    t.diagnostic(JSON.stringify({ durationMs, passages: expected.length, attributed: expected.filter(p => p.speaker.label).length, voices: voices.size, uncertain: uncertain.length, overlap: expected.filter(p => p.evidence?.marks.includes("overlap")).length }));
   });
   for (const secondAt of bilingual ? [10_000, 25 * 60_000] : [32_000]) {
     test(engine + ": a second passage at " + secondAt / 1000 + " seconds keeps its original language and time with " + model + " (RAT-23)",

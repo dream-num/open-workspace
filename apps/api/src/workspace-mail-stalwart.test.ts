@@ -184,7 +184,7 @@ test("without the Mail module nothing offers the organization's own mail server,
 /** Use the checksum-verified Stalwart release when requested. Ordinary CI exercises the same workflow with a local JMAP fixture. */
 async function localMailInstance(context: TestContext) {
   if (process.env.WORKSPACE_TEST_STALWART !== "1") return { url: await launch(context), secret: SECRET, bobPassword: "bob-secret", alicePassword: "alice-secret" };
-  const { addMailTest, releaseUrl, startMailTest, waitForMailTest, STALWART } = await import(new URL("../../server/bin/mail.mjs", import.meta.url).href);
+  const { addMailTest, releaseUrl, startMailTest, waitForMailTest, STALWART } = await import(new URL("../../server/mail.testing.mjs", import.meta.url).href);
   const data = await mkdtemp(join(tmpdir(), "ows-application-mail-"));
   context.after(() => rm(data, { recursive: true, force: true }));
   const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;

@@ -1,4 +1,4 @@
-import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformPrivateMessage, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import type { ChatConversations } from "@open-workspace/core/chat-platform-targets";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
@@ -17,6 +17,8 @@ export interface StoredInstallation extends Omit<ChatInstallation, "installation
   /** For a connector with `tenant`: the platform's organization the first verified delivery named, which every later
    * one must name. It goes with the installation's id: another id is another app, still to be heard from. */
   tenant?: string;
+  /** Only outside posts written since the current administrator consent may enter Chat. */
+  privateChannelSince?: number;
 }
 
 /**
@@ -47,7 +49,8 @@ export interface StoredChatDelivery {
   installationId: string;
   deliveryId: string;
   receivedAt: number;
-  outcome: "mention" | PlatformIgnoreReason;
+  outcome: "mention" | "private_message" | PlatformIgnoreReason;
+  privateMessage?: { rule: string; version: number; installationRevision: number; message: PlatformPrivateMessage };
   mention?: PlatformMention;
   state: "handed" | "ignored";
 }
@@ -79,7 +82,14 @@ export interface PlatformLinkAddress {
   expiresAt: number;
 }
 
+export interface PlatformMessagePair { installation: string; conversation: string; rule: string; outside: string; native: string }
+export const privateParentKey = (rule: string, conversation: string, outside: string) => JSON.stringify([rule, conversation, outside]);
+
 export interface ChatPlatformRepository {
+  pairByOutside(installation: string, conversation: string, rule: string, outside: string): Promise<string | undefined>;
+  pairByNative(installation: string, conversation: string, rule: string, native: string): Promise<string | undefined>;
+  addPair(pair: PlatformMessagePair): Promise<boolean>;
+  privateReplies(installation: string, parent: string, after: string): Promise<string[]>;
   /** Creates or relinks a revoked speaker. An active link cannot be replaced. */
   createLink(organization: string, speaker: PlatformSpeaker, account: string, now: number): Promise<boolean>;
   links(organization: string, account?: string): Promise<PlatformLink[]>;

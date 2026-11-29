@@ -49,6 +49,7 @@ export interface ChatInstallation {
   botUserId?: string;
   state: InstallationState;
   appName: string;
+  privateChannelMessages?: boolean;
   manifest: Record<string, unknown>;
   /** The address the platform delivers to. Absent while the installation id is not known. */
   requestUrl?: string;
@@ -77,7 +78,7 @@ const object = (properties: Record<string, JsonSchema>, required = Object.keys(p
 export const installationConnectionSchema = object({ state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons }, since: time,
   notes: { type: "array", items: { enum: keptConnectionNotes } } }, ["state"]);
 export const chatInstallationSchema = object({
-  id, platform: id, installation: id, botUserId: id, state, appName: id, manifest: platformManifestSchema, requestUrl: id,
+  id, platform: id, installation: id, botUserId: id, state, appName: id, privateChannelMessages: flag, manifest: platformManifestSchema, requestUrl: id,
   verifiedAt: time, reason: { enum: ["revoked"] }, revokedAt: time,
   credentials: { type: "array", items: object({ id, secret: flag, set: flag, value: id }, ["id", "secret", "set"]) },
   connection: installationConnectionSchema, createdAt: time, updatedAt: time, createdBy: id,
@@ -110,7 +111,7 @@ export const chatPlatformCapabilities = {
     ...command, id: `${prefix}.installation.update`,
     acts: [{ act: "edit", resource: "identity.app" }, { act: "rotate", resource: "identity.app", when: "credentials" }],
     description: "Sets or rotates credentials, given as a map from the ids the platform declares to their values, and turns the installation off or on. When on, it activates automatically once every declared credential and the bot user id are present. Entering the credential the platform's installationFrom names sets the installation id, which another installation may not already have.",
-    input: object({ id, state: { enum: ["off", "on"] }, credentials: { type: "object", additionalProperties: id, minProperties: 1 }, botUserId: id }, ["id"]), output: chatInstallationSchema,
+    input: object({ id, privateChannelMessages: flag, state: { enum: ["off", "on"] }, credentials: { type: "object", additionalProperties: id, minProperties: 1 }, botUserId: id }, ["id"]), output: chatInstallationSchema,
   },
   list: {
     ...query, id: `${prefix}.installation.list`,
@@ -139,6 +140,11 @@ export const chatPlatformEvents = {
     type: `${prefix}.connection.changed`, version: 1,
     description: "A connection the workers keep for an installation was connected, or is reconnecting with its reason. Every change of its state, not each message it carries.",
     data: object({ id, platform: id, installation: id, state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons } }, ["id", "platform", "installation", "state"]),
+  },
+  privateMessage: {
+    type: "identity.platform.privatechannel.received", version: 1,
+    description: "A signed ordinary private-channel message was admitted to an explicitly paired Chat room. Its text and speaker stay in the private delivery store.",
+    data: object({ installation: id, delivery: id }),
   },
   ownMention: {
     type: ownMentionReceived, version: 1, resource: "identity.account",

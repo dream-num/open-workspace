@@ -83,6 +83,8 @@ export interface RecordedMicrophone {
   track: string;
   /** Manifest index of the independently verified object when the track is processed in parts. */
   segment?: number;
+  /** Index of a lossless, overlapping input on the joined microphone timeline. */
+  window?: number;
   endpoint: string;
   object: string;
   offsetMs: number;
@@ -99,6 +101,9 @@ export interface RecordedMeeting {
   call: string;
   revision: number;
   microphones: RecordedMicrophone[];
+  /** Verified, bounded continuous objects that can replace their own parts before the worker commits any of them. */
+  joinedMicrophones?: RecordedMicrophone[];
+  speechWindows?: RecordedMicrophone[];
 }
 export interface RecordingSpeechSource {
   /** Optional recording lifecycle for personal automatic transcription. Media always uses the ordinary source checks. */
@@ -114,7 +119,7 @@ export interface RecordingSpeechSource {
   /** Revalidates the worker's exact delegation and the revision before any model transfer. */
   authorize(context: ExecutionContext, recording: string, revision: number): Promise<void>;
   /** Returns only a recorded, verified microphone's Opus bytes, checked against the same delegation and revision. */
-  read(context: ExecutionContext, recording: string, revision: number, track: string, signal: AbortSignal, segment?: number): Promise<Uint8Array>;
+  read(context: ExecutionContext, recording: string, revision: number, track: string, signal: AbortSignal, part?: number | { window: number }): Promise<Uint8Array>;
 }
 export const RECORDING_SPEECH_SOURCE = token<RecordingSpeechSource>("recording.speech-source", "authorized recorded microphones for speech recognition");
 

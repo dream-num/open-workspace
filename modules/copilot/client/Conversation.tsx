@@ -118,6 +118,7 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
   const [draftResult, setDraftResult] = useState<"used" | "full">();
   const [applied, setApplied] = useState<"saving" | "done" | "changed" | "failed">();
   const { passage, title } = turn;
+  const dismissed = turn.proofreading === "dismissed";
   async function applyProposal() {
     if ((!passage && !title) || applied === "saving" || applied === "done") return;
     const surface = describeSurface();
@@ -147,11 +148,14 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
         ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step}/></ul>
-        : <div key={part.message + index} className="cp-text">{passage || title ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown>}</div>)}
+        : dismissed ? null : <div key={part.message + index} className="cp-text">{passage || title ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown>}</div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
-    {run.state === "done" && run.answer.trim() && (passage || title) && !target && applied !== "done" &&
-      <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(title ? "copilot.slide.applyTitle" : "copilot.doc.applyPassage")}</button>}
+    {turn.proofreading && run.state === "done" && !run.answer && <p role="status">{t("copilot.doc.noCorrections")}</p>}
+    {run.state === "done" && run.answer.trim() && (passage || title) && !target && applied !== "done" && !dismissed && <>
+      <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(title ? "copilot.slide.applyTitle" : turn.proofreading ? "copilot.doc.applyCorrections" : "copilot.doc.applyPassage")}</button>
+      {turn.proofreading && <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => store.dismissCorrections(run.id)}>{t("copilot.doc.dismissCorrections")}</button>}
+    </>}
     {applied && applied !== "saving" && <p role="status">{t(title
       ? applied === "done" ? "copilot.slide.applied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.applyFailed"
       : applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
@@ -159,7 +163,7 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
       <button type="button" className="cp-chip" onClick={() => setDraftResult(insertSurfaceDraft(turn.draftTarget!, run.answer) ? "used" : "full")}>{t("copilot.chat.insertReply")}</button>}
     {draftResult && <p role="status">{t(draftResult === "used" ? "copilot.chat.insertedReply" : "copilot.chat.replyTooLong")}</p>}
     <UsedSkills run={run}/>
-    {!working && run.answer.trim() && <ReadAloud run={run} owner={store.voiceOwner}/>}
+    {!working && !dismissed && run.answer.trim() && <ReadAloud run={run} owner={store.voiceOwner}/>}
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
       <p className="cp-ask-what"><code>{turn.ask.capability}</code></p>
@@ -181,7 +185,7 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
 /** What to ask first, by what is open. */
 function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   if (resolved?.providerId === providerId("drive", "document")) return driveDocument(resolved) ? ["summarizeDriveDocument"] : ["whatCanYouDo"];
-  if (documentPassage(resolved)) return resolved?.resources[0]?.may.edit ? ["summarizePassage", "suggestRewrite"] : ["summarizePassage"];
+  if (documentPassage(resolved)) return resolved?.resources[0]?.may.edit ? ["summarizePassage", "suggestRewrite", "proofreadPassage"] : ["summarizePassage"];
   if (resolved?.providerId === providerId("chat", "conversation") && resolved.contentRefs.some(ref => ref.capability === capability("chat.message.list"))) {
     const view = resolved.viewState as { canDraftReply?: boolean } | undefined;
     return view?.canDraftReply ? ["summarizeChat", "draftChatReply"] : ["summarizeChat"];

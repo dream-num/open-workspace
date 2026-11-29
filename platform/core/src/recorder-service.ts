@@ -121,6 +121,8 @@ export interface RecorderTrackResult {
   segments: RecorderSegment[];
   /** The track's valid segments muxed into one file, gaps kept as gaps. Absent when muxing failed, with why. */
   output?: RecorderObject;
+  /** Lossless, overlapping speech inputs on the original joined microphone clock. */
+  speechWindows?: { durationMs: number; entries: { startMs: number; object: RecorderObject }[] };
   muxError?: string;
 }
 export interface RecorderManifest {
@@ -136,7 +138,7 @@ export interface RecorderRpc {
   /** Opens a session, or answers the one this recording has. */
   "session.open": { request: { operationId: string; recordingId: string; workspace: string; mode: RecorderMode }; response: RecorderSession };
   /** Opens a receiving address for a track and answers it; the workspace checks it before any exit is made there. */
-  "track.add": { request: { operationId: string; recordingId: string; trackId: string; kind: "audio" | "video" }; response: { target: MediaExitTarget } };
+  "track.add": { request: { operationId: string; recordingId: string; trackId: string; kind: "audio" | "video"; prepareSpeech?: boolean }; response: { target: MediaExitTarget } };
   /** Starts listening with what the exit sends; answers once it can receive, which is when the exit is resumed. */
   "track.start": { request: { recordingId: string; trackId: string; rtpParameters: MediaRtpParameters; srtp?: MediaSrtpParameters }; response: { ready: true } };
   /** Ends a track: its last segment is closed and kept. */

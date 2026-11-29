@@ -65,6 +65,27 @@ export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedO
       return Promise.resolve(body ? { status: 200, body: JSON.stringify(body) } : { status: 404, body: "{}" });
     }
     const webhook = incoming.url.split("?")[0];
+    // The browser uses the real Slack connector and its signed callback. Its synthetic bearer can only reach these fixtures.
+    if (incoming.headers.authorization === "Bearer test-private-channel-browser") {
+      const url = new URL(incoming.url);
+      let body: object = { ok: false, error: "channel_not_found" };
+      if (url.origin === "https://slack.com" && url.pathname === "/api/auth.test") body = { ok: true, user_id: "UBR9BOT", bot_id: "BBR9BOT" };
+      if (url.origin === "https://slack.com" && url.pathname === "/api/conversations.info" && url.searchParams.get("channel") === "GBR9BOARD")
+        body = { ok: true, channel: { id: "GBR9BOARD", name: "review-board", context_team_id: "TBR9TEAM", is_private: true,
+          is_im: false, is_mpim: false, is_archived: false, is_member: true, is_shared: false, is_ext_shared: false } };
+      if (url.origin === "https://slack.com" && url.pathname === "/api/conversations.members" && url.searchParams.get("channel") === "GBR9BOARD")
+        body = { ok: true, members: ["UBR9VISITOR", "UBR9PEER"] };
+      if (url.origin === "https://slack.com" && url.pathname === "/api/chat.postMessage" && incoming.method === "POST") {
+        const sent = JSON.parse(incoming.body);
+        if (sent.channel === "GBR9BOARD" && /^\d+\.\d{6}$/.test(sent.thread_ts)) body = { ok: true, ts: (Date.now() / 1000).toFixed(6) };
+      }
+      if (url.origin === "https://slack.com" && url.pathname === "/api/users.info" && ["UBR9VISITOR", "UBR9PEER"].includes(url.searchParams.get("user") ?? "")) {
+        const user = url.searchParams.get("user");
+        body = { ok: true, user: { id: user, team_id: "TBR9TEAM", is_bot: false, deleted: false,
+          profile: { display_name: user === "UBR9PEER" ? "Robin Lane" : "Alex Stone" } } };
+      }
+      return Promise.resolve({ status: 200, body: JSON.stringify(body) });
+    }
     if (webhook === fixtureWebhooks.accepting) return Promise.resolve({ status: 200, body: JSON.stringify({ id: "1" }) });
     if (webhook === fixtureWebhooks.removed) return Promise.resolve({ status: 404, body: JSON.stringify({ message: "Unknown Webhook", code: 10015 }) });
     if (incoming.url !== address) return outside(incoming);

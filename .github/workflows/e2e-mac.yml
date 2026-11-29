@@ -25,6 +25,7 @@ on:
 
 jobs:
   e2e:
+    name: On-demand Mac browser tests
     runs-on: [self-hosted, macOS, ARM64, ow-mac]
     timeout-minutes: 90
     env:

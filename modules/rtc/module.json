@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "通话",
       "description": "聊天和会议共用的语音和视频通话。"
+    },
+    "zh-TW": {
+      "name": "通話",
+      "description": "供即時通訊和會議共用的語音與視訊通話服務，管理參與者、裝置、加入許可、訊號交換及媒體連線。"
+    },
+    "ja-JP": {
+      "name": "通話",
+      "description": "チャットと会議で共用する音声・ビデオ通話の参加者、端末、参加許可、シグナリング、メディアサービスへの接続を管理します。"
+    },
+    "ko-KR": {
+      "name": "통화",
+      "description": "채팅과 회의가 함께 쓰는 음성 및 영상 통화의 참여자, 기기, 입장 승인, 신호 교환, 미디어 서비스 연결을 관리합니다."
+    },
+    "de-DE": {
+      "name": "Anrufe",
+      "description": "Gemeinsamer Sprach- und Videodienst für Chat und Konferenzen, einschließlich Teilnehmern, Geräten, Zutritt, Signalisierung und Verbindung zum Mediendienst."
+    },
+    "fr-FR": {
+      "name": "Appels",
+      "description": "Service commun au chat et aux réunions pour les appels audio et vidéo, leurs participants et appareils, le contrôle des entrées, la signalisation et la connexion au service multimédia."
+    },
+    "es-ES": {
+      "name": "Llamadas",
+      "description": "Servicio de llamadas de voz y vídeo compartido por el chat y las reuniones. Gestiona participantes, dispositivos, admisión, señalización y conexión al servicio multimedia."
+    },
+    "pt-BR": {
+      "name": "Chamadas",
+      "description": "Serviço de chamadas de voz e vídeo compartilhado pelo chat e pelas reuniões. Gerencia participantes, dispositivos, admissão, sinalização e conexão com o serviço de mídia."
+    },
+    "ar-SA": {
+      "name": "المكالمات",
+      "description": "خدمة مشتركة للمكالمات الصوتية والمرئية في المحادثات والاجتماعات تدير المشاركين والأجهزة وأذونات الدخول وإشارات الاتصال والربط بخدمة الوسائط."
     }
   }
 }

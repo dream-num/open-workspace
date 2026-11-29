@@ -4,7 +4,40 @@
   "order": 147,
   "translations": {
     "zh-CN": {
-      "name": "AI 模型"
+      "name": "AI 模型",
+      "description": "连接模型服务商，管理可用模型和各模块的使用场景。所有调用都通过同一服务，并遵守组织的策略和预算。"
+    },
+    "zh-TW": {
+      "name": "AI 模型",
+      "description": "連接模型供應商，管理可用模型及各模組的用途。所有呼叫均透過同一服務，並遵守機構的政策和預算。"
+    },
+    "ja-JP": {
+      "name": "AI モデル",
+      "description": "モデル提供元、利用できるモデル、各モジュールの用途を管理します。すべての呼び出しに共通のサービスで組織のポリシーと予算を適用します。"
+    },
+    "ko-KR": {
+      "name": "AI 모델",
+      "description": "모델 제공업체, 사용 가능한 모델, 각 모듈의 용도를 관리합니다. 조직의 정책과 예산이 적용되는 단일 서비스를 통해 모델을 호출합니다."
+    },
+    "de-DE": {
+      "name": "KI-Modelle",
+      "description": "Anbieter, verfügbare Modelle und die von Modulen angegebenen Verwendungszwecke verwalten. Ein gemeinsamer Dienst setzt bei allen Aufrufen die Richtlinien und Budgets der Organisation um."
+    },
+    "fr-FR": {
+      "name": "Modèles d’IA",
+      "description": "Gérez les fournisseurs, leurs modèles et les usages déclarés par les modules. Un service commun applique les règles et budgets de l’organisation à chaque appel."
+    },
+    "es-ES": {
+      "name": "Modelos de IA",
+      "description": "Gestiona proveedores, modelos disponibles y usos declarados por los módulos. Un servicio común aplica las políticas y los presupuestos de la organización a cada llamada."
+    },
+    "pt-BR": {
+      "name": "Modelos de IA",
+      "description": "Gerencie provedores, modelos disponíveis e usos declarados pelos módulos. Um serviço comum aplica as políticas e os orçamentos da organização a cada chamada."
+    },
+    "ar-SA": {
+      "name": "نماذج الذكاء الاصطناعي",
+      "description": "أدِر موفري النماذج والنماذج المتاحة والاستخدامات التي تحددها الوحدات. تمر جميع الاستدعاءات عبر خدمة واحدة تطبّق سياسات المؤسسة وميزانياتها."
     }
   }
 }

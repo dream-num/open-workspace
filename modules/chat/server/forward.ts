@@ -11,6 +11,7 @@ import type { CapabilityRegistry } from "@open-workspace/server-core/capabilitie
 import type { ChatForwardFile, ChatForwardReview, ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
 import type { Events } from "@open-workspace/server-core/events";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
+import { originalForwardReceipts } from "./forward-origins.ts";
 import type { ForwardDelivery, ForwardOrigin } from "./repository.ts";
 import { callerOf, type Documents, type EditorSnapshots } from "@open-workspace/server-core/documents";
 import { directKey, selfKey } from "./rules.ts";
@@ -179,6 +180,8 @@ export function chatForwarding(deps: ForwardDeps) {
         if (!isWorkspaceError(error) || !["not_found", "forbidden"].includes(error.code)) throw error;
         place = { key: JSON.stringify(selection.recipient), ref: selection.recipient, name: "Unavailable", members: [], refusal: "unavailable" };
       }
+      const platform = (source.sender.kind === "app" && source.sender.platform) || source.forwarded?.platform;
+      if (platform && place.target && place.target.platform !== platform) place.refusal = "platform";
       const copies = [...new Set(selection.copies ?? [])].sort();
       const previous = destinations.find(entry => entry.place.key === place.key);
       if (previous) {
@@ -187,14 +190,17 @@ export function chatForwarding(deps: ForwardDeps) {
       }
       const pins: ForwardCopy[] = [];
       const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins, prepare);
-      const text = refusal ? "" : [input.note, source.text, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
+      const originalAuthor = source.forwarded?.authorName ?? source.sender.name;
+      const quoted = platform && place.target ? originalAuthor + "\n" + source.text : source.text;
+      const text = refusal ? "" : [input.note, quoted, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
       const fits = textFits(place, text);
       const blocked = refusal ?? (fits ? undefined : "textLimit");
-      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text, ...(blocked ? { refusal: blocked } : {}) } });
+      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text,
+        ...(platform && !place.target && !blocked && { originalAuthor }), ...(blocked ? { refusal: blocked } : {}) } });
     }
     function fingerprint(entries: typeof destinations) {
       const canonical = entries.map(({ place, copies, pins, shown }) => ({
-        address: place.key, routingVersion: place.routingVersion, members: [...place.members].sort(), copies, pins, name: shown.name, text: shown.text, files: shown.files, refusal: shown.refusal,
+        address: place.key, routingVersion: place.routingVersion, members: [...place.members].sort(), copies, pins, name: shown.name, originalAuthor: shown.originalAuthor, text: shown.text, files: shown.files, refusal: shown.refusal,
       })).sort((a, b) => a.address.localeCompare(b.address));
       return createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, conversation.id, source.id, source.edited, input.note, canonical])).digest("hex");
     }
@@ -212,9 +218,18 @@ export function chatForwarding(deps: ForwardDeps) {
     const user = context.actor.id, workspace = context.workspace;
     const bound = await chat.repository.atomically(workspace, store => store.bindForward(workspace, user, input.operation, preview));
     if (bound !== preview) throw new WorkspaceError("conflict", "That operation was already used for a different forward.");
-    const sourceRoom = await chat.conversation(context, conversation.id);
-    const origin: ForwardOrigin = { conversation: conversation.id, message: source.id, conversationName: sourceRoom.name || sourceRoom.people.map(person => person.name).join(", "),
-      authorName: source.sender.name, sentAt: source.sentAt };
+    let origin: ForwardOrigin;
+    if (source.forwarded) {
+      // The forwarder may read this copy even when its original link is hidden from them.
+      const [receipt] = await originalForwardReceipts(chat.repository, workspace, [source.id]);
+      if (!receipt) throw new WorkspaceError("conflict", "The original forward is no longer available.");
+      origin = receipt.origin;
+    } else {
+      const room = await chat.conversation(context, conversation.id);
+      const platform = source.sender.kind === "app" && source.sender.platform;
+      origin = { ...(platform && { platform }), conversation: room.id, message: source.id, conversationName: room.name || room.people.map(person => person.name).join(", "),
+        authorName: source.sender.name, sentAt: source.sentAt };
+    }
     const previous = await chat.repository.forwardDeliveries(workspace, user, input.operation);
     const deliveries: ForwardReceipt["deliveries"] = [];
     for (const selection of destinations) {
@@ -256,7 +271,7 @@ export function chatForwarding(deps: ForwardDeps) {
       if (deps.audit) await deps.audit.add({
         id: `chat-forward:${marker}`, workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability: "chat.message.forward", outcome: "done",
         requestId: context.requestId, correlationId: context.correlationId, operationId: input.operation,
-        operation: { parent: { workspace, type: "chat.conversation", id: origin.conversation }, resource: { workspace, type: "chat.message", id: source.id },
+        operation: { parent: { workspace, type: "chat.conversation", id: conversation.id }, resource: { workspace, type: "chat.message", id: source.id },
           recipients: [place.key], ending: state, forwardedFiles: shown.files.map(file => ({ id: file.id, mode: file.mode })), ...(stored.task && { queued: stored.task }) },
       }, { ifAbsent: true });
     }
@@ -303,7 +318,7 @@ export function chatForwarding(deps: ForwardDeps) {
     return await deps.targets()?.ruleMembers?.(context, target, route, after, authorize) ?? {};
   }
 
-  return { plan, send, resolveDispatch, resolve, outsideRefusal, ruleMembers, textFits, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
+  return { plan, send, resolveDispatch, resolve, outsideRefusal, ruleMembers, targets: deps.targets, textFits, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
     const resolved = await plan(context, input);
     return { preview: resolved.preview, destinations: resolved.destinations.map(entry => entry.shown) };
   } };

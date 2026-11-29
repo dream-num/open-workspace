@@ -152,6 +152,14 @@ export function chatRecipients(deps: RecipientDeps) {
     }
 
     const mayForward = source && found.some(recipient => recipient.target) ? await outsideAudience(chat, settings, workspace, source.id) : undefined;
+    if (source && input.message) {
+      const message = await chat.message(context, { conversation: source.id, message: input.message });
+      const platform = (message.sender.kind === "app" && message.sender.platform) || message.forwarded?.platform;
+      for (const recipient of found) {
+        if (platform && recipient.target && recipient.target.platform !== platform && !recipient.unavailable)
+          recipient.unavailable = { why: "platform", reason: "This message can only return to its original platform." };
+      }
+    }
     const permitted = found.filter(recipient => !recipient.target || !mayForward?.(recipient.target.id));
     const ordered = recipientSections.flatMap((section) => permitted.filter((recipient) => recipientSection(recipient) === section));
     return { results: ordered.slice(0, limit), more: ordered.length > limit };

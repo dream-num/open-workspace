@@ -1,3 +1,4 @@
+import type { PassageEvidence } from "@open-workspace/core/call-artifacts";
 import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -188,7 +189,7 @@ export interface Embeddings {
 export interface AudioBytes { bytes: Uint8Array; mediaType: string }
 /** One immutable recorder output. The recorder, after probing its encoded bytes, reports the playable duration. */
 export interface RecordedAudio extends AudioBytes {
-  mediaType: "audio/ogg";
+  mediaType: "audio/ogg" | "audio/flac";
   durationMs: number;
   /** Recheck the source and its task grant before each release to a provider, after obtaining the connection slot. */
   authorize(): Promise<void>;
@@ -199,7 +200,7 @@ export interface TranscriptResult {
   text: string;
   language?: string;
   /** Provider anchors in seconds relative to the start of this audio object. */
-  segments?: { start: number; end: number; text: string; language?: string; speaker?: number }[];
+  segments?: { start: number; end: number; text: string; language?: string; speaker?: number; evidence?: PassageEvidence }[];
   /** The seconds of audio heard, which is how speech is counted as usage. */
   seconds?: number;
 }

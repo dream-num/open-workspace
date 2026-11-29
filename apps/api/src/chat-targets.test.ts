@@ -179,7 +179,6 @@ for (const engine of ["sqlite", "postgres"] as const) {
       schedule: { on: { one: { with: { type: ownMentionReceived } } } },
       do: [{ notify: { call: "chat.flowmessage.send:1@default", with: { text: "Quote arrived", recipients: [{ kind: "target", id: dest.id }] } } }] };
     const flow = await call("automation.flow.create", { definition });
-    await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
     const post = async (eventId: string, words: string, channel = "C0SALES01", type = "app_mention") => {
       const body = JSON.stringify({ ...mention, team_id: speaker.workspace, event_id: eventId,
         event: { ...mention.event, type, user_team: speaker.workspace, user: speaker.user, text: "<@U0BOT> " + words, channel } });
@@ -187,18 +186,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const answer = await ws.call("POST", new URL(made.requestUrl).pathname, body, { "content-type": "application/json", ...signedMessage.headers as Headers });
       assert.equal(answer.status, 200);
     };
+    // The worker has not seen this committed occurrence when the person enables the Flow.
+    await post("before-opt-in", "quote before activation");
+    const [before] = await events.list({ workspace: "default", type: ownMentionReceived, limit: 1 });
+    await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
     await post("outside-filter", "unrelated");
     await post("outside-room", "QUOTE hidden", "C0SUPPORT");
     await post("outside-ordinary", "QUOTE ordinary", "C0SALES01", "message");
     await post("outside-match", "QUOTE private amount 4830");
     await post("outside-match", "QUOTE private amount 4830");
     const entries = await events.list({ workspace: "default", type: ownMentionReceived, limit: 10 });
-    assert.equal(entries.length, 3);
+    assert.equal(entries.length, 4);
     const hits = [];
     for (const event of entries) {
       assert.deepEqual(Object.keys(event.data as object), ["receipt"]);
       const input = { target: source.id, event: event.id, contains: "quote" };
-      if ((await mcp(match, input)).matched) hits.push(input);
+      if (event.id !== before.id && (await mcp(match, input)).matched) hits.push(input);
       assert.deepEqual(await call(match, input, bob), { matched: false });
     }
     assert.equal(hits.length, 1);
@@ -210,24 +213,32 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(runs.length, 1);
     const run = await call("automation.run.get", { id: runs[0].id });
     assert.ok(!/4830|U0ADA|delegation/.test(JSON.stringify(run)));
-    let waiting = false, resume!: () => void;
-    const gate = new Promise<void>(resolve => { resume = resolve; });
-    const read = secrets.read.bind(secrets);
-    const held = t.mock.method(secrets, "read", async (id: string) => {
-      const value = await read(id);
-      if (value === webhookAddresses.teams) { waiting = true; await gate; }
-      return value;
+    assert.equal(run.event, hits[0].event);
+    async function interceptDelivery(id: string, change: () => Promise<void>) {
+      const denied = async () => (await tasks.list({ workspace: "default", limit: 200 }))
+        .filter(task => task.kind === "identity.platform.target.send" && (task.output as { why?: string } | undefined)?.why === "not_allowed").length;
+      const prior = await denied();
+      let waiting = false, resume!: () => void;
+      const gate = new Promise<void>(resolve => { resume = resolve; });
+      const read = secrets.read.bind(secrets);
+      const held = t.mock.method(secrets, "read", async (id: string) => {
+        const value = await read(id);
+        if (value === webhookAddresses.teams) { waiting = true; await gate; }
+        return value;
+      });
+      try {
+        await post(id, "quote withdrawn");
+        await t.waitFor(async () => { await events.dispatch(); await tasks.tick(); assert.ok(waiting); }, { interval: 15, timeout: 10_000 });
+        await change();
+      } finally { resume(); held.mock.restore(); }
+      await t.waitFor(async () => { await tasks.tick(); assert.equal(await denied(), prior + 1); }, { interval: 15, timeout: 10_000 });
+      assert.equal(posts().length, 1);
+    }
+    await interceptDelivery("queued-before-reactivation", async () => {
+      await call("automation.flow.turnoff", { id: flow.id });
+      await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
     });
-    try {
-      await post("queued-before-revocation", "quote withdrawn");
-      await t.waitFor(async () => { await events.dispatch(); await tasks.tick(); assert.ok(waiting); }, { interval: 15, timeout: 10_000 });
-      await call("identity.platform.link.remove", { speaker });
-    } finally { resume(); held.mock.restore(); }
-    await t.waitFor(async () => {
-      await tasks.tick();
-      const sends = (await tasks.list({ workspace: "default", limit: 200 })).filter(task => task.kind === "identity.platform.target.send");
-      assert.ok(sends.some(task => (task.output as { why?: string } | undefined)?.why === "not_allowed"));
-    }, { interval: 15, timeout: 10_000 });
+    await interceptDelivery("queued-before-unlink", async () => { await call("identity.platform.link.remove", { speaker }); });
     assert.deepEqual(await mcp(list, {}), []);
     assert.deepEqual(await mcp(match, hits[0]), { matched: false });
     assert.equal(posts().length, 1);

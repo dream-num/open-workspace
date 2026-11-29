@@ -1,5 +1,5 @@
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
-import type { FlowDocument } from "./index.ts";
+import { FLOW_PERSONAL_EVENT_METADATA, type FlowDocument } from "./index.ts";
 
 /** Conversation and sender are ordinary CloudEvents data filters. Text and mentions require an authorized message read. */
 export const chatMessageCreated = "chat.message.created";
@@ -21,6 +21,13 @@ export function validChatFilter(value: unknown): value is ChatMessageFilter {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.entries(value).every(([key, entry]) => (key === "contains" || key === "mention") &&
     typeof entry === "string" && entry.trim().length > 0);
+}
+
+/** The signed starter always needs personal consent, including documents created through the API. */
+export function needsPersonalActivation(definition: FlowDocument) {
+  const schedule = definition.schedule;
+  return definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true ||
+    Boolean(schedule && "on" in schedule && schedule.on?.one?.with?.type === ownMentionReceived);
 }
 
 /** Named personal sources require a fresh check of the signed receipt; general listeners cannot consume them. */

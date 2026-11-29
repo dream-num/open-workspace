@@ -1,9 +1,10 @@
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import {
-  FLOW_PERSONAL_EVENT_METADATA, checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
+  checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
   type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
@@ -208,7 +209,7 @@ export function documentCapabilities(options: DocumentOptions) {
     if (context.channel === "mcp" || context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
-    const personal = definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
+    const personal = needsPersonalActivation(definition);
     if (personal && serviceAccount) throw new WorkspaceError("invalid_input", "A personal event flow must run as the person turning it on.");
     const runAs = await principal(context, serviceAccount);
     const { findings } = await verify(runAs.asked, definition, id);

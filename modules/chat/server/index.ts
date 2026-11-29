@@ -140,7 +140,7 @@ export const chat: ServerModule = {
         notify: notifications.notify.bind(notifications),
         roles: (workspace, users) => readMembership(() => roles(workspace, users)),
       } : undefined, flowPort, services.find(TASKS));
-    const flowMessage = flowMessages({ chat: service, handover: deliveries, isOn: async workspace => {
+    const flowMessage = flowMessages({ chat: service, handover: deliveries, activeFlow: async (workspace, file) => flowPort()?.active(workspace, file), isOn: async workspace => {
       const off = await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? [];
       return !off.includes("chat") && !off.includes("automation");
     }, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), forward, targets: () => services.find(CHAT_TARGETS) });

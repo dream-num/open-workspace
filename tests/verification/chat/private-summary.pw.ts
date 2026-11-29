@@ -79,8 +79,15 @@ test("an invited member summarizes the current Chat room with private Qwen after
     const panel = page.getByRole("complementary", { name: "Ask Copilot" });
     const started = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/capabilities/copilot.run.start"));
     await panel.getByText("Summarize this Chat conversation", { exact: true }).click();
-    const { id } = await (await started).json();
+    const response = await started;
+    expect(response.status(), await response.text()).toBe(200);
+    const { id } = await response.json();
     const readRun = async () => (await call("copilot.run.read", { id })).run;
+    await expect.poll(async () => {
+      const current = await readRun();
+      if (["done", "failed", "cancelled"].includes(current.state)) throw new Error(current.error ?? "The run ended before requesting its source.");
+      return current.state;
+    }, { timeout: 30_000 }).toBe("waiting");
     const consent = panel.getByRole("alertdialog");
     await expect(consent).toContainText("chat.message.list", { timeout: 30_000 });
     expect((await readRun()).ask).toMatchObject({ capability: "chat.message.list", input: { conversation: room.id } });

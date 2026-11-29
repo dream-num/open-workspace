@@ -89,6 +89,11 @@ test.describe.serial("accounts of the workspace's own", () => {
     await olivia.getByLabel("Create a password").fill(password);
     await olivia.getByLabel("Confirm").fill(password);
     await olivia.getByRole("button", { name: "Create account" }).click();
+    await expect(olivia.getByRole("heading", { name: `Welcome, ${name}` })).toBeVisible();
+    await expect(olivia).toHaveURL(/#\/welcome\//);
+    await olivia.reload();
+    await expect(olivia.getByRole("heading", { name: `Welcome, ${name}` })).toBeVisible();
+    await olivia.getByRole("button", { name: "Enter workspace" }).click();
     await expect(account(olivia, name)).toBeVisible();
     await olivia.context().close();
 

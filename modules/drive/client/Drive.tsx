@@ -552,7 +552,7 @@ export function Drive({ route, files }: AppPageProps) {
       below(event, fileEntries(selection.includes(file.id) ? picked : [file]), t("drive.actions"), true);
     }}><EllipsisVertical size={18}/></button>;
   const itemProps = (file: WorkspaceFile) => ({
-    "aria-selected": selection.includes(file.id), "aria-label": file.name, tabIndex: 0, "data-kind": file.kind,
+    "aria-selected": selection.includes(file.id), "aria-label": file.name, "aria-description": file.firstDaySample ? t("drive.firstDaySample") : undefined, tabIndex: 0, "data-kind": file.kind,
     onClick: (event: ReactMouseEvent) => pick(event, file),
     onDoubleClick: (event: ReactMouseEvent) => { if (!(event.target as HTMLElement).closest("button") && !trash) open(file); },
     onContextMenu: (event: ReactMouseEvent) => contextMenu(event, file),
@@ -569,6 +569,7 @@ export function Drive({ route, files }: AppPageProps) {
   });
   /** A protected file's mark (EN2): its content opens only in an approved browser, and no cover of it is drawn here. */
   const shield = (file: WorkspaceFile) => file.protected ? <Lock size={14} className="dr-protected" role="img" aria-label={t("drive.protected")}/> : null;
+  const sample = (file: WorkspaceFile) => file.firstDaySample && <small>{t("drive.firstDaySample")}</small>;
   const reason = (file: WorkspaceFile) => `${t((file.openedAt ?? 0) >= file.modifiedAt ? "drive.youOpened" : "drive.youModified")} • ${formatWhen(activity(file), locale)}`;
   const location = (file: WorkspaceFile) => ancestry(files, file).at(-1)?.name ?? t(file.shared ? "drive.page.shared" : "drive.myFiles");
   const owner = (file: WorkspaceFile) => isMine(file) ? t("drive.me") : file.owner?.name ?? t("drive.someoneElse");
@@ -578,7 +579,7 @@ export function Drive({ route, files }: AppPageProps) {
     {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`} {...itemProps(file)}>
-    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{shield(file)}
+    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""}`}>
       {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
@@ -592,7 +593,7 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{shield(file)}
+    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{sample(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>

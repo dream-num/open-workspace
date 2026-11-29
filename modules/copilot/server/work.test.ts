@@ -17,6 +17,7 @@ import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { createConfiguration } from "@open-workspace/server-core/config/service";
 import { createEvents, type Events, type Subscriber } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GenerateInput, ModelService } from "@open-workspace/server-core/models";
 import type { NotificationRequest } from "@open-workspace/core/notification";
 import type { Notifications } from "@open-workspace/server-core/notifications";
@@ -63,7 +64,7 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
 
 async function world(options: Options = {}) {
   let clock = options.start ?? TUESDAY_10;
@@ -163,7 +164,9 @@ async function world(options: Options = {}) {
   } as unknown as Events;
   const agents = createAgents({ repository, configuration, policy, now });
   const kinds = new Map<string, TaskKind>();
-  const work = createWork({ repository, registry, models, configuration, agents, tasks: { ...tasks, define(kind) { tasks.define(kind); kinds.set(kind.kind, kind); } }, events, notifications, requests, now, documents: options.documents, localize: async ({ user, workspace }) => {
+  const work = createWork({ repository, registry, models, configuration, agents, tasks: { ...tasks, define(kind) { tasks.define(kind); kinds.set(kind.kind, kind); } }, events, notifications, requests, now, documents: options.documents,
+    ...(options.partner && { memberships: { of: async () => [{ id: "acme", name: "Acme", role: "member" }], partnerForWork: options.partner } }),
+    localize: async ({ user, workspace }) => {
     assert.deepEqual([workspace, user], ["acme", "ada"]);
     return { ...utc, timeZone: options.timeZone ?? "UTC" };
   } });
@@ -235,7 +238,7 @@ test("wakes keep to working hours, asked of the calendar when it is there, and a
 
 test("a burst of events on one source is taken in one wake, and nobody's agent wakes for what it did itself (WSA-057)", async () => {
   const world_ = await world();
-  const [subscriber] = world_.subscribers;
+  const subscriber = world_.subscribers.find(each => each.name === "copilot.agent-wakes")!;
   const event = (id: string, change: Partial<EventEnvelope> = {}): EventEnvelope => ({
     specversion: "1.0", id, source: "/workspaces/acme/modules/meet", type: "meet.meeting.ended", subject: "m1", time: new Date(world_.now).toISOString(), datacontenttype: "application/json",
     data: { attendees: ["ada", "bob"] }, typeversion: 1, workspace: "acme", module: "meet", actorid: "grace", actorkind: "person", requestid: id, correlationid: id, ...change,
@@ -516,6 +519,34 @@ test("first-hour admission uses the person's local morning and an off-hours file
   const [asked] = await w.requests.list(ada, { role: "decider" });
   assert.deepEqual(asked.input, { id: "morning", starred: true });
   assert.deepEqual(w.calls, []);
+});
+
+test("an invited partner reaching their shared place proposes one joint task, with consent and current access checked again", async () => {
+  let accessible = true;
+  const destination = { type: "drive.file" as const, id: "shared-doc" };
+  const w = await world({ partner: async (workspace, invitee, event) => workspace === "acme" && invitee === "bob" && event === "accepted-arrival" && accessible ? { inviter: "ada", destination } : undefined });
+  const arrival = { ...uploaded("fixture", w.now), id: "accepted-arrival", type: "organization.invitation.entered", module: "organization", subject: "bob", actorid: "bob", data: { member: "bob" } };
+  const notify = w.subscribers.find(each => each.name === "copilot.invited-partner")!;
+  await notify.handle(arrival);
+  assert.equal((await w.waiting()).some(task => task.kind === "copilot.partner.propose"), false);
+  await w.choose("copilot.agentProactive", true);
+  await notify.handle(arrival);
+  await notify.handle(arrival);
+  const queued = (await w.waiting()).filter(task => task.kind === "copilot.partner.propose");
+  assert.equal(queued.length, 1);
+  const task = queued[0];
+  await w.kinds.get(task.kind)!.run(task.input, { ...wakeOf(ada), task });
+  const [asked] = await w.requests.list(ada, { role: "decider" });
+  assert.equal(asked.capability, "todos.item.create");
+  assert.deepEqual(w.executed, []);
+  assert.equal((await w.repository.work("acme", "ada"))?.firstHourRequest, undefined);
+  const proposal = (await w.waiting()).find(each => each.kind === PROPOSAL)!;
+  assert.deepEqual((proposal.input as { input: { source: unknown; related: string[] } }).input.source, destination);
+  assert.deepEqual((proposal.input as { input: { related: string[] } }).input.related, ["bob"]);
+  await w.requests.decide(ada, asked.id, "approve");
+  accessible = false;
+  await assert.rejects(w.kinds.get(PROPOSAL)!.run(proposal.input, { ...wakeOf({ ...ada, actor: proposal.actor }), task: proposal }), /no longer open/);
+  assert.deepEqual(w.executed, []);
 });
 
 test("a first-hour offer needs the person's prior opt-in, a ready model, a real upload and time remaining", async () => {

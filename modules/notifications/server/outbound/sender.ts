@@ -163,7 +163,7 @@ export function createSender(options: SenderOptions): Sender {
     ...(from ? { correlationId: from.correlationId ?? from.requestId, causationId: from.requestId } : {}),
   });
 
-  async function queue(workspace: string, message: Omit<OutboundMessage, "workspace">, context: ExecutionContext, maxAttempts?: number) {
+  async function queue(workspace: string, message: Omit<OutboundMessage, "workspace">, context: ExecutionContext, maxAttempts?: number, key?: string) {
     const resolved = await resolve(workspace);
     if (resolved.problem) throw new WorkspaceError("not_configured", `This organization sends no mail: ${resolved.problem}`, { hint: "An administrator chooses how mail leaves in Admin › Apps › Workspace mail." });
     const content = { subject: message.subject, text: message.text, ...(message.calendar ? { calendar: message.calendar } : {}) };
@@ -172,7 +172,11 @@ export function createSender(options: SenderOptions): Sender {
       to: message.to, ...(message.language ? { language: message.language } : {}),
       ...(options.secrets ? { sealed: await options.secrets.write(JSON.stringify(content)) } : { content }),
     };
-    return tasks.enqueue(OUTBOUND_SEND, input, context, { priority: "interactive", idempotencyKey: `${OUTBOUND_SEND}:${randomUUID()}`, ...(maxAttempts ? { maxAttempts } : {}) });
+    const id = randomUUID();
+    const task = await tasks.enqueue(OUTBOUND_SEND, input, context, { id, priority: "interactive", idempotencyKey: `${OUTBOUND_SEND}:${key ?? id}`, ...(maxAttempts ? { maxAttempts } : {}) });
+    // A competing event may have queued the original already. Only that task's sealed body is still needed.
+    if (task.id !== id) await forget(input);
+    return task;
   }
 
   async function forget(input: SendInput) {
@@ -234,10 +238,10 @@ export function createSender(options: SenderOptions): Sender {
   });
 
   const port: Required<OutboundMail> = {
-    async send(message) {
+    async send(message, options) {
       if (!message.workspace) throw new WorkspaceError("not_configured", "Mail that belongs to no organization is not sent: the workspace's own mail leaves as an organization chose.");
       const { workspace, ...rest } = message;
-      await queue(workspace, rest, systemContext(workspace));
+      await queue(workspace, rest, systemContext(workspace), undefined, options?.idempotencyKey);
     },
     async ready(workspace) {
       return workspace ? !(await resolve(workspace)).problem : false;

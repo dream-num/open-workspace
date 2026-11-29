@@ -518,6 +518,30 @@ for (const engine of engines) test(`${engine}: partner invitation destinations f
     without(revoked.body, onceShared.id);
     assert.equal((await capability("office.doc.read", { id: onceShared.id }, withdrawn)).status, 404);
 
+    const newcomer = await inviteTo("newcomer@example.test", doc);
+    const start = await step.createWithPassword(tokenIn(newcomer.link, "join"), "New Member", madePassword());
+    assert.equal(start.status, 200, JSON.stringify(start.body));
+    assert.equal(start.body.joinedWorkspace, "default");
+    const newSession = sessionOf(start);
+    assert.deepEqual(await ok("organization.invitation.arrival", {}, newSession), { workspace: "default", destination: doc });
+    const readArrival = async () => {
+      const call = await server.mcp("tools/call", { name: "organization_invitation_arrival", arguments: {} }, newSession);
+      return JSON.parse(call.body.result.content[0].text);
+    };
+    assert.deepEqual(await readArrival(), { workspace: "default", destination: doc });
+    assert.deepEqual(await ok("organization.invitation.enter", { destination: onceShared }, newSession), { workspace: "default" });
+    const beforeEntry = await ok("admin.event.list", { type: "organization.invitation.entered", limit: 100 });
+    assert.equal(beforeEntry.filter((event: { type: string }) => event.type === "organization.invitation.entered").length, 0);
+    assert.deepEqual(await ok("organization.invitation.enter", { destination: doc }, newSession), { workspace: "default", destination: doc });
+    const entered = await server.mcp("tools/call", { name: "organization_invitation_enter", arguments: { destination: doc } }, newSession);
+    assert.deepEqual(JSON.parse(entered.body.result.content[0].text), { workspace: "default", destination: doc });
+    const arrivals = (await ok("admin.event.list", { type: "organization.invitation.entered", limit: 100 })) as { type: string; subject: string; data: object }[];
+    const marked = arrivals.filter(e => e.type === "organization.invitation.entered");
+    assert.equal(marked.length, 1);
+    assert.deepEqual(marked[0].data, { member: marked[0].subject });
+    await ok("drive.access.revoke", { id: doc.id, subject: { kind: "members" } });
+    assert.deepEqual(await readArrival(), { workspace: "default" });
+    await ok("drive.access.grant", { id: doc.id, subject: { kind: "members" }, role: "viewer" });
     const linked = await inviteTo("pat@example.com", privateDoc);
     const token = tokenIn(linked.link, "join");
     without((await step.link(token)).body, privateDoc.id);

@@ -7,8 +7,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { describeSurface, surfaceGeneration, watchSurface } from "@open-workspace/client-core/surface";
 import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
-import { routes } from "@open-workspace/core/api";
-import type { CatalogEntry } from "@open-workspace/core/capability";
+import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
 import { COPILOT_VOICE_USE, SETUP_CONTEXT, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
@@ -35,24 +34,6 @@ import { TimeNote } from "./TimeNote";
 
 /** The shared voice input, a chunk of its own that is fetched when a composer is shown (VOI-053). */
 const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
-
-/** A capability's id, as the catalog names it. */
-const capability = (id: string) => id;
-
-/** Whether Copilot can answer here, and why not: no model chosen, the service off (AI-03, EXT-11). */
-function useAvailability() {
-  const [reason, setReason] = useState<string | null>();
-  useEffect(() => {
-    let live = true;
-    void fetch(routes.capabilities, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<CatalogEntry[]> : [])
-      .then((catalog) => {
-        const entry = catalog.find((each) => each.id === capability("copilot.run.start"));
-        if (live) setReason(!entry ? "" : entry.availability.state === "ready" ? null : entry.availability.reason ?? "");
-      }, () => { if (live) setReason(""); });
-    return () => { live = false; };
-  }, []);
-  return reason;
-}
 
 /** What Copilot sees of the open app, checked by the server, and the selection as it is now. */
 function useActiveContext(enabled: boolean) {

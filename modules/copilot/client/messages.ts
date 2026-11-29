@@ -360,6 +360,8 @@ export default {
   "copilot.adminSkills.lead": "The skills your organization published for everyone. Each member is offered them, on, until they turn one off for themselves. Publish a skill from its page in Copilot's Skills.",
   "copilot.adminSkills.switch": "Whether people may use their own skills: Copilot's settings",
   "copilot.adminSkills.empty": "Your organization has published no skills.",
+  "copilot.adminSkills.welcome": "New member welcome",
+  "copilot.adminSkills.welcomeNamed": "Introduce {name} to new members",
   "copilot.adminSkills.by": "Published by",
   "copilot.adminSkills.unpublish": "Unpublish",
   "copilot.adminSkills.unpublishNamed": "Unpublish {name}",

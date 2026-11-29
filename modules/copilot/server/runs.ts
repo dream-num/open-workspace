@@ -374,9 +374,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
     // after every other tool, what the person named first: it is asked about first in any case, and must not push
     // their apps out.
-    const first = (entry: CatalogEntry) => entry.administrative ? (named(entry) ? 4 : 5)
-      : entry.id === "workspace.skills.get" || entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
     const outside = live.setup ? [] : await outsideTools(registry, catalog, acting(live), keep, connector);
+    const room = Math.max(0, MAX_TOOLS - outside.length);
+    const crowded = offered.length > room;
+    const first = (entry: CatalogEntry) => entry.administrative ? (named(entry) ? 4 : 5)
+      : entry.id === "workspace.skills.get" || entry.module === module ? 0 : crowded && named(entry) ? 1 : !crowded && entry.module === "drive" ? 2 : 3;
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
       ...(as ? { request: as.request, title: as.title } : {}),
@@ -451,7 +453,25 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
       },
     });
-    const own = [...offered].sort((left, right) => first(left) - first(right)).slice(0, Math.max(0, MAX_TOOLS - outside.length)).map((entry) => tool(entry));
+    const ranked = offered.map(entry => ({ entry, priority: first(entry), family: entry.id.slice(0, entry.id.lastIndexOf(".")), turn: 0 }));
+    if (crowded) {
+      // Start each round with Drive on a tie. Nested rounds leave space for different apps, item types, and reads and changes.
+      ranked.sort((left, right) => Number(right.entry.module === "drive") - Number(left.entry.module === "drive"));
+      const takeTurns = (group: (item: typeof ranked[number]) => string) => {
+        const counts = new Map<string, number>();
+        for (const item of ranked) {
+          const key = `${item.priority}:${group(item)}`;
+          item.turn = counts.get(key) ?? 0;
+          counts.set(key, item.turn + 1);
+        }
+        ranked.sort((left, right) => left.turn - right.turn);
+      };
+      takeTurns(item => `${item.family}:${item.entry.kind}`);
+      takeTurns(item => item.family);
+      takeTurns(item => item.entry.module);
+    }
+    ranked.sort((left, right) => left.priority - right.priority);
+    const own = ranked.slice(0, room).map(({ entry }) => tool(entry));
     return [...own, ...outside.slice(0, MAX_TOOLS).map((each) => tool(each.entry, each))];
   }
 

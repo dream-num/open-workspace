@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { exportAs, flowDslVersion, type FlowDocument, type FlowFunction, type FlowRunView, type FlowView } from "@open-workspace/automation-server/flows";
+import { memberWelcome, memberWelcomeSettings } from "@open-workspace/core/organization";
 import type { SkillTemplate, SkillView } from "@open-workspace/core/skills";
 import { copilotScenario } from "./copilot-testing.ts";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
@@ -82,6 +83,30 @@ async function workspace(context: TestContext, db: Record<string, string>) {
   const setting = (key: string, value: unknown, expectedVersion: number) => ok("admin.setting.change", { key, value, expectedVersion }, ada);
   return { ...server, ada, ok, tool, tools, ask, setting };
 }
+
+copilotScenario("SET-025: the member welcome reads the current organization's chosen published skills without enabling them", async (context, db) => {
+  const { ada, ok, tool, app, setting, person, organization, capability } = await workspace(context, db);
+  const bob = await person("bob", "member");
+  const client = (await app("Member's assistant", bob)).headers;
+  const plain = { workspace: "default", skills: [] };
+  assert.deepEqual(await ok(memberWelcome.id, {}, bob), plain);
+  const privateSkill = await ok<SkillView>("copilot.skill.create", { markdown: WEEKLY }, ada);
+  const skill = await ok<SkillView>("copilot.skill.publish", { id: privateSkill.id }, ada);
+  const line = "Welcome to the studio.";
+  assert.equal((await capability("admin.setting.change", { key: memberWelcomeSettings.line, value: line, expectedVersion: 0 }, bob)).status, 403);
+  await setting(memberWelcomeSettings.line, line, 0);
+  await setting(memberWelcomeSettings.skills, [privateSkill.id, skill.id, "removed-skill"], 0);
+  const expected = { workspace: "default", line, skills: [{ id: skill.id, name: skill.name, description: skill.description }] };
+  assert.deepEqual(await ok(memberWelcome.id, {}, bob), expected);
+  assert.deepEqual((await tool("organization_welcome_get", {}, client)).value, expected);
+  await organization("separate", "Separate");
+  const other = await person("elsewhere", "member", "separate");
+  assert.deepEqual(await ok(memberWelcome.id, {}, other), { workspace: "separate", skills: [] });
+  await ok("copilot.skill.turnoff", { id: skill.id }, bob);
+  assert.deepEqual(await ok(memberWelcome.id, {}, bob), { ...plain, line });
+  await ok("copilot.skill.unpublish", { id: skill.id }, ada);
+  assert.deepEqual(await ok(memberWelcome.id, {}, ada), { ...plain, line });
+});
 
 copilotScenario("Ada describes a skill to her agent, reads the draft, names it and turns it on; @ and its name in Copilot applies it and the answer says so; turned off, it is no longer used (WAT-29)", async (context, db) => {
   const { ok, tool, tools, ask, app, ada, capability } = await workspace(context, db);

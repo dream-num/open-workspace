@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
-import { row, side } from "./support/workspace";
+import { menuItem, row, side } from "./support/workspace";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 
 /*
@@ -183,6 +183,27 @@ test("SUT-10: the first administrator creates the two samples without a model an
     await expect(page).toHaveTitle(/Setup checklist \(sample\)/);
     await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
     await page.goBack();
+    const setup = page.url();
+    await page.goto(`${server.origin}/#/files`);
+    await side(page, "My files").click();
+    await page.getByRole("radio", { name: "List layout" }).click();
+    const original = row(page, "Getting started (sample)");
+    await expect(original).toHaveAccessibleDescription("Sample");
+    await original.hover();
+    await original.getByRole("button", { name: "Rename", exact: true }).click();
+    await page.getByLabel("Name", { exact: true }).fill("My onboarding notes");
+    await page.getByRole("button", { name: "OK", exact: true }).click();
+    const renamed = row(page, "My onboarding notes");
+    await expect(renamed.getByText("Sample", { exact: true })).toBeVisible();
+    await renamed.click({ button: "right" });
+    await menuItem(page, "Make a copy").click();
+    await expect(row(page, "Copy of My onboarding notes")).toBeVisible();
+    await expect(row(page, "Copy of My onboarding notes").getByText("Sample", { exact: true })).toHaveCount(0);
+    await testInfo.attach("drive-original-and-copy", { body: await page.screenshot(), contentType: "image/png" });
+    await page.getByRole("radio", { name: "Grid layout" }).click();
+    const card = page.getByRole("gridcell", { name: "My onboarding notes", exact: true });
+    await expect(card.getByText("Sample", { exact: true })).toBeVisible();
+    await page.goto(setup);
     const remove = samples.getByRole("button", { name: "Move samples to Trash" });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(remove).toBeInViewport();
@@ -202,10 +223,11 @@ test("SUT-10: the first administrator creates the two samples without a model an
     await side(page, "Trash").click();
     await page.getByRole("radio", { name: "List layout" }).click();
     await expect(row(page, "Setup checklist (sample)")).toBeVisible();
-    await row(page, "Getting started (sample)").click();
+    await row(page, "My onboarding notes").click();
     await page.getByRole("toolbar").getByRole("button", { name: "Restore" }).click();
     await side(page, "My files").click();
-    await expect(row(page, "Getting started (sample)")).toBeVisible();
+    await expect(row(page, "My onboarding notes")).toBeVisible();
+    await expect(row(page, "My onboarding notes").getByText("Sample", { exact: true })).toHaveCount(0);
   } finally {
     await server.stop();
   }

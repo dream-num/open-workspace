@@ -14,6 +14,7 @@ export default {
   "admin.indexing.source": "Content source",
   "admin.indexing.title": "Content indexing",
   "admin.module.drive": "Drive",
+  "admin.module.organization": "Organization",
   "admin.noGroupAccess": "You do not have permission to open this Admin page.",
   "admin.groupHistory": "Policy history",
   "admin.noGroupHistory": "This group has no changes to this policy.",

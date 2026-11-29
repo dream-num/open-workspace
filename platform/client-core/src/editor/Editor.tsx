@@ -1,8 +1,9 @@
+import { openedPartnerPlace } from "../account";
 import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
-import { AccountMenu } from "../AccountMenu";
+import { AccountMenu, Avatar } from "../AccountMenu";
 import { AppPanels } from "../panels";
 import { declareMessages, getLocale, loadLocale, nounParams, translate, translateText, useLocale } from "../i18n";
 import { chooseInterfaceLocale } from "../localization";
@@ -125,6 +126,12 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   const initial = useRef(file);
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const [loaded, setLoaded] = useState<Loaded>();
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    setPeople([]);
+    return loaded?.session.collaboration?.people?.(setPeople);
+  }, [loaded]);
+
   const workspace = useSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   // What is selected in the open file, for a reader such as Copilot: the editor says it when it can (surface.ts).
   useEffect(() => {
@@ -428,6 +435,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         return;
       }
       engine = session;
+      if (entry.kind === "doc" || entry.kind === "smartdoc") void openedPartnerPlace({ type: FILE_RESOURCE, id: entry.id });
       session.watermark?.(entry.watermark);
       if (!writable && !session.collaboration) void session.readOnly?.(true);
       // A collaborated document is kept by the server: the shell shows how far it is and saves nothing itself.
@@ -744,6 +752,11 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         else if (host.current) host.current.inert = active;
       }}/>}
     actions={<>
+      {people.length > 0 && !lost && <Popover label={translate("workspace.editor.peopleHere", locale, { count: people.length })} icon={<Avatar user={people[0]} size={32}/>}>
+        <ul className="editor-people" aria-label={t("workspace.editor.otherPeople")}>
+          {people.map(person => <li key={person.id}><Avatar user={person} size={24}/><bdi>{person.name}</bdi></li>)}
+        </ul>
+      </Popover>}
       {context && phoneActions.length > 0 && <Popover label={t("workspace.editorActions")} icon={<EllipsisVertical size={20}/>}>
         {phoneActions.map(entry => <button key={entry.id} type="button" disabled={!isAvailable(entry, context)}
           title={!isAvailable(entry, context) ? reasonText(entry, locale, context) : undefined}

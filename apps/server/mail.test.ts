@@ -13,8 +13,8 @@ import { addMailTest, releaseUrl, startMailTest, STALWART } from "./bin/mail.mjs
  * `open-workspace add mail --test` (E1, MAIL-011, MAT-01) end to end on this machine, with the JMAP stand-in of
  * tests/support packed as a release archive in Stalwart's place: fetched, checked by its checksum, unpacked, set to
  * listen on the loopback address only and to refuse other domains, Alice and Bob made and writing to each other, run
- * again without losing anything, and run by `open-workspace start` with the mail still there. Upstream's real binary is
- * not run here: what Stalwart itself does with these requests is checked only against the stand-in.
+ * again without losing anything, and run by `open-workspace start` with the mail still there. The same acceptance runs
+ * on the checksummed upstream release when WORKSPACE_TEST_STALWART=1 is selected.
  */
 
 const standIn = fileURLToPath(new URL("../../tests/support/jmap-server.mjs", import.meta.url));
@@ -45,16 +45,23 @@ test("the pinned release names upstream's macOS ARM64 archive with its checksum"
   assert.equal(releaseUrl(STALWART.version, asset.file), `https://github.com/stalwartlabs/stalwart/releases/download/v${STALWART.version}/stalwart-aarch64-apple-darwin.tar.gz`);
 });
 
-test("add mail --test sets up Alice and Bob on the loopback address, keeps them on a retry and runs them at start (MAT-01)", { timeout: 120_000 }, async (t) => {
+for (const backend of ["stand-in", "upstream"] as const) test(`${backend}: add mail --test sets up Alice and Bob, keeps their mail on a retry and runs them at start (MAT-01)`, {
+  timeout: 120_000, skip: backend === "upstream" && process.env.WORKSPACE_TEST_STALWART !== "1" && "set WORKSPACE_TEST_STALWART=1 to fetch and run the pinned release",
+}, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "workspace-mail-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { release, fetcher, fetched } = await fakeRelease(root);
+  const stand = backend === "stand-in" ? await fakeRelease(root) : undefined;
+  const cached = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
+  const asset = STALWART.assets[`${process.platform}-${process.arch}` as keyof typeof STALWART.assets];
+  const upstreamFetch = cached && asset ? async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    String(input) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(cached)) : fetch(input, init) : undefined;
+  const options = stand ? { platform: "test-os", release: stand.release, fetch: stand.fetcher } : { fetch: upstreamFetch };
   const data = join(root, "data");
   const lines: string[] = [];
   const log = (line: string) => { lines.push(line); };
 
-  const first = await addMailTest({ data, platform: "test-os", release, fetch: fetcher, loadClient, log });
-  assert.equal(fetched.length, 1);
+  const first = await addMailTest({ data, ...options, loadClient, log });
+  if (stand) assert.equal(stand.fetched.length, 1);
   assert.ok(lines.some((line) => line.includes("Made alice@openworkspace.test")));
   assert.ok(lines.some((line) => line.includes("exchanged a message")));
   const file = join(data, "mail", "connection.json");
@@ -64,8 +71,8 @@ test("add mail --test sets up Alice and Bob on the loopback address, keeps them 
 
   // Run again, as after a failure: the release is not fetched again, the secrets and accounts are kept.
   lines.length = 0;
-  const second = await addMailTest({ data, platform: "test-os", release, fetch: fetcher, loadClient, log });
-  assert.equal(fetched.length, 1);
+  const second = await addMailTest({ data, ...options, loadClient, log });
+  if (stand) assert.equal(stand.fetched.length, 1);
   assert.equal(second.secret, first.secret);
   assert.equal(second.port, first.port);
   assert.ok(!lines.some((line) => line.startsWith("Made")), lines.join("\n"));

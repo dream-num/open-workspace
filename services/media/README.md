@@ -16,6 +16,15 @@ WORKSPACE_RTC_MEDIA_SECRET=… WORKSPACE_RTC_ANNOUNCED_ADDRESS=media.example.com
 
 `pnpm install` fetches the worker prebuilt for the platform, by mediasoup's own install step, which this package allows (`pnpm.onlyBuiltDependencies`). Where upstream publishes no prebuilt worker, that step compiles one, which takes Python, a C++ toolchain and many minutes: use the container image, or a platform upstream builds for.
 
+To install it without the source checkout on the target machine, build the private package with Node 24 from the repository root:
+
+```sh
+node apps/server/build-service.mjs media
+npm pack ./services/media/dist
+```
+
+Copy the resulting tarball to the target. Run `npm install --prefix ./media ./open-workspace-media-service-<version>.tgz`, then launch `./media/node_modules/.bin/open-workspace-media` with the same environment as above. The package installs the pinned mediasoup dependency. An operator with a matching prebuilt worker can set `MEDIASOUP_WORKER_BIN` to its absolute path during installation and when starting the service.
+
 Start the workspace with the same secret and the service's private address:
 
 ```sh
@@ -37,9 +46,15 @@ WORKSPACE_RTC_MEDIA_URL=http://127.0.0.1:3030 WORKSPACE_RTC_MEDIA_SECRET=… WOR
 
 All tracks in a call are published to its first router. Additional receivers are assigned to the least loaded eligible worker. Multiple listeners on the same worker share one loopback forwarding path for each track they request. That path counts against the publishing worker’s consumer budget, including while it is being created, and closes when its last listener leaves. Losing any worker used by a call invalidates its media epoch. Configure enough CPU and measure the actual set of published tracks and subscriptions before raising room capacity.
 
+The signed `node.describe` answer reports the actual socket bind IP separately from the announced ICE addresses. A local firewall monitor can verify the serving interface and UDP range before admitting traffic.
+
 The control endpoint belongs on a private network: nothing but the workspace should reach it, and the secret is what holds when something else does. The media ports must be open to the people in calls, UDP first and TCP as the fallback. TURN, for networks that allow neither, is the deployment's own and is not part of this service: the workspace gives devices its addresses with short-lived credentials (`WORKSPACE_RTC_TURN_URLS`, `WORKSPACE_RTC_TURN_SECRET`, coturn's `use-auth-secret` with the same `static-auth-secret`), and Admin › Apps › Calls probes it.
 
 In a container, from the repository root: `docker build -f services/media/Dockerfile -t open-workspace-media .`, then run it with the secret and the announced address, the control port on the private network and `44000-44003` published for UDP and TCP, or with host networking.
+
+### Package media for a one-machine installation
+
+On the build host, install this service's pinned dependencies with `pnpm --dir services/media install --ignore-workspace --frozen-lockfile`. From the repository root run `node apps/server/build-service.mjs media --standalone` and `npm pack ./services/media/dist`. The private archive contains the JavaScript control process and third-party notices. Bring the worker from the corresponding upstream mediasoup release for the target OS and architecture (`node_modules/mediasoup/worker/out/Release/mediasoup-worker` on Unix, `mediasoup-worker.exe` on Windows). The current pin is in this service's package manifest. The [installed command](../../apps/server/README.md) copies both into the workspace data directory and supervises them. No package manager is needed on the target.
 
 ## Protocol
 

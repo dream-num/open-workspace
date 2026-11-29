@@ -1,0 +1,55 @@
+name: Qualify private desktop HTTPS trust
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-trust.yml"
+      - "scripts/test-desktop-trust.ts"
+      - "apps/server/bin/lan-enrollment.mjs"
+      - "platform/server-core/src/tls/**"
+
+concurrency:
+  group: desktop-trust-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-trust:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, host: Ubuntu }
+          - { os: ubuntu-24.04, host: Fedora, container: 'fedora:44' }
+          - { os: macos-15, host: 'macOS SSL policy' }
+          - { os: windows-2025, host: Windows }
+    name: Desktop trust on ${{ matrix.host }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 10
+    steps:
+      - if: matrix.host == 'Fedora'
+        run: dnf -qy install git tar gzip ca-certificates
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: runner.os == 'macOS'
+        run: node scripts/test-desktop-trust.ts --macos-policy
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [[ "$(id -u)" == 0 ]]; then
+            node scripts/test-desktop-trust.ts --disposable
+          else
+            sudo "$(command -v node)" scripts/test-desktop-trust.ts --disposable
+          fi
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).devDependencies.'@playwright/test'
+          npm install --ignore-scripts --no-fund --no-audit --prefix "$env:RUNNER_TEMP/desktop-trust" "playwright-core@$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/test-desktop-trust.ts --disposable

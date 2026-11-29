@@ -23,11 +23,43 @@ open-workspace start --lan-https --data ./workspace-data --port 3443
 
 The first command displays the SHA-256 fingerprint and the path to the public `root.pem`. Check that fingerprint through the installer before importing the public certificate into a device's trusted certificates. In Chrome, open **Settings › Privacy and security › Security › Manage certificates › Local certificates › Installed by you**, then import the certificate under **Trusted Certificates**. Keep the two private key files on the server. Only the public root is needed by another device.
 
+To enroll another desktop, export just the public root as the service account. Check its SHA-256 fingerprint against the one on the server through a separate trusted channel. The extension selects the platform's native format.
+
+```sh
+open-workspace https export --data ./workspace-data --out workspace.cer
+open-workspace https export --data ./workspace-data --out workspace.crt
+open-workspace https export --data ./workspace-data --out workspace.mobileconfig
+```
+
+- **Windows Chrome.** Open the `.cer` file, check its details and choose **Install Certificate › Local Machine › Trusted Root Certification Authorities**. Approve the Windows administrator prompt. To remove it, open **Manage computer certificates**, find that root by thumbprint and remove it.
+- **Ubuntu.** Copy the `.crt` file to `/usr/local/share/ca-certificates/` under a name unique to the installation, then run `sudo update-ca-certificates`. Remove that exact file and run the same command to withdraw trust. [Ubuntu trusted certificates](https://ubuntu.com/server/docs/how-to/security/install-a-root-ca-certificate-in-the-trust-store/)
+- **Fedora.** Copy the `.crt` file to `/etc/pki/ca-trust/source/anchors/` under a unique name and run `sudo update-ca-trust extract`. To withdraw trust, remove that file and run the same command.
+- **macOS.** Open the `.mobileconfig` on a Mac. In **System Settings › General › Device Management**, review the certificate fingerprint and approve installation as an administrator. Remove this profile there to withdraw trust. The profile contains one public certificate. Native SSL policy and profile contents are tested; full system enrollment needs an attended Mac. The browser-only Chrome procedure above has been exercised end to end. [Apple certificate profile](https://developer.apple.com/documentation/devicemanagement/certificateroot)
+
+To transfer one public root to a device on the same LAN, run `open-workspace https enroll --data ./workspace-data --out enrollment.svg`. For an Apple certificate profile add `--format mobileconfig`. Open that SVG on the installation computer and scan its QR code. The printed HTTP address also works for a desktop download. The temporary listener binds only the enrolled private IPv4 address and stops after one download or Ctrl+C. If the LAN requires a particular transfer port, pass `--port PORT`.
+
+Before approving trust, compare the fingerprint on the receiving device with the SHA-256 printed on the installation computer. Each transfer serves the public certificate or profile. The recipient approves it on their device. Apple documents a separate trust step for manually downloaded profiles. [Apple certificate trust](https://support.apple.com/en-us/102390)
+
 Open `https://192.168.1.20:3443` in an enrolled browser. The server uses workspace accounts. Its plain HTTP listener stays on loopback for the local service manager. The HTTPS listener accepts requests only on the configured network address and forwards HTTP and WebSocket connections to the same process. The installation can issue TLS server certificates for this IPv4 address. An existing directory keeps its enrolled identity when setup is repeated.
 
-Before the 90-day server certificate expires, run `open-workspace https renew --data ./workspace-data` and restart the workspace. Enrolled browsers keep their existing trust. Removing the imported root from the browser removes that installation's trust. Device-wide enrollment, phone profiles and DNS certificate issuance are tracked in [BP1](https://github.com/dream-num/open-workspace/issues/530).
+The running LAN listener renews the 90-day certificate during the last third of its validity and applies it to new connections. To rotate it immediately, run `open-workspace https renew --data ./workspace-data` as the service account. Enrolled browsers keep their existing trust. Removing the imported root from the browser removes that installation's trust. Further device enrollment and DNS certificate qualification are tracked in [BP1](https://github.com/dream-num/open-workspace/issues/530).
 
-For an installed system service, initialize HTTPS for its data directory **as the service account**, then set `WORKSPACE_SERVICE_LAN_HTTPS=true` in the service's private environment file. The deployment JSON file also accepts `workspace.service.lanHttps` as a boolean. The environment takes precedence. Restart the service. It advertises the enrolled origin and keeps its plain backend on loopback. A staged service upgrade keeps the same environment file. To rotate its certificate, run `open-workspace https renew --data DIRECTORY` as the service account and restart. To turn the LAN listener off, set the value to `false` and restart. Browser enrollment uses only the public root above.
+For an installed system service, initialize HTTPS for its data directory **as the service account**, then set `WORKSPACE_SERVICE_LAN_HTTPS=true` in the service's private environment file. The deployment JSON file also accepts `workspace.service.lanHttps` as a boolean. The environment takes precedence. Restart the service. It advertises the enrolled origin and keeps its plain backend on loopback. A staged service upgrade keeps the same environment file. It checks on startup and twice daily, and watches for a manually renewed certificate. If renewal fails, the listener keeps its working certificate and reports the failure. Restore the issuer key and its permissions before the current certificate expires. To turn the LAN listener off, set the value to `false` and restart. Browser enrollment uses only the public root above.
+
+### Allow LAN traffic through Linux firewalld
+
+First start the installation with `--lan-https`. On a host already managed by firewalld, check the address and ports from the local installation. Use the HTTPS port chosen for this installation. The native Linux packages keep their data in `/var/lib/open-workspace`.
+
+```sh
+sudo open-workspace firewall show --data /var/lib/open-workspace --port 3443
+sudo open-workspace firewall watch --data /var/lib/open-workspace --port 3443
+```
+
+`show` lists ready listeners without changing the OS. Run `watch` from a trusted installation as the host administrator, or supervise this same command from a local service. The enrolled private interface must already belong to its own non-default zone without source bindings. Inspect the zone with `firewall-cmd --get-active-zones`. The monitor leaves the operator’s zone assignments and permanent policy alone.
+
+The HTTPS check uses the installation’s own root and reads readiness at the enrolled IPv4 address. The monitor also admits UDP from that interface’s subnet to the local media worker’s verified LAN address and configured media port range. Its control interface stays on loopback. The monitor checks the services and zone roughly every ten seconds, withdraws its own rules when media is revoked or the zone becomes shared, and releases all its rules when stopped. After an abrupt exit, firewalld expires each outstanding lease within sixty seconds. Existing OS policy continues to apply.
+
+The firewall portion of NIT-03 passed with a privately packed CLI, the enrolled native mediasoup 3.32.2 worker and firewalld 2.4.4 on Fedora 44 ARM64. A separate network namespace reached the HTTPS health endpoint and an independent UDP socket within the declared media range. Sharing the zone withdrew both rules. Revoking the media node retained HTTPS and removed UDP access. Normal shutdown and a killed monitor both released their rules and preserved an unrelated rule. To repeat on a disposable Linux guest, run `sudo env WORKSPACE_TEST_FIREWALL_GUEST=1 node apps/server/native/linux/verify-firewall.mjs /path/to/open-workspace /path/to/media.tgz /path/to/mediasoup-worker`.
 
 ## Choosing the database
 

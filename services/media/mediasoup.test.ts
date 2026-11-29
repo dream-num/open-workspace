@@ -39,6 +39,9 @@ test("on mediasoup: negotiation in order, objects made once, and codecs decided 
   const media = createMediaService({ engine, nodeId: "node-a" });
   context.after(() => media.close());
   assert.equal(engine.name, "mediasoup");
+  const { network } = await media.handle("node.describe", {});
+  assert.equal(network?.listenIp, "127.0.0.1");
+  assert.deepEqual(network?.ports, { first: port, last: port });
 
   const room = await media.handle("room.create", { callId: "call-1", epoch: 1, workspace: "acme", operationId: randomUUID() });
   assert.deepEqual(supportedCodecs(room.routerRtpCapabilities), { audio: ["audio/opus"], video: ["video/VP8", "video/H264"] }, "the router speaks the published matrix");

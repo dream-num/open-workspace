@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -18,7 +18,7 @@ import { securityKey, useSecurityKey, type Device } from "./support/authenticato
  *
  *   Hedy, the IT administrator, invites Ada and Grace; they sign in with their company accounts; Ada uploads a file
  *   and shares it; Grace finds it and downloads it in her browser; Ada's laptop is approved for the Finance shared
- *   drive and opens its sheet; the backup is taken; Ada's laptop is lost, and she revokes it from her phone; Hedy
+ *   drive and opens its sheet; the backup is taken; Ada's laptop is lost, and she revokes it from her other browser; Hedy
  *   suspends Ada and hands her files to Grace, who opens Ada's old link; the backup is restored apart, held, with the
  *   suspension and the removal applied again from the journal and every browser approval invalidated, until Hedy
  *   releases it.
@@ -120,9 +120,6 @@ async function adminPage(page: Page, origin: string, name: string) {
 }
 
 test("EAT-01: the customer's IT follows the guides from installing to a drill restore, and every step holds", async ({ browser }) => {
-  // On CI, Grace does not find the file Ada shared with her, under Shared with me or by searching Drive; the run needs
-  // the production build, which the machines the step was written on cannot make, so the cause is still to be found.
-  test.fixme(true, "Grace does not find the shared file on CI; not reproduced without the production build");
   test.setTimeout(900_000);
   const postgres: TestPostgres | undefined = process.env.WORKSPACE_DATABASE === "postgres" ? await startTestPostgres(process.env.WORKSPACE_DATABASE_URL) : undefined;
   const places = { data: await mkdtemp(join(tmpdir(), "eat-01-data-")), journal: await mkdtemp(join(tmpdir(), "eat-01-journal-")), backups: await mkdtemp(join(tmpdir(), "eat-01-backups-")), drill: await mkdtemp(join(tmpdir(), "eat-01-drill-")) };
@@ -163,15 +160,16 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     pages.push(grace);
     await signIn(grace, origin, "Grace Hopper");
     const members = await call<{ userId: string; name: string; state: string }[]>(hedy, origin, "organization.member.list");
+    const graceId = members.find((member) => member.name === "Grace Hopper")!.userId;
     const adaId = members.find((member) => member.name === "Ada Lovelace")!.userId;
     expect(members.filter((member) => ["Ada Lovelace", "Grace Hopper"].includes(member.name)).map((member) => member.state)).toEqual(["active", "active"]);
 
     // Ada uploads the budget and shares it with Grace as a viewer.
     await laptop.goto(`${origin}/#/files`);
     await laptop.getByLabel("File upload").setInputFiles({ name: "Budget 2027.txt", mimeType: "text/plain", buffer: Buffer.from("Budget 2027: 42") });
-    const budgetCell = laptop.getByRole("gridcell", { name: "Budget 2027.txt", exact: true }).or(laptop.getByRole("row", { name: "Budget 2027.txt", exact: true }));
-    await expect(budgetCell.first()).toBeVisible({ timeout: 30_000 });
-    await budgetCell.first().click({ button: "right" });
+    const budgetCell = laptop.getByRole("main").getByText("Budget 2027.txt", { exact: true });
+    await expect(budgetCell).toBeVisible({ timeout: 30_000 });
+    await budgetCell.click({ button: "right" });
     await laptop.getByRole("menuitem", { name: "Share", exact: true }).hover();
     await laptop.getByRole("menu", { name: "Share" }).getByRole("menuitem", { name: "Share", exact: true }).click();
     const share = laptop.getByRole("dialog", { name: "Share “Budget 2027.txt”" });
@@ -186,12 +184,22 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
 
     // Grace finds it under Shared with me and downloads it in her browser.
     await grace.goto(`${origin}/#/shared`);
-    const found = grace.getByRole("gridcell", { name: "Budget 2027.txt", exact: true }).or(grace.getByRole("row", { name: "Budget 2027.txt", exact: true }));
-    await found.first().dblclick();
+    const found = grace.getByRole("main").getByText("Budget 2027.txt", { exact: true });
+    await found.dblclick();
     await expect(grace.getByRole("heading", { name: "Budget 2027.txt" })).toBeVisible({ timeout: 30_000 });
     const downloading = grace.waitForEvent("download");
     await grace.getByRole("button", { name: "Download", exact: true }).click();
     expect(await readFile(await (await downloading).path(), "utf8")).toBe("Budget 2027: 42");
+
+    // Check the external journal with a real revocation before taking its backup watermark (operations.md section 1).
+    const viewer = { id: budget.id, subject: { kind: "user", id: graceId } };
+    await call(laptop, origin, "drive.access.revoke", viewer);
+    expect((await grace.request.get(`${origin}/workspace-api/files/${budget.id}/content`)).status()).toBe(404);
+    await call(laptop, origin, "drive.access.grant", { ...viewer, role: "viewer" });
+
+    const separate = await call<{ id: string }>(hedy, origin, "office.document.create", { kind: "sheet", name: "Withdrawn share" });
+    const withdrawn = { id: separate.id, subject: viewer.subject };
+    await call(hedy, origin, "drive.access.grant", { ...withdrawn, role: "viewer" });
 
     // Finance, a shared drive Ada works in, protected by Hedy in Admin › Security › Protected files.
     const finance = await call<{ id: string }>(hedy, origin, "drive.drive.create", { name: "Finance" });
@@ -219,8 +227,6 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     await expect(laptop.locator(".save-status")).toContainText("Saved to Drive", { timeout: 60_000 });
 
     // operations.md section 2: the backup, taken while the server runs, encrypted with the customer's key, and checked.
-    const dumpable = !postgres || (() => { try { execFileSync("pg_dump", ["--version"]); return true; } catch { return false; } })();
-    test.skip(!dumpable, "PostgreSQL's client tools (pg_dump) are not installed here: the backup cannot be taken.");
     const key = join(places.backups, "backup.key");
     await writeFile(key, randomBytes(32).toString("base64"), { mode: 0o600 });
     const set = join(places.backups, "workspace-eat-01");
@@ -229,12 +235,15 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     expect(taken.journal?.last?.seq).toBeGreaterThan(0);
     expect(JSON.parse(await cli(["backup", "verify", set, "--key-file", key], production))).toMatchObject({ ok: true, opened: true });
 
-    // Ada's laptop is lost. From her phone she signs in again and, with her security key, signs the laptop out.
-    const phone = await browserOf(browser, adaKey);
-    pages.push(phone);
-    await signIn(phone, origin, "Ada Lovelace");
-    await phone.goto(`${origin}/#/security`);
-    const mine = phone.getByRole("region", { name: "Browsers for protected files" });
+    await call(hedy, origin, "drive.access.revoke", withdrawn);
+    expect((await grace.request.get(`${origin}/workspace-api/files/${separate.id}/content`)).status()).toBe(404);
+
+    // Ada's laptop is lost. From her other browser she signs in again and, with her security key, signs the laptop out.
+    const secondBrowser = await browserOf(browser, adaKey);
+    pages.push(secondBrowser);
+    await signIn(secondBrowser, origin, "Ada Lovelace");
+    await secondBrowser.goto(`${origin}/#/security`);
+    const mine = secondBrowser.getByRole("region", { name: "Browsers for protected files" });
     await mine.getByRole("button", { name: /^Sign out .+ on .+/ }).first().click();
     await expect(mine.getByRole("status")).toHaveText("Signed out. That browser opens no protected file anymore.", { timeout: 30_000 });
     // The laptop opens the Finance sheet no more; the audit names the revocation.
@@ -245,7 +254,6 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     expect(revocations.length).toBeGreaterThan(0);
 
     // Hedy suspends Ada in Directory › Users, then removes her with Google's "Transfer data" step: all of hers to Grace.
-    const graceId = members.find((member) => member.name === "Grace Hopper")!.userId;
     await adminPage(hedy, origin, "Users");
     const users = hedy.getByRole("table", { name: "Users" });
     await users.getByRole("row", { name: /Ada Lovelace/ }).getByRole("button", { name: "Suspend", exact: true }).click();
@@ -264,7 +272,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     expect(entry.owner.id).toBe(graceId);
     const handed = await call<{ operation: { handover: { from: string; to: string } } }[]>(hedy, origin, "admin.audit.list", { resource: budget.id, capability: "drive.admin.file.transfer" });
     expect(handed.map((record) => record.operation.handover)).toEqual([{ from: adaId, to: graceId }]);
-    // Ada's laptop and phone are outside the organization now.
+    // Both of Ada's browsers are outside the organization now.
     expect((await laptop.request.post(`${origin}/workspace-api/capabilities/drive.file.list`, { data: {} })).ok()).toBe(false);
 
     // operations.md section 4: the drill. The backup is restored apart, under another address, with the journal kept on
@@ -305,7 +313,8 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     await expect(hedyDrill.getByText(/^Released /)).toBeVisible({ timeout: 30_000 });
     await signIn(graceDrill, drillOrigin, "Grace Hopper");
     await graceDrill.getByRole("searchbox", { name: "Search in Drive" }).fill("Budget 2027");
-    await expect(graceDrill.getByRole("gridcell", { name: "Budget 2027.txt", exact: true }).or(graceDrill.getByRole("row", { name: "Budget 2027.txt", exact: true })).first()).toBeVisible({ timeout: 30_000 });
+    await expect(graceDrill.getByRole("main").getByText("Budget 2027.txt", { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect((await graceDrill.request.get(`${drillOrigin}/workspace-api/files/${separate.id}/content`)).status()).toBe(404);
     const drillMembers = await call<{ name: string }[]>(hedyDrill, drillOrigin, "organization.member.list");
     expect(drillMembers.map((member) => member.name)).not.toContain("Ada Lovelace");
   } finally {

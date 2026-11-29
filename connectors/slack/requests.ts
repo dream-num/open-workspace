@@ -45,6 +45,10 @@ export function slackPairedPost(conversation: string, text: string, marker: stri
     unfurl_links: false, unfurl_media: false });
 }
 
+export function slackPairedRevision(channel: string, ts: string, text?: string): PlatformRequest {
+  return text === undefined ? post("chat.delete", { channel, ts }) : post("chat.update", { ...content({ conversation: channel }, text), ts });
+}
+
 export function slackAnswer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
   if (reply.files?.length) return { kind: "unsupported", feature: "files" };
   if (reply.links?.some(link => URL.parse(link.url)?.protocol !== "https:")) return { kind: "unsupported", feature: "links" };

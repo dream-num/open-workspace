@@ -598,6 +598,34 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!await repository.installation(workspace, address.installation)) return;
       return repository.pairByNative(address.installation, address.conversation, rule, native);
     },
+    async revisePrivate(context, id, route, address, revision, authorizeSource) {
+      const channel = address.conversation;
+      const installation = await repository.installation(context.workspace, address.installation);
+      const api = platforms.get("slack")?.conversations?.pairedText;
+      if (!installation || !api || !installation.privateChannelMessages || !installation.privateChannelSince ||
+          revision.at <= installation.privateChannelSince || installation.platform !== "slack" || installation.state !== "active") return;
+      const remote = await repository.pairByNative(installation.id, channel, revision.rule, revision.native);
+      if (!remote) return;
+      const confirm = async () => {
+        const live = await port.privateChannel!(context, id, route, authorizeSource, { installationRevision: installation.updatedAt });
+        if (live?.installation !== address.installation || live.conversation !== channel ||
+            await repository.pairByNative(installation.id, channel, revision.rule, revision.native) !== remote)
+          throw new WorkspaceError("forbidden", "The private message pairing changed.");
+      };
+      const result = await sender.ask(installation, api.revise(channel, remote, revision.text),
+        answer => api.revised(answer, channel, remote, revision.text === undefined), confirm);
+      if ("kind" in result) throw new WorkspaceError("unsupported", "The platform cannot revise paired messages.");
+      if ("failed" in result) {
+        if (["not_in_conversation", "missing_permission", "revoked"].includes(result.failed)) throw new WorkspaceError("forbidden", "The platform no longer permits this revision.");
+        throw new WorkspaceError("unavailable", "The platform did not confirm the paired message revision.");
+      }
+      const receipt = "paired-revision:" + digest(JSON.stringify([installation.id, channel, revision.rule, revision.native, revision.event]));
+      await chat.audit?.add({ id: receipt, workspace: context.workspace, at: now(), channel: "automation", requestId: context.requestId,
+        actor: { kind: "system", id: ruleActorId(revision.rule), name: "Automatic forwarding" }, outcome: "done",
+        capability: revision.text === undefined ? "chat.message.remove" : "chat.message.edit", operationId: receipt,
+        operation: { resource: { workspace: context.workspace, type: "chat.message", id: revision.native },
+          onBehalfOf: context.actor.id, recipients: [`outside:${id}`], ending: "sent" } }, { ifAbsent: true });
+    },
     async privateChannel(context, id, route, authorizeSource, post) {
       async function selection() {
         if (context.actor.kind !== "person" || context.role === "guest") return;

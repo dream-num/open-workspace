@@ -62,6 +62,10 @@ function platforms() {
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   const slackTexts: string[] = [];
   const slackPosts: { channel: string; thread_ts?: string; text: string; ts: string; blocks: object[]; parse: string; link_names: boolean }[] = [];
+  const revisions: { method: string; channel: string; ts: string; text?: string }[] = [];
+  const deletedPosts = new Set<string>();
+  let onRevision: (() => Promise<void>) | undefined;
+  let loseRevisionAnswer = false;
   const uploads: Buffer[] = [];
   const sharedFiles: { files: { id: string; title: string }[]; initial_comment: string }[] = [];
   let slackLimit = false, losePostAnswer = false, delayReceipt = false;
@@ -167,6 +171,18 @@ function platforms() {
         assert.equal(address.searchParams.get("cursor"), "second-page");
         return answer(200, { ok: true, messages });
       }
+      if (method === "chat.update" || method === "chat.delete") {
+        const payload = JSON.parse(body);
+        const posted = slackPosts.find(message => message.channel === payload.channel && message.ts === payload.ts);
+        if (!posted || deletedPosts.has(payload.ts)) return answer(200, { ok: false, error: "message_not_found" });
+        const changed = onRevision; onRevision = undefined;
+        await changed?.();
+        revisions.push({ method, channel: payload.channel, ts: payload.ts, ...(payload.text !== undefined && { text: payload.text }) });
+        if (method === "chat.delete") deletedPosts.add(payload.ts);
+        else { posted.text = payload.text; posted.blocks = payload.blocks; }
+        if (loseRevisionAnswer) { loseRevisionAnswer = false; throw new Error("The accepted revision lost its response."); }
+        return answer(200, { ok: true, channel: payload.channel, ts: payload.ts });
+      }
       if (method === "chat.postMessage") {
         if (slackLimit) { slackLimit = false; return { status: 429, body: JSON.stringify({ ok: false, error: "ratelimited" }), retryAfterMs: 1000 }; }
         if (!inChannel) return answer(200, { ok: false, error: "not_in_channel" });
@@ -194,7 +210,9 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, slackTexts, slackPosts, uploads, sharedFiles, rosterQueries,
+  return { transport, removed, posts, slackTexts, slackPosts, revisions, uploads, sharedFiles, rosterQueries,
+    duringRevision(change: () => Promise<void>) { onRevision = change; },
+    loseNextRevisionAnswer() { loseRevisionAnswer = true; },
     duringSecondChannelRead(effect: () => Promise<void>) {
       let count = 0;
       onChannelInfo = async () => { if (++count === 2) { onChannelInfo = undefined; await effect(); } };
@@ -395,7 +413,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok((await detail(childId)).removed);
     assert.equal(stand.slackPosts.length, 1, "revisions never send the incoming text back");
     stand.loseNextPostAnswer();
-    await call("chat.message.send", { conversation: room.id, thread: root.id, text: "Native reply to Slack root" }, reader);
+    const nativeReply = await call("chat.message.send", { conversation: room.id, thread: root.id, text: "Native reply to Slack root" }, reader);
     await flush();
     assert.equal(stand.slackPosts.at(-1)?.channel, "G0BOARD01");
     assert.equal(stand.slackPosts.at(-1)?.thread_ts, pastRoot);
@@ -419,9 +437,40 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await replies(nativeRoot.id)).map(item => item.text), ["Slack reply to native root"]);
     assert.equal(stand.slackPosts.length, 3);
     assert.ok(!(await history()).messages.some((item: { text: string }) => ["Early private reply", "Slack reply to native root"].includes(item.text)));
+    const replyOutside = stand.slackPosts[1].ts;
+    await call("chat.message.edit", { conversation: room.id, message: nativeReply.id, text: "Edited reply in native Chat" }, reader);
+    await flush();
+    assert.equal(stand.slackPosts[1].text.split("\n").at(-1), "Edited reply in native Chat");
+    assert.equal(stand.slackPosts[1].thread_ts, pastRoot);
+    await call("chat.message.edit", { conversation: room.id, message: nativeRoot.id, text: "First native edit" }, reader);
+    stand.duringRevision(async () => { await call("chat.message.edit", { conversation: room.id, message: nativeRoot.id, text: "Final native wording" }, reader); });
+    await flush();
+    const settle = Date.now() + 12_000;
+    while (!posted.text.endsWith("Final native wording") && Date.now() < settle) { await new Promise(resolve => setTimeout(resolve, 100)); await flush(); }
+    assert.ok(posted.text.endsWith("Final native wording"));
+    assert.ok(stand.revisions.some(entry => entry.ts === posted.ts && entry.text?.endsWith("First native edit")));
+    assert.equal(stand.revisions[0].ts, replyOutside);
+    assert.ok(stand.revisions.every(entry => entry.channel === "G0BOARD01" && entry.method === "chat.update"));
+    stand.loseNextRevisionAnswer();
+    await call("chat.message.remove", { conversation: room.id, message: nativeReply.id }, reader);
+    await flush();
+    assert.ok(stand.revisions.some(entry => entry.method === "chat.delete" && entry.ts === replyOutside));
+    const removalReceipt = async () => (await ws.database.work.audit.list({ workspace: "default", capability: "chat.message.remove", resource: nativeReply.id, limit: 10 }))
+      .filter(entry => entry.actor.kind === "system" && entry.operation?.ending === "sent");
+    const removalDeadline = Date.now() + 12_000;
+    while (!(await removalReceipt()).length && Date.now() < removalDeadline) { await new Promise(resolve => setTimeout(resolve, 100)); await flush(); }
+    const auditEntry = (await removalReceipt())[0];
+    assert.deepEqual(auditEntry?.operation?.recipients, ["outside:" + source.id]);
+    assert.equal(auditEntry?.operation?.onBehalfOf, "space-manager");
+    assert.equal(stand.revisions.filter(entry => entry.method === "chat.delete" && entry.ts === replyOutside).length, 1);
+    assert.equal(stand.slackPosts.length, 3, "updates and removal always address an earlier post");
     const pause = await call("chat.forwardrule.pause", { rule: rule.rule.id, expectedVersion: rule.version });
     await incoming("during-pause", stamp(), "Private reply during pause", testSecret, pastRoot);
     await flush();
+    const beforePause = stand.revisions.length;
+    await call("chat.message.edit", { conversation: room.id, message: nativeRoot.id, text: "Do not release while paused" }, reader);
+    await flush();
+    assert.equal(stand.revisions.length, beforePause);
     const resumed = await call("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: pause.version });
     assert.equal(resumed.rule.state, "active");
     stand.limitNextPost();

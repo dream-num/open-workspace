@@ -348,7 +348,9 @@ test("space rules expose only fixed destinations, fence changes and recheck sour
   assert.equal(await refusal(call("chat.forwardrule.resume", { rule: first.rule.id, expectedVersion: 2 }, admin)), "not_found");
   assert.equal(await refusal(call("chat.forwardrule.resume", { rule: first.rule.id, expectedVersion: 1 }, as("ada"))), "conflict");
   const resume = () => call<ForwardRuleView>("chat.forwardrule.resume", { rule: first.rule.id, expectedVersion: 2 }, as("ada"));
+  const offered = async () => (await call<RecipientSearchResult>("chat.recipient.search", { purpose: "rule", from: room.id, kinds: ["target"] }, as("ada"))).results.map(result => result.id);
   settingsValues[forwardPolicySettings.scope] = "groups";
+  assert.deepEqual(await offered(), []);
   assert.equal(await refusal(resume()), "forbidden");
   settingsValues[forwardPolicySettings.scope] = "all";
   settingsValues[forwardPolicySettings.guests] = false;
@@ -357,6 +359,7 @@ test("space rules expose only fixed destinations, fence changes and recheck sour
   settingsValues[forwardPolicySettings.destinations] = [forwardDestinationKey("other", sales.id)];
   assert.equal(await refusal(resume()), "forbidden");
   settingsValues[forwardPolicySettings.destinations] = [forwardDestinationKey(room.id, sales.id)];
+  assert.deepEqual(await offered(), [sales.id]);
   assert.equal((await resume()).rule.state, "active");
   await call("chat.forwardrule.remove", { rule: first.rule.id, expectedVersion: 3 }, admin);
   assert.deepEqual((await listed(as("grace"))).rules, []);
@@ -375,8 +378,9 @@ test("BAT-05: one outside delivery at a time, with revocation through pending di
       queue.set(use.delivery!, { actor, use });
       return [{ target: "sales", task: use.delivery! }];
     } };
-  const { call, deliveries, repository, ruleNotices, of } = withDirectory({}, targets);
-  const room = await call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace"] }, as("ada"));
+  const { call, deliveries, repository, ruleNotices, roles, of } = withDirectory({}, targets);
+  const room = await call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob"] }, as("ada"));
+  await call("chat.member.update", { conversation: room.id, user: "bob", role: "manager" }, as("ada"));
   const posted = (text: string) => call<ChatMessage>("chat.message.send", { conversation: room.id, text }, as("grace"));
   await posted("Earlier private history");
   const made = await call<ForwardRuleView>("chat.forwardrule.create", { conversation: room.id, operation: "stand-up-orders", recipient: { kind: "target", id: "sales" } }, as("ada"));
@@ -407,6 +411,7 @@ test("BAT-05: one outside delivery at a time, with revocation through pending di
   const third = [...queue.values()][2];
   assert.deepEqual(await deliveries.resolve(third.actor, target.id, third.use.review!), { text: "After resume" });
   const before = await repository.conversation("acme", room.id);
+  roles.delete("bob"); // The former manager already left the organization while Chat still has its old local membership.
   await repository.putConversation({ ...before!, encrypted: true });
   assert.equal(await deliveries.resolve(third.actor, target.id, third.use.review!), undefined);
   assert.equal((await repository.forwardingRule("acme", made.rule.id))?.rule.stopped?.why, "encrypted");

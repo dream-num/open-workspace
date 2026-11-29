@@ -73,9 +73,11 @@ A desktop visitor opened an internal Site bound to a real sheet and chose Arabic
 
 This covers a Site receiving real right-to-left content. Decision 0009 still requires human review of all seventeen remaining application languages before they become workspace choices. The native Office rendering layer still needs to provide the documented bidirectional content support. Font measurements on this Mac do not establish coverage for other operating systems.
 
-## Input-method confirmation in Chat
+## Input-method confirmation in Chat and Calendar
 
 The [GAT-24 Chat case](../../tests/chat.spec.ts) composes Japanese, Chinese and Korean candidates in the installed desktop Chrome using its input-method protocol. For each script, a final confirming Enter with key code 229 after composition ends keeps the converted text in the draft and preserves a second member’s message history. An ordinary Enter then delivers one message. Before the fix the Japanese confirmation cleared the draft and posted it to the room. The production client passed this sequence on SQLite (1.1 seconds) and PostgreSQL (1.2 seconds), at 1440 × 900. This exercises Chromium’s composition events. Operating-system input methods and other browser engines need separate qualification.
+
+The [Calendar input-method cases](../../tests/calendar-composition.spec.ts) check both selections of people and three task fields. The organizer’s guest field and calendar search keep a directory name until a second, ordinary Enter. A list name, Japanese task title and child step also stay in the field until that Enter. The test reads the stored lists and tasks before and after each action. The pre-fix organizer and task title cases both cleared the field on the confirming key. The two flows passed in the production desktop browser on SQLite and PostgreSQL at 1440 × 900, with the same Chromium input-event scope as Chat.
 
 ## Reproduce the inventory
 

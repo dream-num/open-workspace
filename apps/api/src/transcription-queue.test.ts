@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
-import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { toolName } from "@open-workspace/core/capability";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, PAGE, turnOnWithDefaults, type Headers } from "./testing.ts";
-import { configureSpeech, finishedRecording } from "./transcription.testing.ts";
+import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { configureSpeech, finishedRecording, transcriptionWorker } from "./transcription.testing.ts";
 
 const modules = "organization,authorization,admin,region,files,drive,rtc,recording,models,transcription";
 type Provider = { key: string; url: string; port: number; close(): Promise<void> };
@@ -52,23 +49,7 @@ async function workspace(t: TestContext, engine: Engine, endpoint: Provider, clo
   const submit = async () => queue((await finishedRecording(api.database, api.data, "ada", "default")).id);
   const task = (id: string, who?: Headers) => ok("workspace.task.get", { id }, who);
   const events = (org = "default") => api.database.work.outbox.list({ workspace: org, type: "transcription.transcript.ready", limit: 100 });
-  async function worker() {
-    const child = fork(fileURLToPath(new URL("./main.ts", import.meta.url)), [], {
-      execArgv: ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"], stdio: ["ignore", "ignore", "inherit", "ipc"],
-      env: { ...process.env, ...settings, WORKSPACE_DATA: api.data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE,
-        WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_WORKER: "only" },
-    });
-    const exited = once(child, "exit");
-    const stop = async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-      const limit = setTimeout(() => child.kill("SIGKILL"), 10_000);
-      try { assert.deepEqual(await exited, [0, null]); } finally { clearTimeout(limit); }
-    };
-    t.after(stop);
-    const [status] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(20_000) }), exited]);
-    assert.equal(status, "ready");
-    return stop;
-  }
+  const worker = () => transcriptionWorker(t, api.data, settings);
   return { api, ada, ok, external, queue, submit, task, events, worker };
 }
 

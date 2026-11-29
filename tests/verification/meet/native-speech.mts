@@ -9,10 +9,12 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { accountsServer } from "../../../apps/api/src/testing.ts";
-import { configureSpeech, finishedRecording, type SpeechFixturePart } from "../../../apps/api/src/transcription.testing.ts";
+import { configureSpeech, finishedRecording, transcriptionWorker, type SpeechFixturePart } from "../../../apps/api/src/transcription.testing.ts";
 import { toolName } from "../../../platform/core/src/capability.ts";
 import { startTestPostgres } from "../../../platform/database/src/testing/postgres.ts";
 import { installedWhisper, whisper, type Recognition } from "../../../services/speech/recognizer.ts";
+import { prepareSpeechWindows } from "../../../services/recorder/speech-windows.ts";
+import { recorderObjects } from "../../../services/recorder/objects.ts";
 import { serveSpeech } from "../../../services/speech/server.ts";
 
 const run = promisify(execFile);
@@ -49,13 +51,27 @@ async function verifyRecording(t: TestContext, engine: "sqlite" | "postgres", se
   t.diagnostic(JSON.stringify({ durationMs, segments: expected.length, firstMs: expected[0].startMs, lateMs: late.startMs, lastMs: expected.at(-1)?.endMs }));
 }
 
-async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: Buffer, durationMs: number, recognize: Awaited<ReturnType<typeof whisper>>, parts?: SpeechFixturePart[], joined = false) {
+async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: Buffer, durationMs: number, recognize: Awaited<ReturnType<typeof whisper>>, parts?: SpeechFixturePart[], joined = false, windows?: SpeechFixturePart[]) {
   const received: Recognition[] = [];
-  const individual = joined ? undefined : parts;
-  const submissions = individual ?? [{ audio, durationMs, startMs: parts?.[0].startMs ?? 1000 }];
+  const individual = joined || windows ? undefined : parts;
+  const submissions = windows ?? individual ?? [{ audio, durationMs, startMs: parts?.[0].startMs ?? 1000 }];
+  const attempts: number[] = [];
+  let stoppedAtBoundary = false, markPending!: () => void, release!: () => void;
+  const pending = new Promise<void>(resolve => { markPending = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
   const key = randomBytes(32).toString("hex");
   const service = serveSpeech(key, async (file, signal, language) => {
     assert.equal(createHash("sha256").update(Buffer.from(await file.arrayBuffer())).digest("hex"), createHash("sha256").update(submissions[received.length].audio).digest("hex"));
+    if (windows) {
+      assert.equal(file.type, "audio/flac");
+      attempts.push(received.length);
+      if (received.length === 1 && !stoppedAtBoundary) {
+        stoppedAtBoundary = true;
+        markPending();
+        await held;
+        throw new Error("The first worker's held submission was stopped.");
+      }
+    }
     const native = await recognize(file, signal, language);
     received.push(native);
     return native;
@@ -66,24 +82,44 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
   const address = service.address();
   assert.ok(address && typeof address === "object");
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+  const settings = { WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_DRAIN_SECONDS: "0",
     WORKSPACE_MODULES: "organization,authorization,admin,files,drive,rtc,recording,models,transcription",
-    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) };
+  const app = await accountsServer(t, { ...settings, WORKSPACE_WORKER: windows ? "off" : "embedded" }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const owner = await app.person("ada", "owner"), other = await app.person("bob", "member");
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
-  const { id: recording } = await finishedRecording(app.database, app.data, "ada", "default", { audio, durationMs }, parts);
+  const { id: recording } = await finishedRecording(app.database, app.data, "ada", "default", { audio, durationMs }, parts, windows);
   const call = (id: string, args: object) => app.capability(id, args, owner);
   const connection = await configureSpeech(call, { url: "http://127.0.0.1:" + address.port + "/v1", key, model, private: true });
   const descriptors = await call("models.connection.list", {});
   assert.equal(descriptors.status, 200);
   assert.equal(descriptors.body.find((item: { id: string }) => item.id === connection)?.private, true);
+  if (windows) {
+    const result = await call("recording.recording.get", { recording });
+    assert.equal(result.status, 200);
+    assert.ok(result.body.objects.every((o: { name: string }) => !o.name.endsWith(".flac")));
+    const address = "/workspace-api/recording/recordings/" + recording + "/objects/window.0.flac";
+    assert.equal((await app.call("GET", address, undefined, owner)).status, 404);
+    const exported = await call("recording.recording.export", { recording });
+    assert.equal(exported.status, 200);
+    assert.ok(exported.body.objects.every((o: { name: string }) => !o.name.endsWith(".flac")));
+  }
   const create = "transcription.transcript.create", get = "transcription.transcript.get";
   assert.notEqual((await app.capability(create, { recording }, other)).status, 200);
   assert.equal(received.length, 0);
   const created = await call(create, { recording });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const { transcript } = created.body;
+  if (windows) {
+    const stop = await transcriptionWorker(t, app.data, settings);
+    try {
+      await Promise.race([pending, wait(20_000, undefined, { ref: false }).then(() => { throw new Error("No second window reached the held provider."); })]);
+      assert.deepEqual((await app.database.transcripts.get("default", transcript))?.completedTracks, ['["mic-1","window",0]']);
+      await stop();
+    } finally { release(); }
+    await transcriptionWorker(t, app.data, settings);
+  }
   const deadline = Date.now() + 60_000;
   let ready;
   do {
@@ -97,6 +133,7 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
   assert.equal(ready.recordingRef.id, recording);
   assert.equal(ready.sourceRevision, 3);
   assert.equal(received.length, submissions.length);
+  if (windows) assert.deepEqual(attempts, [0, 1, ...windows.slice(1).map((_, index) => index + 1)]);
   const expected = received.flatMap((result, i) => {
     const voices = [...new Set(result.segments.map(segment => segment.speaker).filter(Boolean))];
     return result.segments.map((segment, index) => {
@@ -108,14 +145,14 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
         startMs: submissions[i].startMs + Math.round(segment.start * 1000), endMs: submissions[i].startMs + Math.round(segment.end * 1000) };
     });
   });
-  assert.deepEqual(ready.segments, expected);
+  if (!windows) assert.deepEqual(ready.segments, expected);
   const program = await app.app("Meeting transcript reader", owner, "read");
   const mcp = await app.mcp("tools/call", { name: toolName(get), arguments: { transcript } }, program.headers);
-  assert.deepEqual(JSON.parse(mcp.body.result.content[0].text).segments, expected);
+  assert.deepEqual(JSON.parse(mcp.body.result.content[0].text).segments, ready.segments);
   assert.notEqual((await app.capability(get, { transcript }, other)).status, 200);
   assert.deepEqual((await call(create, { recording })).body, created.body);
   assert.equal(received.length, submissions.length);
-  return { expected, language: ready.language };
+  return { expected: (windows ? ready.segments : expected) as typeof expected, received, language: ready.language };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -191,4 +228,52 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a recordi
   assert.ok(last && last.startMs >= 1_811_000 && last.endMs <= at);
   assert.ok(expected.every(passage => passage.sourceSegment === 0 || passage.sourceSegment === 3));
   t.diagnostic(JSON.stringify({ verifiedParts: parts.length, durationMs: at - 1000, lateMs: last.startMs, passages: expected.length }));
+});
+
+for (const engine of ["sqlite", "postgres"] as const) if (!bilingual) test(engine + ": overlapping recorder windows preserve a repeated phrase around a storage and provider cut (RTC-045)", { timeout: 180_000 }, async t => {
+  const scratch = await mkdtemp(join(tmpdir(), "meeting-speech-windows-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg", inspect = recorderObjects(process.env.WORKSPACE_FFPROBE || "ffprobe");
+  const whole = join(scratch, "whole.ogg");
+  await run(ffmpeg, ["-v", "error", "-i", join(directory, "test_wavs", "0.wav"), "-filter_complex",
+    "[0:a]asplit[one][two];[one]adelay=579000:all=1[a];[two]adelay=598730:all=1[b];[a][b]amix=inputs=2:normalize=0,apad=whole_dur=1805", "-c:a", "libopus", whole]);
+  await run(ffmpeg, ["-v", "error", "-i", whole, "-map", "0:a", "-c", "copy", "-f", "segment", "-segment_time", "600", "-reset_timestamps", "1", join(scratch, "part-%03d.ogg")]);
+  const names = (await readdir(scratch)).filter(name => name.startsWith("part-")).sort(), parts: SpeechFixturePart[] = [];
+  let offset = 1000;
+  for (const name of names) {
+    const object = await inspect(scratch, name, "audio/ogg");
+    parts.push({ audio: await readFile(join(scratch, name)), startMs: offset, durationMs: object.durationMs });
+    offset += object.durationMs;
+  }
+  const list = join(scratch, "list");
+  await writeFile(list, names.map(name => "file '" + name + "'").join("\n"));
+  await run(ffmpeg, ["-v", "error", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-f", "ogg", join(scratch, "joined.ogg")]);
+  const original = await inspect(scratch, "joined.ogg", "audio/ogg");
+  const prepared = await prepareSpeechWindows(ffmpeg, scratch, original, inspect);
+  assert.ok(prepared && prepared.entries.length > 2 && original.durationMs > 1_800_000);
+  const windows: SpeechFixturePart[] = [];
+  for (const { startMs, object } of prepared.entries) {
+    assert.ok(object.size <= 25_000_000 && object.durationMs <= 1_800_000);
+    windows.push({ audio: await readFile(join(scratch, object.name)), durationMs: object.durationMs, startMs });
+  }
+  const pcm = async (name: string, fromMs: number) => (await run(ffmpeg, ["-v", "error", "-i", join(scratch, name), "-af",
+    `atrim=start_sample=${fromMs * 48}:end_sample=${(fromMs + 6000) * 48}`, "-f", "s24le", "pipe:1"], { encoding: "buffer", maxBuffer: 4_000_000 })).stdout;
+  const originalSamples = await pcm(original.name, 579_000);
+  for (const entry of prepared.entries.slice(0, 2)) assert.deepEqual(await pcm(entry.object.name, 579_000 - entry.startMs), originalSamples);
+  const source = await readFile(join(scratch, original.name));
+  const { expected, received } = await fromQueue(t, engine, source, original.durationMs, await whisper(directory, ffmpeg, variant), parts, false, windows);
+  const final = expected.filter(passage => /nightfall/i.test(passage.text));
+  assert.equal(expected.map(passage => passage.text).join(" ").match(/\bnightfall\b/ig)?.length, 2);
+  assert.ok(final.length >= 2 && final.some(p => p.startMs < parts[1].startMs && p.endMs > parts[1].startMs));
+  assert.ok(final.every(p => p.sourceTrack === "mic-1" && p.sourceSegment === undefined));
+  assert.ok(received[0].segments.some(segment => /nightfall/i.test(segment.text)));
+  assert.ok(received[1].segments.map(segment => segment.text).join(" ").match(/\bnightfall\b/ig)!.length === 2);
+  for (const passage of expected) {
+    const match = windows.some((window, i) => received[i].segments.some(segment =>
+      passage.startMs === 1000 + window.startMs + Math.round(segment.start * 1000) &&
+      passage.endMs === 1000 + window.startMs + Math.round(segment.end * 1000) && passage.text === segment.text));
+    assert.ok(match, "each published cue has the original text and exact window-relative timestamps on the joined microphone");
+  }
+  t.diagnostic(JSON.stringify({ durationMs: prepared.durationMs, windows: windows.length, overlapMs: windows[0].durationMs - windows[1].startMs,
+    cutMs: parts[1].startMs, cues: expected.map(p => [p.startMs, p.endMs]) }));
 });

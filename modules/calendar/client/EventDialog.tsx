@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { composing } from "@open-workspace/client-core/text";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Building, CalendarDays, Clock3, Globe, Lock, Repeat, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
@@ -184,7 +185,7 @@ export function EventDialog({ draft, event, occurrence, calendars, zone, onClose
       <div className="cal-row"><Users size={20} aria-hidden/>
         <div className="cal-fields cal-guests">
           <input list={`${heading}-people`} aria-label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} value={guest} onChange={(change) => setGuest(change.target.value)}
-            onKeyDown={(key) => { if (key.key === "Enter") { key.preventDefault(); addGuest(); } }} onBlur={() => guest && addGuest()}/>
+            onKeyDown={(key) => { if (key.key === "Enter" && !composing(key)) { key.preventDefault(); addGuest(); } }} onBlur={() => guest && addGuest()}/>
           <datalist id={`${heading}-people`}>{directory.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
           {guests.length > 0 && <ul aria-label={t("calendar.guests")}>
             {guests.map((entry) => <li key={entry.id}>{entry.name ?? entry.id}

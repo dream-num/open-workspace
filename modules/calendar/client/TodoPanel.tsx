@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { composing } from "@open-workspace/client-core/text";
 import { PeoplePicker, useMentions } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
@@ -207,7 +208,7 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
         </li>)}</ul>
         {editable && <div className="cal-step-add">
           <input aria-label={t("calendar.tasks.addStep")} placeholder={t("calendar.tasks.addStep")} value={newStep} onChange={(change) => setNewStep(change.target.value)}
-            onKeyDown={(key) => { if (key.key === "Enter" && newStep.trim()) { key.preventDefault(); const name = newStep.trim(); setNewStep(""); void stepAct(() => todosApi.create({ title: name, parent: todo.id }))(); } }}/>
+            onKeyDown={(key) => { if (key.key === "Enter" && !composing(key) && newStep.trim()) { key.preventDefault(); const name = newStep.trim(); setNewStep(""); void stepAct(() => todosApi.create({ title: name, parent: todo.id }))(); } }}/>
         </div>}
       </section>}
 

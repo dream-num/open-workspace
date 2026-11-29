@@ -3,6 +3,7 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { useSession } from "@open-workspace/client-core/account";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { CalendarDays, ChevronLeft, ChevronRight, EllipsisVertical, ListChecks, Menu, Plus, X } from "@open-workspace/client-core/ui/icons";
@@ -247,7 +248,7 @@ export default function Calendar({ app, route }: AppPageProps) {
         </section>
         <div className="cal-people">
           <input list="cal-people" type="search" aria-label={t("calendar.searchPeople")} placeholder={t("calendar.searchPeople")} value={search}
-            onChange={(change) => setSearch(change.target.value)} onKeyDown={(key) => { if (key.key === "Enter") { key.preventDefault(); addOther(); } }}/>
+            onChange={(change) => setSearch(change.target.value)} onKeyDown={(key) => { if (key.key === "Enter" && !composing(key)) { key.preventDefault(); addOther(); } }}/>
           <datalist id="cal-people">{directory.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
           {others.length > 0 && <ul aria-label={t("calendar.peopleShown")}>{others.map((other) => <li key={other.id}>
             <span>{other.name}</span>{other.answer?.error && <span className="cal-muted"> · {t("calendar.notShared")}</span>}

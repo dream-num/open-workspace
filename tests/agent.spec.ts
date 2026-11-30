@@ -214,7 +214,7 @@ test("a person receives private agent messages and continues the same Chat conve
     .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
 });
 
-test("a sent agent voice note can be replayed after reload and followed up in text", async ({ page, request, baseURL }) => {
+test("a sent agent voice note can be replayed after reload and followed up in text", async ({ page, request, baseURL }, info) => {
   const api = ok(request);
   await api("models.default.set", { kind: "transcription", model: { connection, model: "whisper-1" } });
   await turnOnWithDefaults(api, ["copilot.dictation"]);
@@ -263,6 +263,7 @@ test("a sent agent voice note can be replayed after reload and followed up in te
     expect(kept.turns.slice(-2).map((value: { input?: string; voiceMessage?: boolean }) => [value.input ?? "text", Boolean(value.voiceMessage)]))
       .toEqual([["voice", true], ["text", false]]);
 
+    await info.attach("private-agent-voice-and-text", { body: await page.screenshot(), contentType: "image/png" });
     await thread.getByRole("button", { name: "Delete conversation history" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete conversation history" });
     await dialog.getByRole("button", { name: "Delete forever" }).click();

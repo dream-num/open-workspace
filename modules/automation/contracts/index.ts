@@ -147,7 +147,7 @@ export interface FlowView {
    * An organization's flow (F3): it runs as this service account of the organization, which an administrator chose
    * when turning it on. `enabledBy` names the account; `by` is the administrator, recorded apart.
    */
-  service?: { id: string; name: string; by: { id: string; name: string }; at: number };
+  service?: { id: string; name: string; by: { id: string; name: string }; at: number; taskOwner?: string; taskOwnerVersion: number };
 }
 
 export interface FlowDraftUpdate { id: string; expectedRevision: number; definition: FlowDocument }
@@ -296,7 +296,7 @@ const flowView = shape({
   canEdit: { type: "boolean" }, shared: { type: "boolean" },
   lastRun: shape({ id, state: { enum: [...taskStates, "suppressed"] }, at: time }, ["id", "state", "at"]),
   schedule: flowSchedule,
-  service: shape({ id, name: text, by: person, at: time }, ["id", "name", "by", "at"]),
+  service: shape({ id, name: text, by: person, at: time, taskOwner: id, taskOwnerVersion: integer }, ["id", "name", "by", "at", "taskOwnerVersion"]),
 }, ["id", "name", "owner", "createdAt", "enabled", "definition", "draftRevision"]);
 
 const finding = shape({
@@ -393,6 +393,8 @@ export const legacyFlowOperations = {
 const documentFormat = { const: "document" };
 
 /** Shared operation ids and wire schemas. The Flows server will register the handlers. */
+const taskOwner = { type: ["string", "null"], minLength: 1, description: "Active member appointed to decide this organization task. Null routes it to current organization administrators." };
+
 export const flowOperations = {
   create: {
     id: "automation.flow.create",
@@ -424,7 +426,12 @@ export const flowOperations = {
   },
   turnOn: {
     id: "automation.flow.turnon",
-    input: shape({ id, revision, serviceAccount: { ...id, description: "For an organization's flow: the id of the service account of the organization it runs as. Only the organization's administrators may give one." } }, ["id", "revision"]),
+    input: shape({ id, revision, taskOwner, serviceAccount: { ...id, description: "For an organization's flow: the id of the service account of the organization it runs as. Only the organization's administrators may give one." } }, ["id", "revision"]),
+    output: flowView,
+  },
+  taskOwnerSet: {
+    id: "automation.flow.taskowner.set",
+    input: shape({ id, serviceAccount: id, taskOwner, expectedVersion: { type: "integer", minimum: 0 } }, ["id", "serviceAccount", "taskOwner", "expectedVersion"]),
     output: flowView,
   },
   turnOff: { id: "automation.flow.turnoff", input: byId, output: flowView },
@@ -501,6 +508,11 @@ export const flowEvents = {
   created: flowEvent("created", "A flow document and its first revision were saved."),
   updated: flowEvent("updated", "A new draft of a flow was saved."),
   enabled: flowEvent("enabled", "A verified revision of a flow was turned on."),
+  taskOwnerChanged: {
+    type: "automation.flow.taskownerchanged", version: 1, resource: "automation.flow",
+    description: "An administrator changed who reviews a service flow's organization tasks.",
+    data: shape({ id, version: integer }, ["id", "version"]),
+  } satisfies EventDefinition,
   disabled: flowEvent("disabled", "A flow was turned off so its starter stops queuing runs."),
   deleted: {
     type: "automation.flow.deleted", version: 1, resource: "automation.flow",

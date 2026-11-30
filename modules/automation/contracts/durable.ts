@@ -9,6 +9,8 @@ import type { EventDefinition } from "@open-workspace/core/event";
  * that start again every so often (`schedule.every`) or some time after their last run ended (`schedule.after`).
  */
 
+export const announcementReviewStep = "automation.announcement.review";
+
 /** A length of time as the Open Workflow DSL writes it: an ISO 8601 duration, or its parts. */
 export type FlowDuration = string | { days?: number; hours?: number; minutes?: number; seconds?: number; milliseconds?: number };
 

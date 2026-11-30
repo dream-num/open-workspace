@@ -47,10 +47,10 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
     assert.ok(answer.ok);
   };
   const templates = (await ok("automation.template.list")).templates as { id: string; definition?: FlowDocument; missing?: string[] }[];
-  async function enable(id: string) {
+  async function enable(id: string, schedule?: FlowDocument["schedule"]) {
     const template = templates.find(row => row.id === id);
     assert.ok(template?.definition, JSON.stringify(template?.missing));
-    const flow = await ok("automation.flow.create", { definition: template.definition });
+    const flow = await ok("automation.flow.create", { definition: { ...template.definition, ...(schedule && { schedule }) } });
     await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
     return flow.id as string;
   }
@@ -76,8 +76,12 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   await ok("todos.item.complete", { item: finished.id });
   await ok("todos.item.create", { title: "Alice private budget" }, alice);
   await ok("office.document.create", { kind: "doc", name: "Release evidence", text: "Reviewed" });
-  await Promise.all([run(weekly), run(weekly)]);
+  // A seven-day interval after completion runs immediately when armed, then waits seven days.
+  // This first delivery comes from the scheduler's real timer, without a manual flow.run.
+  await enable("personal-weekly-report", { after: "P7D" });
   await t.waitFor(async () => assert.equal((await notices()).filter(note => note.report).length, 1), { timeout: 20000 });
+  await Promise.all([run(weekly), run(weekly)]);
+  assert.equal((await notices()).filter(note => note.report).length, 1);
   const report = (await notices()).find(note => note.report)!.report!;
   const reportText = await ok("office.doc.read", { id: report.id });
   for (const text of ["Review rollout checklist", "Prepare estimates", "Release evidence"]) assert.ok(reportText.includes(text), reportText);

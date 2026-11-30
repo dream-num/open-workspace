@@ -4,7 +4,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { describeSurface, surfaceDraftTarget, surfaceGeneration } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
-import { CONTEXT_PROTOCOL, GENERAL_CONTEXT, type ContextEnvelope } from "@open-workspace/core/surface";
+import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
 import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { answered, stopReading } from "./speech";
 
@@ -24,10 +24,9 @@ const ended = (run: RunView) => run.state === "done" || run.state === "failed" |
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** What the person has open now, as the envelope the server checks. */
-export async function captureContext(entry?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT | "private"): Promise<ContextEnvelope> {
+export async function captureContext(entry?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT): Promise<ContextEnvelope> {
   const workspaceId = (await whoIsHere())?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   const base = { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.getRandomValues(new Uint32Array(4)).join("-"), workspaceId, capturedAt: Date.now() } as const;
-  if (entry === "private") return { ...base, moduleId: "copilot", surfaceId: "#/chat/agent", providerId: GENERAL_CONTEXT, resources: [] };
   if (entry) return { ...base, moduleId: "admin", surfaceId: "#/setup", providerId: entry, resources: [] };
   return { ...base, ...describeSurface() };
 }
@@ -142,7 +141,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
    */
   async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, sources?: string[]) {
     const text = prompt.trim();
-    if (!text || (mode === "private" && !state.session) || (action && surfaceGeneration() !== checkedGeneration)) return;
+    if (!text || (mode === "private" && (!state.session || action)) || (action && surfaceGeneration() !== checkedGeneration)) return;
     // A new prompt ends whatever answer is being read aloud, at once.
     stopReading();
     const current = running(state);
@@ -156,9 +155,10 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       const setup = setupContext(state.turns[0]?.run.context?.providerId)
         ?? (mode === "identity" ? IDENTITY_CONTEXT : mode === "setup" ? SETUP_CONTEXT : undefined);
       const draftTarget = action === "draftChatReply" ? surfaceDraftTarget() : undefined;
-      const context = await captureContext(mode === "private" ? "private" : setup);
+      const context = mode === "private" ? undefined : await captureContext(setup);
       if (action && surfaceGeneration() !== checkedGeneration) return;
       if (action === "referenceDocuments" && sources) {
+        if (!context) return;
         const [open] = context.resources;
         if (!open) return;
         context.resources = [open, ...sources.map(id => ({ ...open, id }))];
@@ -172,7 +172,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       const box = action === "reviseSlideText" ? slideTextBox(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
-      const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), context });
+      const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), ...(context ? { context } : {}) });
       if (!state.turns.some(turn => turn.run.id === run.id)) set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
       follow(run.id);
     } catch (error) {

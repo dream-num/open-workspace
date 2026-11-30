@@ -210,7 +210,7 @@ test("a person receives private agent messages and continues the same Chat conve
   await ask.press("Enter");
   await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
   const kept = await api("copilot.session.read", { id: session });
-  expect(kept.turns.slice(-2).map((turn: { prompt: string; context: { resources: unknown[] } }) => [turn.prompt, turn.context.resources]))
+  expect(kept.turns.slice(-2).map((turn: { prompt: string; context?: { resources: unknown[] } }) => [turn.prompt, turn.context?.resources ?? []]))
     .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
 });
 
@@ -250,7 +250,7 @@ test("a sent agent voice note can be replayed after reload and followed up in te
     const note = await replayed.json();
     const player = turn.locator("audio");
     await expect(player).toBeVisible();
-    await expect.poll(() => player.evaluate(audio => audio.currentTime)).toBeGreaterThan(0);
+    await expect.poll(() => player.evaluate((audio: HTMLMediaElement) => audio.currentTime)).toBeGreaterThan(0);
     expect(note.mediaType).toBe("audio/wav");
     expect(Buffer.from(note.audio, "base64").subarray(0, 4).toString()).toBe("RIFF");
 

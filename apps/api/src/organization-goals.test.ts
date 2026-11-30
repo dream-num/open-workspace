@@ -43,8 +43,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   let occupyingSlot = false;
   const occupied = "Keep this synthetic writer slot busy.";
   const withdrawn = "This queued goal must never reach the provider.";
+  const inFlight = "Lodestar deadline while the file is shared?";
+  let reading = false;
+  let finishReading!: () => void;
+  const heldAnswer = new Promise<void>(resolve => { finishReading = resolve; });
   const model = await startModelStub({ async onChat(prompt: string) {
     if (prompt.includes(occupied)) { occupyingSlot = true; await hold; }
+    if (prompt.includes(inFlight)) { reading = true; await heldAnswer; }
   } });
   t.after(() => model.close());
   await site.database.accounts.addAdministrator("ada@example.com", Date.now());
@@ -115,6 +120,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     await ok("drive.access.revoke", { id: shared, subject: { kind: "chat.conversation", id: room.id } });
     assert.deepEqual(await ok("chat.agent.ask", question, colleague), { found: false, sources: [] });
     assert.equal(await phrases(), before, "the model received no passages after either revocation");
+    await ok("chat.file.grant", { conversation: room.id, files: [shared], to: "conversation", role: "viewer" });
+    const pending = site.capability("chat.agent.ask", { ...question, question: inFlight }, colleague);
+    try {
+      const untilRead = Date.now() + 5000;
+      while (!reading && Date.now() < untilRead) await wait(25);
+      assert.ok(reading, "the shared passage reached the provider");
+      await ok("drive.access.revoke", { id: shared, subject });
+    } finally { finishReading(); }
+    assert.notEqual((await pending).status, 200, "an answer in flight cannot return passages after revocation");
   });
   const goal = "Please summarize the private project brief in Drive.";
   const draft = "I can only read your addressed message. Please paste the information you want summarized.";

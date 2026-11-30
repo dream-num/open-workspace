@@ -8,7 +8,7 @@ import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { ChatRepository } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
-interface Question { conversation: string; address: string; question: string }
+type Question = { conversation: string; address: string; question: string };
 
 export function spaceQuestions(chat: Pick<Chat, "within" | "appOutside">, repository: ChatRepository,
   goals: () => OrganizationGoals | undefined, answers: () => SharedFileAnswers | undefined): Capability<Question> {

@@ -165,6 +165,9 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return (await repository.membershipsOf(user)).filter((entry) => entry.state === "active")
         .map(({ workspace, name, role }) => ({ id: workspace, name, role }));
     },
+    async administrators(workspace) {
+      return (await repository.members(workspace)).filter(member => member.state === "active" && administers(member.role)).map(member => member.userId).sort();
+    },
     async roles(workspace, userIds) {
       if (!userIds.length) return new Map();
       if (userIds.length === 1) {

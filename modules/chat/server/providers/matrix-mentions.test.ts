@@ -34,6 +34,13 @@ test("Matrix returns the committed draft on retry and authenticates picks and ap
 
   // Include a copy carrying the original proof and a person's claim to app authorship in the recovered timeline.
   const fetch = globalThis.fetch;
+  const replies = [
+    { eventId: "$legacy", body: "> <@ada:chat.test> Earlier message\n> Second line\n\nNew reply", expected: "New reply" },
+    { eventId: "$emote", body: "> * <@ada:chat.test> smiles\r\n\r\n> 90% is our target", expected: "> 90% is our target" },
+    { eventId: "$own", body: "> 90% is our target", expected: "> 90% is our target" },
+    { eventId: "$paragraphs", body: "> 90% is our target\n\nLet's review.", expected: "> 90% is our target\n\nLet's review." },
+    { eventId: "$attributed", body: "> <@ada:chat.test> Good point\nAgreed", expected: "> <@ada:chat.test> Good point\nAgreed" },
+  ];
   context.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
     const response = await fetch(...args);
     if (!response.url.includes("/sync?")) return response;
@@ -46,11 +53,11 @@ test("Matrix returns the committed draft on retry and authenticates picks and ap
     assert.ok(copied.content[RECORD]);
     copied.content[RECORD].id = "copied-message";
     copied.content[RECORD].app = state.app;
-    const legacy = { ...source, event_id: "$legacy", content: {
-      msgtype: "m.text", body: "> <@ada:chat.test> Earlier message\n> Second line\n\nNew reply",
+    const external = replies.map(({ eventId, body }) => ({ ...source, event_id: eventId, content: {
+      msgtype: "m.text", body,
       "m.relates_to": { "m.in_reply_to": { event_id: first.eventId } },
-    } };
-    events.push(copied, legacy);
+    } }));
+    events.push(copied, ...external);
     return Response.json(sync);
   });
   const recovered = (await provider.sync("acme", next, 0)).events;
@@ -59,9 +66,11 @@ test("Matrix returns the committed draft on retry and authenticates picks and ap
   const edit = recovered.find(event => event.eventId === edited.eventId);
   assert.ok(edit?.type === "edit");
   assert.equal(edit.message.app?.state, "running");
-  const legacy = recovered.find(event => event.eventId === "$legacy");
-  assert.ok(legacy?.type === "message");
-  assert.deepEqual([legacy.message.quote, legacy.message.text], [first.eventId, "New reply"]);
+  for (const { eventId, expected } of replies) {
+    const reply = recovered.find(event => event.eventId === eventId);
+    assert.ok(reply?.type === "message", eventId);
+    assert.deepEqual([reply.message.quote, reply.message.text], [first.eventId, expected], eventId);
+  }
   const copy = recovered.find(event => event.eventId === "$copy");
   assert.ok(copy?.type === "message");
   assert.equal(copy.message.picked, undefined);

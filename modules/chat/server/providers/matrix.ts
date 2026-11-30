@@ -295,13 +295,14 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const quoted = relates?.["m.in_reply_to"]?.event_id;
     if ((!relates?.rel_type || relates.rel_type === "m.thread") && typeof quoted === "string") {
       if (!relates?.is_falling_back) message.quote = quoted;
-      // Older Matrix clients copied the original into a >-prefixed fallback. Only our authorized preview may show it.
-      if (!content[RECORD] && message.text.startsWith("> ")) {
+      // Legacy fallbacks attribute the original to a Matrix user and separate it from the reply with a blank line.
+      if (!content[RECORD] && /^> (?:\* )?<@[^:\s>]+:[^\s>]+> /.test(message.text)) {
         const lines = message.text.split("\n");
         let start = 0;
         while (lines[start]?.startsWith("> ")) start++;
-        if (lines[start] === "") start++;
-        message.text = lines.slice(start).join("\n");
+        if (start < lines.length - 1 && (lines[start] === "" || lines[start] === "\r")) {
+          message.text = lines.slice(start + 1).join("\n");
+        }
       }
     }
     const record = content[RECORD] as { app?: ProviderMessage["app"]; pickProof?: unknown; audience?: unknown; audienceProof?: unknown } | undefined;

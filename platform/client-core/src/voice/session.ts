@@ -36,7 +36,7 @@ const DEVICE_START_MS = 10_000;
  * leaves the latest recognized words for review. With an engine on the device nothing heard and nothing recognized
  * leaves the page: the server is asked to start the session and told how it ended, and that is all (V4).
  */
-export function listen(request: VoiceSessionRequest, events: ListeningEvents): ListeningSession {
+export function listen(request: VoiceSessionRequest, events: ListeningEvents, input?: MediaStreamTrack): ListeningSession {
   const lifetime = new AbortController();
   let microphone: Microphone | undefined;
   let socket: WebSocket | undefined;
@@ -160,12 +160,13 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents): L
   async function start() {
     let openingMicrophone = true;
     try {
-      microphone = await openMicrophone(lifetime.signal, audio, () => fail("interrupted"));
+      microphone = await openMicrophone(lifetime.signal, audio, () => fail("interrupted"), input);
       if (terminal) { microphone.cancel(); return; }
       openingMicrophone = false;
       // Not tied to the session's lifetime: a start the server already answered must be heard, so that a session on
       // the device that was cancelled meanwhile is ended there too and does not count as one still listening.
-      const response = await fetch(VOICE_SESSIONS_ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
+      // A device recognizer may open its own default microphone. A supplied track must be the only source.
+      const response = await fetch(VOICE_SESSIONS_ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input ? { ...request, recognizers: [] } : request) });
       const answer = await response.json();
       if (terminal) {
         if (response.ok && (answer as VoiceSessionStart).engine !== "server") {
@@ -182,6 +183,7 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents): L
         // What was captured while the server was asked stays here; from now on nothing is kept to send.
         local = true;
         queue = [];
+        if (input) return fail("unavailable");
         addEventListener("pagehide", leave);
         if (stopping) {
           // Ended before the recognizer began: nothing was heard, and the session is closed as such.

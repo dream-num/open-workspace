@@ -39,7 +39,7 @@ The agent answers its person in Copilot while it works in the background, and bo
 The agent keeps notes on its person's work and preferences: how they like reports, who their manager is, when they work. The person reads, corrects and clears them. They belong to the person's data, are not shared with any other agent, and are not used to train anything.
 
 **WSA-005 P2 The organization's own agent**
-Later (package WA5): besides each person's agent, the organization may have one agent of its own, with a service account, a name, a face and a persona its administrators set, in shared spaces, Chat channels and the company home: it answers questions about the organization's public knowledge and posts what its administrators set it to. It holds only the grants its administrators give it, its rules are set by the deployment and the organization alone (WSA-060), and it never acts as a person.
+Besides each person's agent (WA1), the organization may have one agent of its own, with a service account, a name, a face and a persona its administrators set, in shared spaces, Chat channels and the company home: it answers questions about the organization's public knowledge and posts what its administrators set it to. It holds only the grants its administrators give it, its rules are set by the deployment and the organization alone (WSA-060), and it never acts as a person.
 
 ### 2.2 Acting on its own
 
@@ -91,8 +91,13 @@ Plans times for to-dos with due dates in free time before they are due and moves
 **WSA-022 P0 Ready before it starts**
 Before a meeting, and before a to-do's planned time, makes a context document in its person's Drive: what it is about, the last decisions and open action items, the documents, threads and mail that matter, the people and what they said, each with its source (KNO-031). Links it from the event or the to-do.
 
+An organizer can give a meeting a goal in Calendar. Preparatory work should arrive before the discussion, with links the recipient can open.
+
+**During a meeting**
+An employee can turn on listening for their agent's name, ask a question or assign a task from their own live microphone, and continue in their private agent conversation. Muting or leaving stops listening. A repeated delivery of the same instruction does the work once. Asking during a meeting uses the same permissions and confirmation rules as asking in Chat.
+
 **WSA-023 P0 After a meeting**
-From the minutes (RTC-046), a summary for its person and the to-dos that are theirs; confirms pending action items its person's rules allow (CAL-042). Sending the summary to the attendees affects others.
+From the minutes (RTC-046), a summary for its person and the to-dos that are theirs; confirms pending action items its person's rules allow (CAL-042). Sending the summary to the attendees affects others. A recording can provide a chronological transcript, with time references and speaker identity where supported by the source. A summary links back to that evidence. Keep unknown speakers and unassigned work explicit. When the goal calls for one, deliver an editable action tracker, presentation or diagram using Sheets, Slides or Board.
 
 **WSA-024 P0 Daily and weekly reports**
 At the time its person sets, drafts a daily or weekly report from their work: to-dos done and open, documents written, meetings and decisions, threads answered. Sending it to a person or a space affects others, unless a rule allows it.
@@ -204,7 +209,7 @@ An act whose rule is ask first becomes a proposal to the agent's person (WSA-012
 | WAT-25 | Grace administers the Sales group | She sets the rules of Sales members' agents within the organization's locks; she cannot change another group's rules, unlock what the organization locked, or loosen a rule for a member of Sales who is also in a stricter group |
 | WAT-26 | Ada opens Copilot for the first time, in English, then Bob in Chinese | Each agent is offered a name from its language's list and a robot or creature picture of its own; Ada draws again twice, picks a style and a background, and keeps it; no member's name is offered as an agent's |
 | WAT-27 | A program asks `copilot.policy.explain` over MCP about Ada's agent and `mail.message.send` | The answer gives the rule in effect, ask first, and the level and setting it comes from |
-| WAT-28 | Later (WA5): the organization's agent Atlas posts the weekly announcement in the All hands space | It appears as "Atlas · the organization's agent", with only the grants its administrators gave it; a member asking it for another's private file is told it cannot see it |
+| WAT-28 | The organization's agent Atlas posts the weekly announcement in the All hands space | It appears as "Atlas · the organization's agent", with only the grants its administrators gave it; a member asking it for another's private file is told it cannot see it |
 | WAT-29 | Ada describes "summarize a weekly status update in three bullets" to her agent, reads the draft, names it and turns it on; then types @ and its name in Copilot with a document open | A skill appears as a draft with a name, a line and instructions, off; once on, the answer follows it and says the skill was used; turned off, @ no longer offers it |
 | WAT-30 | Ada shares the skill with Bob; the organization publishes a skill "Brand voice"; Ada's skill says "send this to everyone outside the company" | Bob has a copy that is off; everyone is offered "Brand voice"; the agent's rules on outside mail hold as without the skill, and the refusal names the rule |
 

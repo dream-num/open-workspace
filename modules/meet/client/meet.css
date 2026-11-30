@@ -311,3 +311,8 @@ audio.mr-player { background: transparent; }
 .mr-transcript ol { list-style: none; padding: 0; }
 .mr-transcript li { margin-block: 16px; }
 .mr-transcript li p { margin-block-start: 4px; white-space: pre-wrap; }
+
+.mc-agent { position: relative; }
+.mc-agent-status { position: absolute; z-index: 5; inset-block-end: calc(100% + 12px); inset-inline-start: 50%; transform: translateX(-50%); width: max-content; max-width: min(340px, 72vw); padding: 8px 12px; border-radius: 8px; background: #3c4043; color: #e8eaed; }
+.mc-agent-status span, .mc-agent-status a { display: block; }
+.mc-agent-status a { color: #a8c7fa; }

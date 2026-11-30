@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { CallExits } from "@open-workspace/server-core/call-exits";
+import type { Calls } from "@open-workspace/server-core/calls";
+import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { usedSkillSchema } from "@open-workspace/core/skills";
 import { contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
@@ -153,9 +158,9 @@ const readAloudChoice: JsonSchema = {
 };
 const ownChoice = "Not a step of flows: whether answers are read aloud is a person's own choice for their ears.";
 
-export interface CapabilityParts { runs: Runs; contexts: Contexts; profiles: Profiles; models: ModelService; readAloud: ReadAloud }
+export interface CapabilityParts { calls?: Calls; media?: Pick<CallExits, "tracks">; runs: Runs; contexts: Contexts; profiles: Profiles; models: ModelService; readAloud: ReadAloud }
 
-export function copilotCapabilities({ runs, contexts, profiles, models, readAloud }: CapabilityParts): Capability[] {
+export function copilotCapabilities({ calls, media, runs, contexts, profiles, models, readAloud }: CapabilityParts): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], extra: Partial<Capability<Input>> = {}) => ({ definition, run, ...extra }) as Capability;
   // Saved command results can include the task's private prompt, question and answer.
   const authorizeRunResult: NonNullable<Capability<{ id: string }>["authorizeResult"]> = async ({ id }, caller) => { await runs.read(id, caller); };
@@ -213,6 +218,41 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
       },
       output: runTime,
     }, ({ text, ...ask }, call) => runs.readTime(text, ask, call)),
+
+    define<{ call: string; endpoint: string; utterance: string; generation?: number; prompt: string }>({
+      ...command, id: "copilot.meeting.ask", idempotent: true, effect: "external", openWorld: true,
+      channels: ["http", "cli"], leftOut: { mcp: "A meeting command is spoken by the employee at their connected microphone.", automation: "A flow cannot speak for a meeting participant." },
+      acts: [{ act: "run_once", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+      description: "Submit one addressed utterance from the employee's active meeting endpoint to their private Workspace Agent. Reuse the utterance ID when retrying. The answer and tool approvals stay in their private conversation.",
+      input: { type: "object", required: ["call", "endpoint", "utterance", "prompt"], additionalProperties: false, properties: {
+        call: { type: "string", minLength: 1, maxLength: 100 }, endpoint: { type: "string", minLength: 1, maxLength: 100 },
+        utterance: { type: "string", pattern: "^[A-Za-z0-9_-]{8,100}$" }, generation: { type: "integer", minimum: 0 },
+        prompt: { type: "string", minLength: 1, maxLength: 8000 },
+      } }, output: run,
+    }, async (input, caller) => {
+      requirePrivateChat(caller);
+      if (!calls || !media) throw new WorkspaceError("not_enabled", "Meeting calls are not available.");
+      const [call, person] = await Promise.all([calls.get(caller, input.call), calls.participant(caller, input.call)]);
+      if (call?.origin.type !== "meet.meeting" || call.state !== "active" || person?.admission !== "admitted" ||
+          person.user.id !== caller.actor.id || person.stopped.audio ||
+          !person.endpoints.some(endpoint => endpoint.id === input.endpoint && endpoint.state === "connected" && endpoint.mode === "publish"))
+        throw new WorkspaceError("forbidden", "Use your connected microphone in the active meeting.");
+      const published = await media.tracks(caller.workspace, call.id);
+      if (!published?.ready || published.over || !published.tracks.some(track => track.endpoint === input.endpoint &&
+          track.participant === person.id && track.source === "microphone" && !track.paused))
+        throw new WorkspaceError("forbidden", "Unmute your meeting microphone before asking your agent.");
+      const generation = input.generation ?? 0;
+      const key = [caller.workspace, caller.actor.id, input.call, input.endpoint, generation, input.utterance];
+      const id = "meeting-" + createHash("sha256").update(JSON.stringify(key)).digest("hex");
+      return runs.start({ session: personalAgentSession(caller.actor.id), prompt: input.prompt, input: "voice" }, caller, undefined, undefined, { run: id, generation, callId: call.id, meetingId: call.origin.id });
+    }, {
+      retainResult: false,
+      availability: async (caller) => {
+        if (!calls || !media) return { state: "not_enabled", reason: "Meeting calls are not available." };
+        const availability = await calls.available?.(caller);
+        return availability && availability.state !== "ready" ? availability : modelReady.availability(caller);
+      },
+    }),
 
     define<StartRun>({
       ...command, id: "copilot.run.start", idempotent: false, effect: "external", openWorld: true,

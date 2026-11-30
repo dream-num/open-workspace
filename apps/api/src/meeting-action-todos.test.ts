@@ -62,14 +62,24 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
   assert.deepEqual((await pending(bob)).map((item: { id: string }) => item.id), [report.id]);
   const notices = (await ok("notifications.notification.list", { app: "todos" }, bob)).notifications;
   assert.equal(notices.filter((notice: { resource?: { id: string } }) => notice.resource?.id === report.id).length, 1);
-  for (const [type, resource] of [["drive.file", recording], ["transcription.transcript", transcript], ["minutes.summary", summary]]) {
-    await app.database.access.putGrant("default", { type, resource, subject: { kind: "user", id: "bob" }, role: "viewer", grantedBy: "ada", grantedAt: Date.now() });
-  }
+  const shareEvidence = { ...request, user: "bob", shared: true };
+  assert.equal(draft.you.shareEvidence, true);
+  assert.notEqual((await app.capability("minutes.summary.share", shareEvidence, bob)).status, 200);
+  assert.equal((await app.capability("minutes.summary.share", { ...shareEvidence, expectedRevision: draft.revision + 1 }, ada)).status, 409);
+  await ok("minutes.summary.share", shareEvidence);
+  await ok("minutes.summary.share", shareEvidence);
   assert.deepEqual((await ok("todos.item.get", { item: report.id }, bob)).source, { type: "minutes.summary", id: summary,
     anchor: { kind: "action", id: "0", at: 1000 }, available: true });
   assert.equal((await ok("minutes.summary.get", { summary }, bob)).structuredResult[0].todo, report.id);
   assert.notEqual((await app.capability("minutes.summary.propose", request, bob)).status, 200);
-  await app.database.access.removeGrant("default", "transcription.transcript", transcript, { kind: "user", id: "bob" });
+  // A separately granted recording editor retains that role when the organizer takes back the source viewers.
+  await ok("drive.access.grant", { id: recording, subject: { kind: "user", id: "bob" }, role: "editor" });
+  await ok("minutes.summary.share", { ...shareEvidence, shared: false });
+  assert.deepEqual((await ok("todos.item.get", { item: report.id }, bob)).source, { type: "minutes.summary", available: false });
+  assert.equal((await ok("drive.access.explain", { id: recording }, bob)).role, "editor");
+  assert.notEqual((await app.capability("transcription.transcript.get", { transcript }, bob)).status, 200);
+  await ok("minutes.summary.share", shareEvidence);
+  await ok("drive.access.revoke", { id: recording, subject: { kind: "user", id: "bob" } });
   assert.deepEqual((await ok("todos.item.get", { item: report.id }, bob)).source, { type: "minutes.summary", available: false });
   await ok("todos.item.assign", { item: forecast.id, to: "grace" });
   assert.deepEqual((await pending(grace)).map((item: { id: string }) => item.id), [forecast.id]);

@@ -156,6 +156,27 @@ export const minutes: ServerModule = {
         return service.generate(ctx, transcript, expectedRevision, !!parent && parent.kind === requestKind && parent.state === "running");
       },
     };
+    const share: Capability<{ summary: string; expectedRevision: number; user: string; shared: boolean }> = {
+      definition: { ...common, id: "minutes.summary.share", channels: ["http", "cli"], kind: "command", effect: "write", requires: { scopes: ["write"] }, openWorld: false,
+        leftOut: { mcp: "People choose who may see a recording and its meeting notes.", automation: "A flow cannot grant access to meeting evidence." },
+        acts: [{ act: "share", resource: "minutes.summary", target: "summary", reaches: ["people"] }],
+        description: "Give one employee direct viewer access to these minutes, their full source transcript and recording, or remove their direct viewer grants on all three. Existing higher roles are preserved.",
+        input: object({ summary: id, expectedRevision: { type: "integer", minimum: 1 }, user: id, shared: { type: "boolean" } }), output: object({ summary: id }) },
+      async check({ summary }, ctx) {
+        if (!permissions.shareEvidence) throw new WorkspaceError("not_configured", "Meeting evidence sharing is unavailable.");
+        await permissions.shareEvidence(ctx, summary);
+        return [];
+      },
+      async run({ summary, expectedRevision, user, shared }, ctx) {
+        return services.get(MEETING_SUMMARIES).editAtomically(async store => {
+          const row = await store.get(ctx.workspace, summary);
+          if (!row || !permissions.shareEvidence) throw new WorkspaceError("not_found", "These minutes are unavailable.");
+          if (row.state !== "ready" || row.revision !== expectedRevision) throw new WorkspaceError("conflict", "Open the current finished minutes before changing access.");
+          await permissions.shareEvidence(ctx, summary, { user, shared });
+          return { summary };
+        });
+      },
+    };
     const get: Capability<{ summary: string }> = {
       definition: { ...read, id: "minutes.summary.get", acts: [{ act: "read", resource: "minutes.summary", target: "summary" }],
         description: "Read a meeting summary you may open, while you can still read the originating transcript and recording. Each recorded item cites its supporting passages and recording times.",
@@ -166,6 +187,8 @@ export const minutes: ServerModule = {
         const current = { summary, expectedRevision: result.revision, item: 0, text: "Check permission" };
         const [edit, download] = await Promise.all([registry.check("minutes.summary.edit", current, ctx), registry.check("minutes.summary.export", { summary }, ctx)]);
         const you = { edit: result.structuredResult.length > 0 && !edit.refusal, export: !download.refusal };
+        if (permissions.shareEvidence && !edit.refusal && !(await registry.check(share.definition.id, { summary, expectedRevision: result.revision, user: ctx.actor.id, shared: true }, ctx)).refusal)
+          Object.assign(you, { shareEvidence: true });
         const todos = meetingTasks();
         const actions = todos && actionProposals(result);
         if (todos && actions?.length) {
@@ -215,6 +238,6 @@ export const minutes: ServerModule = {
         return { canGenerate: !allowed.refusal };
       },
     };
-    return { capabilities: [requestNotes, generate, get, find, edit, exportText, notify, propose], status: () => ({ citations: true }) };
+    return { capabilities: [requestNotes, generate, get, find, edit, exportText, notify, propose, share], status: () => ({ citations: true }) };
   },
 };

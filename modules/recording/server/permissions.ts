@@ -3,6 +3,7 @@ import { atLeast, type Action, type Role } from "@open-workspace/core/access";
 import { mayRecord, type ArtifactAction } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { fileRef } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Authorization } from "@open-workspace/server-core/authorization";
@@ -75,10 +76,16 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
       const key = JSON.stringify([source.type, source.id]);
       if (seen.has(key)) throw denied();
       seen.add(key);
+      const parent = artifactTypes.includes(source.type as ArtifactType) ? await placement(source) : undefined;
+      // A filed recording is shared by its current Drive authority, including protection and folder policy.
+      if (parent?.file && documents) {
+        await auth.check(ctx, fileRef(ctx.workspace, parent.file), "share");
+        return;
+      }
       const sourceReach = await auth.check(ctx, source, "share");
-      if (!artifactTypes.includes(source.type as ArtifactType)) return;
+      if (!parent) return;
       if (!atLeast(sourceReach.role, "manager")) throw denied();
-      source = (await placement(source)).source;
+      source = parent.source;
     }
   }
   const callRef = (workspace: string, id: string) => ({ workspace, type: "rtc.call", id });
@@ -118,6 +125,27 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
         operation.resourceRevision = item.revision;
         await allowed(context, item, action);
       });
+    },
+    async shareEvidence(context, summary, change) {
+      if (context.actor.kind !== "person" || context.actor.agent || context.delegation) throw denied();
+      const notes = await placement({ workspace: context.workspace, type: minutes, id: summary });
+      await allowed(context, notes, "minutes.share");
+      if (notes.source.type !== transcript) throw hidden();
+      const text = await placement(notes.source);
+      if (text.source.type !== recording) throw hidden();
+      const audio = await placement(text.source);
+      if (!change) return;
+      const { user, shared } = change;
+      if (shared && !(await memberships.of(user)).some(member => member.id === context.workspace && member.role !== "guest"))
+        throw new WorkspaceError("invalid_input", "Choose a current employee of this organization.");
+      const subject = { kind: "user" as const, id: user };
+      for (const resource of [audio.file ? fileRef(context.workspace, audio.file) : audio.resource, text.resource, notes.resource]) {
+        const access = await auth.access(context, resource);
+        if (access.owner === user) continue;
+        const direct = access.grants.find(grant => !grant.inherited && grant.subject.kind === "user" && grant.subject.id === user);
+        if (shared && !direct) await auth.grant(context, resource, subject, "viewer");
+        if (!shared && direct?.role === "viewer") await auth.revoke(context, resource, subject);
+      }
     },
     async job(context, resource, action) {
       const operation: Operation = {};

@@ -16,6 +16,8 @@ An organization can enable **Automatically take meeting notes**. After the origi
 
 Selecting Meeting minutes installs Transcription and AI models. Minutes refer to the transcript as evidence.
 
+The [documents skill](../../protocols/mcp/skills/documents/SKILL.md) shows a person's agent how to make a separate native action tracker, presentation or whiteboard from minutes the person may export. Run `node --test --test-concurrency=1 tests/verification/meet/office-deliverables.mts` to exercise the employee's MCP connection, the supporting passages, and the resulting file contents and access on SQLite and PostgreSQL. This drill uses synthetic speech and model responses.
+
 ## Verify private model minutes
 
 Install the [optional model service](../../services/llm/README.md) dependencies, set `WORKSPACE_LLM_DIRECTORY` to the directory containing its pinned Qwen chat weights, and provide the usual disposable PostgreSQL fixture. Run `node --test --test-concurrency=1 tests/verification/meet/native-minutes.mts` from the workspace root. On SQLite and PostgreSQL the drill supplies one known transcript passage, generates minutes with the actual private CPU model, checks the cited recording time over HTTP and MCP, saves a native Doc, and verifies that a second member cannot read either artifact. The [native speech drill](../transcription/README.md) covers audio recognition separately.

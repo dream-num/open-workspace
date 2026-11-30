@@ -1,0 +1,37 @@
+.cp-call {
+  position: fixed;
+  z-index: 110;
+  inset-block-start: 4.5rem;
+  inset-inline-end: 1rem;
+  width: min(21rem, calc(100vw - 2rem));
+  box-sizing: border-box;
+  padding: 1rem;
+  color: var(--ow-color-on-surface);
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: 1rem;
+  box-shadow: 0 4px 16px #0002;
+  text-align: start;
+  white-space: normal;
+}
+.cp-call p, .cp-call-settings p { margin: .4rem 0; }
+.cp-call a, .cp-call button, .cp-call-form button {
+  display: inline-flex;
+  align-items: center;
+  margin: .35rem .45rem .15rem 0;
+  min-height: 2rem;
+  border: none;
+  border-radius: 1rem;
+  padding: .3rem .8rem;
+  color: var(--ow-color-primary);
+  background: var(--ow-color-surface-container);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: none;
+}
+.cp-call button:disabled, .cp-call-form button:disabled { opacity: .55; cursor: default; }
+.cp-call textarea, .cp-call-form select, .cp-call-form input[type="datetime-local"] { width: 100%; box-sizing: border-box; }
+.cp-call-settings { position: relative; font-size: .9rem; }
+.cp-call-settings summary { cursor: pointer; }
+.cp-call-form fieldset { display: grid; gap: .65rem; padding: .6rem 0; border: 0; }
+.cp-call-form label { display: block; }

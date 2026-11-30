@@ -52,6 +52,12 @@ let turn = 0;
 /** How many views show the conversation: nothing is read by itself to a person who is not looking at it. */
 const attending = new Map<symbol, number>();
 let speakingFor: symbol | undefined;
+/** A live call reads its own new answers without changing the person's read-aloud preference. */
+let callConversation: symbol | undefined;
+export function followCallAnswers(owner: symbol) {
+  callConversation = owner;
+  return () => { if (callConversation === owner) callConversation = undefined; };
+}
 
 const synthesis = () => typeof speechSynthesis === "undefined" ? undefined : speechSynthesis;
 
@@ -106,13 +112,22 @@ export function stopReading() {
 }
 
 /** Reads one answer aloud: by the person's act, or by `answered` below for their saved choice. */
-export async function read(run: { id: string; answer: string }, owner: symbol) {
+export function read(run: { id: string; answer: string }, owner: symbol) {
+  return speak(run, owner, "copilot.run.speak");
+}
+
+/** The server derives the invitation's opening from the owner's current notice. */
+export function readCallOpening(id: string, deviceGreeting: string, owner: symbol) {
+  return speak({ id, answer: deviceGreeting }, owner, "copilot.agent.call.speak");
+}
+
+async function speak(run: { id: string; answer: string }, owner: symbol, capability: string) {
   stopReading();
   speakingFor = owner;
   const mine = ++turn;
   // What the workspace last said holds through a reading; only what is read changes.
   const kept = () => ({ available: state.available, choice: state.choice });
-  const fail = (problem: ReadingProblem, reason?: string) => { if (mine === turn) { speaking = undefined; set({ ...kept(), run: run.id, problem, ...(reason ? { reason } : {}) }); } };
+  const fail = (problem: ReadingProblem, reason?: string) => { if (mine === turn) { speaking?.stop(); speaking = undefined; set({ ...kept(), run: run.id, problem, ...(reason ? { reason } : {}) }); } };
   const ended = () => { if (mine === turn) { speaking = undefined; set(kept()); } };
   set({ ...kept(), run: run.id, phase: "loading" });
   const available = await refreshReading();
@@ -121,12 +136,12 @@ export async function read(run: { id: string; answer: string }, owner: symbol) {
   const engine = available.engine;
   try {
     if (engine === "server") {
-      const spoken = await callCapability<SpokenAnswer>("copilot.run.speak", { id: run.id });
+      const spoken = await callCapability<SpokenAnswer>(capability, { id: run.id });
       if (mine !== turn) return;
       const bytes = Uint8Array.from(atob(spoken.audio), (character) => character.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: spoken.mediaType }));
       const audio = new Audio(url);
-      speaking = { stop() { audio.pause(); audio.removeAttribute("src"); URL.revokeObjectURL(url); } };
+      speaking = { stop() { audio.onended = audio.onerror = null; audio.pause(); audio.removeAttribute("src"); URL.revokeObjectURL(url); } };
       audio.onended = () => { URL.revokeObjectURL(url); ended(); };
       audio.onerror = () => { URL.revokeObjectURL(url); fail("failed"); };
       await audio.play();
@@ -157,7 +172,7 @@ export async function read(run: { id: string; answer: string }, owner: symbol) {
 
 /** An answer arrived while its person follows the conversation: it is read if they chose to have answers read. */
 export function answered(run: { id: string; answer: string }, owner: symbol) {
-  if (attending.has(owner) && state.choice?.readAloud && run.answer.trim()) void read(run, owner);
+  if (owner !== callConversation && attending.has(owner) && state.choice?.readAloud && run.answer.trim()) void read(run, owner);
 }
 
 /** Saves the person's choice of having each new answer read aloud; a choice turned off ends the reading. */

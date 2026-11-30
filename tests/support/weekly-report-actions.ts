@@ -4,8 +4,8 @@ import { finishedRecording } from "../../apps/api/src/transcription.testing.ts";
 import { weeklyReportMeeting as meeting } from "./weekly-report-meeting.ts";
 
 /** Use the same two voices, original object, source ids and business clock as the transcript desktop drill. */
-export async function weeklyReportActions(db: WorkspaceDatabase, data: string, owner: string, workspace: string, port: number, additionalActions: object[] = []) {
-  const { id } = await finishedRecording(db, data, owner, workspace, { audio: await readFile(meeting.audio), durationMs: meeting.durationMs });
+export async function weeklyReportActions(db: WorkspaceDatabase, storage: Parameters<typeof finishedRecording>[1], owner: string, workspace: string, port: number, additionalActions: object[] = []) {
+  const { id } = await finishedRecording(db, storage, owner, workspace, { audio: await readFile(meeting.audio), durationMs: meeting.durationMs });
   const row = await db.recordings.get(workspace, id);
   if (!row || !await db.recordings.atomically(store => store.put({ ...row, revision: row.revision + 1,
     startedAt: meeting.startedAt, originTimeZone: meeting.timeZone }, row.revision))) throw new Error("Could not set the meeting clock.");

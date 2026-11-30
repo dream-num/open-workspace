@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createConversation, personalAgentSession } from "./conversation.ts";
+import { createTimeService, type ITimeService } from "@open-workspace/intl/time";
+import { defineDueReminders } from "./due-reminders.ts";
 import { selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -146,6 +148,7 @@ export interface WorkOptions {
   memberships?: Pick<Memberships, "of" | "partnerForWork">;
   documents?: Pick<Documents, "metadata">;
   localize?: LocalizationResolver;
+  time?: ITimeService;
   ensureConversationAgent?(context: ExecutionContext): Promise<{ id: string }>;
   now?: () => number;
 }
@@ -197,8 +200,9 @@ export function createWork(options: WorkOptions) {
   const { repository, registry, models, configuration, events, notifications, tasks } = options;
   const now = options.now ?? Date.now;
   const routines = new Map<string, Routine>();
+  const time = options.time ?? createTimeService();
   const conversation = createConversation({
-    repository, registry, models, events, tasks, notifications, now, contextFor: (workspace, person) => personContext(workspace, person),
+    repository, registry, models, events, tasks, notifications, now, time, contextFor: (workspace, person) => personContext(workspace, person),
     active: async (context, work) => !await idleBecause(context, work),
     waiting: async id => (await options.requests?.standing(id))?.state === "waiting",
     ensureAgent: async context => {
@@ -648,6 +652,7 @@ export function createWork(options: WorkOptions) {
     if (person !== input.person) throw new WorkspaceError("forbidden", "A wake runs as the agent's own person.");
     const agent = await agentOf(workspace, person);
     if (!agent) return { skipped: "This person has no agent yet." };
+    context.localization ??= await options.localize?.(subjectOf(context));
     const work = await workOf(workspace, person, zoneOf(context));
     const scheduled = input.reason === "schedule";
     const next = async (hours = true) => scheduled ? plan(context, now(), hours).catch(() => undefined) : undefined;
@@ -858,6 +863,24 @@ export function createWork(options: WorkOptions) {
       // Batch work: conversations never wait behind it (WSA-055). One organization takes at most two at once.
       tasks.defineQueue({ name: QUEUE, concurrency: 4, timeoutMs: 10 * MINUTE, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2, breaker: { failures: 5, cooldownMs: MINUTE } });
       conversation.define();
+      const reminder = defineDueReminders({ registry, time, tasks, queue: QUEUE, now, active: conversation.active,
+        localized: async context => ({ ...context, localization: await options.localize?.(subjectOf(context)) ?? context.localization }),
+        acting: async context => {
+          const acting = await actingFor(context, context.correlationId ?? context.requestId);
+          await options.agents.prepare(acting);
+          return acting;
+        },
+        async deliver(context, due, id, discoveredAt) {
+          if (!await conversation.active(context)) return;
+          await repository.atomically(async store => {
+            const agent = await store.agent(context.workspace, context.actor.id);
+            const work = await store.work(context.workspace, context.actor.id);
+            if (!agent || work?.conversationClearedAt !== undefined && discoveredAt <= work.conversationClearedAt) return;
+            await conversation.deliver(store, context, agent.id, { id, at: now(), kind: "work", due }, "work");
+          });
+        },
+      });
+      routines.set(reminder.id, reminder);
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
       tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
       tasks.define({ kind: PARTNER_WORK, queue: QUEUE, description: "Offer the inviter a shared to-do after the accepted partner arrives.", run: partnerProposal });

@@ -125,7 +125,7 @@ Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-work
 | WAT-20 | A routine losing access: one failure with a button, paused after five, resumed with access | `server/work.test.ts`, with a routine of the test's: the routines are WA3's |
 | WAT-21 | The model connection down: retried with backoff, one notice, nothing lost | `server/work.test.ts` |
 
-Left for WA3: the routines themselves (`Routine` in `server/work.ts`), and with them the failures a person meets on the Agent page in practice.
+The first WA3 routine uses the employee's local date, Calendar working hours and private Chat. A durable delivery task per employee, to-do and due date rechecks completion, ownership, deadline and proactive settings. Concurrent wakes and a cleared conversation share the same delivery key. The worker, both databases and the desktop link are covered by [the work tests](server/work.test.ts), [the API scenario](../../apps/api/src/agent-work.test.ts) and [the browser scenario](../../tests/agent-due-reminder.spec.ts).
 
 ## AP4: Feeding My agents
 

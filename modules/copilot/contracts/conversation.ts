@@ -10,6 +10,7 @@ export interface AgentNotice {
   kind: "proposal" | "work";
   title: string;
   minutes?: { recording: string; points: string[] };
+  todo?: { id: string; title: string };
   request?: string;
 }
 

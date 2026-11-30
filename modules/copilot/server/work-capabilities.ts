@@ -35,6 +35,7 @@ const invitation: JsonSchema = { type: "object", required: ["id", "session", "st
   id: { type: "string" }, session: { type: "string" }, state: { enum: [...agentCallStates] }, createdAt: { type: "integer" }, expiresAt: { type: "integer" },
 } };
 const notice: JsonSchema = { type: "object", required: ["id", "kind", "at", "title"], properties: {
+  todo: { type: "object", required: ["id", "title"], properties: { id: { type: "string" }, title: { type: "string" } } },
   id: { type: "string" }, kind: { enum: ["proposal", "work"] }, at: { type: "integer" }, title: { type: "string" },
   minutes: { type: "object", required: ["recording", "points"], properties: { recording: { type: "string" }, points: { type: "array", items: { type: "string" } } } }, request: { type: "string" },
 } };

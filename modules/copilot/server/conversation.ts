@@ -13,6 +13,8 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
 import { notificationTexts } from "./notification-texts.ts";
 import { dayOf } from "./hours.ts";
 import type { CopilotRepository, StoredNotice, StoredWork } from "./repository.ts";
+import type { ITimeService } from "@open-workspace/intl/time";
+import { currentDueTodo } from "./due-reminders.ts";
 
 export const privateChatPrefix = "agent-chat-";
 export const personalAgentSession = (person: string) => privateChatPrefix + createHash("sha256").update(person).digest("hex");
@@ -38,7 +40,7 @@ export async function updatePersonalWork(store: CopilotRepository, work: StoredW
 
 export function createConversation(options: {
   repository: CopilotRepository; registry: Pick<CapabilityRegistry, "execute">; events?: Events; tasks?: Tasks; notifications?: Notifications;
-  models: Pick<ModelService, "speak">; now(): number;
+  models: Pick<ModelService, "speak">; now(): number; time: ITimeService;
   active(context: ExecutionContext, work: StoredWork): Promise<boolean>;
   contextFor(workspace: string, person: string): ExecutionContext;
   waiting?(id: string): Promise<boolean>;
@@ -60,6 +62,7 @@ export function createConversation(options: {
   }
 
   function messageId(entry: StoredNotice) {
+    if (entry.due) return "copilot.notify.conversation.due";
     return "copilot.notify.conversation." + (entry.kind === "proposal" ? "proposal" : entry.scheduled ? "callback" : "work");
   }
 
@@ -67,6 +70,7 @@ export function createConversation(options: {
     const event = entry.calendarEvent ? await calendar(context, entry.calendarEvent) : undefined;
     const texts = notificationTexts[context.localization?.uiLocale ?? "en-US"] ?? notificationTexts["en-US"];
     const title = texts[messageId(entry)];
+    const todo = entry.due ? await currentDueTodo(registry, context, options.time, entry.due) : undefined;
     let minutes: AgentNotice["minutes"];
     if (entry.minutes) {
       try {
@@ -78,7 +82,7 @@ export function createConversation(options: {
       }
     }
     return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title,
-      ...(minutes && { minutes }), ...(entry.request ? { request: entry.request } : {}) };
+      ...(minutes && { minutes }), ...(todo && { todo }), ...(entry.request ? { request: entry.request } : {}) };
   }
 
   async function invitation(context: ExecutionContext, work: StoredWork) {

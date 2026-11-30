@@ -11,7 +11,7 @@ import AgentCallSettings from "./AgentCallSettings";
 import { Conversation } from "./Conversation";
 import { usePrivateThread } from "./private-thread";
 
-const minutesEvents = ["minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed"];
+const sourceEvents = ["minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed", "todos.item.changed", "todos.item.assigned", "todos.item.completed", "todos.item.deleted", "todos.list.deleted"];
 
 function Recorder({ session, generation, sent }: { session: string; generation?: number; sent(): Promise<void> }) {
   const t = useT();
@@ -79,10 +79,10 @@ export default function PrivateConversation() {
     if (event.type === copilotSessionRemoved && event.subject !== conversation?.session) return;
     void load();
   }, () => void load());
-  const showsMinutes = conversation?.notices.some(notice => notice.minutes) ?? false;
-  useLiveEvents(showsMinutes ? minutesEvents : [], () => void load());
+  const showsSource = conversation?.notices.some(notice => notice.minutes || notice.todo) ?? false;
+  useLiveEvents(showsSource ? sourceEvents : [], () => void load());
   useEffect(() => {
-    if (!showsMinutes) return;
+    if (!showsSource) return;
     const refresh = () => { if (!document.hidden) void load(); };
     // Revocation can also remove the right to receive the source's change event.
     const timer = window.setInterval(refresh, 30_000);
@@ -93,7 +93,7 @@ export default function PrivateConversation() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [showsMinutes, load]);
+  }, [showsSource, load]);
   const failure = error || (!thread.ready && thread.error);
   return <section className="cp-agent-thread" aria-label={t("copilot.agent.title")}>
     <header className="cp-agent-heading"><h1>{t("copilot.agent.title")}</h1>

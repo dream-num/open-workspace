@@ -55,8 +55,8 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     const draft = page.getByRole("textbox", { name: "Message", exact: true });
     await draft.fill(original);
     const probe = page.waitForRequest(req => req.url().endsWith("/copilot.context.resolve") && req.postDataJSON()?.context?.providerId === "chat.conversation");
-    await page.getByRole("button", { name: "Ask Copilot" }).click();
-    const panel = page.getByRole("complementary", { name: "Ask Copilot" });
+    await page.locator('button[data-panel="copilot"]').click();
+    const panel = page.getByRole("complementary", { name: /^Ask / });
     const envelope = (await probe).postDataJSON().context;
     expect(envelope.resources).toEqual([{ type: "chat.conversation", id: room.id, workspace: "default" }]);
     expect(JSON.stringify(envelope)).not.toContain(source);
@@ -185,7 +185,7 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
       await panel.getByRole("button", { name: "Close" }).click();
       await navigate(room.id);
       await expect(page.getByRole("log", { name: "Messages" })).toContainText("Monday delivery meeting");
-      await page.getByRole("button", { name: "Ask Copilot" }).click();
+      await page.locator('button[data-panel="copilot"]').click();
       const selected = panel.getByText("Summarize with attached Docs", { exact: true });
       await expect(selected).toBeVisible();
       await selected.scrollIntoViewIfNeeded();

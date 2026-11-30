@@ -34,8 +34,8 @@ test("the worksheet assistant asks for a smaller range when it cannot read all t
       await page.goto(site.origin + "/#/file/" + id);
       const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
       await grid.click({ position: { x: 76, y: 35 } });
-      await page.getByRole("button", { name: "Ask Copilot" }).click();
-      const side = page.getByRole("complementary", { name: "Ask Copilot" });
+      await page.locator('button[data-panel="copilot"]').click();
+      const side = page.getByRole("complementary", { name: /^Ask / });
       const restart = side.getByRole("button", { name: "New conversation" });
       if (await restart.isVisible()) await restart.click();
       await script();

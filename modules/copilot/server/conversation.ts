@@ -91,7 +91,7 @@ export function createConversation(options: {
     return current;
   }
 
-  async function deliver(store: CopilotRepository, context: ExecutionContext, agent: string, entry: StoredNotice, trigger: "work" | "proposal" | "time", version?: number) {
+  async function deliver(store: CopilotRepository, context: ExecutionContext, agent: { id: string; name: string }, entry: StoredNotice, trigger: "work" | "proposal" | "time", version?: number) {
     const work = await workOf(store, context);
     if (work.conversationClearedAt !== undefined && entry.at <= work.conversationClearedAt) return;
     const settings = work.calling ?? defaultCalling;
@@ -100,7 +100,7 @@ export function createConversation(options: {
     const session = personalAgentSession(context.actor.id);
     if (await store.notice(context.workspace, session, entry.id)) return;
     const previous = await store.session(context.workspace, session);
-    await store.putSession({ id: session, workspace: context.workspace, user: context.actor.id, title: "Workspace Agent", createdAt: previous?.createdAt ?? entry.at, updatedAt: Math.max(entry.at, previous?.updatedAt ?? 0) });
+    await store.putSession({ id: session, workspace: context.workspace, user: context.actor.id, title: agent.name, createdAt: previous?.createdAt ?? entry.at, updatedAt: Math.max(entry.at, previous?.updatedAt ?? 0) });
     if (!await store.addNotice(context.workspace, session, entry)) return;
     const until = entry.at + CALL_DEFAULTS.ringSeconds * 1000;
     const open = work.invitation;
@@ -112,7 +112,7 @@ export function createConversation(options: {
       app: "copilot", category: "message", recipients: [context.actor.id], includeActor: true,
       key: `copilot.private:${context.actor.id}:${entry.id}`, title: { id: messageId(entry) }, link: "/#/chat/agent",
     });
-    await changed(context, agent);
+    await changed(context, agent.id);
   }
 
   async function schedule(context: ExecutionContext, calling: AgentCallingSettings) {
@@ -140,7 +140,7 @@ export function createConversation(options: {
           const work = await workOf(store, context);
           const agent = await store.agent(context.workspace, context.actor.id);
           if (!agent) return;
-          await deliver(store, context, agent.id, { id: "callback-" + createHash("sha256").update(JSON.stringify([context.workspace, input.person, input.version])).digest("hex"), kind: "work", at: input.at, scheduled: true,
+          await deliver(store, context, agent, { id: "callback-" + createHash("sha256").update(JSON.stringify([context.workspace, input.person, input.version])).digest("hex"), kind: "work", at: input.at, scheduled: true,
             ...(work.calling?.calendarEvent ? { calendarEvent: work.calling.calendarEvent } : {}) }, "time", input.version);
         });
       } });

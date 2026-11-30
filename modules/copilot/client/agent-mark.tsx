@@ -1,13 +1,13 @@
-import { Assistant } from "@open-workspace/client-core/ui/icons";
+import type { AppMarkProps, IdentityProps } from "@open-workspace/client-core/apps";
 import { AgentFaceView } from "./face";
 import { useAgent } from "./agent-store";
 
-/*
- * The Agent entry's mark in the launcher (WAT-19): its person's agent's face, still, as decision 0061 has it where the
- * face is small; Copilot's mark until the agent is read.
- */
-export function AgentLauncherMark({ size }: { size: number }) {
+export function PersonalIdentity({ children }: IdentityProps) {
   const { agent } = useAgent();
-  if (!agent) return <Assistant size={size}/>;
-  return <AgentFaceView face={agent.face} seed={agent.id} size={size} still label={agent.label}/>;
+  return children(agent && { id: agent.id, name: agent.name, active: agent.state === "active" });
+}
+
+export function PersonalAgentMark({ size, state }: AppMarkProps) {
+  const { agent } = useAgent();
+  return agent && <AgentFaceView face={agent.face} seed={agent.id} size={size} state={state} still={agent.state === "suspended"} label={agent.label}/>;
 }

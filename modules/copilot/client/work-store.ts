@@ -47,11 +47,8 @@ export function useAsked(agent: string | undefined) {
   return { asked, load };
 }
 
-/** The person's agent's name and whether proactive mode is on, kept for the launcher's entry (WAT-19). */
-export const launcherAgent: { name?: string; on?: boolean } = {};
+/** Whether the launcher offers the agent's proactive work page (WAT-19). */
 export async function agentOffered(): Promise<boolean> {
   const status = await callCapability<AgentStatus>("copilot.agent.status");
-  launcherAgent.name = status.agent.name;
-  launcherAgent.on = status.proactive.on;
   return status.proactive.on;
 }

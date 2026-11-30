@@ -351,7 +351,7 @@ export function createWork(options: WorkOptions) {
         const proposal = entry.outcome === "proposed";
         const event = made?.type === "calendar.event" ? made.id :
           entry.capability.startsWith("calendar.event.") && typeof input.event === "string" ? input.event : undefined;
-        await conversation.deliver(store, context, agent.id, {
+        await conversation.deliver(store, context, agent, {
           id: (proposal ? "proposal-" : "work-") + (entry.confirmation ?? entry.request ?? stored.id),
           at: stored.at, kind: proposal ? "proposal" : "work", ...(entry.run ? { sourceRun: entry.run } : {}), ...(proposal && entry.confirmation ? { request: entry.confirmation } : {}),
           ...(event ? { calendarEvent: event } : {}),
@@ -692,7 +692,7 @@ export function createWork(options: WorkOptions) {
           const summary = item.source.resource;
           if (active && item.recording && summary?.type === "minutes.summary") {
             // The private reader resolves the current revision. Notifications and the queue carry no meeting text.
-            await conversation.deliver(store, context, agent.id, { id: "minutes-" + item.id, at: item.at, kind: "work",
+            await conversation.deliver(store, context, agent, { id: "minutes-" + item.id, at: item.at, kind: "work",
               minutes: { summary: summary.id, recording: item.recording } }, "work");
           }
           await store.takeInbox(workspace, person, [item.id]);
@@ -741,7 +741,7 @@ export function createWork(options: WorkOptions) {
               // A proposal or completed action already tells the person what this run did. Keep that as the latest context.
               const delivered = await store.notices(workspace, personalAgentSession(person), 50);
               if (!delivered.some(notice => notice.sourceRun === ended.id))
-                await conversation.deliver(store, context, agent.id, { id, at: now(), kind: "work", ...(event ? { calendarEvent: event.id } : {}) }, "work");
+                await conversation.deliver(store, context, agent, { id, at: now(), kind: "work", ...(event ? { calendarEvent: event.id } : {}) }, "work");
             }
             await store.takeInbox(workspace, person, prompt.items);
           });

@@ -57,7 +57,7 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
     await page.getByRole("tab", { name: "Steps", exact: true }).click();
     await expect(page.getByRole("heading", { name: "A model for speech" })).toBeVisible();
     await help.click();
-    const field = pane.getByRole("textbox", { name: "Ask Copilot" });
+    const field = pane.getByRole("textbox", { name: /^Ask / });
     await field.fill(`Create Sales and Support. Invite ${addresses.join(", ")}.`);
     await field.press("Enter");
     const dialog = pane.getByRole("alertdialog");
@@ -76,7 +76,7 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
     expect((await read("organization.invitation.list")).map((invitation: { email: string }) => invitation.email).sort()).toEqual(addresses);
     await page.goto(server.origin + "/#/admin/p/copilot.setup");
     await expect(page.getByRole("heading", { name: "Setup help" })).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Ask Copilot" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: /^Ask / })).toBeVisible();
 
     // A reply from a setup turn that finishes after leaving Admin stays silent while ordinary Copilot is visible.
     const call = async (id: string, input: object) => {
@@ -90,7 +90,7 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
         { toolCalls: [{ name: "organization_group_save", arguments: { name: "Finance" } }] },
         { text: "The setup group stays unchanged." }, { text: "Here is the regular answer." },
       ] }) });
-    const adminField = page.getByRole("textbox", { name: "Ask Copilot" });
+    const adminField = page.getByRole("textbox", { name: /^Ask / });
     await adminField.fill("Set up a Finance group.");
     await adminField.press("Enter");
     const pending = page.getByRole("alertdialog");
@@ -99,12 +99,12 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
     const run = await page.locator(".cp-turn").filter({ has: pending }).getAttribute("data-run");
     expect(link).toBeTruthy();
     await page.evaluate(() => { location.hash = "/copilot"; });
-    const ordinary = page.getByRole("main", { name: "Ask Copilot" });
-    await expect(ordinary.getByRole("textbox", { name: "Ask Copilot" })).toBeVisible();
+    const ordinary = page.getByRole("main", { name: /^Ask / });
+    await expect(ordinary.getByRole("textbox", { name: /^Ask / })).toBeVisible();
     await expect(ordinary.getByText("Set up a Finance group.")).toHaveCount(0);
     await call("workspace.request.decide", { id: link!.split("/").at(-1), decision: "decline" });
     await expect.poll(async () => (await call("copilot.run.read", { id: run })).run.state).toBe("done");
-    const regularField = ordinary.getByRole("textbox", { name: "Ask Copilot" });
+    const regularField = ordinary.getByRole("textbox", { name: /^Ask / });
     await regularField.fill("Reply to this regular conversation.");
     await regularField.press("Enter");
     await expect.poll(async () => (await voiceFixture(page)).said.map(item => item.text)).toEqual(["Here is the regular answer."]);

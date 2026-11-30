@@ -8,7 +8,7 @@ import type { CallDevice } from "./AgentCallHeader";
 import { usePrivateThread } from "./private-thread";
 import { followCallAnswers, read, readCallOpening, stopReading, useReading } from "./speech";
 
-type CallProps = { id: string; session: string; device: CallDevice };
+type CallProps = { id: string; session: string; name: string; device: CallDevice };
 
 /** Two tabs accepting the same invitation share its server state but must not both send microphone audio. */
 export default function AgentCall(props: CallProps) {
@@ -29,7 +29,7 @@ export default function AgentCall(props: CallProps) {
   return held ? <LiveCall {...props}/> : null;
 }
 
-function LiveCall({ id, session, device }: CallProps) {
+function LiveCall({ id, session, name, device }: CallProps) {
   const t = useT();
   const translate = useRef(t); translate.current = t;
   const { store, ready, error, load } = usePrivateThread(session);
@@ -46,7 +46,7 @@ function LiveCall({ id, session, device }: CallProps) {
   const talking = useRef(false);
   const latest = conversation.turns.at(-1)?.run;
   const seen = useRef<Set<string> | undefined>(undefined);
-  const greeting = useRef(t("copilot.call.greeting"));
+  const greeting = useRef(t("copilot.call.greeting", { name }));
 
   useEffect(() => {
     if (!ready) return;

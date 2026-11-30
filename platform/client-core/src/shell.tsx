@@ -39,6 +39,11 @@ export function NewMark({ size }: { size: number }) {
 /** Where an app lives. The home app has the addresses no other app claims, starting with the bare one. */
 export const appPath = (app: AppManifest) => app.home ? "#/" : `#/${app.id}`;
 
+export function AppDisplayName({ app }: { app: AppManifest }) {
+  const Identity = app.Identity;
+  return Identity ? <Identity>{identity => identity?.name ?? appName(app)}</Identity> : appName(app);
+}
+
 /**
  * An app's mark, named by the app or by a kind of file it makes: the app's own drawing when it has one,
  * otherwise a soft tile in a tint of the app color with the icon in a deeper shade of it.
@@ -137,7 +142,7 @@ function LauncherApps({ current }: { current: string }) {
   const tile = (entry: LauncherEntry) => entry.app
     ? <a key={entry.id} href={appPath(entry.app)} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
-      <ProductIcon kind={entry.app.id} size={40}/><span>{appName(entry.app)}</span>
+      <ProductIcon kind={entry.app.id} size={40}/><span><AppDisplayName app={entry.app}/></span>
       {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
     </a>
     : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>

@@ -110,6 +110,8 @@ What differs on purpose: Copilot shows every call it makes with how it ended, an
 
 ## The agent
 
+The desktop Chat entry and its private thread use the person's chosen name and Open Bot Avatar. The Chat entry and panel button show a 24 px face, the private conversation and incoming call show a 32 px face, and the Meet microphone button shows a 22 px face. A body and eye color change reaches the same open surfaces. The system's reduced-motion setting keeps the matching still image. While Meet is listening, a rename discards the old wake-name window and continues with the new name.
+
 The person's Workspace Agent (WA1): its face and label above the greeting, its settings, its rules and its memory, and Admin › Apps › Workspace Agent. **Not measured.** The brief asks for the Gemini app's settings ("Saved info", Gems) and the Admin console's Gemini settings, captured at 1440x900 and 390x844; the batch that built WA1 had no browser and no access to Google's products, so nothing below is a measure of Google's. Every value is the interface pack's token or one already measured above; a reviewer with access compares and records the measures here, with the date and the window width.
 
 | Part | Copilot | From |

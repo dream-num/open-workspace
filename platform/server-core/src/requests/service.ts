@@ -562,7 +562,7 @@ export function createRequests(options: RequestsOptions): Requests {
 
     async get(context, id) {
       const { request, keys } = await visible(context, id);
-      const view = viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
+      const view = await viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
       const run = reviewRun(request);
       if (view.mayDecide && run && !view.input && view.capability) {
         const data = request.payload;

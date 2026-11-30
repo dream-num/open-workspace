@@ -1,5 +1,5 @@
 /** Live events shared by the private Chat and call controls. */
-export const agentProfileChanged = "copilot.agent.changed";
+export { agentProfileChanged } from "@open-workspace/core/agent-activity";
 export const conversationChanged = "copilot.agent.conversation.changed";
 export const copilotRunStarted = "copilot.run.started";
 export const copilotSessionRemoved = "copilot.session.removed";

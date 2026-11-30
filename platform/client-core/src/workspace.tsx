@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { linkRoute, sessionScope, useSession } from "./account";
-import { appById, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
+import { appById, appIdentityName, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
 import { followBrand } from "./brand";
 import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
@@ -56,6 +56,11 @@ export function Workspace() {
   }, [inPublicPage]);
   if (Guest) return <Suspense fallback={<main className="message" role="status"/>}><Guest key={route} route={route}/></Suspense>;
   return <WorkspacePage route={route}/>;
+}
+
+function TabTitle({ title }: { title: string }) {
+  useEffect(() => { document.title = title; }, [title]);
+  return null;
 }
 
 function WorkspacePage({ route }: { route: string }) {
@@ -155,7 +160,8 @@ function WorkspacePage({ route }: { route: string }) {
     resources: openFile ? [{ workspace: organization, type: FILE_RESOURCE, id: openFile }] : [], providerId: GENERAL_CONTEXT,
   })), [openModule, openFile, route, organization]);
   const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : outside ? `${t("workspace.noOrganization")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
-  useEffect(() => { document.title = tabTitle; }, [tabTitle]);
+  const PageIdentity = !opening && files && known && !landing && app && !turnedOff(app, servicesOff) ? app.Identity : undefined;
+  useEffect(() => { if (!PageIdentity) document.title = tabTitle; }, [PageIdentity, tabTitle]);
 
   if (/^\/setup(?:[/?]|$)/.test(route) && who !== undefined) {
     return <Suspense fallback={<main className="message" role="status"/>}><Setup route={route} who={who}/></Suspense>;
@@ -220,7 +226,12 @@ function WorkspacePage({ route }: { route: string }) {
   if (refused) return refused;
   // A dedicated mobile page has its own component type. A shared page keeps its state on resize.
   const Page = pageFor(shown, form);
-  return <><Suspense fallback={<main className="message" role="status"/>}>
-    <Page key={shown.id} app={shown} route={route} files={all}/>
-  </Suspense><PanelHost/></>;
+  return <>
+    {PageIdentity && <PageIdentity>{identity =>
+      <TabTitle title={identity ? `${appIdentityName(shown, identity)} - Open ${appName(shown)}` : tabTitle}/>
+    }</PageIdentity>}
+    <Suspense fallback={<main className="message" role="status"/>}>
+      <Page key={shown.id} app={shown} route={route} files={all}/>
+    </Suspense><PanelHost/>
+  </>;
 }

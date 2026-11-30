@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import type { FlowDiscover } from "../modules/automation/contracts/ai.ts";
 import type { ChatMessage, ConversationView } from "../modules/chat/contracts/index.ts";
 import { mentionTaskCapabilities } from "../platform/core/src/mention.ts";
 
@@ -241,3 +242,83 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     } finally { await grace.close(); }
   });
 }
+
+test("WAT-28: a member addresses the organization's agent in its approved space and a person reviews the result", async ({ browser, page }) => {
+  const admin = await browser.newPage(), reviewer = await browser.newPage();
+  try {
+    for (const [tab, person] of [[admin, "owner"], [reviewer, "ada"], [page, "grace"]] as const) {
+      await tab.context().addCookies([{ name: "ow_session", value: sessions[person], url: origin, httpOnly: true }]);
+    }
+    const announcement = "The product briefing starts at nine in Room B.";
+    await command({ draftAnnouncement: announcement });
+    const room = await call<ConversationView>(admin, "chat.conversation.create", { kind: "space", name: "Product briefing", people: ["ada", "grace"] });
+    const other = await call<ConversationView>(admin, "chat.conversation.create", { kind: "space", name: "Other room", people: ["grace"] });
+    const { account } = await call<{ account: { id: string } }>(admin, "identity.serviceaccount.create", { name: "Atlas", purpose: "Review briefing goals", responsible: "ada" });
+    await call(admin, "chat.announcement.publisher", { account: account.id, conversation: room.id, enabled: true });
+    const catalog = await call<FlowDiscover>(admin, "automation.template.list", {});
+    const definition = catalog.templates.find(t => t.id === "addressed-announcement")?.definition;
+    const publication = definition?.do[1]?.announcement;
+    if (!definition || !publication || !("call" in publication)) throw Error("The addressed announcement template must include the publication step.");
+    publication.with = { ...publication.with, conversation: room.id };
+    const flow = await call<{ id: string; draftRevision: number }>(admin, "automation.flow.create", { definition });
+    await call(admin, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id });
+
+    const view = await call<ConversationView>(page, "chat.conversation.get", { conversation: room.id });
+    const address = view.mentionableOrganizationAgents?.find(agent => agent.name === "Atlas")?.id;
+    expect(address).toBeTruthy();
+    const field = page.getByRole("textbox", { name: "Message", exact: true });
+    const picker = page.getByRole("listbox", { name: "Mention someone" });
+    const option = picker.getByRole("option", { name: "Atlas Organization’s agent" });
+    const href = origin + "/#/chat/c/" + room.id;
+    await page.goto(origin + "/#/chat/c/" + other.id);
+    await field.fill("@Atl");
+    await expect(field).toHaveValue("@Atl");
+    await expect(option).toHaveCount(0);
+    await test.info().attach("space-without-organization-agent", { body: await page.locator(".ch-composer").screenshot(), contentType: "image/png" });
+    await page.goto(href);
+
+    const literal = "@Atlas this is an ordinary message";
+    await field.fill(literal);
+    const stored = page.waitForResponse(api("chat.message.send"));
+    await field.press("Enter");
+    expect((await (await stored).json() as ChatMessage).mentions).toEqual([]);
+    await field.fill("@Atl");
+    await expect(option).toBeVisible();
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await expect(option).toHaveCSS("height", "44px");
+    await expect(option.locator(".ch-avatar")).toHaveCSS("width", "32px");
+    await test.info().attach("organization-agent-picker", { body: await picker.screenshot(), contentType: "image/png" });
+    await field.press("Enter");
+    await expect(field).toHaveValue("@Atlas ");
+    await field.press("End");
+    const goal = "Tell the team about the nine o'clock briefing in Room B.";
+    await field.pressSequentially(goal);
+    await page.reload();
+    await expect(field).toHaveValue("@Atlas " + goal);
+    const submitted = page.waitForResponse(api("chat.message.send"));
+    await field.press("Enter");
+    const reply = await submitted;
+    expect(reply.ok()).toBe(true);
+    const sent: ChatMessage = await reply.json();
+    expect(sent.mentions).toMatchObject([{ start: 0, length: 6, ref: {
+      kind: "organizationAgent", id: address, resource: { workspace: "default", type: "chat.conversation", id: room.id },
+      anchor: { kind: "message", id: sent.id },
+    } }]);
+    const entries = page.getByRole("log", { name: "Messages" });
+    await expect(entries.getByText("@Atlas", { exact: true })).toBeVisible();
+    await expect(entries.getByText(announcement, { exact: true })).toHaveCount(0);
+
+    await reviewer.goto(origin + "/#/flows/activity");
+    const decision = reviewer.getByRole("region", { name: "Waiting for your approval" }).getByRole("listitem").filter({ hasText: announcement });
+    await expect(decision).toContainText(room.name);
+    const { prompts } = await command("modelPrompts") as { prompts: string[] };
+    expect(prompts.filter(text => text.includes(goal))).toHaveLength(1);
+    expect(prompts.join("\n")).not.toContain(literal);
+    await decision.getByRole("button", { name: "Approve" }).click();
+    const result = entries.getByRole("article").filter({ hasText: announcement });
+    await expect(result).toContainText("Organization’s agent");
+    await expect(result).toHaveCount(1);
+  } finally {
+    await Promise.all([admin.close(), reviewer.close()]);
+  }
+});

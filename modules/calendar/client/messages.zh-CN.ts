@@ -233,6 +233,7 @@ export default {
   "calendar.tasks.newTask": "新任务",
   "calendar.tasks.off": "此服务器或您的组织未提供任务。",
   "calendar.tasks.openSource": "打开来源",
+  "calendar.tasks.minutesChanged": "会议行动项已更新，请核对后确认。",
   "calendar.tasks.openStepsQuestion": "{count, plural, other {此任务还有 # 个未完成的子任务。一并完成吗？}}",
   "calendar.tasks.overdueOn": "已逾期，原定 {when} 截止",
   "calendar.tasks.pendingCount": "{count, plural, other {# 个待确认任务}}",

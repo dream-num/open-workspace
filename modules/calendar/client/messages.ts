@@ -231,6 +231,7 @@ export default {
   "calendar.tasks.newTask": "New task",
   "calendar.tasks.off": "Tasks are not available on this server or in your organization.",
   "calendar.tasks.openSource": "Open where it came from",
+  "calendar.tasks.minutesChanged": "The meeting action changed. Review this task before confirming.",
   "calendar.tasks.openStepsQuestion": "{count, plural, one {This task has # open step. Complete it too?} other {This task has # open steps. Complete them too?}}",
   "calendar.tasks.overdueOn": "Overdue, was due {when}",
   "calendar.tasks.pendingCount": "{count, plural, one {# task to confirm} other {# tasks to confirm}}",

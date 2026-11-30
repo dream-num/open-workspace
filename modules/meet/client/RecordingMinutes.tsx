@@ -5,7 +5,7 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
-import { minutesDocumentCommand, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import { minutesDocumentCommand, proposeMinutesTodos, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import { useRecordingResult } from "./recording-result";
 
 export function RecordingTime({ segment, recording, play }: {
@@ -34,11 +34,13 @@ function reviewPassages(minutes: MeetingSummary, transcript: Transcript) {
   return { cited, uncited: transcript.segments.filter(segment => segment.text.trim() && !covered.has(segment)) };
 }
 
-export function RecordingMinutes({ transcript, recording, play }: {
-  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void;
+export function RecordingMinutes({ transcript, recording, play, target }: {
+  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void; target?: { summary: string; item: number };
 }) {
   const t = useT(), mounted = useRef(false);
-  const [available, setAvailable] = useState(false), [id, setId] = useState<string>();
+  const [available, setAvailable] = useState(!!target), [id, setId] = useState(target?.summary);
+  const linkedItem = useRef<HTMLLIElement>(null);
+  const [proposed, setProposed] = useState<number>();
   const [nativeEditor, setNativeEditor] = useState(false), [showUncited, setShowUncited] = useState(false);
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
   const [draft, setDraft] = useState<{ item: number; revision: number; text: string; assigneeId?: string | null; dueDate?: string | null }>();
@@ -49,11 +51,24 @@ export function RecordingMinutes({ transcript, recording, play }: {
     void serverStatus().then(async status => {
       if (!live || !status?.modules || !("minutes" in status.modules)) return;
       setNativeEditor("exchange" in status.modules);
+      if (target) return;
       const found = await callCapability<{ summary?: string; canGenerate?: boolean }>("minutes.summary.find", { transcript: transcript.id, revision: transcript.revision });
       if (live) { setId(found.summary); setAvailable(Boolean(found.summary || found.canGenerate)); }
     }).catch(() => { /* An unavailable optional module contributes no reader. */ });
     return () => { live = mounted.current = false; };
-  }, [transcript.id, transcript.revision]);
+  }, [transcript.id, transcript.revision, target]);
+  useEffect(() => {
+    if (read.result?.state === "ready" && target) linkedItem.current?.focus();
+  }, [read.result?.id, read.result?.state, target]);
+  async function propose() {
+    if (!read.result?.you?.proposeTodos || pending) return;
+    setPending(true); setProblem(undefined);
+    try {
+      const result = await callCapability<{ actions: number }>(proposeMinutesTodos.id, { summary: read.result.id, expectedRevision: read.result.revision });
+      if (mounted.current) setProposed(result.actions);
+    } catch (error) { if (mounted.current) setProblem(errorText(error)); }
+    finally { if (mounted.current) { setPending(false); read.refresh(); } }
+  }
   async function generate() {
     setPending(true); setProblem(undefined);
     try {
@@ -102,10 +117,12 @@ export function RecordingMinutes({ transcript, recording, play }: {
     {minutes && <>
       <p role="status">{t(`meet.minutes.state.${minutes.state}`)}</p>
       {minutes.state === "ready" && (minutes.structuredResult.length ? <ol>{minutes.structuredResult.map((item, index) =>
-        <li key={index}><strong>{t(`meet.minutes.kind.${item.kind}`)}</strong><p>{item.text}</p>
+        <li key={index} ref={target?.item === index ? linkedItem : undefined} tabIndex={target?.item === index ? -1 : undefined}><strong>{t(`meet.minutes.kind.${item.kind}`)}</strong><p>{item.text}</p>
           {item.edited && <span>{t("meet.minutes.edited")}</span>}
           {item.kind === "action" && <>
-            <p>{item.assigneeId ? <>{t("meet.minutes.owner")} <PersonName id={item.assigneeId}/></> : t("meet.minutes.noOwner")}</p>
+            <p>{item.assigneeId ? <>{t("meet.minutes.owner")} <PersonName id={item.assigneeId}/></> : item.suggestedOwner?.user
+              ? <>{t("meet.minutes.proposedOwner")} <PersonName id={item.suggestedOwner.user}/></> : t("meet.minutes.noOwner")}</p>
+            {item.todo && <a href={`#/calendar/tasks/item/${encodeURIComponent(item.todo)}`}>{t("meet.minutes.openTask")}</a>}
             <p>{item.dueDate ? <>{t("meet.minutes.dueDate")} <time dateTime={item.dueDate}>{item.dueDate}</time></> : t("meet.minutes.noDate")}</p>
             {item.suggestedDue && !item.dueDate && <p>{t("meet.minutes.quotedDate", { phrase: item.suggestedDue.phrase })} {item.suggestedDue.date && <time dateTime={item.suggestedDue.date}>{item.suggestedDue.date}</time>}</p>}
           </>}
@@ -125,7 +142,8 @@ export function RecordingMinutes({ transcript, recording, play }: {
             <button type="button" disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</button>
           </div> : <button type="button" disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>{t("meet.minutes.edit")}</button>)}
           {passages?.cited[index].map(segment =>
-            <RecordingTime key={segment.segmentId} segment={segment} recording={recording} play={play}/>)}
+            <span key={segment.segmentId}><RecordingTime segment={segment} recording={recording} play={play}/>
+              {target?.item === index && <q lang={segment.language}>{segment.text}</q>}</span>)}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
       {!!passages?.uncited.length && <details onToggle={event => setShowUncited(event.currentTarget.open)}>
         <summary>{t("meet.minutes.uncited", { count: passages.uncited.length })}</summary>
@@ -139,6 +157,8 @@ export function RecordingMinutes({ transcript, recording, play }: {
       {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}
       {nativeEditor && minutes.you?.createDocument && <button type="button" disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</button>}
       {minutes.you?.export && <button type="button" disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</button>}
+      {minutes.you?.proposeTodos && <button type="button" disabled={pending} onClick={() => void propose()}>{t("meet.minutes.proposeTasks")}</button>}
+      {proposed !== undefined && <p role="status">{t("meet.minutes.tasksProposed", { count: proposed })}</p>}
     </>}
   </section>;
 }

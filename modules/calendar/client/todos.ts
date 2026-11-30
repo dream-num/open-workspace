@@ -19,6 +19,7 @@ export interface Todo {
   busy: boolean; repeat?: { rule: string }; series?: string; parent?: string; position: number; steps: { total: number; done: number };
   related: PersonRef[]; membersCanEdit: boolean; assignedTo?: PersonRef; assignedBy?: PersonRef;
   source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number }; available: boolean };
+  sourceChanged?: boolean;
   createdBy: { kind: "person" | "agent" | "app"; id: string; name?: string; for?: string }; version: number; access: "manage" | "edit" | "read";
 }
 export type TodoView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "done";
@@ -41,7 +42,7 @@ export const todosApi = {
   /** Keeps the refusal's detail: with open steps, the server asks whether to finish them too (CAL-006). */
   complete: (item: string, options: { steps?: "complete" | "leave"; skip?: boolean } = {}) => capability<{ item: Todo; next?: Todo }>("todos.item.complete", { item, ...options }),
   reopen: (item: string) => callCapability<Todo>("todos.item.reopen", { item }),
-  confirm: (item: string) => callCapability<Todo>("todos.item.confirm", { item }),
+  confirm: (item: string, changes: Pick<TodoChanges, "title" | "list" | "due" | "dueTimeZone" | "expectedVersion"> = {}) => callCapability<Todo>("todos.item.confirm", { item, ...changes }),
   dismiss: (item: string) => callCapability<Todo>("todos.item.dismiss", { item }),
   assign: (item: string, to: string) => callCapability<Todo>("todos.item.assign", { item, to }),
   remove: (item: string) => callCapability<{ deleted: boolean }>("todos.item.delete", { item }),
@@ -50,6 +51,8 @@ export const todosApi = {
 /** The address of a to-do's source, for the kinds of resource the page opens; none for the others. */
 export function sourceLink(source: Todo["source"]): string | undefined {
   if (!source?.available || !source.id) return undefined;
+  if (source.type === "minutes.summary" && source.anchor?.kind === "action" && /^\d+$/.test(source.anchor.id))
+    return `#/meet/minutes/${encodeURIComponent(source.id)}/${source.anchor.id}`;
   return source.type === FILE_RESOURCE ? `#/file/${encodeURIComponent(source.id)}` : undefined;
 }
 

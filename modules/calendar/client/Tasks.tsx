@@ -49,9 +49,12 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
   // A to-do named in the address opens in the panel, as a link from a notification does.
   useEffect(() => {
     if (!item) { setPanel(undefined); return; }
-    const found = todos.find((todo) => todo.id === item);
-    if (found) setPanel({ todo: found });
-    else void todosApi.get(item).then((todo) => setPanel({ todo }), (failure: Error) => setProblem(failure.message));
+    let current = true;
+    // The task may still be visible after the reader loses (or gains) access to its source.
+    void todosApi.get(item).then(todo => { if (current) setPanel({ todo }); }, (failure: Error) => {
+      if (current) { setPanel(undefined); setProblem(failure.message); }
+    });
+    return () => { current = false; };
   }, [item, todos]);
 
   const today = time.today(zone);
@@ -123,9 +126,10 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
           <span className="cal-todo-main">
             <button type="button" className="cal-todo-open" onClick={() => onOpenItem(todo.id)}>{todo.title}</button>
             <TodoChips todo={todo} zone={zone} today={today}/>
+            {todo.sourceChanged && <span>{t("calendar.tasks.minutesChanged")}</span>}
           </span>
           <button type="button" className="cal-text-button" onClick={() => void todosApi.dismiss(todo.id).then(() => changed(t("calendar.tasks.dismissed")), fail)}>{t("calendar.tasks.dismiss")}</button>
-          <button type="button" className="cal-tonal" onClick={() => void todosApi.confirm(todo.id).then(() => changed(t("calendar.tasks.confirmed")), fail)}>{t("calendar.tasks.confirm")}</button>
+          <button type="button" className="cal-tonal" onClick={() => void todosApi.confirm(todo.id, { expectedVersion: todo.version }).then(() => changed(t("calendar.tasks.confirmed")), fail)}>{t("calendar.tasks.confirm")}</button>
         </li>)}</ul>
       </section>}
       {view === "all"

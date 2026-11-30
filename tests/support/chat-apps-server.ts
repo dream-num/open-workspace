@@ -92,7 +92,7 @@ const port = (probe.address() as AddressInfo).port;
 await new Promise<void>(done => probe.close(() => done()));
 const origin = "http://127.0.0.1:" + port;
 const config = readConfig({
-  WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: "sqlite",
+  WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_SITES_ORIGIN: "http://localhost:" + port, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: "sqlite",
   WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
   WORKSPACE_MODULES: "files,drive,office,exchange,knowledge,organization,authorization,admin,chat,rtc,meet,automation,models,copilot,sites,mentionfixture",
   WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",

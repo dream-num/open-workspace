@@ -189,20 +189,17 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     const next = replaceText(writing, mention.start, caret, `@${name} `);
     const ref = option.kind === "everyone" ? undefined : { kind: option.kind, id: option.id, resource: { workspace, type: CONVERSATION, id: conversation.id } };
     next.picked.push({ ref, start: mention.start, length: name.length + 1 });
+    const at = mention.start + name.length + 2;
+    nextSelection.current = { start: at, end: at, direction: "none" };
     write(next);
     setMention(undefined);
-    requestAnimationFrame(() => {
-      const at = mention.start + name.length + 2;
-      field.current?.focus();
-      field.current?.setSelectionRange(at, at);
-    });
   }
 
-  const selectionAfterFormat = useRef<{ start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] } | undefined>(undefined);
+  const nextSelection = useRef<{ start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] } | undefined>(undefined);
   useLayoutEffect(() => {
-    const range = selectionAfterFormat.current;
+    const range = nextSelection.current;
     if (!range || !field.current) return;
-    selectionAfterFormat.current = undefined;
+    nextSelection.current = undefined;
     field.current.focus();
     field.current.setSelectionRange(range.start, range.end, range.direction);
   }, [text]);
@@ -210,7 +207,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     const element = field.current!;
     const result = formatSelection(writing, element.selectionStart, element.selectionEnd, mark);
     if (!result) return;
-    selectionAfterFormat.current = { start: result.start, end: result.end, direction: element.selectionDirection };
+    nextSelection.current = { start: result.start, end: result.end, direction: element.selectionDirection };
     write(result.draft);
     setMention(undefined);
   }

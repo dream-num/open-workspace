@@ -46,6 +46,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   await ok("models.default.set", { kind: "fast", model: { connection: connection.id, model: "gpt-4.1-mini" } });
   const enabled = await turnOnWithDefaults(asAdmin, ["copilot.assistant", "copilot.agentWork"]);
   assert.ok(enabled.includes("copilot.agentWork"));
+  const own = await ok("copilot.agent.get", {}, bob);
+  const face = { shape: "mug", color: "#14b3a5", eyes: "#202124" };
+  const secretary = await ok("copilot.agent.update", { name: "Juniper", face, expectedVersion: own.version }, bob);
+  assert.deepEqual(secretary.face, face);
   const template = (await ok("automation.template.list", {})).templates.find((entry: { id: string }) => entry.id === "meeting-action-tasks");
   const intake = await ok("automation.flow.create", { definition: template.definition });
   await ok("automation.flow.turnon", { id: intake.id, revision: intake.draftRevision });
@@ -74,6 +78,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", text: "The report is ready for review." });
   await ok("todos.item.delegate", { ...item, expectedVersion: planned.version, instruction: "Draft the weekly report for my review." }, bob);
   await until(async () => assert.equal((await read()).agentWork?.state, "in_review"));
+  const notices = (await ok("notifications.notification.list", { app: "todos" }, bob)).notifications;
+  assert.equal(notices.filter((notice: { title: string }) => notice.title.includes("Juniper")).length, 1);
   const draft = await read();
   assert.equal(draft.state, "open");
   const file = { id: draft.agentWork.file };
@@ -88,6 +94,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
 
   await tasks.stop();
   const { account } = await ok("identity.serviceaccount.create", { name: "Operations", responsible: "grace", purpose: "Deliver reviewed meeting reports" });
+  await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, name: "Cedar",
+    agentProfile: { face: { ...face, color: "#f2384b" }, persona: "precise" } });
   for (const [name, value] of [["mode", "test"], ["url", inbox.url], ["secret", inbox.secret]]) {
     await ok("admin.setting.change", { key: "mail.stalwart." + name, value, expectedVersion: 0 });
   }
@@ -118,6 +126,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
     assert.ok(request);
     const decision = await ok("workspace.request.get", { id: request }, who);
     assert.equal(decision.mayDecide, true);
+    assert.equal(decision.asker.name, "Cedar");
     assert.deepEqual(decision.shown.recipients, [recipient]);
     assert.deepEqual([decision.input.mailbox, decision.input.subject, decision.input.text.trim()], [sender, subject, acceptedText.trim()]);
     return request;

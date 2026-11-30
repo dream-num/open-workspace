@@ -1,3 +1,4 @@
+import { copilotRunStarted, copilotSessionRemoved } from "@open-workspace/copilot-contracts";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { useEffect, useMemo } from "react";
@@ -25,9 +26,9 @@ export function usePrivateThread(session: string) {
   }, [scope, session]);
   const state = target.store.useConversation();
   useEffect(() => { void target.load(); }, [target]);
-  useLiveEvents(scope && session ? ["copilot.run.started", "copilot.session.removed"] : [], event => {
+  useLiveEvents(scope && session ? [copilotRunStarted, copilotSessionRemoved] : [], event => {
     if (event.subject !== session) return;
-    if (event.type === "copilot.session.removed") { target.store.startOver(); return; }
+    if (event.type === copilotSessionRemoved) { target.store.startOver(); return; }
     if (!state.turns.some(t => t.run.id === (event.data as { run?: string }).run)) void target.load();
   }, () => void target.load());
   return { store: target.store, hasTurns: state.turns.length > 0, ready: Boolean(scope && state.session === session), load: target.load, error: state.error };

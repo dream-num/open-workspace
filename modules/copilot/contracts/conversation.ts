@@ -1,3 +1,8 @@
+/** Live events shared by the private Chat and call controls. */
+export const conversationChanged = "copilot.agent.conversation.changed";
+export const copilotRunStarted = "copilot.run.started";
+export const copilotSessionRemoved = "copilot.session.removed";
+
 /** A private conversation with the signed-in person's Workspace Agent. */
 export interface AgentNotice {
   id: string;

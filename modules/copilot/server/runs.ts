@@ -13,6 +13,7 @@ import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
   AUTONOMOUS_USE, IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   type SessionSummary, type SessionView, type StartRun,
+  copilotRunStarted, copilotSessionRemoved,
 } from "@open-workspace/copilot-contracts";
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
@@ -1027,7 +1028,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: privateChat ? "Workspace Agent" : prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
         await store.putSession({ ...session, updatedAt: at });
         await store.putRun(record);
-        await events?.publish(context, "copilot.run.started", {
+        await events?.publish(context, copilotRunStarted, {
           run: record.id, session: session.id, ...said, ...(target ? { target: target.resource } : {}),
           ...(chosen?.used.length ? { skills: chosen.used.map(({ id, name }) => ({ id, name })) } : {}),
         }, { subject: session.id });
@@ -1293,7 +1294,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (id === personalAgentSession(context.actor.id)) await options.work?.conversation?.clear(store, context);
         const turns = await store.runs(context.workspace, id, context.actor.id);
         if (!await store.removeSession(context.workspace, id, context.actor.id)) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
-        await events?.publish(context, "copilot.session.removed", { session: id }, { subject: id });
+        await events?.publish(context, copilotSessionRemoved, { session: id }, { subject: id });
         return turns;
       });
       for (const turn of removed) {
@@ -1346,7 +1347,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         await store.putSession({ ...(found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: "Work on its own", createdAt: at }), updatedAt: at });
         await store.putRun(record);
-        await events?.publish(context, "copilot.run.started", { run: record.id, session: sessionId }, { subject: sessionId });
+        await events?.publish(context, copilotRunStarted, { run: record.id, session: sessionId }, { subject: sessionId });
       });
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(),

@@ -5,7 +5,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Mic, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { VoiceState } from "@open-workspace/core/voice";
-import type { AgentConversation } from "@open-workspace/copilot-contracts";
+import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, type AgentConversation } from "@open-workspace/copilot-contracts";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import AgentCallSettings from "./AgentCallSettings";
 import { Conversation } from "./Conversation";
@@ -18,7 +18,7 @@ function Recorder({ session, generation, sent }: { session: string; generation?:
   const [error, setError] = useState("");
   useEffect(() => {
     let here = true;
-    void callCapability<VoiceState>("models.voice.get", { use: "copilot.voice" }).then(
+    void callCapability<VoiceState>("models.voice.get", { use: COPILOT_VOICE_USE }).then(
       state => { if (here) setVoice(state); },
       failure => { if (here) setError(failure instanceof Error ? failure.message : String(failure)); },
     );
@@ -73,8 +73,8 @@ export default function PrivateConversation() {
     }
   }, []);
   useEffect(() => { void load(); return () => { ++request.current; }; }, [load]);
-  useLiveEvents(["copilot.agent.conversation.changed", "copilot.session.removed"], event => {
-    if (event.type === "copilot.session.removed" && event.subject !== conversation?.session) return;
+  useLiveEvents([conversationChanged, copilotSessionRemoved], event => {
+    if (event.type === copilotSessionRemoved && event.subject !== conversation?.session) return;
     void load();
   }, () => void load());
   const failure = error || (!thread.ready && thread.error);

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { CALL_DEFAULTS } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { COPILOT_SPEECH_USE, type AgentCallInvitation, type AgentCallingSettings, type AgentConversation, type AgentNotice } from "@open-workspace/copilot-contracts";
+import { conversationChanged, COPILOT_SPEECH_USE, type AgentCallInvitation, type AgentCallingSettings, type AgentConversation, type AgentNotice } from "@open-workspace/copilot-contracts";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -14,7 +14,6 @@ import type { CopilotRepository, StoredNotice, StoredWork } from "./repository.t
 
 export const privateChatPrefix = "agent-chat-";
 export const personalAgentSession = (person: string) => privateChatPrefix + createHash("sha256").update(person).digest("hex");
-export const conversationChanged = "copilot.agent.conversation.changed";
 const callback = "copilot.agent.callback";
 const defaultCalling: AgentCallingSettings = { enabled: false, onProposal: false, version: 0 };
 export type ConfigureCalling = Omit<AgentCallingSettings, "version"> & { expectedVersion: number };

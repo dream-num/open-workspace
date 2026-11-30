@@ -2,8 +2,8 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { EventDefinition } from "@open-workspace/core/event";
 import { activityOutcomes, failureKinds, sourceKinds, workStates } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { conversationChanged, type CallDecision, type ConfigureCalling } from "./conversation.ts";
-import { agentCallStates } from "@open-workspace/copilot-contracts";
+import type { CallDecision, ConfigureCalling } from "./conversation.ts";
+import { agentCallStates, conversationChanged } from "@open-workspace/copilot-contracts";
 import type { Work } from "./work.ts";
 import type { Agents } from "./workspace-agent.ts";
 

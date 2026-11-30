@@ -3,11 +3,11 @@ import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import type { AgentCallInvitation, AgentConversation } from "@open-workspace/copilot-contracts";
+import { conversationChanged, type AgentCallInvitation, type AgentConversation } from "@open-workspace/copilot-contracts";
 import "./agent-call.css";
 
 const ActiveCall = lazy(() => import("./AgentCall"));
-const changed = ["copilot.agent.conversation.changed"];
+const changed = [conversationChanged];
 
 // Navigation can remount the header. Only the tab where the person accepted may reopen its microphone.
 export interface CallDevice {

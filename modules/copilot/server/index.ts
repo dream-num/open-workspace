@@ -1,6 +1,6 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
+import { copilotRunStarted, copilotSessionRemoved, runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE } from "@open-workspace/copilot-contracts";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
@@ -64,7 +64,7 @@ const ref = { type: "object", required: ["workspace", "type", "id"], properties:
 
 export const copilotEvents: EventDefinition[] = [
   {
-    type: "copilot.run.started", version: 1, resource: SESSION,
+    type: copilotRunStarted, version: 1, resource: SESSION,
     description: "A person asked Copilot something: a run of their conversation started, on the resource it names as its target when there is one. A prompt that was said, not typed, says so.",
     data: {
       type: "object", required: ["run", "session"],
@@ -81,7 +81,7 @@ export const copilotEvents: EventDefinition[] = [
     data: { type: "object", required: ["run", "session", "state"], properties: { run: { type: "string" }, session: { type: "string" }, state: { type: "string", enum: ["done", "failed", "cancelled"] } } },
   },
   {
-    type: "copilot.session.removed", version: 1, resource: SESSION,
+    type: copilotSessionRemoved, version: 1, resource: SESSION,
     description: "A person deleted one of their conversations with Copilot, with its turns.",
     data: { type: "object", required: ["session"], properties: { session: { type: "string" } } },
   },

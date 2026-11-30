@@ -927,7 +927,7 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   await box.press("End");
   await box.press("x");
   await expect(box).toHaveValue(name + "x");
-  await box.press("Control+z");
+  await box.press("ControlOrMeta+z");
   await expect(box).toHaveValue(name);
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
   const expected = [{ ref: personRef(ids.grace, room.id), start: 0, length: 13 }];
@@ -940,9 +940,9 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   await mine.getByRole("button", { name: "Edit", exact: true }).click();
   await box.press("End");
   await box.press("y");
-  await box.press("Control+z");
+  await box.press("ControlOrMeta+z");
   await expect(box).toHaveValue(name);
-  await box.press("Control+Shift+z");
+  await box.press("ControlOrMeta+Shift+z");
   await expect(box).toHaveValue(name + "y");
   await ada.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(stored).toMatchObject({ text: name + "y", mentions: expected });

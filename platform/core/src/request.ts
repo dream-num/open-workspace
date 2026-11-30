@@ -187,6 +187,13 @@ export interface RequestPlan {
 /** The longest input, as JSON text, a confirmation keeps to be read; a longer one is bound and not shown. */
 export const REQUEST_INPUT_MAX = 8_000;
 
+/** A personal mail reply's exact plain text, null when it cannot be reviewed, or undefined for another request. */
+export function personalReplyPreview(request: Pick<WorkspaceRequest, "kind" | "capability" | "app" | "input">): string | null | undefined {
+  if (request.kind !== "confirmation" || request.capability !== "mail.message.reply" || !request.app?.client.startsWith("agent:")) return;
+  const text = request.input?.text;
+  return typeof text === "string" && text.trim() ? text : null;
+}
+
 /** The most acts one plan holds: a runbook's steps, with room. */
 export const PLAN_ACTS_MAX = 50;
 

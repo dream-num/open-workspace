@@ -26,7 +26,8 @@ export async function freePort() {
 
 /** A workspace server nobody set up yet, serving the built page, and the link it printed. */
 export async function freshServer(modules = WITH_AI, worker: "off" | "embedded" = "off", environment: Record<string, string> = {}) {
-  const postgres = process.env.WORKSPACE_DATABASE === "postgres" ? await startTestPostgres(process.env.WORKSPACE_DATABASE_URL) : undefined;
+  const engine = environment.WORKSPACE_DATABASE ?? process.env.WORKSPACE_DATABASE;
+  const postgres = engine === "postgres" ? await startTestPostgres(environment.WORKSPACE_DATABASE_URL ?? process.env.WORKSPACE_DATABASE_URL) : undefined;
   const data = await mkdtemp(join(tmpdir(), "workspace-setup-browser-"));
   const databaseUrl = await postgres?.database();
   const port = await freePort(), origin = `http://127.0.0.1:${port}`;

@@ -252,11 +252,12 @@ export function postgresRequests(database: PostgresDatabase): RequestRepository 
     async latest(on, workspace, key) {
       return (await rows(on, "SELECT * FROM requests WHERE workspace_id = $1 AND key = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [workspace, key]))[0];
     },
-    async list(on, { workspace, asker, deciders, states, before, limit }) {
+    async list(on, { workspace, ids, asker, deciders, states, before, limit }) {
       const where: string[] = [];
       const values: unknown[] = [];
       const add = (clause: (at: string) => string, value: unknown) => { values.push(value); where.push(clause(`$${values.length}`)); };
       add((at) => `workspace_id = ${at}`, workspace);
+      if (ids) add((at) => `id = ANY(${at})`, ids);
       if (asker) add((at) => `asker_id = ${at}`, asker);
       if (before) {
         values.push(before.createdAt, before.id);

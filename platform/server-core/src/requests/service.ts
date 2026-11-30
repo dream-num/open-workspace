@@ -129,6 +129,8 @@ export interface Requests {
   used(id: string): Promise<boolean>;
   /** Where a request stands, for the task that waits for it: its state, until when it waits, and how it ended in words. */
   standing(id: string): Promise<{ state: RequestState; expiresAt?: number; message?: string } | undefined>;
+  /** Which of these requests came from this person's own agent, for notifications kept before the sender was recorded. */
+  fromPersonalAgent(workspace: string, person: string, agent: string, ids: string[]): Promise<string[]>;
   get(context: ExecutionContext, id: string): Promise<WorkspaceRequest>;
   list(context: ExecutionContext, input: { role?: "asker" | "decider"; states?: RequestState[]; limit?: number }): Promise<WorkspaceRequest[]>;
   decide(context: ExecutionContext, id: string, decision: "approve" | "decline", reason?: string): Promise<WorkspaceRequest>;
@@ -567,6 +569,10 @@ export function createRequests(options: RequestsOptions): Requests {
       const request = await repository.get(id);
       if (!request) return undefined;
       return request.state === "waiting" ? { state: request.state, expiresAt: request.expiresAt } : { state: request.state, message: refusalWith(request, "approve_yourself", "").message };
+    },
+    async fromPersonalAgent(workspace, person, agent, ids) {
+      const rows = await repository.list({ workspace, asker: person, ids, limit: ids.length });
+      return rows.filter(row => row.asker.kind === "person" && row.app?.client === agentClient(agent) && !row.app.grant).map(row => row.id);
     },
 
     async get(context, id) {

@@ -1499,6 +1499,9 @@ copilotScenario("a personal voice note replays only for its employee and is dele
   const bytes = wav(1);
   const note = { session, id: "employee-note-01", audio: bytes.toString("base64"), mediaType: "audio/wav" };
   assert.equal((await capability("copilot.agent.voice.send", { ...note, audio: "invalid audio!" })).status, 400);
+  const invalidWave = Buffer.from(bytes);
+  invalidWave[0] |= 128;
+  assert.equal((await capability("copilot.agent.voice.send", { ...note, audio: invalidWave.toString("base64") })).status, 400);
   assert.equal((await site.capability("copilot.agent.voice.send", note, grace)).status, 404);
   await script([{ text: "Meeting noted." }]);
   await script([{ delayMs: 500 }], "whisper-1");

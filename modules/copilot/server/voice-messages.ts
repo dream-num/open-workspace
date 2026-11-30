@@ -25,10 +25,10 @@ function samples(input: RecordedMessage, seconds: number) {
       input.audio.length > 4 * Math.ceil((44 + seconds * VOICE_AUDIO.bytesPerSecond) / 3)) throw invalid();
   const b = Buffer.from(input.audio, "base64");
   if (b.length <= 44 || (b.length - 44) % 2 || b.toString("base64") !== input.audio ||
-      b.toString("ascii", 0, 4) !== "RIFF" || b.readUInt32LE(4) !== b.length - 8 || b.toString("ascii", 8, 16) !== "WAVEfmt " ||
+      b.toString("latin1", 0, 4) !== "RIFF" || b.readUInt32LE(4) !== b.length - 8 || b.toString("latin1", 8, 16) !== "WAVEfmt " ||
       b.readUInt32LE(16) !== 16 || b.readUInt16LE(20) !== 1 || b.readUInt16LE(22) !== 1 || b.readUInt32LE(24) !== VOICE_AUDIO.sampleRate ||
       b.readUInt32LE(28) !== VOICE_AUDIO.bytesPerSecond || b.readUInt16LE(32) !== 2 || b.readUInt16LE(34) !== 16 ||
-      b.toString("ascii", 36, 40) !== "data" || b.readUInt32LE(40) !== b.length - 44 || b.length - 44 > seconds * VOICE_AUDIO.bytesPerSecond) throw invalid();
+      b.toString("latin1", 36, 40) !== "data" || b.readUInt32LE(40) !== b.length - 44 || b.length - 44 > seconds * VOICE_AUDIO.bytesPerSecond) throw invalid();
   return b;
 }
 

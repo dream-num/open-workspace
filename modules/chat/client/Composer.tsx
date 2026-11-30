@@ -50,7 +50,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   const t = useT();
   const [composing, setComposing] = useState(() => readDraft(drafts.get(conversation.id, thread)));
   const [quoteId, setQuoteId] = useState(() => drafts.get(conversation.id, thread)?.quote);
-  const [preview, setPreview] = useState<MessageQuote>();
+  const [quotePreview, setQuotePreview] = useState<MessageQuote>();
   const [edited, setEdited] = useState<{ id: string; draft: ComposerDraft }>();
   const writing = editing ? edited?.id === editing.id ? edited.draft : editMessage(editing) : composing;
   const { text, picked } = writing;
@@ -124,15 +124,15 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   useEffect(() => {
     if (!quotePick) return;
     setQuoteId(quotePick.message.id);
-    setPreview(quoteOf(quotePick.message));
+    setQuotePreview(quoteOf(quotePick.message));
     field.current?.focus();
   }, [quotePick]);
   useEffect(() => {
     if (!quoteId) return;
     let here = true;
     void chatApi.message(conversation.id, quoteId).then(source => {
-      if (here) setPreview(quoteOf(source));
-    }, () => { if (here) setPreview({ state: "unavailable" }); });
+      if (here) setQuotePreview(quoteOf(source));
+    }, () => { if (here) setQuotePreview({ state: "unavailable" }); });
     return () => { here = false; };
   }, [conversation.id, quoteId]);
   useEffect(() => { drafts.set(conversation.id, thread, { ...composing, ...(quoteId && { quote: quoteId }) }); }, [drafts, composing, conversation.id, thread, quoteId]);
@@ -387,8 +387,8 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   const preview = formatting && text.trim() ? draftOf() : undefined;
   return <div className={`ch-composer ${editing ? "editing" : ""}`}>
     {!editing && quoteId && <div className="ch-draft-quote">
-      {preview && <Quote quote={preview} conversation={conversation.id} me={me}/>}
-      <button type="button" aria-label={t("chat.quote.cancel")} onClick={() => { setQuoteId(undefined); setPreview(undefined); field.current?.focus(); }}><X size={16}/></button>
+      {quotePreview && <Quote quote={quotePreview} conversation={conversation.id} me={me}/>}
+      <button type="button" aria-label={t("chat.quote.cancel")} onClick={() => { setQuoteId(undefined); setQuotePreview(undefined); field.current?.focus(); }}><X size={16}/></button>
     </div>}
     {editing && <div className="ch-editing">{t("chat.editingMessage")}<button type="button" onClick={onCancelEdit}>{t("chat.cancel")}</button></div>}
     {mention && options.length > 0 && <div className="ch-mentions" role="listbox" id={pickerId} aria-label={t("chat.mentionSomeone")}>

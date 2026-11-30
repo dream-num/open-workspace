@@ -1,5 +1,14 @@
 // Meet's messages in Simplified Chinese.
 export default {
+  "meet.agent.awaiting": "{name}听到了。请说出您的请求。",
+  "meet.agent.start": "让我的助手聆听我的麦克风",
+  "meet.agent.stop": "停止助手聆听",
+  "meet.agent.micNeeded": "请先打开会议麦克风，然后呼叫您的助手。",
+  "meet.agent.starting": "正在将您的麦克风连接到助手…",
+  "meet.agent.listening": "正在聆听您的麦克风 · 请说“{name}”，然后说出请求。",
+  "meet.agent.privateReply": "打开与助手的私聊",
+  "meet.agent.unavailable": "您的助手或工作区语音模型不可用。",
+  "meet.agent.failed": "聆听已停止。请检查您的麦克风或工作区语音连接。",
   "meet.attendance.track": "参会记录",
   "meet.attendance.reports": "参会报告",
   "meet.attendance.occurrence": "会议场次",

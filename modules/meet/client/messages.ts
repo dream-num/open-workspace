@@ -1,5 +1,14 @@
 // Meet's messages in English, their source (ICU MessageFormat).
 export default {
+  "meet.agent.awaiting": "{name} heard you. What would you like to do?",
+  "meet.agent.start": "Let my agent listen to my microphone",
+  "meet.agent.stop": "Stop my agent listening",
+  "meet.agent.micNeeded": "Turn on your meeting microphone to ask your agent.",
+  "meet.agent.starting": "Connecting your microphone to your agent…",
+  "meet.agent.listening": "Your microphone · Say “{name}” followed by your request.",
+  "meet.agent.privateReply": "Open your private agent chat",
+  "meet.agent.unavailable": "Your agent or the workspace speech model is unavailable.",
+  "meet.agent.failed": "Listening stopped. Check your microphone or the workspace speech connection.",
   "meet.attendance.track": "Attendance tracking",
   "meet.attendance.reports": "Attendance reports",
   "meet.attendance.occurrence": "Meeting session",

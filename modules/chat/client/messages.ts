@@ -324,6 +324,7 @@ export default {
   "chat.pauseFor": "Pause for {minutes} minutes",
   "chat.pauseHours": "Pause for {hours} hours",
   "chat.people": "People",
+  "chat.quickReaction": "React with {emoji}",
   "chat.reaction": "{emoji} {count}",
   "chat.remove": "Remove",
   "chat.removeAttachment": "Remove {name}",

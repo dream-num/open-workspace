@@ -84,6 +84,8 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
     const replies = message.replies;
     shown.push(<MessageView key={message.id} message={message} time={formatTime(message.sentAt)} conversation={conversation} me={me} people={people} actions={actions}
       compact={compact} highlighted={message.id === highlight} meetReady={meetReady}>
+      {conversation.kind === "space" && !message.removed && !replies?.replies && threadLink &&
+        <a className="ch-thread-summary ch-first-reply" href={threadLink(message)}>{t("chat.replyPlaceholder")}</a>}
       {replies && replies.replies > 0 && threadLink && <a className={`ch-thread-summary ${replies.unread ? "unread" : ""}`} href={threadLink(message)}>
         <span className="ch-repliers">{replies.repliers.map((person) => <Avatar key={person.id} person={person} size={20}/>)}</span>
         <span className="ch-replies">{t("chat.replies", { count: replies.replies })}</span>

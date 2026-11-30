@@ -272,7 +272,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);
   return <article className={`ch-message ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={actions.translate && readable ? 0 : undefined} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
+    tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
@@ -308,6 +308,12 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {children}
     </div>
     {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")}>
+      {["👍", "❤️", "🎉"].map((emoji) => {
+        const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
+        const label = t("chat.quickReaction", { emoji });
+        return <button key={emoji} type="button" aria-label={label} title={label} aria-pressed={pressed}
+          onClick={() => actions.react(message, emoji, !pressed)}>{emoji}</button>;
+      })}
       <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => setReacting(!reacting)}><SmilePlus size={18}/></button>
       {canTranslate && <button type="button" disabled={asking === "loading"} aria-label={t("chat.translateMessage")} title={t("chat.translateMessage")}
         onClick={() => void translate()}><Globe size={18}/></button>}

@@ -327,6 +327,7 @@ export default {
   "chat.pauseFor": "暂停 {minutes} 分钟",
   "chat.pauseHours": "暂停 {hours} 小时",
   "chat.people": "成员",
+  "chat.quickReaction": "用 {emoji} 回应",
   "chat.reaction": "{emoji} {count}",
   "chat.remove": "移除",
   "chat.removeAttachment": "移除 {name}",

@@ -114,8 +114,16 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   // Grace sees it live, opens the thread beside the timeline and answers; each sees the other's replies in order.
   await openConversation(grace, room);
   await expect(message(timeline(grace), "Ship on Friday?")).toBeVisible();
-  await message(timeline(grace), "Ship on Friday?").hover();
-  await message(timeline(grace), "Ship on Friday?").getByRole("button", { name: "Reply in thread" }).click();
+  const root = message(timeline(grace), "Ship on Friday?");
+  const otherRoot = message(timeline(ada), "Ship on Friday?");
+  await root.focus();
+  const like = root.getByRole("button", { name: "React with 👍" });
+  await like.press("Enter");
+  await expect(otherRoot.getByRole("button", { name: "👍 1" })).toBeVisible();
+  await expect(like).toHaveAttribute("aria-pressed", "true");
+  await like.press("Space");
+  await expect(otherRoot.getByRole("button", { name: "👍 1" })).toHaveCount(0);
+  await root.getByRole("link", { name: "Reply", exact: true }).press("Enter");
   await expect(thread(grace)).toBeVisible();
   await send(grace, "Yes, after the review", "Reply in thread");
   await expect(message(timeline(ada), "Ship on Friday?").getByRole("link", { name: /1 reply/ })).toBeVisible();

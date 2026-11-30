@@ -163,14 +163,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-state { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-state.failed { color: var(--ow-color-error); }
 .ch-state button { padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); text-decoration: underline; }
-.ch-actions { position: absolute; top: -12px; right: 24px; display: none; align-items: center; gap: 2px; padding: 2px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.ch-actions { position: absolute; top: -12px; inset-inline-end: 12px; display: none; max-width: calc(100% - 16px); flex-wrap: wrap; align-items: center; padding: 0 4px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
 .ch-message:hover .ch-actions, .ch-message:focus-within .ch-actions { display: flex; }
-.ch-actions > button { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-actions > button { display: grid; place-items: center; width: 28px; height: var(--ow-control-height-28); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-actions > button[aria-pressed="true"] { background: var(--ow-color-primary-container); }
 .ch-actions > button:hover { background: var(--ow-color-state-hover); }
 .ch-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .ch-reactions button { display: inline-flex; align-items: center; gap: 4px; height: var(--ow-control-height-24); padding: 0 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
 .ch-reactions button.mine { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
 .ch-thread-summary { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 4px 8px 4px 4px; border-radius: var(--ow-radius-16); color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.ch-first-reply { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .ch-thread-summary:hover { background: var(--ow-color-primary-hover); }
 .ch-repliers { display: inline-flex; }
 .ch-repliers > * + * { margin-left: -6px; }
@@ -312,7 +314,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-unavailable a { color: var(--ow-color-primary); }
 
 /* Forward previews preserve the message and protected links at phone widths. */
-.ch-actions > .ch-forward-options .popover-trigger { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-actions > .ch-forward-options .popover-trigger { display: grid; place-items: center; width: 28px; height: var(--ow-control-height-28); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
 .ch-forward-options .popover-items { min-width: 183px; border-radius: var(--ow-radius-16); padding-block: 8px; }
 .ch-forward-options .popover-items button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--ow-control-height-32); padding: 6px 12px; }
 .ch-forward-icon { transform: scaleX(-1); }

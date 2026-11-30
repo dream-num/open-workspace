@@ -1,3 +1,4 @@
+import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import { evaluate, isExpression, expressionBody, parse, pathOf, type Node, type Reference } from "./expression.ts";
 import { declaredOutput } from "./ai.ts";
 import type { FlowDocument, FlowTask, FlowTasks } from "./index.ts";
@@ -395,6 +396,9 @@ export interface Variable {
 export function starterVariables(document: FlowDocument, eventData?: Record<string, unknown>): Variable[] {
   const found: Variable[] = [];
   const type = document.schedule && "on" in document.schedule ? document.schedule.on?.one?.with?.type : undefined;
+  if (type === organizationGoalAddressed) {
+    return [{ reference: { variable: "workflow", path: ["input", "goal"] }, label: "Starter › goal", schema: { type: "string" } }];
+  }
   if (type) {
     const data = eventData ?? { type: "object" };
     found.push({ reference: { variable: "workflow", path: ["input", 0, "data"] }, label: "Starter", schema: data });

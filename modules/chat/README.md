@@ -16,6 +16,8 @@ The desktop conversation contributes a permission-checked timeline to the assist
 
 An organization administrator who manages a space can [authorize a service account to publish reviewed announcements](skills/admin-chat/SKILL.md#approve-an-organizations-announcements). The service account receives publication rights only for that space. Members see its name and the organization agent badge.
 
+In an internal space with an enabled organization goal flow, members can select the service account in the mention picker and submit a goal. Only the addressed message goes to that flow. The service's responsible employee reviews the proposed response before it appears in Chat. [Administrator setup](skills/admin-chat/SKILL.md#approve-an-organizations-announcements).
+
 ## Owns
 
 - Conversations as resources of the workspace, with messages, members and rooms behind a provider

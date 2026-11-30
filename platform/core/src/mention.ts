@@ -19,8 +19,8 @@ import type { ResourceRef } from "./resource.ts";
  */
 
 /** What a mention names. */
-export type MentionKind = "person" | "group" | "agent" | "connector";
-export const mentionKinds: readonly MentionKind[] = ["person", "group", "agent", "connector"];
+export type MentionKind = "person" | "group" | "agent" | "connector" | "organizationAgent";
+export const mentionKinds: readonly MentionKind[] = ["person", "group", "agent", "connector", "organizationAgent"];
 
 /** The authorized mention-task view, the answer to its waiting question, and cancellation through the task queue. */
 export const mentionTaskCapabilities = {
@@ -45,6 +45,10 @@ export interface MentionRef {
   /** The place in it. Absent when the mention is in the resource as a whole, such as a to-do's related members. */
   anchor?: MentionAnchor;
 }
+
+/** A native space goal receipt names exactly one signed, human-authored message. Its text stays in Chat. */
+export const organizationGoalAddressed = "chat.organizationgoal.addressed";
+export interface OrganizationGoalReceipt { conversation: string; message: string; author: string; address: string }
 
 /** Who made a mention. An agent's mention names the person it acted for (PEO-008). */
 export interface MentionAuthor {
@@ -75,7 +79,7 @@ export const mentionAnchorSchema: JsonSchema = {
 export const mentionRefSchema: JsonSchema = {
   type: "object", required: ["kind", "id", "resource"], additionalProperties: false,
   properties: {
-    kind: { enum: [...mentionKinds], description: "What is named: a person, group, member's agent or connector." },
+    kind: { enum: [...mentionKinds], description: "What is named: a person, group, member's agent, admitted connector or published space agent." },
     id: text("The id of the directory entry or admitted connector."),
     resource: {
       type: "object", required: ["workspace", "type", "id"],

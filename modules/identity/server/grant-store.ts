@@ -13,7 +13,11 @@ export function grantStore(apps: AppsRepository): GrantStore {
         && (item.revokedAt === undefined || receipts.has(item.id)))
         .map(item => item.revokedAt === undefined ? item : { ...item, acts: item.acts.filter(act => receipts.get(item.id)?.includes(act)), revokedAt: undefined });
     },
-    bindTask: (grant, operation, task) => apps.bindGrantReceipts(grant, operation, task),
+    async bindTask(grant, operation, task) {
+      // A worker may recheck authority within the file transaction after its single-use receipts were bound.
+      const unbound = await apps.grantReceipts(grant, operation);
+      if (unbound.size) await apps.bindGrantReceipts(grant, operation, task);
+    },
     async consume(context, at, used, operation, receipt) {
       const app = context.delegation!;
       await apps.atomically(async store => {

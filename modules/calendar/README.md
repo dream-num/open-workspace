@@ -62,3 +62,5 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 ### Suggest a time for two people
 
 For a new timed event on a person’s primary calendar, adding one other member offers **Suggest a time**. An administrator first configures and enables the Calendar scheduling model. HTTP, MCP, CLI and flows can call `calendar.scheduling.suggest` with the guest, date, preferred start, zone and duration. The result names a joint opening, reports that no time fits, or reports unavailable access. Choosing the suggestion updates the open draft. **Save** writes the event and sends its invitations.
+
+For personal follow-up, `calendar.scheduling.personal` finds the first free working-hour opening of a requested length on a date in the employee’s selected zone. It uses the same availability calculation as joint scheduling and needs no model. `calendar.scheduling.reserve` creates an exact private hold after checking the current clock and availability under the Calendar write fence. An occupied or past slot returns unavailable. Both operations are offered through HTTP, MCP, the CLI and Flows.

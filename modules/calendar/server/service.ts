@@ -12,6 +12,7 @@ import type { BusySource } from "@open-workspace/server-core/busy";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
+import { personalScheduling } from "./personal-scheduling.ts";
 import { schedulingCapability, type AvailabilityForScheduling } from "./scheduling.ts";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { atLeast, CALENDAR, DEFAULT_COLOR, FREE_BUSY, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
@@ -367,9 +368,12 @@ export function eventCapabilities(options: {
   async function readAvailability(context: ExecutionContext, id: string, from: number, to: number, viewerZone: TimeZoneId, complete: boolean) {
     const calendar = await access.calendar(context.workspace, id);
     if (!calendar || !await access.level(context, calendar)) return;
+    return availabilityData(repository, context, id, from, to, viewerZone, complete);
+  }
+  async function availabilityData(store: CalendarRepository, context: ExecutionContext, id: string, from: number, to: number, viewerZone: TimeZoneId, complete: boolean) {
     const person = primaryOwner(id), spans: [number, number][] = [];
-    const hosted = await repository.events(context.workspace, [id], from, to);
-    const invited = complete && person ? await repository.invitations(context.workspace, person, from, to) : [];
+    const hosted = await store.events(context.workspace, [id], from, to);
+    const invited = complete && person ? await store.invitations(context.workspace, person, from, to) : [];
     for (const record of [...hosted, ...invited.filter(item => item.calendar !== id)]) {
       if (!record.busy) continue;
       let occurrences: EventOccurrence[];
@@ -399,12 +403,48 @@ export function eventCapabilities(options: {
       if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
       else busy.push(span);
     }
-    const hours = person ? await repository.businessCalendar(context.workspace, `person:${person}`) : undefined;
-    const rules = hours && await repository.businessCalendarVersion(context.workspace, hours.id, hours.version);
+    const hours = person ? await store.businessCalendar(context.workspace, `person:${person}`) : undefined;
+    const rules = hours && await store.businessCalendarVersion(context.workspace, hours.id, hours.version);
     if (complete && hours && !rules) return;
     return { busy, hours, rules };
   }
+  async function createEvent(input: EventInput & { time: TimeInput }, context: ExecutionContext, guard?: (store: CalendarRepository) => Promise<boolean>) {
+    const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
+    const { time: when, defaults } = eventTime(input.time, context);
+    const recurrence = input.recurrence ? checkedRule(input.recurrence) : undefined;
+    const attendees = await checkedAttendees(context.workspace, input.attendees ?? []);
+    const id = randomUUID();
+    const series: EventSeries = { uid: `${id}@open-workspace`, time: when, ...(recurrence ? { recurrence } : {}) };
+    const at = now();
+    const record: EventRecord = {
+      id, workspace: context.workspace, calendar: calendar.id, series, title: input.title?.trim() ?? "", attendees, attachments: input.attachments ?? [],
+      busy: input.busy ?? when.kind !== "allDay", visibility: input.visibility ?? "default",
+      ...(input.description?.trim() ? { description: input.description.trim() } : {}), ...(input.location?.trim() ? { location: input.location.trim() } : {}),
+      ...(defaults.length ? { defaults } : {}), ...seriesBounds(series), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
+    };
+    const invite = await tell(context, "new", record, record.attendees);
+    const saved = await repository.atomically(async (store) => {
+      await kept(store, calendar);
+      if (guard && !await (memberships?.withTransactionReads ? memberships.withTransactionReads(() => guard(store)) : guard(store))) return false;
+      await store.putEvent(record);
+      await publish(context, calendarEvents.eventCreated.type, record, { event: record.id, version: 1 });
+      await invite();
+      return true;
+    });
+    return saved ? eventView(context, record, { level: "write", invited: false }) : undefined;
+  }
   return [
+    ...personalScheduling(time, async (ctx, from, to, zone, store) => {
+      const member = (await memberships?.of(ctx.actor.id))?.some(row => row.id === ctx.workspace);
+      if (!member) return;
+      const id = primaryId(ctx.actor.id);
+      if (!store) await access.require(ctx, id, "read");
+      const data = await availabilityData(store ?? repository, ctx, id, from, to, zone, true);
+      return data && { busy: data.busy, rules: data.rules?.rules };
+    }, async (ctx, { title, description, start, end }, guard) => {
+      const event = await createEvent({ title, description, time: { kind: "instant", start, end }, visibility: "private" }, ctx, guard);
+      return event?.id;
+    }),
     schedulingCapability(time, options.models ?? (() => undefined), options.registry ?? (() => undefined), async (context, people, from, to, zone) => {
       // A persisted personal calendar alone doesn't establish current membership in this organization.
       if (!memberships || (await memberships.people(context.workspace, people)).length !== people.length) return;
@@ -508,29 +548,7 @@ export function eventCapabilities(options: {
       const { record, reach } = await reachEvent(context, input.event);
       return eventView(context, record, reach);
     }),
-    inviting(capability<EventInput & { time: TimeInput }>(ops.createEvent, async (input, context) => {
-      const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
-      const { time: when, defaults } = eventTime(input.time, context);
-      const recurrence = input.recurrence ? checkedRule(input.recurrence) : undefined;
-      const attendees = await checkedAttendees(context.workspace, input.attendees ?? []);
-      const id = randomUUID();
-      const series: EventSeries = { uid: `${id}@open-workspace`, time: when, ...(recurrence ? { recurrence } : {}) };
-      const at = now();
-      const record: EventRecord = {
-        id, workspace: context.workspace, calendar: calendar.id, series, title: input.title?.trim() ?? "", attendees, attachments: input.attachments ?? [],
-        busy: input.busy ?? when.kind !== "allDay", visibility: input.visibility ?? "default",
-        ...(input.description?.trim() ? { description: input.description.trim() } : {}), ...(input.location?.trim() ? { location: input.location.trim() } : {}),
-        ...(defaults.length ? { defaults } : {}), ...seriesBounds(series), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
-      };
-      const invite = await tell(context, "new", record, record.attendees);
-      await repository.atomically(async (store) => {
-        await kept(store, calendar);
-        await store.putEvent(record);
-        await publish(context, calendarEvents.eventCreated.type, record, { event: record.id, version: 1 });
-        await invite();
-      });
-      return eventView(context, record, { level: "write", invited: false });
-    }), async (input, context) => ({
+    inviting(capability<EventInput & { time: TimeInput }>(ops.createEvent, (input, context) => createEvent(input, context)), async (input, context) => ({
       shown: { guests: [...new Set((input.attendees as string[] | undefined) ?? [])].sort() },
       bound: { calendar: input.calendar ?? primaryId(context.actor.id), time: input.time ?? null, recurrence: input.recurrence ?? null },
     })),

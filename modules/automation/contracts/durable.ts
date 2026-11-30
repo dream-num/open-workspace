@@ -79,6 +79,7 @@ export interface FlowDecision {
   step: string;
   message: string;
   approvers: { id: string; name?: string }[];
+  requirePerson?: boolean;
   /** Whom the run runs as: the person who asks, or the organization's service account. */
   asker: { id: string; name: string };
   state: "pending" | "approved" | "declined" | "expired" | "cancelled";
@@ -119,7 +120,7 @@ const person = shape({ id, name: text }, ["id"]);
 const decisionState = { enum: ["pending", "approved", "declined", "expired", "cancelled"] };
 
 export const flowDecisionSchema = shape({
-  id, run: id, flow: id, name: text, step: text, message: text, approvers: { type: "array", items: person }, asker: shape({ id, name: text }, ["id", "name"]),
+  id, run: id, flow: id, name: text, step: text, message: text, approvers: { type: "array", items: person }, requirePerson: { type: "boolean" }, asker: shape({ id, name: text }, ["id", "name"]),
   state: decisionState, askedAt: time, until: time, answeredBy: shape({ id, name: text, agent: { ...shape({ id, name: text }, ["id", "name"]), description: "The person's Workspace Agent, when it answered for them by their rules (WA4)." } }, ["id", "name"]), answeredAt: time, note: text,
 }, ["id", "run", "flow", "step", "message", "approvers", "asker", "state", "askedAt", "until"]);
 
@@ -130,6 +131,7 @@ export const decisionSteps = {
     input: shape({
       message: { type: "string", minLength: 1, maxLength: 4000, description: "What the approvers are asked, in words: what they decide about and what follows." },
       approvers: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 1 }, description: "The ids of the people who may answer; the first answer decides. Left out: whom the run runs as." },
+      requirePerson: { type: "boolean", description: "When true, one of the named people must answer in person. An app or Workspace Agent cannot answer on their behalf." },
       timeoutSeconds: { type: "integer", minimum: 60, description: "How long to wait for an answer, within the organization's longest wait (30 days unless changed). Left out: that limit." },
     }, ["message"]),
     output: shape({
@@ -162,7 +164,7 @@ export const durableEvents = {
   decisionRequested: {
     type: "automation.decision.requested", version: 1, resource: "automation.decision",
     description: "A flow's run asks people to approve or decline: names the decision, the run, the flow and who may answer, never the flow's data.",
-    data: shape({ id, run: id, flow: id, approvers: { type: "array", items: id }, until: time }, ["id", "run", "flow", "approvers", "until"]),
+    data: shape({ id, run: id, flow: id, approvers: { type: "array", items: id }, requirePerson: { type: "boolean" }, until: time }, ["id", "run", "flow", "approvers", "until"]),
   },
   decisionAnswered: {
     type: "automation.decision.answered", version: 1, resource: "automation.decision",

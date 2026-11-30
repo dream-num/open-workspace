@@ -1,11 +1,13 @@
-import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
+import { needsPersonalActivation, personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { randomUUID } from "node:crypto";
 import { decisionOperations, decisionSteps, durableEvents, type FlowDecision } from "@open-workspace/automation-contracts/durable";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
@@ -35,6 +37,7 @@ export interface DurableOptions {
   runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext">;
   serviceAccounts?: ServiceAccounts;
   /** The longest a run waits, in days (`automation.waitDays`). */
+  notifications?: Notifications;
   waitDays(workspace: string): Promise<number>;
   now(): number;
 }
@@ -102,7 +105,7 @@ export function startDurable(options: DurableOptions) {
     const body = wait.body as { approved?: boolean; note?: string } | undefined;
     const state: FlowDecision["state"] = wait.state === "pending" ? "pending" : wait.state === "expired" ? "expired" : wait.state === "cancelled" ? "cancelled" : body?.approved ? "approved" : "declined";
     return {
-      id: wait.id, run: wait.run, flow: wait.flow, ...(flow ? { name: flow.name } : {}), step: wait.step, message: wait.message ?? "", approvers: wait.approvers ?? [],
+      id: wait.id, run: wait.run, flow: wait.flow, ...(flow ? { name: flow.name } : {}), step: wait.step, message: wait.message ?? "", approvers: wait.approvers ?? [], ...(wait.requirePerson && { requirePerson: true }),
       asker: { id: wait.actor?.id ?? "", name: wait.actor?.name ?? "" }, state, askedAt: wait.createdAt, until: wait.until,
       ...(wait.settledBy ? { answeredBy: wait.settledBy } : {}), ...(wait.settledAt !== undefined && wait.state === "received" ? { answeredAt: wait.settledAt } : {}),
       ...(body?.note ? { note: body.note } : {}),
@@ -112,20 +115,24 @@ export function startDurable(options: DurableOptions) {
   const live = async (wait: RunWait) => wait.state !== "pending" || (await repository.documentRun(wait.workspace, wait.run))?.state === "waiting";
 
   /** The step "Ask for approval": asks once, waits, and answers what was decided (FLW-013). */
-  const ask: EngineStep = async ({ run, key, input, context }): Promise<EngineStepResult> => {
-    const { message, approvers, timeoutSeconds } = input as { message: string; approvers?: string[]; timeoutSeconds?: number };
+  const ask: EngineStep = async ({ run, key, input, context, definition }): Promise<EngineStepResult> => {
+    const { message, approvers, requirePerson, timeoutSeconds } = input as { message: string; approvers?: string[]; requirePerson?: boolean; timeoutSeconds?: number };
     let wait = await repository.waitOf(run.id, key);
     if (!wait) {
       const limit = await options.waitDays(run.workspace) * DAY;
       const asked = approvers?.length ? approvers.map((id) => id === run.actor.id ? { id, name: run.actor.name } : { id }) : [{ id: run.actor.id, name: run.actor.name }];
       const made: RunWait = {
         id: randomUUID(), workspace: run.workspace, run: run.id, flow: run.flow, step: key, kind: "decision", state: "pending", createdAt: now(),
-        until: now() + Math.min(timeoutSeconds ? timeoutSeconds * 1000 : limit, limit), approvers: asked, message, actor: run.actor,
+        until: now() + Math.min(timeoutSeconds ? timeoutSeconds * 1000 : limit, limit), approvers: asked, message, actor: run.actor, ...(requirePerson && { requirePerson: true }),
       };
       await repository.atomically(async (store) => {
         if (!await store.addWait(made)) return;
         await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, runner.taskContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
-        await events.publish(context, durableEvents.decisionRequested.type, { id: made.id, run: run.id, flow: run.flow, approvers: asked.map((entry) => entry.id), until: made.until }, { subject: made.id });
+        await events.publish(context, durableEvents.decisionRequested.type, { id: made.id, run: run.id, flow: run.flow, approvers: asked.map((entry) => entry.id), ...(requirePerson && { requirePerson: true }), until: made.until }, { subject: made.id });
+        if (needsPersonalActivation(definition) && asked.length === 1 && asked[0].id === run.actor.id) {
+          await options.notifications?.notify(context, { recipients: [run.actor.id], includeActor: true, app: "automation", category: "decision",
+            key: "automation.decision:" + made.id, title: { id: "automation.notify.review" }, link: "/#/flows/activity" });
+        }
       });
       wait = (await repository.waitOf(run.id, key))!;
     }
@@ -188,6 +195,7 @@ export function startDurable(options: DurableOptions) {
     }, async ({ id, approved, note }, context) => {
       const wait = await repository.wait(context.workspace, id);
       if (!wait || wait.kind !== "decision" || !(wait.approvers ?? []).some((entry) => entry.id === context.actor.id)) throw new WorkspaceError("not_found", "There is no such decision waiting for you.");
+      if (wait.requirePerson && (context.actor.kind !== "person" || agentCall(context))) throw new WorkspaceError("forbidden", "A named person must answer this decision themselves.");
       if (wait.state !== "pending" || !await live(wait)) throw new WorkspaceError("conflict", "This decision was answered already, its time ran out, or its run no longer waits.");
       if (now() >= wait.until) throw new WorkspaceError("conflict", "This decision's time ran out.");
       // A person's Workspace Agent answers for them where their rules let it, and the answer says it was the agent's (WA4).

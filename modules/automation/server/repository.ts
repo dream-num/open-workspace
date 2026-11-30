@@ -188,6 +188,7 @@ export interface RunWait {
   filter?: Record<string, unknown>;
   /** For `decision`: who may answer, what they are asked, and whom the run runs as. */
   approvers?: { id: string; name?: string }[];
+  requirePerson?: boolean;
   message?: string;
   actor?: RunActor;
   /** What ended it: the event, or the answer. */

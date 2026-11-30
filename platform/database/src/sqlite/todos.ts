@@ -1,6 +1,6 @@
-import type { TodoRepository } from "@open-workspace/todos-server/repository";
+import type { TodoRepository, TodoStore } from "@open-workspace/todos-server/repository";
 import { todoListRow, todoListValues, todoPeople, todoRow, todoValues, type TodoListRow, type TodoRow } from "../schema/todos.ts";
-import { repositoryOf, type SqliteDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteTodos(database: SqliteDatabase): TodoRepository {
   const sql = (text: string) => database.prepare(text);
@@ -24,7 +24,7 @@ export function sqliteTodos(database: SqliteDatabase): TodoRepository {
   const removeSteps = sql("DELETE FROM todos WHERE workspace_id = ? AND parent_id = ?");
   const remove = sql("DELETE FROM todos WHERE workspace_id = ? AND id = ?");
   const rows = (found: unknown[]) => (found as TodoRow[]).map(todoRow);
-  return repositoryOf<TodoRepository>(database, {
+  const store = repositoryOf<TodoStore>(database, {
     lists: (workspace, owner) => (lists.all(workspace, owner) as TodoListRow[]).map(todoListRow),
     list: (workspace, id) => { const row = list.get(workspace, id) as TodoListRow | undefined; return row && todoListRow(row); },
     putList: (entry) => void putList.run(...todoListValues(entry)),
@@ -48,4 +48,5 @@ export function sqliteTodos(database: SqliteDatabase): TodoRepository {
       remove.run(workspace, id);
     },
   }, { readJoins: ["planned"] });
+  return { ...store, proposeAtomically: change => store.atomically(inside => withTransactionReads(database, () => change(inside))) };
 }

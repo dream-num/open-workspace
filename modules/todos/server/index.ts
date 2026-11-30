@@ -2,6 +2,8 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { createTimeService } from "@open-workspace/intl/time";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME } from "@open-workspace/server-core/busy";
+import { MEETING_MINUTES_SOURCE, MEETING_TODOS } from "@open-workspace/server-core/call-permissions";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { DIRECTORY } from "@open-workspace/server-core/directory";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -21,9 +23,8 @@ import { DEFAULT_REMINDER_MINUTES, todoService } from "./service.ts";
  * change a declared event. The calendar draws them from these capabilities and counts their planned blocks as busy
  * through BUSY_TIME; the page's Tasks view is the calendar's, behind its switch (CAL-001).
  *
- * Left for the packages after it: L3 proposes action items of minutes as pending to-dos through todos.item.create
- * with proposed and a source anchored at the action item, and finds one it proposed before by that source; L4 lets a
- * person's Workspace Agent work through the same capabilities, which already hold an agent to its own rules.
+ * The minutes port proposes cited actions in the owner's pending list. L4 lets a person's Workspace Agent work
+ * through the same capabilities, which already hold an agent to its own rules.
  */
 
 const settings: ConfigDefinition[] = [{
@@ -35,6 +36,7 @@ const settings: ConfigDefinition[] = [{
 /** What the module tells people, rendered for each reader in their language (K3). */
 const texts = {
   "en-US": {
+    "todos.notify.proposed": "A meeting action is waiting for your confirmation",
     "todos.notify.assigned": "{actor} gave you a task: {title}",
     "todos.notify.done": "{actor} finished {title}",
     "todos.notify.reopened": "{actor} opened {title} again",
@@ -42,6 +44,7 @@ const texts = {
     "todos.notify.reminder": "{title} is due at {at}",
   },
   "zh-CN": {
+    "todos.notify.proposed": "有一条会议行动项等你确认",
     "todos.notify.assigned": "{actor} 给您分配了任务：{title}",
     "todos.notify.done": "{actor} 完成了 {title}",
     "todos.notify.reopened": "{actor} 重新打开了 {title}",
@@ -53,10 +56,10 @@ const texts = {
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS],
+    provides: [MEETING_TODOS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
   },
-  start(_context, services) {
+  start(server, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("todos", new URL("../skills/", import.meta.url));
     const time = services.find(TIME) ?? createTimeService();
@@ -66,6 +69,11 @@ export const todos: ServerModule = {
     notifications?.catalog("todos", texts);
     const service = todoService({
       repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), time,
+      async checkMinutes(context, id) {
+        const source = services.find(MEETING_MINUTES_SOURCE);
+        if (!source?.checkRead) throw new WorkspaceError("not_configured", "Meeting minutes are unavailable.");
+        await source.checkRead(context, id);
+      },
       ...(services.find(AUTHORIZATION) ? { authorization: services.find(AUTHORIZATION)! } : {}),
       ...(services.find(MEMBERSHIPS) ? { memberships: services.find(MEMBERSHIPS)! } : {}),
       ...(notifications ? { notifications } : {}),
@@ -84,6 +92,13 @@ export const todos: ServerModule = {
         run: (input: { item: string; at: number }, run) => service.remind(input, run.context),
       });
     }
+    services.provide(MEETING_TODOS, {
+      visible: async (context, ids) => await server.isOn(context.workspace) ? service.meetingTodos.visible(context, ids) : new Set(),
+      propose: (context, summary, source) => service.meetingTodos.propose(context, summary, async () => {
+        if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Tasks is turned off.");
+        return source();
+      }),
+    });
     services.find(BUSY_TIME)?.register(service.busy);
     services.find(DIRECTORY)?.registerPlaces(service.places);
     return { capabilities: service.capabilities };

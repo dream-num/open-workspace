@@ -344,5 +344,15 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
       ],
     },
   },
+  {
+    id: "meeting-action-tasks", category: "files", name: "Propose tasks from meetings I organize",
+    description: "When your minutes contain new or edited actions, send pending tasks to the named employees. Unassigned actions come to you. Each employee decides whether to accept.",
+    steps: ["Your meeting minutes contain action items", "Propose each action once to its owner or to you"],
+    plan: { name: "Propose tasks from meetings I organize",
+      starter: { kind: "event", event: "minutes.actions.available", onlyRunnerEvents: true },
+      steps: [{ kind: "step", name: "propose", function: "minutes.summary.propose",
+        input: { summary: "${ $workflow.input[0].data.summary }", expectedRevision: "${ $workflow.input[0].data.revision }" } }],
+    },
+  },
   ...meetingTemplates,
 ];

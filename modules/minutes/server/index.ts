@@ -1,8 +1,10 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef } from "@open-workspace/core/files";
 import { callerOf, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
-import { minutesDocumentCommand, recordingNotesCommand, summarySchema, type RecordingNotesRequest } from "@open-workspace/core/call-artifacts";
-import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { minutesDocumentCommand, proposeMinutesTodos, recordingNotesCommand, summarySchema, type MinutesDocumentRequest, type RecordingNotesRequest } from "@open-workspace/core/call-artifacts";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { PeopleSearchResult } from "@open-workspace/core/people";
+import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TODOS, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { CALLS } from "@open-workspace/server-core/calls";
@@ -17,6 +19,7 @@ import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { MEETING_SUMMARIES } from "./repository.ts";
 import { kind, meetingMinutes, use } from "./service.ts";
+import { actionProposals } from "./action-todos.ts";
 
 const id = { type: "string", minLength: 1, maxLength: 256 } as const;
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: "object" as const, properties, required, additionalProperties: false });
@@ -24,14 +27,15 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS], provides: [MEETING_MINUTES_SOURCE],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS, MEETING_TODOS], provides: [MEETING_MINUTES_SOURCE],
     configuration: [{ key: "minutes.automatic", type: "boolean", version: 1, effect: "live", scopes: ["organization"], default: false,
       label: "Automatically take meeting notes", description: "When an organizer's automatic meeting transcript finishes, generate cited minutes and save them as a private Smart Doc when Office is installed. Requires automatic transcription and a configured minutes model." }],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
     aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes on request or when the organization enables notes for a meeting organizer’s automatic transcript.", uses: [use], runs: "itself" }],
-    events: [{ type: "minutes.recording.requested", version: 1, resource: "recording.recording", description: "The organizer requested private notes for one active recording.", data: object({ recording: id, call: id, task: id }) }, ...["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
+    events: [{ type: "minutes.actions.available", version: 1, resource: "minutes.summary", description: "A minutes revision contains new or edited action items for an authorized personal flow.", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) },
+      { type: "minutes.recording.requested", version: 1, resource: "recording.recording", description: "The organizer requested private notes for one active recording.", data: object({ recording: id, call: id, task: id }) }, ...["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
       resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 }, ...(state === "ready" && { recording: id }) }, ["summary", "revision"]) }))] },
-  start(_server, services) {
+  start(server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
@@ -50,8 +54,15 @@ export const minutes: ServerModule = {
       },
       check: async (input, ctx) => { await liveNotes.active(ctx, input); return []; }, run: (input, ctx) => liveNotes.request(ctx, input),
     };
-    const service = meetingMinutes(services.get(MEETING_SUMMARIES), reader, permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS));
-    services.provide(MEETING_MINUTES_SOURCE, { async read(context, { summary, expectedRevision }, automatic) {
+    const meetingTasks = () => services.find(MEETING_TODOS);
+    const service = meetingMinutes(services.get(MEETING_SUMMARIES), reader, permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS), () =>
+      meetingTasks() && registry.definitions().some(definition => definition.id === "organization.people.search")
+        ? async (context, query) => await registry.execute("organization.people.search", { query, kinds: ["person"], limit: 50 }, context) as PeopleSearchResult
+        : undefined);
+    services.provide(MEETING_MINUTES_SOURCE, { async checkRead(context, id) {
+      if (!await server.isOn(context.workspace)) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
+      await service.get(context, id);
+    }, async read(context, { summary, expectedRevision }, automatic) {
       if (automatic) {
         const row = await services.get(MEETING_SUMMARIES).get(context.workspace, summary);
         if (!row || row.owner !== context.actor.id) throw new WorkspaceError("not_found", "These minutes are unavailable.");
@@ -61,6 +72,31 @@ export const minutes: ServerModule = {
       if (draft.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before creating a document.");
       return draft.markdown;
     } });
+    async function actions(context: ExecutionContext, { summary, expectedRevision }: MinutesDocumentRequest) {
+      if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
+      await permissions.artifact(context, { workspace: context.workspace, type: "minutes.summary", id: summary }, "minutes.export");
+      const minutes = await service.get(context, summary);
+      if (minutes.state !== "ready" || minutes.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before proposing tasks.");
+      const { transcript } = await reader.read(context, minutes.transcriptRef.id);
+      if (transcript.revision !== minutes.sourceRevision) throw new WorkspaceError("conflict", "Generate minutes from the latest transcript before proposing tasks.");
+      const organizer = await services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(context, transcript.recordingRef.id);
+      if (context.actor.kind !== "person" || organizer !== context.actor.id) throw new WorkspaceError("forbidden", "Only the organizer of this meeting can propose its actions to employees.");
+      return actionProposals(minutes);
+    }
+    const propose: Capability<MinutesDocumentRequest> = {
+      definition: { ...common, ...proposeMinutesTodos, requires: { scopes: ["read", "write"] }, kind: "command", effect: "write", openWorld: false,
+        acts: [{ act: "export", resource: "minutes.summary", target: "summary" }, { act: "create", resource: "todos.todo", reaches: ["people"] }],
+        description: "Propose each action in the current meeting minutes once, as its organizer. A named active employee gets a pending task; uncertain assignments go to the organizer. Employees confirm, edit, transfer or dismiss the proposals. The minutes themselves keep their existing access." },
+      retainResult: false,
+      availability: () => meetingTasks() ? { state: "ready" } : { state: "not_configured", reason: "Install Tasks to propose meeting actions." },
+      async check(input, context) { await actions(context, input); return []; },
+      async run(input, context) {
+        const todos = meetingTasks();
+        if (!todos) throw new WorkspaceError("not_configured", "Install Tasks to propose meeting actions.");
+        const count = await todos.propose(context, input.summary, () => actions(context, input));
+        return { summary: input.summary, revision: input.expectedRevision, actions: count };
+      },
+    };
     const native = services.find(MINUTES_DOCUMENTS);
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("minutes", { "en-US": { "minutes.notify.ready": "Your meeting minutes are ready" }, "zh-CN": { "minutes.notify.ready": "你的会议纪要已准备好" } });
@@ -113,6 +149,14 @@ export const minutes: ServerModule = {
         const current = { summary, expectedRevision: result.revision, item: 0, text: "Check permission" };
         const [edit, download] = await Promise.all([registry.check("minutes.summary.edit", current, ctx), registry.check("minutes.summary.export", { summary }, ctx)]);
         const you = { edit: result.structuredResult.length > 0 && !edit.refusal, export: !download.refusal };
+        const todos = meetingTasks();
+        const actions = todos && actionProposals(result);
+        if (todos && actions?.length) {
+          const visible = await todos.visible(ctx, actions.map(action => action.id));
+          for (const action of actions) if (visible.has(action.id)) result.structuredResult[action.item] = { ...result.structuredResult[action.item], todo: action.id };
+          if (!download.refusal && !(await registry.check(proposeMinutesTodos.id, { summary, expectedRevision: result.revision }, ctx)).refusal)
+            Object.assign(you, { proposeTodos: true });
+        }
         if (!native || !registry.definitions().some(definition => definition.id === minutesDocumentCommand.id)) return { ...result, you };
         const request = { summary, expectedRevision: result.revision };
         const linked = await native.find(callerOf(ctx), request);
@@ -153,6 +197,6 @@ export const minutes: ServerModule = {
         return { canGenerate: !allowed.refusal };
       },
     };
-    return { capabilities: [requestNotes, generate, get, find, edit, exportText, notify], status: () => ({ citations: true }) };
+    return { capabilities: [requestNotes, generate, get, find, edit, exportText, notify, propose], status: () => ({ citations: true }) };
   },
 };

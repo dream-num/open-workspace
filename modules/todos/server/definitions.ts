@@ -49,6 +49,7 @@ export interface TodoView {
   assignedTo?: PersonView;
   assignedBy?: PersonView;
   source?: SourceView;
+  sourceChanged?: boolean;
   createdBy: TodoCreator;
   createdAt: Instant;
   updatedAt: Instant;
@@ -123,6 +124,7 @@ export const todoSchema: JsonSchema = {
       type: "object", required: ["type", "available"], description: "What it came from; available is false, with nothing of it, when the caller may not read it.",
       properties: { type: { type: "string" }, id: { type: "string" }, anchor: { type: "object", description: "The place in it." }, available: { type: "boolean" } },
     },
+    sourceChanged: { type: "boolean", description: "The meeting action changed since it was first proposed. Review the pending task before confirming." },
     createdBy: {
       type: "object", required: ["kind", "id"], description: "Who made it: a person, a person's Workspace Agent, or an app working for a person.",
       properties: { kind: { type: "string", enum: ["person", "agent", "app"] }, id: { type: "string" }, name: { type: "string" }, for: { type: "string" } },
@@ -315,7 +317,7 @@ export const todoOperations = {
     ...command, id: "todos.item.confirm",
     acts: [{ act: "approve", resource: "todos.todo", target: "item", reaches: ["people"] }],
     description: "Accepts a pending to-do, one proposed to the caller or assigned to them, with any change to its title, due date or list. It needs no date. An assigned one becomes the caller's, the one who assigned it staying a related member.",
-    input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId, title, due: dueInput, dueTimeZone, list: listId } },
+    input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId, title, due: dueInput, dueTimeZone, list: listId, expectedVersion } },
     output: todoSchema,
   },
   dismissItem: {

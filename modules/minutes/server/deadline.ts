@@ -33,5 +33,13 @@ export function suggestedDeadline(quote: { phrase: string; segmentId: string }, 
       if (match === "by " + weekday.format(Date.parse(date + "T12:00:00Z")).toLocaleLowerCase(locale)) return { ...result, date };
     }
   }
+  if (locale.toLowerCase().startsWith("zh")) {
+    const named = match.replace(/^\u5728/u, "").replace(/(?:\u4e4b|\u4ee5)?\u524d$/u, "");
+    const forms = (["short", "long"] as const).map(weekday => new Intl.DateTimeFormat(locale, { weekday, timeZone: "UTC" }));
+    for (let offset = 0; offset < 7; offset++) {
+      const date = addDays(day, offset);
+      if (forms.some(format => format.format(Date.parse(date + "T12:00:00Z")) === named)) return { ...result, date };
+    }
+  }
   return result;
 }

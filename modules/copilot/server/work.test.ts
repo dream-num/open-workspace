@@ -208,7 +208,7 @@ test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050
   assert.deepEqual(await world_.repository.inbox("acme", "ada", 10), [], "what was dealt with is let go");
 });
 
-test("a tomorrow reminder follows the employee's local day and working hours and checks the task again on delivery (WAT-03)", async () => {
+test("a tomorrow reminder follows the employee's local day and working hours and checks the task again on delivery (WAT-03)", async (t) => {
   const zone = "Pacific/Auckland";
   const w = await world({ start: Date.parse("2026-11-24T17:00:00Z"), timeZone: zone,
     calendar: { timeZone: zone, workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "12:00" }] }, holidays: [] });
@@ -235,7 +235,10 @@ test("a tomorrow reminder follows the employee's local day and working hours and
   tasks[1].due.date = "2026-11-27";
   tasks[2].state = "done";
   tasks[3].owner.id = "bob";
-  await w.turn();
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.equal((await waiting()).length, 0);
+  });
   const thread = await read();
   assert.deepEqual(thread.notices.map(entry => entry.todo), [{ id: "Report", title: "Report" }]);
   assert.equal(thread.invitation, undefined, "a private reminder does not ring");

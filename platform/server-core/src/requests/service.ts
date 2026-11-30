@@ -12,6 +12,7 @@ import type { AgentDecision } from "../agents.ts";
 import { ownConversation, type GrantContext } from "../agent-grants.ts";
 import type { Events } from "../events/bus.ts";
 import { token } from "../module.ts";
+import type { FlowTaskReviewers, OrganizationTaskReview } from "../service-accounts.ts";
 import { waitingForRequest, type Tasks } from "../tasks/queue.ts";
 import { decidersNow, type RequestRecord, type RequestRepository } from "./repository.ts";
 
@@ -24,7 +25,7 @@ import { decidersNow, type RequestRecord, type RequestRepository } from "./repos
  * It knows no domain. Who manages a resource and what approving a request for access does are answered by the module
  * that keeps the resource, which registers here while it starts; telling the deciders is the notifications module's,
  * which listens here. The organization's administrators are the last stage of a request for access, of an exception and
- * of a service account's confirmation, so that none of them waits for nobody. A person's confirmation and a grant are
+ * of a service account's confirmation outside a governed flow. A governed flow keeps its current reviewers throughout. A person's confirmation and a grant are
  * that person's alone: nobody else answers for them, and undecided within their life they lapse (AGP-031, AGP-033).
  */
 
@@ -143,6 +144,7 @@ export interface RequestsOptions {
   tasks?: Pick<Tasks, "wake" | "get" | "list">;
   /** A request's life in the organization, in milliseconds (AGP-032). Default 7 days. */
   lifeMs?(workspace: string): Promise<number>;
+  taskReviewers?(): FlowTaskReviewers | undefined;
   /** The organization's administrators, by user id, to tell them. */
   administrators?(workspace: string): Promise<string[]>;
   /**
@@ -197,6 +199,27 @@ export function createRequests(options: RequestsOptions): Requests {
   const lifeOf = async (workspace: string) => await options.lifeMs?.(workspace) ?? REQUEST_LIFE_DAYS * DAY_MS;
   const systemContext = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
 
+  function reviewRun(request: Pick<RequestRecord, "kind" | "asker" | "payload">) {
+    const data = request.payload;
+    if (request.kind === "confirmation" && request.asker.kind === "service" && data && typeof data === "object"
+        && "organizationReviewRun" in data && typeof data.organizationReviewRun === "string") return data.organizationReviewRun;
+  }
+  const reviewBinding = (review: OrganizationTaskReview) => JSON.stringify([review.flow, review.revision, review.version, review.owner ?? null]);
+  async function canUseApproval(request: RequestRecord) {
+    const run = reviewRun(request);
+    if (!run) return true;
+    const current = await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id);
+    return !!current && !!request.decidedBy && request.decidedBy.taskReview === reviewBinding(current) && current.approvers.includes(request.decidedBy.id);
+  }
+  async function canReadReview(request: RequestRecord, context: ExecutionContext) {
+    const run = reviewRun(request);
+    if (!run) return true;
+    const current = await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id);
+    if (!current) return false;
+    if (context.actor.kind === "service") return context.actor.id === request.asker.id && context.flowStep?.organizationReviewRun === run;
+    return inPerson(context) && !context.flowStep && !context.taskId && context.channel !== "automation" && current.approvers.includes(context.actor.id);
+  }
+
   /** The deciders the caller is now: themselves, the administrators when they are one, and what they manage. */
   async function keysOf(context: ExecutionContext): Promise<string[]> {
     // Only a person decides: a service account, an agent's own account and the workspace itself are never asked. Nor
@@ -224,12 +247,12 @@ export function createRequests(options: RequestsOptions): Requests {
     && inPerson(context) && decidersNow(request).some((key) => keys.includes(key)) && (alone || !ownAsking(request, context));
 
   function viewOf(request: RequestRecord, keys: string[], context: ExecutionContext, alone = false): WorkspaceRequest {
-    const { key: _key, fingerprint: _fingerprint, route, lifeMs: _life, payload: _payload, app, resource, ...shown } = request;
+    const { key: _key, fingerprint: _fingerprint, route, lifeMs: _life, payload: _payload, app, resource, decidedBy, ...shown } = request;
     // What they could not open, whoever asked is not told the name of by asking: its deciders read it, and so do
     // they once it is theirs to open.
     const unnamed = request.kind === "access" && request.state !== "approved" && request.asker.id === context.actor.id && !decidersNow(request).some((key) => keys.includes(key));
     return {
-      ...shown, ...(app ? { app: { client: app.client, name: app.name } } : {}),
+      ...shown, ...(decidedBy ? { decidedBy: { id: decidedBy.id, name: decidedBy.name } } : {}), ...(app ? { app: { client: app.client, name: app.name } } : {}),
       ...(resource ? { resource: unnamed ? { type: resource.type, id: resource.id } : resource } : {}),
       deciders: decidersNow(request).map(deciderOf).filter((decider): decider is RequestDecider => decider !== undefined),
       stages: route.length, link: requestPage(request.id),
@@ -257,7 +280,7 @@ export function createRequests(options: RequestsOptions): Requests {
   async function visible(context: ExecutionContext, id: string) {
     const request = await repository.get(id);
     const keys = await keysOf(context);
-    if (!request || !sees(request, keys, context)) throw unknown();
+    if (!request || !sees(request, keys, context) || !await canReadReview(request, context)) throw unknown();
     return { request, keys };
   }
 
@@ -313,8 +336,8 @@ export function createRequests(options: RequestsOptions): Requests {
    * service account have deciders besides whoever is asked first. Never for what only its person may answer: an
    * administrator approving a person's confirmation would let the app act as that person on someone else's word.
    */
-  const administratorsLast = (kind: RequestKind, asker: ExecutionContext["actor"]) =>
-    kind === "access" || kind === "exception" || (kind === "confirmation" && asker.kind === "service");
+  const administratorsLast = (kind: RequestKind, context: ExecutionContext) =>
+    kind === "access" || kind === "exception" || (kind === "confirmation" && context.actor.kind === "service" && !context.flowStep?.organizationReviewRun);
 
   /** Stages nobody can answer are left out; the administrators stand at the end where `last` says so. */
   async function settled(workspace: string, route: RequestRoute, last: boolean): Promise<string[][]> {
@@ -352,7 +375,7 @@ export function createRequests(options: RequestsOptions): Requests {
         id: randomUUID(), workspace: context.workspace, state: "waiting", ...rest,
         asker: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind },
         ...(throughOf(context) ? { app: throughOf(context)! } : {}),
-        route: await settled(context.workspace, route, administratorsLast(draft.kind, context.actor)), stage: 0, lifeMs, createdAt: at, expiresAt: at + lifeMs,
+        route: await settled(context.workspace, route, administratorsLast(draft.kind, context)), stage: 0, lifeMs, createdAt: at, expiresAt: at + lifeMs,
         ...(context.taskId ? { task: context.taskId } : {}),
       };
       const kept = await repository.atomically(async (store) => {
@@ -397,9 +420,15 @@ export function createRequests(options: RequestsOptions): Requests {
       // about on its own, and a repeat under the same key, or under none, is a retry of the one that was confirmed.
       // The key is the call's; what the capability resolved it to do is bound by the request's fingerprint.
       const called = act.resolved ? fingerprintOfAct({ capability: act.capability, input: act.input, targets: act.targets }) : fingerprint;
-      const key = `${kind}:${context.actor.id}:${context.delegation?.grant ?? ""}:${called}:${context.idempotencyKey ?? ""}`;
+      const run = kind === "confirmation" && context.actor.kind === "service" ? context.flowStep?.organizationReviewRun : undefined;
+      // A credential used outside the worker cannot reuse or replace the human approval of a flow run.
+      const principal = run ? `flow:${JSON.stringify([context.actor.id, run])}` : kind;
+      const key = `${principal}:${context.actor.id}:${context.delegation?.grant ?? ""}:${called}:${context.idempotencyKey ?? ""}`;
+      const review = run ? await options.taskReviewers?.()?.forRun(context.workspace, run, context.actor.id) : undefined;
+      if (run && !review?.approvers.length) throw new WorkspaceError("forbidden", "The organization workflow no longer has a current reviewer.");
       let latest = await repository.latest(context.workspace, key);
-      const current = !unresolved && latest?.fingerprint === fingerprint;
+      const current = !unresolved && latest?.fingerprint === fingerprint
+        && (latest.state !== "approved" || latest.usedAt !== undefined || await canUseApproval(latest));
       let stale = false;
       if (latest?.state === "waiting") {
         if (current) return latest;
@@ -427,13 +456,14 @@ export function createRequests(options: RequestsOptions): Requests {
       // A person is asked themselves. A service account has no person: those who answer for it are asked (decision
       // 0056), then the administrators. An exception goes to the administrator the rule names (AGP-033).
       const route: RequestRoute = kind === "exception" ? (ruling.exception?.administrator ? [[{ kind: "person", id: ruling.exception.administrator }]] : [])
+        : review ? [[{ kind: "managers", type: "automation.taskowner", id: review.flow }]]
         : context.actor.kind === "service" ? [[{ kind: "managers", type: "identity.serviceaccount", id: context.actor.id }]]
           : [[{ kind: "person", id: context.actor.id }]];
       const first = act.targets[0];
       const shown = act.resolved?.shown ?? shownOf(act.input);
       const readable = kind === "confirmation" && JSON.stringify(act.input).length <= REQUEST_INPUT_MAX;
       return service.ask(context, {
-        kind, key, route, fingerprint, capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
+        kind, key, route, fingerprint, ...(run ? { payload: { organizationReviewRun: run } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
         ...(message?.trim() ? { message: message.trim().slice(0, 1000) } : {}), ...(readable ? { input: act.input } : {}),
         ...(first ? { resource: { type: first.type, id: first.id } } : {}), ...(Object.keys(shown).length ? { shown } : {}),
       });
@@ -479,7 +509,10 @@ export function createRequests(options: RequestsOptions): Requests {
     },
     registerActs(lookup) { actsOf = lookup; },
 
-    used: async (id) => repository.use(id, now()),
+    used: (id) => repository.atomically(async store => {
+      const request = await store.get(id);
+      return !!request && request.state === "approved" && await canUseApproval(request) && await store.use(id, now());
+    }),
     async standing(id) {
       const request = await repository.get(id);
       if (!request) return undefined;
@@ -506,7 +539,9 @@ export function createRequests(options: RequestsOptions): Requests {
         const seen = found.filter((request) => sees(request, keys, context));
         alone = seen.some((request) => ownAsking(request, context)) && await aloneIn(context.workspace);
         // What waits for someone else's decision is not listed as the caller's to decide, though they are of its stage.
-        kept = input.role === "decider" ? seen.filter((request) => mayDecideNow(request, keys, context, alone)) : seen;
+        const visibleReviews = await Promise.all(seen.map(async request => await canReadReview(request, context) ? request : undefined));
+        const allowed = visibleReviews.filter((request): request is RequestRecord => !!request);
+        kept = input.role === "decider" ? allowed.filter((request) => mayDecideNow(request, keys, context, alone)) : allowed;
         if (kept.length >= limit || found.length < count || count >= MOST_READ) break;
       }
       return kept.slice(0, limit).map((request) => viewOf(request, keys, context, alone));
@@ -535,7 +570,11 @@ export function createRequests(options: RequestsOptions): Requests {
         await provider.approve(request, context);
       }
       const ended = await repository.atomically(async (store) => {
-        const after = await store.end(id, { state: wanted, at: now(), by: { id: context.actor.id, name: context.actor.name }, ...(wanted === "declined" && reason?.trim() ? { reason: reason.trim() } : {}) });
+        const run = reviewRun(request);
+        const review = run ? await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id) : undefined;
+        if (run && (!review || !review.approvers.includes(context.actor.id))) throw unknown();
+        const by = { id: context.actor.id, name: context.actor.name, ...(review ? { taskReview: reviewBinding(review) } : {}) };
+        const after = await store.end(id, { state: wanted, at: now(), by, ...(wanted === "declined" && reason?.trim() ? { reason: reason.trim() } : {}) });
         if (after) await publish(context, wanted, after);
         return after;
       });
@@ -565,7 +604,7 @@ export function createRequests(options: RequestsOptions): Requests {
 
     async concerns(context, id) {
       const request = await repository.get(id);
-      return Boolean(request && sees(request, await keysOf(context), context));
+      return Boolean(request && sees(request, await keysOf(context), context) && await canReadReview(request, context));
     },
 
     async sweep(at = now()) {

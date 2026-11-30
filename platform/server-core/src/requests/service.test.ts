@@ -182,6 +182,54 @@ test("a confirmation is its person's to decide, a service account's goes to thos
   assert.equal((await requests.decide(person("root", "admin"), exception.id, "approve")).state, "approved");
 });
 
+test("governed service actions follow the current human assignment through approval and execution", async () => {
+  let owner: string | undefined = "lead";
+  let version = 1;
+  let enabled = true;
+  const approvers = () => owner ? [owner] : ["root", "rae"];
+  const requests = createRequests({
+    repository: memoryRequests(), administrators: async () => ["root", "rae"],
+    taskReviewers: () => ({ forRun: async (workspace, run, service) => enabled && workspace === "default" && run === "r1" && service === "robot"
+      ? { flow: "team", revision: 3, version, owner, approvers: approvers() } : undefined }),
+  });
+  requests.registerManagers({ type: "automation.taskowner", people: async () => approvers(),
+    managedBy: async context => approvers().includes(context.actor.id) ? ["team"] : [] });
+  requests.registerManagers({ type: "identity.serviceaccount", people: async () => ["custodian"],
+    managedBy: async context => context.actor.id === "custodian" ? ["robot"] : [] });
+  const robot: ExecutionContext = { workspace: "default", actor: { kind: "service", name: "Robot", id: "robot" }, scopes: ["write"], channel: "mcp", requestId: "same" };
+  const worker: ExecutionContext = { ...robot, channel: "automation", flowStep: { file: "team", organizationReviewRun: "r1" } };
+  const definition = { id: "mail.message.send", description: "Sends the reviewed update." };
+  const act = { capability: definition.id, input: { to: ["team@example.test"] }, targets: [] };
+  const rule = { decision: "ask" as const, rule: { key: "organization-task", level: "organization" }, because: "The team asked for an update." };
+  const ask = (as: ExecutionContext) => requests.confirmation(as, definition, act, rule, { make: true });
+  const first = (await ask(worker))!;
+  assert.deepEqual(first.route, [["managers:automation.taskowner:team"]]);
+  const raw = (await ask(robot))!;
+  assert.notEqual(raw.id, first.id);
+  assert.deepEqual((await requests.list(robot, { role: "asker" })).map(request => request.id), [raw.id]);
+  for (const unauthorized of [robot, person("custodian"), person("root", "admin"), person("lead", "member", { flowStep: { file: "team" } }), person("lead", "member", { delegation: app })]) {
+    assert.equal(await requests.concerns(unauthorized, first.id), false);
+    assert.equal((await refusal(requests.decide(unauthorized, first.id, "approve"))).code, "not_found");
+  }
+  assert.deepEqual((await requests.decide(person("lead"), first.id, "approve")).decidedBy, { id: "lead", name: "lead" });
+  owner = "next";
+  version++;
+  assert.equal(await requests.used(first.id), false);
+  assert.equal(await requests.concerns(person("lead"), first.id), false);
+  const next = (await ask(worker))!;
+  assert.notEqual(next.id, first.id);
+  assert.deepEqual((await requests.list(person("next"), { role: "decider" })).map(request => request.id), [next.id]);
+  owner = undefined;
+  version++;
+  assert.equal((await refusal(requests.decide(person("next"), next.id, "approve"))).code, "not_found");
+  assert.deepEqual((await requests.list(person("root", "admin"), { role: "decider" })).map(request => request.id), [next.id]);
+  await Promise.all([requests.decide(person("root", "admin"), next.id, "approve"), requests.decide(person("rae", "admin"), next.id, "approve")]);
+  assert.deepEqual((await Promise.all([requests.used(next.id), requests.used(next.id)])).sort(), [false, true]);
+  enabled = false;
+  assert.equal((await refusal(ask(worker))).code, "forbidden");
+  assert.equal((await ask(robot))?.id, raw.id);
+});
+
 test("an app or a task's credential decides nothing, and sees and takes back only what it asked itself", async () => {
   const { requests } = setup();
   const other = { client: "other", name: "Other", grant: "g9" };

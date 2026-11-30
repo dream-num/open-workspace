@@ -35,7 +35,7 @@ const as = (id: string, role: "owner" | "admin" | "member" = "member"): Executio
   workspace: "default", role, actor: { kind: "person", id, name: id[0].toUpperCase() + id.slice(1) }, scopes: ["read", "write"], channel: "http", requestId: `request-${id}`,
 } as unknown as ExecutionContext);
 
-function setUp(url: string, options: { timeoutMs?: number } = {}) {
+function setUp(url: string, options: { timeoutMs?: number; fetch?: typeof fetch } = {}, authorization: Pick<Parameters<typeof createMail>[0], "memberships" | "serviceAccounts"> = {}) {
   const values: Record<string, ConfigValue> = { "mail.stalwart.mode": "test", "mail.stalwart.url": url };
   const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async () => SECRET });
   const published: { type: string; data: Record<string, unknown> }[] = [];
@@ -43,7 +43,7 @@ function setUp(url: string, options: { timeoutMs?: number } = {}) {
   const repository = memoryMail();
   const people = ["ada", "grace", "hedy"].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1) }));
   const mail = createMail({
-    settings, repository, audit, provider: stalwartProvider((workspace) => settings.connection(workspace), options),
+    ...authorization, settings, repository, audit, provider: stalwartProvider((workspace) => settings.connection(workspace), options),
     events: { publish: async (_context: unknown, type: string, data: Record<string, unknown>) => { published.push({ type, data }); } } as never,
     people: async (_workspace, ids) => people.filter((person) => ids.includes(person.id)), wait: async () => {},
   });
@@ -307,4 +307,46 @@ test("a message keeps its own date with its sender's offset and its declared lan
   // The provider says what it keeps, for the page and for programs.
   const mailboxes = await mail.mailboxes(hedy);
   assert.deepEqual(mailboxes.find((entry) => entry.address === BOB)?.regional, { sentDate: "offset", receivedDate: true, contentLanguage: true, storage: "organization" });
+});
+
+test("a withdrawn organization grant stops Stalwart uploads and submission at their release points", async t => {
+  const url = await launch(t);
+  for (const revokeAfter of ["identity", "upload"]) {
+    let authorized = true, uploads = 0, submissions = 0;
+    const client = stalwartClient({ url, user: "admin", secret: SECRET }, { fetch: async (url, init) => {
+      const calls = typeof init?.body === "string" && init.body.startsWith("{")
+        ? (JSON.parse(init.body).methodCalls ?? []) as [string, object, string][] : [];
+      const upload = String(url).includes("/jmap/upload/");
+      if (upload) ++uploads;
+      if (calls.some(([name]) => name === "EmailSubmission/set")) ++submissions;
+      const response = await fetch(url, init);
+      if ((revokeAfter === "identity" && calls.some(([name]) => name === "Identity/get")) || (revokeAfter === "upload" && upload)) authorized = false;
+      return response;
+    } });
+    const authorize = async () => { if (!authorized) throw new Error("The approved organization sender changed."); };
+    await assert.rejects(client.send(ALICE, {
+      send: "withdraw-" + revokeAfter, messageId: "<withdraw-" + revokeAfter + "@openworkspace.test>", from: ALICE, to: [BOB],
+      subject: "Withdrawn", text: "Should stay unsent", attachments: [{ name: "note.txt", type: "text/plain", bytes: Uint8Array.of(65) }],
+    }, { authorize }), /approved organization sender changed/);
+    assert.equal(uploads, revokeAfter === "identity" ? 0 : 1);
+    assert.equal(submissions, 0);
+  }
+});
+
+test("a change of administrator or service account during Stalwart verification prevents a sender grant", async t => {
+  const url = await launch(t);
+  for (const changed of ["administrator", "service"]) {
+    let verified = false;
+    const { mail, repository } = setUp(url, { fetch: async (url, init) => {
+      const response = await fetch(url, init);
+      if (typeof init?.body === "string" && init.body.includes("x:Account/get")) verified = true;
+      return response;
+    } }, {
+      memberships: { of: async () => [{ id: "default", name: "Default", role: verified && changed === "administrator" ? "member" : "owner" }] },
+      serviceAccounts: { of: async id => ({ id, workspace: "default", name: "Operations", scopes: ["write"], active: !(verified && changed === "service") }), people: async () => [] },
+    });
+    await assert.rejects(mail.bindSender(as("ada", "owner"), { serviceAccount: "operations", address: ALICE, bound: true }), { code: changed === "administrator" ? "forbidden" : "invalid_input" });
+    assert.ok(verified);
+    assert.deepEqual(await repository.bindings("default"), []);
+  }
 });

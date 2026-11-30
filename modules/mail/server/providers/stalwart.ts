@@ -723,7 +723,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
      * The submission's envelope carries an envelope id (ENVID, see envIdOf) by which its entry in Stalwart's queue is
      * found later (MAIL-031); the outcome keeps it.
      */
-    async send(mailbox: string | MailboxAccess, message: OutgoingMessage, options: { retry?: boolean } = {}): Promise<SendOutcome> {
+    async send(mailbox: string | MailboxAccess, message: OutgoingMessage, options: { retry?: boolean; authorize?: () => Promise<void> } = {}): Promise<SendOutcome> {
       const access = typeof mailbox === "string" ? { address: mailbox } : mailbox;
       const where = await reach(access);
       const shared = where.accountId !== where.own;
@@ -749,7 +749,10 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           };
         }
         const unsent = mine.filter((email) => email.draft).map((email) => email.id);
-        if (unsent.length) await jmap(own, [["Email/set", { accountId: where.own, destroy: unsent }, "d"]]);
+        if (unsent.length) {
+          await options.authorize?.();
+          await jmap(own, [["Email/set", { accountId: where.own, destroy: unsent }, "d"]]);
+        }
       }
       const { drafts, sent } = await folders(own);
       if (!drafts) throw unavailable(`The mailbox ${where.login} has no Drafts folder to send from.`);
@@ -762,13 +765,17 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       if (!identity) throw new WorkspaceError("forbidden", `The mail server does not let ${where.login} send as ${message.from}.`);
       const files: MailAttachment[] = [];
       for (const file of message.attachments ?? []) {
-        if ("bytes" in file) files.push(await upload(own, where.own, file));
+        if ("bytes" in file) {
+          await options.authorize?.();
+          files.push(await upload(own, where.own, file));
+        }
         else files.push(file);
       }
       // A forwarded file lives in the shared mailbox's account: the member's account needs its own handle on it.
       const envId = envIdOf(message.send);
       const borrowed = shared ? (message.attachments ?? []).filter((file): file is MailAttachment => !("bytes" in file)).map((file) => file.blobId) : [];
       if (borrowed.length) await jmap(own, [["Blob/copy", { fromAccountId: where.accountId, accountId: where.own, blobIds: borrowed }, "b"]]);
+      await options.authorize?.();
       const responses = await jmap(own, [
         ["Email/set", { accountId: where.own, create: { draft: {
           mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true },

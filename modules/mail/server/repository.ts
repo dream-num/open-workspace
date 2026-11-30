@@ -25,7 +25,9 @@ export interface MailBindingRecord {
    * be reconnected.
    */
   secret?: string;
-  kind?: "personal" | "shared" | "delegated";
+  kind?: "personal" | "shared" | "delegated" | "organization-sender";
+  /** The administrator’s current organization sending grant; a new assignment gets a new id. */
+  senderGrant?: string;
   via?: string;
   /** The leaver and immutable JMAP account identities for a retained, read-only Stalwart binding. */
   retained?: RetainedMailAccess & { former: string };

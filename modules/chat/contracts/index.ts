@@ -3,7 +3,7 @@ import { conversationRoute } from "@open-workspace/core/navigation";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import { forwardRuleChanged, forwardRuleMessage } from "./forward-rules.ts";
-import type { Mention } from "./text.ts";
+import { snippet, type Mention } from "./text.ts";
 
 /*
  * Chat's contract between its server and its page, and what programs read in its capabilities' schemas (M1;
@@ -205,7 +205,19 @@ export function callCardState(notice: CallNotice, reader: string): CallCardState
 }
 
 export interface ForwardedMessage { platform?: "slack"; conversationName: string; authorName: string; sentAt: number; source?: ChatLink }
+/** A single quoted source as this reader may see it now. An unavailable source discloses no identifiers or text. */
+export type MessageQuote = { state: "unavailable" } | {
+  state: "available"; message: string; thread?: string; sender: ChatAuthor; text: string; kind: "text" | "file" | "voice" | "meeting";
+};
+
+export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "text" | "removed" | "unavailable"> & { voice?: unknown; meeting?: unknown; files: readonly unknown[] }): MessageQuote {
+  if (source.removed || source.unavailable) return { state: "unavailable" };
+  return { state: "available", message: source.id, ...(source.thread && { thread: source.thread }), sender: source.sender,
+    text: snippet(source.text), kind: source.voice ? "voice" : source.files.length ? "file" : source.meeting ? "meeting" : "text" };
+}
+
 export interface ChatMessage {
+  quote?: MessageQuote;
   /** The source link is returned only while this reader can still open the original message. */
   forwarded?: ForwardedMessage;
   id: string;

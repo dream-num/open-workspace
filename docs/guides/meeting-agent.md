@@ -1,0 +1,22 @@
+# Work with your agent in Meet
+
+## Set up the workspace
+
+In Admin › Apps › AI models, connect the organization's provider. Assign a chat model that can call tools to the Workspace Agent and a speech recognition model to Copilot voice input. Enable the appropriate features. A text model alone cannot hear the meeting. Calls also need the workspace media service.
+
+For a transcript and cited minutes, configure the recording and speech services, permit meeting recordings, and enable the meeting transcription and minutes features. Administrators can set **Transcribe recordings** to start after a completed recording and **Automatically take meeting notes** to generate notes for the organizer. Accepting partial recordings is a separate choice. See the [recording module](../../modules/recording/README.md) and [meeting transcripts](../../modules/transcription/README.md).
+
+## Give the agent a task during the meeting
+
+1. Join Meet as an employee, enable your microphone, and select **Let my agent listen to my microphone**. The listening indicator shows your agent's name. While it is on, the workspace speech provider transcribes speech from that microphone.
+2. Start with the name, then say the request. For example, “Mochi, schedule a private budget review for me on Thursday from 10 to 10:30.” You can also say the name and start the instruction within ten seconds.
+3. Select **Open your private agent chat** to read the answer or decide a request. A connected Calendar or mailbox and the employee's usual permissions are required for actions in those apps. When an action asks for confirmation, check the participants or recipients and the proposed change before approving.
+4. Select **Stop my agent listening** to keep talking in Meet. Muting the meeting microphone or leaving the call also ends listening. People can each enable their own assistant. Speech from other participants' remote audio tracks does not go into your agent conversation.
+
+## Find the result after the meeting
+
+When private minutes finish and the organizer's proactive agent is enabled, the agent delivers a notice to its private Chat during working hours. Open the notice to see current decisions and actions and follow **Open recording, transcript and minutes** back to the source. Current access is checked again. The private Chat fetches the existing minutes without another summarization call.
+
+In the transcript, select a passage's time to hear the original audio. Speaker evidence comes from the recorded microphone tracks and corrections recorded by an editor. A shared microphone can leave a speaker uncertain. Keep unknown owners and deadlines open until confirmed. In the minutes reader, **Create private Doc** opens the cited output as an editable Smart Doc.
+
+For a decision tracker, presentation or diagram, ask for the desired file and audience. An agent can create a Sheet with owners and dates, a slide deck with source notes, or a Board with linked decisions and actions. Ask it to include transcript times and link the saved file. The employee's Drive permissions govern delivery and later access.

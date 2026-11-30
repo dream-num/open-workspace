@@ -11,7 +11,7 @@ import AgentCallSettings from "./AgentCallSettings";
 import { Conversation } from "./Conversation";
 import { usePrivateThread } from "./private-thread";
 
-function Recorder({ session, sent }: { session: string; sent(): Promise<void> }) {
+function Recorder({ session, generation, sent }: { session: string; generation?: number; sent(): Promise<void> }) {
   const t = useT();
   const Capture = appById("chat")?.voiceRecorder;
   const [voice, setVoice] = useState<VoiceState>();
@@ -29,7 +29,7 @@ function Recorder({ session, sent }: { session: string; sent(): Promise<void> })
     return <button type="button" className="cp-round" disabled aria-label={t("copilot.private.record")} title={error || voice?.reason || t("copilot.loading")}><Mic size={18}/></button>;
   }
   return <Suspense fallback={null}><Capture maxSeconds={voice.maxSeconds} onSend={async (clip, id) => {
-    await callCapability("copilot.agent.voice.send", { id, session, audio: clip.audio, mediaType: clip.mediaType, ...(voice.language ? { language: voice.language } : {}) });
+    await callCapability("copilot.agent.voice.send", { id, session, generation, audio: clip.audio, mediaType: clip.mediaType, ...(voice.language ? { language: voice.language } : {}) });
     await sent();
   }}/></Suspense>;
 }
@@ -86,7 +86,7 @@ export default function PrivateConversation() {
       }}/>}</>}
     </header>
     {conversation && thread.ready ? <Conversation key={conversation.session} wide privateThread={{
-      store: thread.store, notices: conversation.notices, recorder: <Recorder session={conversation.session} sent={() => thread.store.open(conversation.session)}/>,
+      store: thread.store, notices: conversation.notices, recorder: <Recorder key={conversation.generation ?? 0} session={conversation.session} generation={conversation.generation} sent={() => thread.store.open(conversation.session)}/>,
     }}/> : failure ? <p role="alert">{failure} <button type="button" onClick={() => void (conversation ? thread.load() : load())}>{t("workspace.tryAgain")}</button></p>
       : <p role="status">{t("copilot.loading")}</p>}
   </section>;

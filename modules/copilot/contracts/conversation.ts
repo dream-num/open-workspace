@@ -27,6 +27,8 @@ export interface AgentCallInvitation {
 
 export interface AgentConversation {
   session: string;
+  /** Changes when the employee clears the conversation. */
+  generation?: number;
   notices: AgentNotice[];
   calling: AgentCallingSettings;
   invitation?: AgentCallInvitation;

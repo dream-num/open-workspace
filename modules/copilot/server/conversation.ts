@@ -125,7 +125,7 @@ export function createConversation(options: {
       const work = await workOf(repository, context);
       const entries = await repository.notices(context.workspace, session, 50);
       const current = await invitation(context, work);
-      return { session, notices: await Promise.all(entries.reverse().map(entry => present(context, entry))), calling: work.calling ?? defaultCalling, ...(current ? { invitation: current } : {}) };
+      return { session, ...(work.conversationClearedAt !== undefined && { generation: work.conversationClearedAt }), notices: await Promise.all(entries.reverse().map(entry => present(context, entry))), calling: work.calling ?? defaultCalling, ...(current ? { invitation: current } : {}) };
     },
     async configure(context: ExecutionContext, input: ConfigureCalling) {
       requirePrivateChat(context);

@@ -114,7 +114,7 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
     define({ ...query, ...privateChannels, id: "copilot.agent.conversation.get", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Reads the signed-in employee's private agent conversation ID, recent proactive messages in chronological order, their calling preferences and the current invitation. Read or continue the same session with copilot.session.read and copilot.run.start.",
       input: { type: "object", additionalProperties: false, properties: {} },
-      output: { type: "object", required: ["session", "notices", "calling"], properties: { session: { type: "string" }, notices: { type: "array", items: notice }, calling, invitation } },
+      output: { type: "object", required: ["session", "notices", "calling"], properties: { session: { type: "string" }, generation: { type: "integer" }, notices: { type: "array", items: notice }, calling, invitation } },
     }, (_input, call) => work.conversation.read(call)),
     define<ConfigureCalling>({ ...command, ...privateChannels, id: "copilot.agent.call.configure", idempotent: false,
       acts: [{ act: "edit", resource: "copilot.agent" }], description: "Sets the employee's own permission to receive agent calls and the exact callback time or proposal rule they choose. Without both permission and a matching trigger, the agent leaves a private text.",

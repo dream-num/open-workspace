@@ -11,7 +11,7 @@ import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
 import type { CopilotRepository } from "./repository.ts";
 import type { Runs } from "./runs.ts";
 
-export interface RecordedMessage { session: string; id: string; audio: string; mediaType: "audio/wav"; language?: string }
+export interface RecordedMessage { session: string; generation?: number; id: string; audio: string; mediaType: "audio/wav"; language?: string }
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
 const workspacePrefix = (workspace: string) => digest(workspace).slice(0, 24);
@@ -57,6 +57,9 @@ export function voiceFiles(repository: CopilotRepository, blobs: BlobStorage) {
       }
       // Pin this incarnation of the conversation before the external speech call.
       const session = await repository.atomically(async store => {
+        const work = await store.work(context.workspace, context.actor.id);
+        if ((work?.conversationClearedAt ?? 0) !== (input.generation ?? 0))
+          throw new WorkspaceError("conflict", "This recording belongs to a conversation that was cleared.");
         const previous = await store.session(context.workspace, input.session);
         if (previous) return previous;
         const now = Date.now();

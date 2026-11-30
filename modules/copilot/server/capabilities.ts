@@ -326,6 +326,7 @@ export function recordedMessageCapabilities(files: ReturnType<typeof voiceFiles>
       acts: [{ act: "run_once", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Send an original voice message to your personal agent. The configured speech model transcribes it and the words start an ordinary agent turn. Reuse the same message id on retries. The original recording and transcript belong to the conversation and are removed with it.",
       input: { type: "object", required: ["id", "session", "mediaType", "audio"], additionalProperties: false, properties: {
+        generation: { type: "integer", minimum: 0, description: "The generation from copilot.agent.conversation.get when this note was recorded." },
         id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,100}$" }, session: { type: "string" }, mediaType: { type: "string", enum: ["audio/wav"] },
         audio: { type: "string", description: "Base64 of the original mono 16 kHz 16-bit PCM WAV with a 44-byte header." },
         language: { type: "string", maxLength: 48 },

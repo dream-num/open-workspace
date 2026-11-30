@@ -67,3 +67,9 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - **Choosing the transcription provider by its declared languages** (GLB-050) is the transcription module's (R6): Meet keeps the language asked for and does not check it against an engine.
 - **Not compared on a screen.** The meeting's own time under the reader's on Meet's home follows the list's existing measures (12px, #444746); Google Meet's home was not measured for it.
 - **The lobby's speaker choice was not compared on a screen.** It takes the lobby's existing device pills, which are ours (40px, `#747775`), not the measured 179×32 of Google Meet's; the pills were not measured again.
+
+### Asking a personal agent during a meeting
+
+An admitted employee can choose **Let my agent listen to my microphone** after publishing audio. The workspace's configured speech recognizer receives that device's local microphone while listening is on. Other participants' incoming tracks, the screen share and room chat never feed it. Muting the microphone, losing the endpoint, changing the input device or leaving the room ends listening. Stopping the assistant leaves the meeting microphone available.
+
+Only a completed utterance starting with the employee's agent name introduces a task. The name on its own arms the next utterance for ten seconds. A partial, interrupted or duration-limited result cannot submit a task. Each capture receives its own utterance ID, and late callbacks from a retired capture are ignored. The employee's private conversation generation travels with the command. The server rechecks the live audio endpoint and applies the employee's normal agent permissions and approval rules. Replies appear in the employee's private agent chat.

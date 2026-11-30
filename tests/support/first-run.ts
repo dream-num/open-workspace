@@ -11,7 +11,7 @@ export const CORE = "admin,organization,authorization,region,localization";
 export const WITH_AI = `${CORE},files,drive,office,exchange,covers,features,models,copilot,mail`;
 const PASSWORD = "copper lantern orchard river";
 
-async function freePort() {
+export async function freePort() {
   const probe = createServer();
   probe.listen(0, "127.0.0.1");
   await once(probe, "listening");

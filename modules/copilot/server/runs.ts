@@ -75,6 +75,12 @@ export const CHAT_USE = "copilot.chat";
 export class NoTaskModel extends Error {}
 /** OpenAI's published limit of tools in one request; a catalog larger than it is cut, the open app's first. */
 const MAX_TOOLS = 128;
+// Everyday file names differ from the nouns in Office capability IDs.
+const officeKindsInSpeech: [string, RegExp][] = [
+  ["sheet", /\b(?:spreadsheets?|workbooks?|sheets?|excel|xlsx?)\b|\u8868\u683c|\u5de5\u4f5c[\u8868\u7c3f]/iu],
+  ["slide", /\b(?:presentations?|slides?|decks?|powerpoint|pptx?)\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f/iu],
+  ["board", /\b(?:whiteboards?|boards?|diagrams?)\b|[\u753b\u767d]\u677f|\u5173\u7cfb\u56fe/iu],
+];
 /** How much of a tool's answer the model reads, in characters. */
 const TOOL_TEXT = 16_000;
 /** How many earlier turns of the conversation a run is given. */
@@ -156,6 +162,7 @@ interface Live {
   calendar?: BusinessCalendarRules;
 }
 
+type MeetingTurn = { run: string; generation: number; callId: string; meetingId: string };
 export interface SentRecording { run: string; key: string; token: string }
 
 export interface RunsOptions {
@@ -257,7 +264,7 @@ function forgetTaskReads(record: StoredRun) {
 }
 
 export function createRuns(options: RunsOptions): CopilotRuns & {
-  start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, recording?: SentRecording): Promise<RunView & { resumeAfter?: number }>;
+  start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, source?: SentRecording | MeetingTurn): Promise<RunView & { resumeAfter?: number }>;
   sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]>;
   session(id: string, context: ExecutionContext): Promise<SessionView>;
   removeSession(id: string, context: ExecutionContext): Promise<boolean>;
@@ -401,6 +408,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // "summary" and "summarize"; descriptions are left out, since their common words would name every tool.
     const stems = (text: string) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((word) => word.slice(0, 5)));
     const asked = stems(live.record.prompt);
+    const documentKinds = officeKindsInSpeech.filter(([, match]) => match.test(live.record.prompt)).map(([kind]) => kind);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
@@ -412,6 +420,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const first = (entry: CatalogEntry) => {
       if (entry.administrative) return named(entry) ? 4 : 5;
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
+      if (crowded && documentKinds.length && entry.module === "office" &&
+          (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
@@ -970,7 +980,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       return { frame, mentions: readTimes(text, frame, options.time, calendar?.rules) };
     },
 
-    async start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, recording?: SentRecording): Promise<RunView & { resumeAfter?: number }> {
+    async start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, source?: SentRecording | MeetingTurn): Promise<RunView & { resumeAfter?: number }> {
+      const recording = source && "key" in source ? source : undefined;
+      const meeting = source && "generation" in source ? source : undefined;
       await requireEnabled(context.workspace);
       const prompt = input.prompt.trim();
       if (!prompt) throw new WorkspaceError("invalid_input", "Say what Copilot should do.");
@@ -1043,7 +1055,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
         && !(preferences.value && preferences.source !== "person") && !profile.items.name.value && !profile.items.language.value;
       const record: StoredRun = {
-        id: recording?.run ?? mention?.task ?? randomUUID(), ...(recording && { voiceBlob: recording.key }), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
+        id: source?.run ?? mention?.task ?? randomUUID(), ...(recording && { voiceBlob: recording.key }), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
         ...(target ? { target } : {}), ...used, ...(timing.time ? { time: timing.time } : {}),
         ...(traced ? { context: { mentionRead: [] } } : {}),
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
@@ -1052,10 +1064,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const earlier = await repository.atomically(async (store) => {
         if (recording && (await store.work(context.workspace, context.actor.id))?.voiceClaim?.token !== recording.token)
           throw new WorkspaceError("conflict", "The conversation changed before the recording was sent.");
-        if (mention) {
-          const kept = await store.run(context.workspace, mention.task);
+        if (meeting && ((await store.work(context.workspace, context.actor.id))?.conversationClearedAt ?? 0) !== meeting.generation)
+          throw new WorkspaceError("conflict", "Your private conversation changed. Enable the meeting assistant again.");
+        if (mention || meeting) {
+          const kept = await store.run(context.workspace, record.id);
           if (kept) {
-            if (kept.session !== sessionId || kept.user !== context.actor.id) throw new WorkspaceError("conflict", "The task id already belongs to another run.");
+            if (kept.session !== sessionId || kept.user !== context.actor.id || (meeting && kept.prompt !== prompt)) throw new WorkspaceError("conflict", "The task id already belongs to another run.");
             return undefined;
           }
         }
@@ -1113,6 +1127,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
           privateChat ? await options.work?.conversation?.context(context) : "",
+          meeting ? `The employee addressed you from Meet. Current meeting ID: ${meeting.meetingId}. Current call ID: ${meeting.callId}. Use authorized tools for meeting details. Only the addressed instruction was supplied from the microphone.` : "",
           identity && agent ? introduceIdentity(agent.stored, earlier.length) : "",
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",

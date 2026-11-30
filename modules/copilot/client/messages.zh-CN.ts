@@ -228,6 +228,7 @@ export default {
   "copilot.private.record": "录制语音消息",
   "copilot.private.delete": "删除会话记录",
   "copilot.private.deleteMessage": "此私聊中的消息、原始录音和转录文本将被永久删除。",
+  "copilot.private.meetingRecord": "打开录音、逐字稿和会议纪要",
   "copilot.private.notice": "来自我的智能体的消息",
   "copilot.agent.title": "你的智能体",
   "copilot.agent.intro": "你的智能体在智能助手中为你工作。给它起名字、选性格和形象。它拥有的权限绝不会超过你。",

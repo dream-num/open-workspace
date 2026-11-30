@@ -536,6 +536,17 @@ test("past the most tools a request takes, a tool the person named by a word of 
   assert.ok(offered[1].includes("other0.thing.list"), "one large app cannot consume every slot at equal priority");
 });
 
+test("a meeting request keeps the tools to create, fill and verify every requested Office file", async () => {
+  const office = ["office.document.create", "office.sheet.write", "office.sheet.read", "office.slide.add", "office.slide.read", "office.board.add", "office.board.read"];
+  const entries = [...Array.from({ length: 150 }, (_, i) => catalogTool("app" + i + ".item.list", "app" + i)),
+    ...office.map(id => catalogTool(id, "office", id.endsWith(".read") ? "query" : "command"))];
+  const choices = await offeredFor(entries, ["把会议决策做成一个汇报PPT和行动表格，再用画板画出关系。", "Prepare a presentation, spreadsheet and whiteboard for the meeting."]);
+  for (const tools of choices) {
+    assert.equal(tools.length, 128);
+    for (const id of office) assert.ok(tools.includes(id), id);
+  }
+});
+
 test("a crowded autonomous catalog keeps the notification inbox across languages and defers unrequested device controls", async () => {
   const entries = [
     ...Array.from({ length: 150 }, (_, index) => catalogTool(`drive.item${index}.get`, "drive")),

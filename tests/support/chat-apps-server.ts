@@ -105,7 +105,7 @@ tasks.define({ kind: "mentionfixture.queue.wait", queue: "automation", descripti
 
 async function call(id: string, input: object, user = "owner") {
   const reply = await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/" + id,
-    headers: { cookie: "ow_session=" + sessions[user], origin }, payload: input });
+    headers: { host: new URL(origin).host, cookie: "ow_session=" + sessions[user], origin }, payload: input });
   assert.equal(reply.statusCode, 200, id + " " + reply.json().message);
   return reply.json();
 }

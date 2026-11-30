@@ -49,5 +49,10 @@ export interface ChatAnnouncements {
 export const CHAT_ANNOUNCEMENTS = token<ChatAnnouncements>("workspace.chat-announcements", "publish a reviewed service account announcement in an explicitly authorized space", "on-use");
 
 /** Only current, unambiguous service flow revisions for this space are offered in the Chat picker. */
-export const ORGANIZATION_GOALS = token<{ offers(workspace: string, conversation: string): Promise<{ id: string; name: string }[]> }>(
+export interface OrganizationGoals {
+  offers(workspace: string, conversation: string): Promise<{ id: string; name: string }[]>;
+  /** Resolve the current space address to the service identity. The account id is never taken from a client. */
+  resolve(workspace: string, conversation: string, address: string): Promise<{ id: string; name: string } | undefined>;
+}
+export const ORGANIZATION_GOALS = token<OrganizationGoals>(
   "workspace.organization-goals", "find the organization's approved goal recipients in one Chat space", "on-use");

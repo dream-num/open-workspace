@@ -110,6 +110,8 @@ The desktop General controls for language, region and time zone are recorded in 
 
 Meeting actions appear in the existing Pending list. Its task panel uses the same title, due date, list and assignment controls as other proposed tasks. **Open where it came from** opens the cited words in the recording reader. The same task returns to the existing Calendar grid after confirmation. The [desktop scenario](../../tests/meeting-action-todos.spec.ts) attaches the pending row and its cited passage at 1440 × 900. The shared row and panel use the Google Tasks measurements above.
 
+The task details panel uses its existing 496 px layout for an employee's private agent delivery. It shows the employee's chosen agent, progress, the editable document and separate controls for revision, acceptance and completion. The [desktop scenario](../../tests/todo-agent-work.spec.ts) captures the revised weekly report awaiting Bob's decision at 1440 × 900.
+
 ## Suggested times for two people
 
 Adding one guest to an unsaved timed event on the organizer’s primary calendar exposes **Suggest a time** under the guest list. In production Chrome at 1440 × 900, the event dialog is 448 px wide. The proposed start and end each include their time zone. **Use this time** fills the draft; **Save** sends the invitation. A change to the guest, duration, date or zone discards a pending answer. The [two-account browser scenario](../../tests/calendar-scheduling.spec.ts) attaches the current desktop capture and the measured control bounds.

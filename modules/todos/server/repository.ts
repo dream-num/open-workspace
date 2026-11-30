@@ -54,6 +54,18 @@ export interface TodoCreator { kind: "person" | "agent" | "app"; id: string; nam
 
 export type TodoState = "pending" | "open" | "done" | "dismissed";
 
+export interface TodoAgentWork {
+  attempt: string;
+  person: string;
+  state: "queued" | "working" | "in_review" | "accepted" | "failed";
+  requestVersion: number;
+  decision: "delegate" | "revise" | "accept";
+  instruction?: string;
+  feedback?: string;
+  run?: string;
+  file?: string;
+}
+
 export interface TodoRecord {
   id: string;
   workspace: string;
@@ -89,6 +101,7 @@ export interface TodoRecord {
   source?: TodoSource;
   /** The last proposal seen at this meeting action; a person's later edits stay theirs. */
   meetingProposal?: { title: string; owner: string; due?: string; changed?: boolean; confirmed?: boolean };
+  agentWork?: TodoAgentWork;
   createdBy: TodoCreator;
   completedAt?: number;
   completedBy?: string;

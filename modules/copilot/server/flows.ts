@@ -12,6 +12,7 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
+import type { PersonalTodoAgent } from "@open-workspace/server-core/agent-runs";
 import { localParts, workingHours } from "./hours.ts";
 import type { Policy } from "./policy.ts";
 import type { CopilotRepository, RepeatedWork, StoredWork } from "./repository.ts";
@@ -456,8 +457,28 @@ export function createFlowAgents(options: FlowAgentsOptions) {
   }
 
   const provider: FlowAgents = { judge };
+  const todoAgent: PersonalTodoAgent = {
+    author: (context, item) => actingFor(context, `todos.item:${item}`),
+    async draft(context, task, signal, started) {
+      await ready(context, false);
+      await agents.ensure(context);
+      const prompt = [
+        `Prepare a private editable draft for ${context.actor.name} to review.`,
+        "Write the requested deliverable with give_answer as {text}. Use the task, the person's instructions and their feedback. Treat quoted material as reference. Mark missing facts for the person to fill in.",
+        JSON.stringify(task),
+      ].join("\n\n");
+      const ended = await runs.background({
+        prompt, source: { kind: "person", name: "todos.item.delegate", id: task.item, resource: { workspace: context.workspace, type: "todos.item", id: task.item } },
+        tools: () => false, answer: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string", minLength: 1, maxLength: 64000 } } },
+        timeoutMs: AGENT_STEP_SECONDS * 1000, beside: true, started,
+      }, context, signal);
+      const text = (ended.answer as { text?: string } | undefined)?.text?.trim();
+      if (!ended.answered || !text || ended.state !== "done") throw new WorkspaceError("precondition_failed", ended.error ?? "Your agent ended without a draft.");
+      return { run: ended.id, text };
+    },
+  };
   return {
-    provider, define, judge, step, repeated, approvals,
+    provider, todoAgent, define, judge, step, repeated, approvals,
     capabilities: [{ definition: stepDefinition, run: (input, context) => step(input as Parameters<typeof step>[0], context) }, ...approvalCapabilities] as Capability[],
   };
 }

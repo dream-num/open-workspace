@@ -19,6 +19,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { LIST, TODO, todoEvents, todoOperations, type ListAccess, type PersonView, type TodoAccess, type TodoListView, type TodoView } from "./definitions.ts";
 import { meetingTodos } from "./meeting-todos.ts";
+import { requireAccepted, type DelegateInput, type ReviewInput, type todoAgentWork } from "./agent-work.ts";
 import { primaryList, PRIMARY_TITLE, type TodoCreator, type TodoDue, type TodoListRecord, type TodoPlanned, type TodoRecord, type TodoRepeat, type TodoRepository, type TodoSource, type TodoStore } from "./repository.ts";
 
 /*
@@ -80,6 +81,7 @@ export interface TodoService {
 export function todoService(options: {
   repository: TodoRepository; events: Events; time: ITimeService; authorization?: Authorization; memberships?: Memberships; notifications?: Notifications;
   checkMinutes?: (context: ExecutionContext, id: string) => Promise<void>;
+  agentWork?: ReturnType<typeof todoAgentWork>;
   /** Asks for a reminder at an instant (milliseconds), as a task. Without tasks there are no reminders. */
   schedule?: (context: ExecutionContext, item: string, dueAt: number) => Promise<void>;
 }): TodoService {
@@ -324,6 +326,7 @@ export function todoService(options: {
         related: record.related.map((id) => personView(id, known)), membersCanEdit: record.membersCanEdit,
         ...(record.assignedTo ? { assignedTo: personView(record.assignedTo, known) } : {}), ...(record.assignedBy ? { assignedBy: personView(record.assignedBy, known) } : {}),
         ...(source ? { source } : {}), ...(record.state === "pending" && record.meetingProposal?.changed && { sourceChanged: true }),
+        ...await options.agentWork?.view(context, record),
         createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
         ...(record.completedAt !== undefined ? { completedAt: instant(record.completedAt) } : {}), ...(record.completedBy ? { completedBy: record.completedBy } : {}),
         version: record.version, access: level,
@@ -407,6 +410,7 @@ export function todoService(options: {
     const result = await repository.atomically(async (store) => {
       const current = await store.todo(context.workspace, record.id);
       if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
+      requireAccepted(context, current);
       if (input.skip) {
         if (!next) invalid("This is the repetition's last occurrence: there is no next one to skip to.");
         const moved: TodoRecord = { ...current, due: next, ...shifted(current, current.due!, next), repeat: { ...current.repeat!, after: dueKey(current.due!) }, version: current.version + 1, updatedAt: stamp };
@@ -417,7 +421,10 @@ export function todoService(options: {
       const done: TodoRecord = { ...current, state: "done", completedAt: stamp, completedBy: context.actor.id, version: current.version + 1, updatedAt: stamp };
       await store.putTodo(done);
       if (input.steps === "complete") {
-        for (const step of open) await store.putTodo({ ...step, state: "done", completedAt: stamp, completedBy: context.actor.id, version: step.version + 1, updatedAt: stamp });
+        for (const step of (await store.steps(context.workspace, current.id)).filter(step => step.state === "open")) {
+          requireAccepted(context, step);
+          await store.putTodo({ ...step, state: "done", completedAt: stamp, completedBy: context.actor.id, version: step.version + 1, updatedAt: stamp });
+        }
       }
       let made: TodoRecord | undefined;
       if (next && current.due) {
@@ -428,6 +435,7 @@ export function todoService(options: {
         };
         delete made.completedAt;
         delete made.completedBy;
+        delete made.agentWork;
         await store.putTodo(made);
         // Its steps come along open, as titles to do again.
         let position = 0;
@@ -627,7 +635,11 @@ export function todoService(options: {
       delete next.assignedTo;
       if (list.id !== current.list) {
         next.position = await positionIn(store, next);
-        for (const step of await store.steps(context.workspace, current.id)) await store.putTodo({ ...step, list: list.id, owner, version: step.version + 1, updatedAt: stamp });
+        for (const step of await store.steps(context.workspace, current.id)) {
+          const nextStep = { ...step, list: list.id, owner, version: step.version + 1, updatedAt: stamp };
+          if (owner !== step.owner) delete nextStep.agentWork;
+          await store.putTodo(nextStep);
+        }
       }
       await store.putTodo(next);
       await publish(context, todoEvents.confirmed.type, next);
@@ -673,6 +685,7 @@ export function todoService(options: {
       const current = await store.todo(context.workspace, record.id);
       if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
       const next: TodoRecord = { ...record, state: "pending", assignedTo: input.to, assignedBy: context.actor.id, related: record.related.filter((id) => id !== input.to), version: record.version + 1, updatedAt: stamp };
+      delete next.agentWork;
       await store.putTodo(next);
       await publish(context, todoEvents.assigned.type, next, { to: input.to });
       if (notifications) {
@@ -823,6 +836,10 @@ export function todoService(options: {
       return one(context, record, level, input.timeZone ? zoneOf(input.timeZone, context) : undefined);
     }),
     capability<ItemInput & { title: string }>(ops.createItem, (input, context) => create(context, input)),
+    ...([ops.delegateItem, ops.reviewItem].map(operation => capability<DelegateInput | ReviewInput>(operation, async (input, context) => {
+      if (!options.agentWork) throw new WorkspaceError("not_configured", "Your personal agent is unavailable.");
+      return one(context, await options.agentWork.decide(context, input), "manage");
+    }))),
     capability<ItemInput & { item: string }>(ops.updateItem, (input, context) => update(context, input)),
     capability<{ item: string; start: string; end: string; timeZone?: TimeZoneId; expectedVersion?: number }>(ops.scheduleItem, (input, context) => plan(context, input, false)),
     capability<{ item: string }>(ops.unscheduleItem, (input, context) => plan(context, input, true)),

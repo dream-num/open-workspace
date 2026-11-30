@@ -2,7 +2,7 @@ import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { copilotRunStarted, copilotSessionRemoved, runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE } from "@open-workspace/copilot-contracts";
-import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
+import { AGENT_RUNS, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -123,7 +123,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -272,6 +272,7 @@ export const copilot: ServerModule = {
     // With flows (WA4): deciding when a flow runs, a flow's step, proposing flows, approvals by rule.
     const flows = createFlowAgents({ repository, registry, configuration, policy, agents, work, runs, events });
     services.provide(FLOW_AGENTS, flows.provider);
+    services.provide(PERSONAL_TODO_AGENT, flows.todoAgent);
     flows.define();
     // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
     events?.listen((event) => {

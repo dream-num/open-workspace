@@ -21,6 +21,8 @@ Needs L2 and R7. The organizer can enable the meeting-action Flow or use `minute
 
 Needs: L2, WA2. Doing a to-do as an agent task, managing the list within the agent's autonomy, confirming by rule. Proves LAT-20 to LAT-22.
 
+The owner [authorized LAT-20](https://github.com/dream-num/open-workspace/issues/81#issuecomment-7275729005). `todos.item.delegate` starts a private agent run from an open to-do. The owner receives a Smart Doc to edit and can ask for changes or accept it with `todos.item.review`. Acceptance leaves the task open for the owner to mark complete. LAT-21 and LAT-22 await their own decision.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

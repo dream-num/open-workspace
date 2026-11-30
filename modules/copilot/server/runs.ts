@@ -107,6 +107,7 @@ export interface BackgroundTask {
   tools?: (entry: CatalogEntry) => boolean;
   /** The JSON Schema of the answer the run must give; left out, its text is its answer. */
   answer?: JsonSchema;
+  started?: (id: string) => Promise<void>;
   maxTurns?: number;
   timeoutMs?: number;
   /** Whether it waits for no other background run of the agent: work that only reads, or a flow's step, runs beside a wake. */
@@ -1471,6 +1472,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const timer = input.timeoutMs ? setTimeout(() => { if (!live.record.error) live.record.error = `It took longer than the ${Math.round(input.timeoutMs! / 1000)} seconds it was given.`; stop(live); }, input.timeoutMs) : undefined;
       timer?.unref?.();
       try {
+        await input.started?.(record.id);
         const settings = await options.settings(context);
         const maxTurns = Math.min(settings.maxTurns, input.maxTurns ?? settings.maxTurns);
         const tools = await toolsFor(live, undefined, input.tools);

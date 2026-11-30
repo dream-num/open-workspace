@@ -184,7 +184,7 @@ async function world(options: Options = {}) {
   const waiting = async () => Promise.all((await tasks.list({ workspace: "acme", queue: QUEUE, states: ["queued", "waiting"], limit: 100 })).map(async (task) => (await taskStore.get(task.id))!));
   const choose = (key: string, value: unknown) => configuration.change(key, "user", { organization: "acme", user: "ada" }, { value, expectedVersion: 0, actor: "ada" });
   return {
-    repository, configuration, work, runs, agent, executed, ownWork, holds, configured, calls, told, published, subscribers, tasks, requests, handTask, waiting, choose, kinds,
+    registry, repository, configuration, work, runs, agent, executed, ownWork, holds, configured, calls, told, published, subscribers, tasks, requests, handTask, waiting, choose, kinds,
     /** Runs what the queue has due now, a proposal's task among them. */
     async turn() { await tasks.tick(); await tasks.idle(); },
     set script(next: typeof script) { script = next; },
@@ -246,6 +246,11 @@ test("a burst of events on one source is taken in one wake, and nobody's agent w
   assert.deepEqual(concerned(event("x")), ["ada", "bob"]);
   assert.deepEqual(concerned(event("x", { actorid: "ada" })), ["bob"], "a person's own act does not wake their agent");
   assert.deepEqual(concerned(event("x", { correlationid: "copilot.run:r1" })), [], "nor does what an agent did");
+  const ready = event("minutes", { module: "minutes", type: "minutes.summary.ready", actorid: "ada", subject: "summary-1", resourcetype: "minutes.summary", data: { summary: "summary-1", revision: 2, recording: "recording-1" } });
+  assert.deepEqual(concerned(ready), ["ada"]);
+  assert.deepEqual(concerned({ ...ready, correlationid: "copilot.run:already-handled" }), []);
+  assert.deepEqual(concerned({ ...ready, actorkind: "service" }), []);
+  assert.deepEqual(concerned({ ...ready, subject: "different" }), []);
   for (let index = 0; index < 12; index++) await subscriber.handle(event(`e${index}`));
   await subscriber.handle(event("e0"));
   assert.equal((await world_.repository.inbox("acme", "ada", 50)).length, 12, "each event once");
@@ -253,6 +258,25 @@ test("a burst of events on one source is taken in one wake, and nobody's agent w
   assert.equal(wakes.length, 1, "twelve events in a minute are one wake");
   assert.equal(wakes[0].runAfter, (Math.floor(world_.now / BURST_MS) + 1) * BURST_MS, "taken at the end of the burst's window");
   assert.equal((await world_.repository.inbox("acme", "bob", 50)).length, 0, "bob has no agent yet");
+  let allowed = true;
+  world_.registry.register([{ definition: definitionOf("minutes.summary.get", "none"), run: async (_input, context) => {
+    assert.equal(context.actor.id, "ada");
+    if (!allowed) throw new WorkspaceError("forbidden", "Access removed.");
+    return { state: "ready", structuredResult: [{ kind: "decision", text: "Use the northern entrance." }] };
+  } }]);
+  await subscriber.handle(ready);
+  await subscriber.handle(ready);
+  const privateItems = (await world_.repository.inbox("acme", "ada", 50)).filter(item => item.id === "minutes");
+  assert.equal(privateItems.length, 1);
+  const prompts: string[] = [];
+  world_.script = task => { prompts.push(task.prompt); return []; };
+  await world_.work.wake({ person: "ada", reason: "event" }, wakeOf(ada));
+  assert.equal(prompts.filter(prompt => prompt.includes("minutes.summary.get") && prompt.includes("summary-1")).length, 1);
+  const read = () => world_.work.conversation.read(ada);
+  assert.deepEqual((await read()).notices.flatMap(notice => notice.minutes ?? []), [{ recording: "recording-1", points: ["Use the northern entrance."] }]);
+  allowed = false;
+  assert.ok(!(await read()).notices.some(notice => notice.minutes));
+  assert.ok(!(await world_.work.conversation.read({ ...ada, actor: { kind: "person", id: "bob", name: "Bob" } })).notices.length);
 });
 
 test("no agent spends past its daily budget; it says so and goes on tomorrow (WSA-015, WAT-18)", async () => {

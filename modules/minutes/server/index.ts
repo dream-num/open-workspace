@@ -30,7 +30,7 @@ export const minutes: ServerModule = {
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
     aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes on request or when the organization enables notes for a meeting organizer’s automatic transcript.", uses: [use], runs: "itself" }],
     events: [{ type: "minutes.recording.requested", version: 1, resource: "recording.recording", description: "The organizer requested private notes for one active recording.", data: object({ recording: id, call: id, task: id }) }, ...["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
-      resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) }))] },
+      resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 }, ...(state === "ready" && { recording: id }) }, ["summary", "revision"]) }))] },
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);

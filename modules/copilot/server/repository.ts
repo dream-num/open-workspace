@@ -94,6 +94,7 @@ export interface StoredNote { workspace: string; person: string; id: string; tex
 /** An agent's work: whether its person stopped it, when it looks next, and today's spending (WSA-015). */
 export interface StoredNotice {
   id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean; sourceRun?: string;
+  minutes?: { summary: string; recording: string };
 }
 
 export interface StoredWork {
@@ -134,6 +135,7 @@ export interface RepeatedWork {
 
 /** Something that changed for the person since the agent last looked: an event, or a task its person handed it. */
 export interface StoredInboxItem {
+  recording?: string;
   workspace: string;
   person: string;
   /** The event's id, or the task's: an item is kept once. */

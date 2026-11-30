@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Assistant } from "@open-workspace/client-core/ui/icons";
 import { listen } from "@open-workspace/client-core/voice";
 import { COPILOT_VOICE_USE, type VoiceState } from "@open-workspace/core/voice";
+import { MeetingAgentReply, type MeetingRun } from "./MeetingAgentReply";
 import { listenForWakeName } from "./call/wake-name";
 
 type Phase = "off" | "starting" | "listening" | "transcribing";
@@ -15,7 +16,9 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
   const [name, setName] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<MeetingRun>();
+  const latestTurn = useRef(0);
+  const forget = useCallback(() => setSubmitted(undefined), []);
   const lease = useRef(0);
   const cancel = useRef<(() => void) | undefined>(undefined);
   function stop() {
@@ -23,17 +26,18 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
     cancel.current?.();
     cancel.current = undefined;
     setPhase("off");
+    forget();
   }
   useLayoutEffect(() => {
-    function leave() { ++lease.current; cancel.current?.(); }
+    function leave() { ++lease.current; cancel.current?.(); forget(); }
     window.addEventListener("pagehide", leave);
     return () => { window.removeEventListener("pagehide", leave); leave(); };
-  }, []);
+  }, [forget]);
   async function start() {
     if (!track) return;
     const current = ++lease.current;
     const active = () => current === lease.current && track.enabled && !track.muted && track.readyState === "live";
-    setPhase("starting"); setProblem(""); setSubmitted(false);
+    setPhase("starting"); setProblem(""); forget();
     try {
       const [profile, conversation, voice] = await Promise.all([
         callCapability<{ name: string; state: string }>("copilot.agent.get"),
@@ -49,8 +53,10 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
         id: () => crypto.randomUUID(),
         async submit(utterance, prompt) {
           if (!active()) return;
-          await callCapability("copilot.meeting.ask", { call, endpoint, utterance, prompt, generation: conversation.generation ?? 0 });
-          if (active()) setSubmitted(true);
+          const turn = ++latestTurn.current;
+          forget();
+          const run = await callCapability<MeetingRun>("copilot.meeting.ask", { call, endpoint, utterance, prompt, generation: conversation.generation ?? 0 });
+          if (active() && turn === latestTurn.current) setSubmitted({ id: run.id, session: run.session });
         },
         phase: setPhase,
         failed(detail) { if (current === lease.current) { stop(); setProblem(detail || t("meet.agent.failed")); } },
@@ -73,7 +79,7 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
     {(enabled || problem || submitted) && <div className="mc-agent-status">
       {enabled && <span role="status">{status}</span>}
       {problem && <span role="alert">{problem}</span>}
-      {submitted && <a href="#/chat/agent" target="_blank" rel="noopener noreferrer">{t("meet.agent.privateReply")}</a>}
+      {submitted && <MeetingAgentReply key={submitted.id} task={submitted} forget={forget}/>}
     </div>}
   </div>;
 }

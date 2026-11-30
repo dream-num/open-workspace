@@ -315,4 +315,8 @@ audio.mr-player { background: transparent; }
 .mc-agent { position: relative; }
 .mc-agent-status { position: absolute; z-index: 5; inset-block-end: calc(100% + 12px); inset-inline-start: 50%; transform: translateX(-50%); width: max-content; max-width: min(340px, 72vw); padding: 8px 12px; border-radius: 8px; background: #3c4043; color: #e8eaed; }
 .mc-agent-status span, .mc-agent-status a { display: block; }
-.mc-agent-status a { color: #a8c7fa; }
+.mc-agent-status a, .mc-agent-disclosure { color: #a8c7fa; }
+.mc-agent-disclosure { padding: 4px 0; border: 0; background: transparent; font: inherit; text-align: start; cursor: pointer; }
+.mc-agent-disclosure:hover { text-decoration: underline; }
+.mc-agent-answer { max-height: min(35vh, 280px); overflow: auto; margin-block: 4px 8px; padding: 8px 12px; border-radius: 8px; background: #202124; font-size: 14px; line-height: 24px; overflow-wrap: anywhere; }
+.mc-agent-answer p { margin: 0; white-space: pre-wrap; }

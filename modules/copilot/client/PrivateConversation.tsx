@@ -5,7 +5,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Mic, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { VoiceState } from "@open-workspace/core/voice";
-import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, type AgentConversation } from "@open-workspace/copilot-contracts";
+import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, secretarySourceChanges, type AgentConversation } from "@open-workspace/copilot-contracts";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import AgentCallSettings from "./AgentCallSettings";
 import { Conversation } from "./Conversation";
@@ -13,7 +13,7 @@ import { AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
 import { usePrivateThread } from "./private-thread";
 
-const minutesEvents = ["minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed"];
+const sourceEvents = ["minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed", "todos.item.changed", "todos.item.assigned", "todos.item.completed", "todos.item.deleted", "todos.item.dismissed", "todos.list.deleted", ...secretarySourceChanges];
 
 function Recorder({ session, generation, sent }: { session: string; generation?: number; sent(): Promise<void> }) {
   const t = useT();
@@ -82,10 +82,10 @@ export default function PrivateConversation() {
     if (event.type === copilotSessionRemoved && event.subject !== conversation?.session) return;
     void load();
   }, () => void load());
-  const showsMinutes = conversation?.notices.some(notice => notice.minutes) ?? false;
-  useLiveEvents(showsMinutes ? minutesEvents : [], () => void load());
+  const showsSource = conversation?.notices.some(notice => notice.minutes || notice.todo || notice.followup || notice.report) ?? false;
+  useLiveEvents(showsSource ? sourceEvents : [], () => void load());
   useEffect(() => {
-    if (!showsMinutes) return;
+    if (!showsSource) return;
     const refresh = () => { if (!document.hidden) void load(); };
     // Revocation can also remove the right to receive the source's change event.
     const timer = window.setInterval(refresh, 30_000);
@@ -96,7 +96,7 @@ export default function PrivateConversation() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [showsMinutes, load]);
+  }, [showsSource, load]);
   const failure = error || (!thread.ready && thread.error);
   const name = agent?.name ?? t("copilot.agent.title");
   return <section className="cp-agent-thread" aria-label={name}>

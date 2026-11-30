@@ -208,6 +208,55 @@ test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050
   assert.deepEqual(await world_.repository.inbox("acme", "ada", 10), [], "what was dealt with is let go");
 });
 
+test("a tomorrow reminder follows the employee's local day and working hours and checks the task again on delivery (WAT-03)", async (t) => {
+  const zone = "Pacific/Auckland";
+  const w = await world({ start: Date.parse("2026-11-24T17:00:00Z"), timeZone: zone,
+    calendar: { timeZone: zone, workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "12:00" }] }, holidays: [] });
+  const person = { ...ada, localization: { ...utc, timeZone: zone } };
+  const task = (id: string) => ({ id, title: id, owner: { id: "ada" }, state: "open", due: { date: "2026-11-26", at: undefined as string | undefined } });
+  const tasks = [task("Report"), task("Moved"), task("Finished"), task("Reassigned"), task("Shared")];
+  tasks[0].due = { date: "2026-11-25", at: "2026-11-25T16:00:00Z" }; // Thursday in Auckland.
+  tasks[4].owner.id = "bob";
+  w.registry.register([
+    { definition: definitionOf("todos.item.list", "none"), run: async (_input, context) => {
+      assert.equal(context.actor.agent?.id, w.agent.id);
+      return { items: tasks };
+    } },
+    { definition: definitionOf("todos.item.get", "none"), run: async input => tasks.find(todo => todo.id === (input as { item: string }).item) },
+  ]);
+  const wake = () => w.work.wake({ person: "ada", reason: "person" }, wakeOf(person));
+  const read = () => w.work.conversation.read(person);
+  const waiting = async () => (await w.waiting()).filter(next => next.kind === "copilot.agent.dueReminder");
+  await wake();
+  assert.equal((await waiting()).length, 0, "a manual wake at 06:00 does not interrupt");
+  w.at("2026-11-24T21:00:00Z");
+  await Promise.all([wake(), wake()]);
+  assert.equal((await waiting()).length, 4, "concurrent wakes enqueue each owned task once");
+  tasks[1].due.date = "2026-11-27";
+  tasks[2].state = "done";
+  tasks[3].owner.id = "bob";
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.equal((await waiting()).length, 0);
+  });
+  const thread = await read();
+  assert.deepEqual(thread.notices.map(entry => entry.todo), [{ id: "Report", title: "Report" }]);
+  assert.equal(thread.invitation, undefined, "a private reminder does not ring");
+  assert.deepEqual(w.told.map(entry => [entry.recipients, entry.link, entry.title]), [[["ada"], "/#/chat/agent", { id: "copilot.notify.conversation.due" }]]);
+  await w.runs.removeSession(thread.session, person);
+  w.at(w.now + 1000);
+  await wake();
+  await w.turn();
+  assert.deepEqual((await read()).notices, [], "clearing the chat and retrying never restores an old reminder");
+  tasks.push(task("While paused"));
+  await wake();
+  await w.choose("copilot.agentProactive", false);
+  await w.turn();
+  assert.deepEqual((await read()).notices, [], "the delivery honors a change to the proactive rule");
+  assert.equal(w.told.length, 1);
+  assert.deepEqual(w.calls, []);
+});
+
 test("wakes keep to working hours, asked of the calendar when it is there, and are spread over the hour (WSA-014, WSA-057)", async () => {
   const plain = await world();
   plain.at("2026-11-24T20:00:00Z");

@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
+import { createTimeService } from "@open-workspace/automation-server/flows";
 import { authorizationDetailType } from "@open-workspace/core/grant";
 import type { ActivityStep, ActivityTask, AgentList } from "@open-workspace/core/agent-activity";
 import { copilotScenario } from "./copilot-testing.ts";
@@ -284,6 +285,35 @@ async function uploadFixture(context: TestContext, db: Record<string, string>) {
   };
   return { ...workspaceServer, hours, upload };
 }
+
+copilotScenario("WAT-03: a confirmed task due tomorrow reaches its owner's private chat once", async (context, db) => {
+  const { ok, ada, person, hours, until } = await uploadFixture(context, db);
+  const bob = await person("bob", "member");
+  await ok("copilot.agent.get", {}, bob);
+  await hours(bob);
+  const { timeZone } = await ok<{ timeZone: string }>("todos.item.list", {}, bob);
+  const time = createTimeService();
+  const today = time.today(timeZone);
+  const tomorrow = time.toLocal(time.dayBounds(today, timeZone).end, timeZone).slice(0, 10);
+  const create = (title: string) => ok<{ id: string }>("todos.item.create", { title, due: tomorrow }, bob);
+  const task = await create("Weekly report for Friday");
+  const done = await create("Finished report");
+  await ok("todos.item.complete", { item: done.id }, bob);
+  const moved = await create("Postponed report");
+  await ok("todos.item.update", { item: moved.id, due: today }, bob);
+  await ok("todos.item.create", { title: "Only shared with Bob", related: ["bob"], due: tomorrow }, ada);
+  type Thread = { notices: { id: string; todo?: { id: string; title: string } }[] };
+  const read = () => ok<Thread>("copilot.agent.conversation.get", {}, bob);
+  await Promise.all([ok("copilot.agent.wake", {}, bob), ok("copilot.agent.wake", {}, bob)]);
+  const delivered = await until(read, thread => thread.notices.some(entry => entry.todo?.id === task.id), "Bob's private reminder arrived");
+  assert.deepEqual(delivered.notices.flatMap(entry => entry.todo ?? []), [{ id: task.id, title: "Weekly report for Friday" }]);
+  assert.deepEqual((await ok<Thread>("copilot.agent.conversation.get", {}, ada)).notices.flatMap(entry => entry.todo ?? []), []);
+  await ok("todos.item.complete", { item: task.id }, bob);
+  await ok("copilot.agent.wake", {}, bob);
+  const reminderIds = (thread: Thread) => thread.notices.map(entry => entry.id).filter(id => id.startsWith("due-"));
+  assert.deepEqual(reminderIds(await read()), reminderIds(delivered));
+  assert.deepEqual((await read()).notices.flatMap(entry => entry.todo ?? []), []);
+});
 
 copilotScenario("SUT-09: two real uploads yield one personal star proposal, and decline keeps both unchanged", async (context, db) => {
   const { ada, call, hours, ok, tool, until, upload } = await uploadFixture(context, db);

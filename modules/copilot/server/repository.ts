@@ -1,4 +1,5 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { PlainDate } from "@open-workspace/core/localization";
 import type {
   ActivityView, AgentCallInvitation, AgentCallingSettings, AgentFace, AgentPersona, FailureView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
@@ -93,9 +94,14 @@ export interface StoredNote { workspace: string; person: string; id: string; tex
  */
 
 /** An agent's work: whether its person stopped it, when it looks next, and today's spending (WSA-015). */
+export interface DueTodo { item: string; date: PlainDate }
+
 export interface StoredNotice {
   id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean; sourceRun?: string;
   minutes?: { summary: string; recording: string };
+  due?: DueTodo;
+  report?: string;
+  followup?: import("./mail-followups.ts").Followup;
 }
 
 export interface StoredWork {

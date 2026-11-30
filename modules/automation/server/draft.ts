@@ -1,5 +1,6 @@
 import { addressedGoalPlan } from "./addressed-goals.ts";
 import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
+import { secretaryTemplates } from "./secretary-templates.ts";
 import { Ajv } from "ajv";
 import { FLOW_PERSONAL_EVENT_METADATA, FLOW_SCHEDULE_METADATA, flowDslVersion, flowFunctionName, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import {
@@ -358,4 +359,5 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
     },
   },
   ...meetingTemplates,
+  ...secretaryTemplates,
 ];

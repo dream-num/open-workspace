@@ -66,7 +66,7 @@ export interface SendInput {
   draft?: string;
   keep?: string[];
 }
-export interface ReplyInput extends SendInput { message: string; all?: boolean }
+export interface ReplyInput extends SendInput { message: string; all?: boolean; ifUnanswered?: boolean }
 /** What a draft holds as a person writes it (MAIL-023): recipients not yet whole addresses are left out of it. */
 export interface DraftInput {
   mailbox: string;
@@ -376,10 +376,20 @@ export function createMail(deps: {
   }
 
   /** One message of a mailbox, read with the caller's right to read it. */
-  async function original(context: ExecutionContext, mailbox: Mailbox, access: MailboxAccess, id: string): Promise<MailMessage> {
+  async function original(context: ExecutionContext, mailbox: Mailbox, access: MailboxAccess, id: string, onlyLatest?: { send?: string }): Promise<MailMessage> {
     const thread = await providerFor(mailbox.provider).thread(context.workspace, access, id);
     const found = thread?.messages.find((message) => message.id === id);
     if (!found) throw new WorkspaceError("not_found", `The mailbox ${access.address} has no message ${id}.`);
+    if (onlyLatest) {
+      const latest = thread!.messages.findLast(message => !message.draft && !message.folders.includes("trash"));
+      if (latest?.id !== id || !found.folders.includes("inbox")) {
+        // A retry can see its own already delivered reply. The sending ledger still verifies the exact content.
+        const prior = onlyLatest.send && await repository.send(context.workspace, onlyLatest.send);
+        if (!prior || prior.user !== context.actor.id || prior.mailbox !== mailbox.address ||
+            !thread!.messages.some(message => message.folders.includes("sent") && message.messageId === prior.messageId))
+          throw new WorkspaceError("conflict", "This message is no longer the unanswered message in your inbox.");
+      }
+    }
     return found;
   }
 
@@ -518,7 +528,7 @@ export function createMail(deps: {
   }
   async function composedReply(context: ExecutionContext, target: Target, input: ReplyInput): Promise<Composed> {
     const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
-    const message = await original(context, target.mailbox, reading, input.message);
+    const message = await original(context, target.mailbox, reading, input.message, input.ifUnanswered ? { send: input.send } : undefined);
     const self = target.mailbox.address;
     const mine = message.from === self;
     const to = input.to ? addresses(input.to, "to") : replyRecipients(message, self);

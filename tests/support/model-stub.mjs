@@ -125,6 +125,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
       const queue = scripts.get(body.model);
       const index = queue?.findIndex(item =>
         (item.input === undefined || JSON.stringify(item.input) === JSON.stringify(body.input)) &&
+        (item.prompt === undefined || body.messages?.some(message => message.role === "user" && textOf(message.content) === item.prompt)) &&
         (!item.promptIncludes || body.messages?.some(message => message.role === "user" && textOf(message.content).includes(item.promptIncludes))));
       const scripted = index !== undefined && index >= 0 ? queue.splice(index, 1)[0] : undefined;
       if (scripted?.status === 429) {

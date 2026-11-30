@@ -8,7 +8,7 @@ import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { installed } from "./modules.ts";
-import { accountsServer } from "./testing.ts";
+import { accountsServer, bearer } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team calendar change waits for the current service task owner or organization administrators", async t => {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
@@ -33,7 +33,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
     assert.equal(res.status, 200, id + ": " + JSON.stringify(res.body));
     return res.body;
   };
-  const { account } = await ok("identity.serviceaccount.create", { name: "Coordination", responsible: "carol", purpose: "Arrange approved team meetings" });
+  const { account, credential } = await ok("identity.serviceaccount.create", { name: "Coordination", responsible: "carol", purpose: "Arrange approved team meetings" });
   const calendar = await ok("calendar.calendar.create", { name: "Operations", timeZone: "UTC" });
   await ok("calendar.access.share", { calendar: calendar.id, subject: { kind: "user", id: account.id }, level: "write" });
   const appointment = { calendar: calendar.id, title: "Shared planning", time: { kind: "allDay", start: "2027-01-12", end: "2027-01-13" } };
@@ -146,6 +146,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   };
   const approve = (id: string, who: typeof admin) => ok("workspace.request.decide", { id, decision: "approve" }, who);
   const policy = await nextRequest(governed);
+  const token = await site.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret });
+  assert.equal(token.status, 200);
+  const service = bearer(token.body.access_token);
+  assert.equal((await site.capability("workspace.request.get", { id: policy }, service)).status, 404);
+  const own = await site.capability("workspace.request.list", { role: "asker" }, service);
+  assert.equal(own.status, 200);
+  assert.ok(!own.body.some((request: { id: string }) => request.id === policy));
+  assert.equal((await site.capability("workspace.request.cancel", { id: policy }, service)).status, 404);
   assert.equal((await ok("workspace.request.get", { id: policy }, second)).kind, "exception");
   assert.equal((await site.capability("workspace.request.decide", { id: policy, decision: "approve" }, bob)).status, 404);
   await approve(policy, second);

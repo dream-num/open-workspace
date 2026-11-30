@@ -86,7 +86,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_mentiontask_get", "automation_mentiontask_answer",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
-    "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
+    "automation_flow_revision_list", "automation_flow_run", "automation_flow_taskowner_set", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "automation_schedule_preview",
     // Records found in a spreadsheet's table, and the caller's flows offered to other agents over A2A (F4).

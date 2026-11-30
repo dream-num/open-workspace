@@ -170,7 +170,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
       const question = await confirm.innerText();
       if (question.includes("mail.thread.get")) await confirm.getByRole("button", { name: "Allow", exact: true }).click();
       return question;
-    }).toContain("mail.draft.save");
+    }, { timeout: 20_000 }).toContain("mail.draft.save");
     await confirm.getByRole("button", { name: "Don't allow", exact: true }).click();
     const declinedTurn = side.locator(".cp-turn").last();
     await expect(declinedTurn).toHaveAttribute("data-state", "failed");

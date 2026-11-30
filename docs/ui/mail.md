@@ -163,3 +163,7 @@ Gmail places its assistant in the upper-right side panel and also offers draftin
 ## Retained mailbox on desktop
 
 A retained Stalwart mailbox uses the existing Web Mail avatar menu and adds **Retained mailbox · Read only** to its row. On 2026-11-30 at 1440 × 900 in desktop Chrome the row measured 340 × 76 CSS pixels. The **Retain a mailbox** button in Admin › Apps › Mail measured 137.3 × 36 pixels. The [desktop qualification](../../tests/verification/mail/retained.pw.ts) attaches both surfaces using synthetic accounts. Native Stalwart folder rights and suspended organization members are specific to the deployment. The Gmail delegated-mailbox switcher reference still awaits the multi-account capture listed above.
+
+## Organization sending addresses on desktop
+
+Admin › Apps › Mail lists the service account beside each designated address. An administrator selects an active service account, enters its existing Stalwart mailbox and chooses **Give mailbox**. Each assignment has a **Take away** action. At 1440 × 900 in desktop Chrome, the populated section measured 1040 × 115 CSS pixels. The [desktop qualification](../../tests/support/organization-mail-browser.ts) assigns and removes the address through the same page used for employee mailboxes. This is a workspace-specific control for governed Flows.

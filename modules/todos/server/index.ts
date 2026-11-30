@@ -40,7 +40,7 @@ const settings: ConfigDefinition[] = [{
 const texts = {
   "en-US": {
     "todos.notify.proposed": "A meeting action is waiting for your confirmation",
-    "todos.notify.draft": "Your draft for {title} is ready to review",
+    "todos.notify.draft": "{agent} prepared {title} for your review",
     "todos.notify.assigned": "{actor} gave you a task: {title}",
     "todos.notify.done": "{actor} finished {title}",
     "todos.notify.reopened": "{actor} opened {title} again",
@@ -49,7 +49,7 @@ const texts = {
   },
   "zh-CN": {
     "todos.notify.proposed": "有一条会议行动项等你确认",
-    "todos.notify.draft": "「{title}」的草稿已完成，请验收",
+    "todos.notify.draft": "{agent}已准备好「{title}」的草稿，请验收",
     "todos.notify.assigned": "{actor} 给您分配了任务：{title}",
     "todos.notify.done": "{actor} 完成了 {title}",
     "todos.notify.reopened": "{actor} 重新打开了 {title}",

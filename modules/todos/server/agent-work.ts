@@ -63,6 +63,7 @@ export function todoAgentWork(options: {
     const decision = "decision" in input ? input.decision : "delegate";
     const feedback = "feedback" in input ? input.feedback?.trim() : undefined;
     const instruction = "instruction" in input ? input.instruction?.trim() : undefined;
+    const requestText = (decision === "delegate" ? instruction : decision === "revise" ? feedback : undefined) || undefined;
     if (decision === "revise" && !feedback) throw new WorkspaceError("invalid_input", "Tell your agent what to change in the draft.");
     if (!installed() || !registry || !tasks) throw unavailable();
     // Read access at the time of the employee's decision. The transaction below binds it to this very delivery.
@@ -77,7 +78,7 @@ export function todoAgentWork(options: {
       if (record.state !== "open") throw new WorkspaceError("conflict", "Confirm the to-do before giving it to your agent.");
       const previous = record.agentWork;
       if (previous?.requestVersion === input.expectedVersion && previous.decision === decision &&
-        (decision === "delegate" ? previous.instruction === instruction : decision === "accept" || previous.feedback === feedback)) return record;
+        (decision === "accept" || previous.requestText === requestText)) return record;
       if (record.version !== input.expectedVersion) throw stale();
       if (decision === "delegate" ? previous && (previous.attempt !== priorWork?.attempt || prior?.state !== "failed")
         : !reviewedFile || previous?.state !== "in_review" || previous.file !== reviewedFile) throw stale();
@@ -85,6 +86,7 @@ export function todoAgentWork(options: {
       const attempt = randomUUID();
       const work: TodoAgentWork = {
         person: record.owner, attempt, decision, requestVersion: record.version, state: "queued",
+        ...(requestText && { requestText }),
         ...(previous?.instruction && { instruction: previous.instruction }), ...(instruction && { instruction }),
         ...(previous?.feedback && { feedback: previous.feedback }), ...(feedback && { feedback }), ...(previous?.file && { file: previous.file }),
       };
@@ -121,6 +123,8 @@ export function todoAgentWork(options: {
     const agent = options.agent();
     if (!agent || !registry) throw unavailable();
     const author = await agent.author(context, item);
+    const personal = author.actor.agent;
+    if (!personal) throw unavailable();
     // Keep the generated text in the queue's private checkpoint. A restart reuses the Office write receipt.
     let document = execution.checkpoint as { run: string; name: string; text: string } | undefined;
     if (!document) {
@@ -129,7 +133,7 @@ export function todoAgentWork(options: {
       const result = await agent.draft(context, { item, title: todo.title, ...(todo.notes && { notes: todo.notes }), ...(todo.due && { due: todo.due.date }),
         ...(instruction && { instruction }), ...(feedback && { feedback }), ...(previous && { previous }) }, signal, async run => {
         await check();
-        if (!await change(async (store, current) => { await save(store, context, current, { ...current.agentWork, run, state: "working" }); })) throw stale();
+        if (!await change(async (store, current) => { await save(store, author, current, { ...current.agentWork, run, state: "working" }); })) throw stale();
       });
       document = { ...result, name: todo.title };
       await execution.saveCheckpoint(document);
@@ -139,11 +143,12 @@ export function todoAgentWork(options: {
       { ...author, idempotencyKey: `todo-draft:${task.id}` }, signal) as { id: string };
     if (!file.id) throw new WorkspaceError("unavailable", "The document could not be created.");
     await check();
+    await agent.delivered(context, { item, attempt: task.id, run: document.run, file: file.id, title: document.name });
     await change(async (store, current) => {
-      await save(store, context, current, { ...current.agentWork, state: "in_review", run: document.run, file: file.id });
+      await save(store, author, current, { ...current.agentWork, state: "in_review", run: document.run, file: file.id });
       await options.notifications?.notify(context, {
         recipients: [current.owner], app: "todos", category: "assignment", key: `todos:${item}:draft:${task.id}`, resource: { type: TODO, id: item },
-        link: `/#/calendar/tasks/item/${item}`, title: { id: "todos.notify.draft", params: { title: current.title } },
+        link: `/#/calendar/tasks/item/${item}`, title: { id: "todos.notify.draft", params: { agent: personal.name, title: current.title } },
       });
     });
   }

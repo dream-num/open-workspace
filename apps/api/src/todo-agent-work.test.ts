@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
@@ -13,7 +14,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
   await ws.database.accounts.addAdministrator("ada@example.com", Date.now());
-  const ada = await ws.person("ada", "owner"), bob = await ws.person("bob", "member");
+  const ada = await ws.person("ada", "owner", "default", 300_000), bob = await ws.person("bob", "member", "default", 300_000);
   await ws.database.accounts.claimAdministrator("ada@example.com", "ada");
   const ok = async (id: string, input: object, who: Headers = bob) => {
     const result = await ws.capability(id, input, who);
@@ -25,10 +26,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   for (const [kind, chosen] of [["chat", "gpt-4.1"], ["fast", "gpt-4.1-mini"]])
     await ok("models.default.set", { kind, model: { connection: connection.id, model: chosen } }, ada);
   await turnOnWithDefaults((id, input) => ws.capability(id, input, ada), ["copilot.assistant", "copilot.agentWork"]);
+  const personal = await ok("copilot.agent.get", {});
+  await ok("copilot.agent.update", { name: "Juniper", expectedVersion: personal.version });
   const script = (text: string) => fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "gpt-4.1", responses: [{ toolCalls: [{ name: "give_answer", arguments: { text } }] }, { text: "Done." }] }) });
-  const privateFile = await ok("office.document.create", { name: "Private forecast", kind: "smartdoc", text: "Confidential benchmark 73491." }, ada);
-  const proposed = await ok("todos.item.create", { title: "Weekly report", source: { type: "drive.file", id: privateFile.id } }, ada);
+  const upload = await ws.call("POST", routes.files, { kind: "upload", name: "Private forecast.txt", parentId: null }, ada);
+  assert.equal(upload.status, 201);
+  const saved = await ws.server.app.inject({ method: "PUT", url: routes.fileBytes(upload.body.id),
+    headers: { ...ada, host: "127.0.0.1:4999", "content-type": "application/octet-stream" }, payload: Buffer.from("Confidential benchmark 73491.") });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const proposed = await ok("todos.item.create", { title: "Weekly report", source: { type: "drive.file", id: upload.body.id } }, ada);
   const task = await ok("todos.item.assign", { item: proposed.id, to: "bob" }, ada);
   const item = task.id;
   const current = () => ok("todos.item.get", { item });
@@ -60,6 +67,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   await denied("copilot.run.read", { id: first.agentWork.run }, ada);
   await denied("office.doc.read", { id: first.agentWork.file }, ada);
   assert.match(await ok("office.doc.read", { id: first.agentWork.file }), /Three customers renewed/);
+  const outputs = (await ok("copilot.agent.status", {})).outputs;
+  assert.equal(outputs.filter((output: { run?: string; resource?: { id: string } }) => output.run === first.agentWork.run && output.resource?.id === first.agentWork.file).length, 1);
+  const notices = (await ok("notifications.notification.list", { app: "todos" })).notifications;
+  assert.equal(notices.filter((notice: { title: string }) => notice.title.includes("Juniper")).length, 1);
   await denied("todos.item.complete", { item });
   await denied("todos.item.review", { item, decision: "accept", expectedVersion: first.version }, ada);
   await denied("todos.item.review", { item, decision: "revise", expectedVersion: first.version });
@@ -78,6 +89,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   assert.equal(calls.length, 4, "one drafting run and one revision");
   assert.ok(calls.every(request => request.tools?.every(tool => tool === "give_answer")));
   assert.doesNotMatch(JSON.stringify(calls), /Confidential benchmark|73491/);
+  assert.equal(JSON.stringify(calls).includes(upload.body.id), false);
   assert.match(JSON.stringify(calls[2].messages), /Bob confirmed the renewal dates/);
   const decision = { item, decision: "accept", expectedVersion: revised.version };
   const accepted = await ok("todos.item.review", decision);

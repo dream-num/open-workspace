@@ -1,4 +1,5 @@
 import type { JsonSchema } from "@open-workspace/core/capability";
+import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import type { EventDefinition } from "@open-workspace/core/event";
@@ -58,12 +59,12 @@ const personProperties = {
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
 /** An app's sender id is its connector id. A person keeps their directory profile. */
-export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; platform?: "slack" };
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; face?: AgentFace; platform?: "slack" };
 export const chatAuthorSchema: JsonSchema = {
   oneOf: [
     { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
     { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { const: "app" }, organizationAgent: { const: true }, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+      properties: { kind: { const: "app" }, organizationAgent: { const: true }, face: agentFaceSchema, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
   ],
 };
 
@@ -298,7 +299,7 @@ export interface ConversationView {
   people: ChatPerson[];
   /** Empty when connector tasks are unavailable. */
   mentionableConnectors: ChatConnector[];
-  mentionableOrganizationAgents?: { id: string; name: string }[];
+  mentionableOrganizationAgents?: { id: string; name: string; face?: AgentFace }[];
   memberCount: number;
   role: ConversationRole;
   /** Whether a guest is a member: the list and the conversation's top say so (CHAT-063). */

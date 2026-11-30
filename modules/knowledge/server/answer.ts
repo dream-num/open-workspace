@@ -1,6 +1,7 @@
 import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { agentPersonas, type AgentPersona } from "@open-workspace/core/agent-face";
 import { fileRef } from "@open-workspace/core/files";
 import { knowledgeAnswerUse, type KnowledgeAnswer, type KnowledgeAnswerInput } from "@open-workspace/core/knowledge";
 import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
@@ -38,7 +39,7 @@ export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>
       if (!models) return { state: "not_configured", reason: "Answers need the AI models service, which this server does not have." };
       return models.available(knowledgeAnswerUse, context);
     },
-    async answer(input: KnowledgeAnswerInput, context: ExecutionContext, signal?: AbortSignal, shared?: SharedFiles): Promise<KnowledgeAnswer> {
+    async answer(input: KnowledgeAnswerInput, context: ExecutionContext, signal?: AbortSignal, shared?: SharedFiles, persona?: AgentPersona): Promise<KnowledgeAnswer> {
       const nothing: KnowledgeAnswer = { found: false, sources: [] };
       if (!models) return nothing;
       const resources = shared && [...await shared()].map(id => fileRef(context.workspace, id));
@@ -57,7 +58,7 @@ export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>
       const result = await models.generate({
         use: knowledgeAnswerUse, output, signal, authorize,
         messages: [
-          { role: "system", content: instructions },
+          { role: "system", content: persona ? instructions + "\nWriting style: " + agentPersonas[persona] : instructions },
           { role: "user", content: JSON.stringify({ question: input.question, passages: passages.map((passage, position) => ({ number: position + 1, text: passage.text })) }) },
         ],
       }, context);

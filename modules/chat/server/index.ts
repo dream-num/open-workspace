@@ -25,7 +25,7 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES, SHARED_FILE_ANSWERS } from "@open-workspace/server-core/knowledge";
-import { spaceQuestions } from "./space-questions.ts";
+import { spaceAgentHome, spaceQuestions } from "./space-questions.ts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MODELS } from "@open-workspace/server-core/models";
@@ -94,6 +94,7 @@ export const chat: ServerModule = {
     // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
     const rtc = services.find(CALLS);
     const service = createChat({
+      serviceAccounts: services.find(SERVICE_ACCOUNTS),
       registry: services.find(CAPABILITIES),
       organizationGoals: (workspace, conversation) => services.find(ORGANIZATION_GOALS)?.offers(workspace, conversation) ?? Promise.resolve([]),
       get connectors() { return services.find(MENTION_TASKS) ? services.find(MENTIONABLE) : undefined; },
@@ -222,7 +223,8 @@ export const chat: ServerModule = {
     }
     return {
       capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
-        spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS)) as Capability],
+        spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS)) as Capability,
+        spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS))],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

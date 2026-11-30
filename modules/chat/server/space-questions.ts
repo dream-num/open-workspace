@@ -1,14 +1,43 @@
 import { CONVERSATION } from "@open-workspace/chat-contracts";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
 import { knowledgeGraphCapabilities } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { OrganizationGoals } from "@open-workspace/server-core/chat-posts";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { ChatRepository } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
 type Question = { conversation: string; address: string; question: string };
+
+export function spaceAgentHome(chat: Pick<Chat, "within">, accounts: ServiceAccounts | undefined, goals: () => OrganizationGoals | undefined): Capability {
+  const text = { type: "string" };
+  return {
+    definition: { id: "chat.agent.home", module: "chat", version: 1, kind: "query", effect: "none", execution: "inline", idempotent: true,
+      channels: ["http", "mcp", "cli", "automation"], openWorld: false, requires: { scopes: ["read"] }, acts: [{ act: "read", resource: CONVERSATION }],
+      description: "List the configured organization agents an employee can ask from company home, with their current space addresses and appearances.",
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: { type: "object", required: ["spaces"], properties: { spaces: { type: "array", items: { type: "object", required: ["conversation", "space", "address", "name", "face"],
+        properties: { conversation: text, space: text, address: text, name: text, face: agentFaceSchema } } } } },
+    },
+    async run(_input, context) {
+      const spaces: { conversation: string; space: string; address: string; name: string; face: AgentFace }[] = [];
+      if (context.actor.kind !== "person" || context.actor.agent || context.delegation || context.role === "guest") return { spaces };
+      for (const { account, conversation } of await accounts?.homeSpaces?.(context.workspace) ?? []) {
+        try {
+          const current = await chat.within(context, conversation);
+          const agent = await goals()?.home(context.workspace, conversation, account);
+          if (agent) spaces.push({ conversation, space: current.conversation.name, ...agent });
+        } catch (error) {
+          if (!isWorkspaceError(error) || !["forbidden", "not_found"].includes(error.code)) throw error;
+        }
+      }
+      return { spaces };
+    },
+  };
+}
 
 export function spaceQuestions(chat: Pick<Chat, "within" | "appOutside">, repository: ChatRepository,
   goals: () => OrganizationGoals | undefined, answers: () => SharedFileAnswers | undefined): Capability<Question> {
@@ -51,7 +80,7 @@ export function spaceQuestions(chat: Pick<Chat, "within" | "appOutside">, reposi
         // A file card grants no rights. Check the audience independently of the service account's Drive grants.
         for (const id of files) if (await chat.appOutside(context.workspace, current.conversation, { files: [id] })) files.delete(id);
         return files;
-      }, signal);
+      }, signal, service.persona);
     },
   };
 }

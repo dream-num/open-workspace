@@ -1,6 +1,7 @@
 import { announcementReviewStep } from "@open-workspace/automation-contracts/durable";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { firstFace, type OrganizationAgentProfile } from "@open-workspace/core/agent-face";
 import { flowFunctionName, type FlowDocument } from "@open-workspace/automation-contracts";
 import { aiSteps, type FlowPlan } from "@open-workspace/automation-contracts/ai";
 import { isExpression } from "@open-workspace/automation-contracts/expression";
@@ -65,7 +66,8 @@ export function addressedGoals(repository: AutomationRepository, events: Pick<Ev
     const account = await accounts?.of(context.actor.id);
     if (context.actor.kind !== "service" || !account?.active || account.workspace !== context.workspace || !account.scopes?.includes("read")) return;
     try {
-      return await chat()?.destination(context, conversation);
+      const destination = await chat()?.destination(context, conversation);
+      if (destination) return { destination, profile: account.agentProfile };
     } catch (error) {
       if (!isWorkspaceError(error) || !["forbidden", "not_found", "not_enabled"].includes(error.code)) throw error;
     }
@@ -85,14 +87,14 @@ export function addressedGoals(repository: AutomationRepository, events: Pick<Ev
         candidates.set(id, candidates.has(id) ? undefined : flow);
       }
     }
-    const found: { id: string; name: string; flow: string; revision: number; service: string }[] = [];
+    const found: { id: string; name: string; flow: string; revision: number; service: string; profile?: OrganizationAgentProfile }[] = [];
     for (const [service, flow] of candidates) {
       if (!flow?.enabledBy || flow.activeRevision === undefined) continue;
       const context: ExecutionContext = { workspace, actor: { id: service, name: flow.enabledBy.name, kind: "service" }, channel: "automation", scopes: ["read", "write"], requestId: randomUUID() };
       const target = await recipient(context, conversation);
       if (!target) continue;
       const id = createHash("sha256").update(JSON.stringify([workspace, service, conversation, flow.id, flow.activeRevision, flow.personalActivation])).digest("hex");
-      found.push({ id, name: target.service, flow: flow.id, revision: flow.activeRevision, service });
+      found.push({ id, name: target.destination.service, flow: flow.id, revision: flow.activeRevision, service, profile: target.profile });
     }
     const byName = new Map<string, (typeof found)[number] | undefined>();
     for (const entry of found) {
@@ -122,10 +124,16 @@ export function addressedGoals(repository: AutomationRepository, events: Pick<Ev
     throw new WorkspaceError("forbidden", "The original goal or its approved space agent is no longer available.");
   }
   return { publishable, read, authorize,
-    async offers(workspace: string, conversation: string) { return (await bindings(workspace, conversation)).map(({ id, name }) => ({ id, name })); },
+    async offers(workspace: string, conversation: string) {
+      return (await bindings(workspace, conversation)).map(({ id, name, service, profile }) => ({ id, name, face: profile?.face ?? firstFace(service) }));
+    },
     async resolve(workspace: string, conversation: string, address: string) {
       const binding = (await bindings(workspace, conversation)).find(entry => entry.id === address);
-      if (binding) return { id: binding.service, name: binding.name };
+      if (binding) return { id: binding.service, name: binding.name, persona: binding.profile?.persona };
+    },
+    async home(workspace: string, conversation: string, service: string) {
+      const binding = (await bindings(workspace, conversation)).find(entry => entry.service === service && entry.profile?.homeSpace === conversation);
+      if (binding?.profile) return { address: binding.id, name: binding.name, face: binding.profile.face };
     },
   };
 }

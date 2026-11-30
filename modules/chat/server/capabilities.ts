@@ -12,6 +12,7 @@ import { recipientCapabilities, type RuleRecipient, type RecipientSearchInput, t
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { agentFaceSchema } from "@open-workspace/core/agent-face";
 import { administers } from "@open-workspace/core/organization";
 import type { Role } from "@open-workspace/core/access";
 import { agentCall } from "@open-workspace/server-core/agents";
@@ -52,7 +53,7 @@ const conversation: JsonSchema = {
     id: { type: "string" }, kind: { type: "string", enum: [...conversationKinds] }, name: { type: "string", description: "A space's name; empty for direct and group conversations." },
     description: { type: "string" }, people: { type: "array", items: person, description: "Members, the caller first, up to 50." }, memberCount: { type: "integer" },
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
-    mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } } },
+    mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
     allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" } } },
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },

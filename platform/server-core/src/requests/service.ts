@@ -205,10 +205,10 @@ export function createRequests(options: RequestsOptions): Requests {
         && "organizationReviewRun" in data && typeof data.organizationReviewRun === "string") return data.organizationReviewRun;
   }
   const reviewBinding = (review: OrganizationTaskReview) => JSON.stringify([review.flow, review.revision, review.version, review.owner ?? null]);
-  async function canUseApproval(request: RequestRecord) {
+  async function canUseApproval(request: RequestRecord, transactional = false) {
     const run = reviewRun(request);
     if (!run) return true;
-    const current = await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id);
+    const current = await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id, transactional);
     return !!current && !!request.decidedBy && request.decidedBy.taskReview === reviewBinding(current) && current.approvers.includes(request.decidedBy.id);
   }
   async function canReadReview(request: RequestRecord, context: ExecutionContext) {
@@ -511,7 +511,7 @@ export function createRequests(options: RequestsOptions): Requests {
 
     used: (id) => repository.atomically(async store => {
       const request = await store.get(id);
-      return !!request && request.state === "approved" && await canUseApproval(request) && await store.use(id, now());
+      return !!request && request.state === "approved" && await canUseApproval(request, true) && await store.use(id, now());
     }),
     async standing(id) {
       const request = await repository.get(id);
@@ -571,7 +571,7 @@ export function createRequests(options: RequestsOptions): Requests {
       }
       const ended = await repository.atomically(async (store) => {
         const run = reviewRun(request);
-        const review = run ? await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id) : undefined;
+        const review = run ? await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id, true) : undefined;
         if (run && (!review || !review.approvers.includes(context.actor.id))) throw unknown();
         const by = { id: context.actor.id, name: context.actor.name, ...(review ? { taskReview: reviewBinding(review) } : {}) };
         const after = await store.end(id, { state: wanted, at: now(), by, ...(wanted === "declined" && reason?.trim() ? { reason: reason.trim() } : {}) });

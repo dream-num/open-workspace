@@ -27,7 +27,7 @@ export interface OrganizationTaskReview {
   approvers: string[];
 }
 export interface FlowTaskReviewers {
-  forRun(workspace: string, run: string, service: string): Promise<OrganizationTaskReview | undefined>;
+  forRun(workspace: string, run: string, service: string, transactional?: boolean): Promise<OrganizationTaskReview | undefined>;
 }
 export const FLOW_TASK_REVIEWERS = token<FlowTaskReviewers>("workspace.flow-task-reviewers", "current human reviewers of a governed service flow run", "on-use");
 

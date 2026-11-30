@@ -63,7 +63,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     return def;
   }
   const create = async (def: FlowDocument) => ok("automation.flow.create", { definition: def });
-  const enabled = async (id: string, revision: number) => ok("automation.flow.turnon", { id, revision, serviceAccount: account.id });
+  const enabled = async (id: string, revision: number) => ok("automation.flow.turnon", { id, revision, serviceAccount: account.id, taskOwner: "bob" });
   const unrelated = "The other person privately wrote cobalt-13894.";
   await ok("chat.message.send", { conversation: room.id, text: unrelated });
   const malformed = definition(room.id);

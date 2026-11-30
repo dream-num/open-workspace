@@ -21,6 +21,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an author
     assert.equal(out.status, 200, id + ": " + JSON.stringify(out.body));
     return out.body;
   };
+  const secondAdmin = await site.person("grace", "admin");
   const { account, credential } = await ok("identity.serviceaccount.create", { name: "Atlas", responsible: "bob", purpose: "Post reviewed announcements" });
   const room = await ok("chat.conversation.create", { kind: "space", name: "All hands", people: ["bob"] });
   const other = await ok("chat.conversation.create", { kind: "space", name: "Other space", people: ["bob"] });
@@ -52,7 +53,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an author
   const text = "The synthetic internal briefing starts at nine.";
   const goal = "Get the team ready for the internal briefing at nine. Announce the time in one sentence.";
   const script = await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "gpt-4.1", responses: Array.from({ length: 8 }, () => ({ text: JSON.stringify({ text }) })) }) });
+    body: JSON.stringify({ model: "gpt-4.1", responses: Array.from({ length: 12 }, () => ({ text: JSON.stringify({ text }) })) }) });
   assert.ok(script.ok);
   async function make(conversation: string, schedule = def!.schedule) {
     const definition: FlowDocument = structuredClone(def!);
@@ -64,7 +65,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an author
     publish.with = { ...publish.with, conversation };
 
     const flow = await ok("automation.flow.create", { definition });
-    await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id });
+    await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id, taskOwner: "bob" });
     return flow.id;
   }
   const start = async (id: string): Promise<string> => (await ok("automation.flow.run", { id, mode: "live" })).run;
@@ -77,14 +78,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an author
     } while (Date.now() < end);
     assert.fail("Announcement run did not finish.");
   }
-  async function nextDecision(flow: string, runId?: string) {
+  async function nextDecision(flow: string, runId?: string, who = reviewer, expected = ["bob"]) {
     const end = Date.now() + 20_000;
     do {
-      const decisions: FlowDecision[] = await ok("automation.decision.list", {}, reviewer);
+      const decisions: FlowDecision[] = await ok("automation.decision.list", {}, who);
       const decision = decisions.find(d => d.state === "pending" && d.flow === flow && (!runId || d.run === runId));
       if (decision) {
         assert.ok(decision.message.endsWith(text) && decision.message.includes(room.id));
-        assert.deepEqual(decision.approvers.map(person => person.id), ["bob"]);
+        assert.deepEqual(decision.approvers.map(person => person.id).sort(), expected);
         return decision;
       }
       const runs: { id: string; state: string }[] = await ok("automation.run.list", { flow, format: "document" });
@@ -154,17 +155,33 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an author
   const transfer = await request();
   const changedAccount = await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, responsible: "carol" });
   await ok("automation.decision.answer", { id: transfer.id, approved: true }, reviewer);
-  assert.equal((await finish(transfer.run)).state, "failed", "reviewer changes require a fresh review");
+  assert.equal((await finish(transfer.run)).state, "done", "changing the credential custodian leaves the task appointment intact");
+  const route = await request();
+  const assignment = { id: flow, serviceAccount: account.id };
+  await ok("automation.flow.taskowner.set", { ...assignment, taskOwner: null, expectedVersion: 1 });
+  assert.equal((await site.capability("automation.decision.answer", { id: route.id, approved: true }, reviewer)).status, 404);
+  for (const who of [admin, secondAdmin]) {
+    const redirected = await nextDecision(flow, route.run, who, ["ada", "grace"]);
+    assert.equal(route.id, redirected.id);
+    const until = Date.now() + 6000;
+    while (!alert(await notifications(who)) && Date.now() < until) await wait(35);
+    assert.ok(alert(await notifications(who)), "the newly responsible administrator receives an inbox alert");
+  }
+  const decisions = await Promise.all([admin, secondAdmin].map(who => site.capability("automation.decision.answer", { id: route.id, approved: true }, who)));
+  assert.equal(decisions.filter(res => res.status === 200).length, 1);
+  assert.equal((await finish(route.run)).state, "done");
+  await ok("automation.flow.taskowner.set", { ...assignment, taskOwner: "bob", expectedVersion: 2 });
   const restored = await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: changedAccount.version, responsible: "bob" });
   const narrowed = await request();
   const readOnly = await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: restored.version, scopes: ["read"] });
-  await ok("automation.decision.answer", { id: narrowed.id, approved: true }, reviewer);
-  assert.equal((await finish(narrowed.run)).state, "failed", "withdrawing write scope stops the already reviewed publication");
+  assert.equal((await site.capability("automation.decision.answer", { id: narrowed.id, approved: true }, reviewer)).status, 404,
+    "a service without write access cannot obtain a human publication decision");
   const writable = await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: readOnly.version, scopes: ["read", "write"] });
+  await ok("automation.decision.answer", { id: narrowed.id, approved: false }, reviewer);
+  await finish(narrowed.run);
   const disabled = await request();
   await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: writable.version, state: "disabled" });
-  await ok("automation.decision.answer", { id: disabled.id, approved: true }, reviewer);
-  assert.equal((await finish(disabled.run)).state, "failed", "the approved run cannot publish as a disabled account");
-  assert.equal((await messages()).length, 1);
+  assert.equal((await site.capability("automation.decision.answer", { id: disabled.id, approved: true }, reviewer)).status, 404);
+  assert.equal((await messages()).length, 3);
   assert.deepEqual(await messages(other.id), []);
 });

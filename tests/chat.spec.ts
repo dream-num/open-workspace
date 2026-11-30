@@ -1122,7 +1122,7 @@ test("CAT-46: without a translator no message offers Translate message and Chat 
 test("WAT-28: the responsible employee reviews a scheduled announcement and the space identifies its organization agent", async () => {
   const [admin, reviewer, reader] = accounts;
   const { account } = await call<{ account: { id: string; version: number } }>(admin, "identity.serviceaccount.create", {
-    name: "Atlas", purpose: "Announce the weekly internal briefing", responsible: ids.ada,
+    name: "Atlas", purpose: "Announce the weekly internal briefing", responsible: ids.grace,
   });
   const room = await call<Conversation>(admin, "chat.conversation.create", { kind: "space", name: `All hands ${Date.now()}`, people: [ids.ada, ids.grace] });
   let flow: { id: string; draftRevision: number } | undefined;
@@ -1134,7 +1134,7 @@ test("WAT-28: the responsible employee reviews a scheduled announcement and the 
       schedule: { after: "P7D" },
       do: [{ announcement: { call: "automation.announcement.review:1@default", with: { conversation: room.id, text } } }],
     } });
-    await call(admin, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id });
+    await call(admin, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id, taskOwner: ids.ada });
     await openConversation(reader, room.id);
     await expect(message(timeline(reader), text)).toHaveCount(0);
     await visit(reviewer, "#/flows/activity");

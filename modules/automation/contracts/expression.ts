@@ -8,7 +8,7 @@
  *   literals    1  1.5  "text \(.a)"  true  false  null  [1, .a]  {name: .a, "b": 2, $item, (.k): 1, c}
  *   operators   |  //  or  and  == != < <= > >=  + - * / %  unary -
  *   control     if A then B elif C then D else E end
- *   functions   not length keys values type tostring tonumber ascii_downcase ascii_upcase floor ceil round abs fromdateiso8601
+ *   functions   not length keys values type tostring tonumber ascii_downcase ascii_upcase floor ceil round abs
  *               first last reverse sort unique add min max empty  map(f) select(f) has(k) contains(x) startswith(s)
  *               endswith(s) test(re) split(s) join(s) ltrimstr(s) rtrimstr(s)
  *
@@ -368,14 +368,6 @@ const FUNCTIONS: Record<string, { arity: number; run: (input: unknown, args: Nod
   map: { arity: 1, run: (input, [f], scope) => Array.isArray(input) ? spread(input.map((item) => run(f, { ...scope, input: item }))) : fail("map works on a list.") },
   select: { arity: 1, run: (input, [f], scope) => truthy(run(f, { ...scope, input })) ? input : EMPTY },
   has: { arity: 1, run: (input, [key], scope) => { const name = run(key, scope); return Array.isArray(input) ? typeof name === "number" && name >= 0 && name < input.length : typeOf(input) === "object" ? Object.hasOwn(input as object, String(name)) : fail(`A ${typeOf(input)} has no fields.`); } },
-  fromdateiso8601: { arity: 0, run: (input) => {
-    if (typeof input === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(input)) {
-      const ms = Date.parse(input);
-      const canonical = input.includes(".") ? input : input.replace("Z", ".000Z");
-      if (Number.isFinite(ms) && new Date(ms).toISOString() === canonical) return ms / 1000;
-    }
-    return fail("fromdateiso8601 needs a UTC instant.");
-  } },
   contains: { arity: 1, run: (input, [value], scope) => contains(input, run(value, scope)) },
   startswith: { arity: 1, run: (input, [value], scope) => typeof input === "string" ? input.startsWith(String(run(value, scope))) : fail("startswith works on text.") },
   endswith: { arity: 1, run: (input, [value], scope) => typeof input === "string" ? input.endsWith(String(run(value, scope))) : fail("endswith works on text.") },

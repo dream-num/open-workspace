@@ -81,6 +81,10 @@ const officeKindsInSpeech: [string, RegExp][] = [
   ["slide", /\b(?:presentations?|slides?|decks?|powerpoint|pptx?)\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f/iu],
   ["board", /\b(?:whiteboards?|boards?|diagrams?)\b|[\u753b\u767d]\u677f|\u5173\u7cfb\u56fe/iu],
 ];
+function mentionsMail(prompt: string): boolean {
+  return /\b(?:e-?mails?|mail|mailbox(?:es)?|inbox(?:es)?)\b|\u90ae[\u4ef6\u7bb1]|\u6536\u4ef6\u7bb1/iu.test(prompt)
+    || (/\b(?:send|forward|reply)\b|\u53d1|\u56de\u590d/iu.test(prompt) && /[^\s@]+@[^\s@.]+\.[\w-]+/u.test(prompt));
+}
 /** How much of a tool's answer the model reads, in characters. */
 const TOOL_TEXT = 16_000;
 /** How many earlier turns of the conversation a run is given. */
@@ -399,7 +403,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
-  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true): Promise<AgentTool[]> {
+  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true, previousPrompt = ""): Promise<AgentTool[]> {
     const catalog = await registry.catalog(acting(live));
     const connector = live.mention?.connector !== undefined ? live.mention : undefined;
     const offered = offerable(catalog, live, keep);
@@ -409,6 +413,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const stems = (text: string) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((word) => word.slice(0, 5)));
     const asked = stems(live.record.prompt);
     const documentKinds = officeKindsInSpeech.filter(([, match]) => match.test(live.record.prompt)).map(([kind]) => kind);
+    // A person may answer a Mail draft with just "send it" in the next turn.
+    const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
@@ -422,6 +428,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
       if (crowded && documentKinds.length && entry.module === "office" &&
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
+      if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
@@ -1114,7 +1121,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.setup = await readSetupSettings(registry, acting(live));
           resolved.viewState = { settings: live.setup };
         }
-        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows);
+        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
         if (!bounded && !setup && !mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");

@@ -502,7 +502,7 @@ function catalogTool(id: string, module: string, kind: "query" | "command" = "qu
   return { id, module, kind, description: "Does something.", input: { type: "object" }, effect: kind === "query" ? "none" : "write", channels: ["mcp"], availability: { state: "ready" } };
 }
 
-async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], background = false) {
+async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], background = false, session?: string) {
   const offered: string[][] = [];
   const runs = createRuns({
     repository: memoryCopilot(), registry: registry(entries), contexts, profiles, settings,
@@ -516,7 +516,7 @@ async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], b
       await runs.background({ prompt, source: { kind: "person" } }, ada, new AbortController().signal);
       continue;
     }
-    const started = await runs.start({ prompt }, ada);
+    const started = await runs.start({ prompt, session }, ada);
     for await (const _event of runs.follow(started.id, 0, ada, new AbortController().signal)) { /* to its end */ }
   }
   runs.close();
@@ -544,6 +544,19 @@ test("a meeting request keeps the tools to create, fill and verify every request
   for (const tools of choices) {
     assert.equal(tools.length, 128);
     for (const id of office) assert.ok(tools.includes(id), id);
+  }
+});
+
+test("a mail request keeps the employee's mailbox, composition and delivery tools within the model limit", async () => {
+  const mail = ["mail.mailbox.list", "mail.message.search", "mail.thread.get", "mail.message.send", "mail.draft.save", "mail.draft.send"];
+  const entries = [...Array.from({ length: 150 }, (_, i) => catalogTool("app" + i + ".item.list", "app" + i)),
+    ...mail.map(id => catalogTool(id, "mail", id.endsWith(".list") ? "query" : "command"))];
+  const direct = await offeredFor(entries, ["发一封邮件给参会人，发送前请我确认", "Email the meeting attendees after I confirm.",
+    "Send the minutes to tom@example.test.", "Check my inbox.", "查看收件箱。"]);
+  const [, followUp] = await offeredFor(entries, ["Draft an email to Tom.", "Send it."], false, "follow-up");
+  for (const tools of [...direct, followUp]) {
+    assert.equal(tools.length, 128);
+    for (const id of mail) assert.ok(tools.includes(id), id);
   }
 });
 

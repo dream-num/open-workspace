@@ -70,8 +70,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   const planned = await read();
   assert.deepEqual([planned.planned.start.slice(0, 16), planned.due.date], ["2026-12-03T14:00", "2026-12-04"]);
 
-  await script("gpt-4.1", { toolCalls: [{ name: "give_answer", arguments: { text: "# Weekly report\nThe forecast review moved to noon." } }] });
-  await script("gpt-4.1", { text: "The report is ready for review." });
+  await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", toolCalls: [{ name: "give_answer", arguments: { text: "# Weekly report\nThe forecast review moved to noon." } }] });
+  await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", text: "The report is ready for review." });
   await ok("todos.item.delegate", { ...item, expectedVersion: planned.version, instruction: "Draft the weekly report for my review." }, bob);
   await until(async () => assert.equal((await read()).agentWork?.state, "in_review"));
   const draft = await read();
@@ -119,6 +119,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
     const decision = await ok("workspace.request.get", { id: request }, who);
     assert.equal(decision.mayDecide, true);
     assert.deepEqual(decision.shown.recipients, [recipient]);
+    assert.deepEqual([decision.input.mailbox, decision.input.subject, decision.input.text.trim()], [sender, subject, acceptedText.trim()]);
     return request;
   }
   const decide = (id: string, decision: "approve" | "decline", who: typeof ada) => ok("workspace.request.decide", { id, decision }, who);

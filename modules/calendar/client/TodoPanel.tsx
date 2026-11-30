@@ -9,6 +9,7 @@ import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { CalendarRefusal } from "./api";
 import { dateText } from "./format";
 import { repeatChoices } from "./layout";
+import { TodoDraftReview } from "./TodoDraftReview";
 import { dueInput, sourceLink, todosApi, type Todo, type TodoChanges, type TodoList } from "./todos";
 
 /*
@@ -239,6 +240,7 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
         {link ? <a href={link}>{t("calendar.tasks.openSource")}</a>
           : <span className="cal-muted">{todo.source.available ? t("calendar.tasks.sourceElsewhere") : t("calendar.tasks.sourceUnavailable")}</span>}
       </div>}
+      {todo && (todo.canDelegate || todo.agentWork) && <TodoDraftReview todo={todo} onChange={setTodo} onError={fail}/>}
       {todo && todo.createdBy.kind !== "person" && <div className="cal-row"><AtSign size={20} aria-hidden/>
         <span className="cal-muted">{t(`calendar.tasks.madeBy.${todo.createdBy.kind}`, { name: todo.createdBy.name ?? todo.createdBy.id })}</span>
       </div>}
@@ -252,7 +254,8 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
         </div>
       </div>}
       <div className="cal-dialog-actions">
-        {todo && editable && (todo.state === "open" || todo.state === "done") && <button type="button" className="cal-tonal" onClick={() => void complete()}>
+        {todo && editable && (todo.state === "open" || todo.state === "done") && <button type="button" className="cal-tonal"
+          disabled={todo.state === "open" && Boolean(todo.agentWork && todo.agentWork.state !== "accepted")} onClick={() => void complete()}>
           {todo.state === "done" ? t("calendar.tasks.markUncompleted") : t("calendar.tasks.markCompleted")}</button>}
         {editable && <button type="submit" className="cal-filled">{todo ? t("calendar.save") : t("calendar.tasks.create")}</button>}
       </div>

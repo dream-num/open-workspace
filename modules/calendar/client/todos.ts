@@ -20,6 +20,8 @@ export interface Todo {
   related: PersonRef[]; membersCanEdit: boolean; assignedTo?: PersonRef; assignedBy?: PersonRef;
   source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number }; available: boolean };
   sourceChanged?: boolean;
+  canDelegate?: boolean;
+  agentWork?: { state: "queued" | "working" | "in_review" | "accepted" | "failed"; run?: string; file?: string; error?: string };
   createdBy: { kind: "person" | "agent" | "app"; id: string; name?: string; for?: string }; version: number; access: "manage" | "edit" | "read";
 }
 export type TodoView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "done";
@@ -44,6 +46,8 @@ export const todosApi = {
   reopen: (item: string) => callCapability<Todo>("todos.item.reopen", { item }),
   confirm: (item: string, changes: Pick<TodoChanges, "title" | "list" | "due" | "dueTimeZone" | "expectedVersion"> = {}) => callCapability<Todo>("todos.item.confirm", { item, ...changes }),
   dismiss: (item: string) => callCapability<Todo>("todos.item.dismiss", { item }),
+  delegate: (item: string, expectedVersion: number, instruction?: string) => callCapability<Todo>("todos.item.delegate", { item, expectedVersion, ...(instruction && { instruction }) }),
+  review: (item: string, expectedVersion: number, decision: "revise" | "accept", feedback?: string) => callCapability<Todo>("todos.item.review", { item, expectedVersion, decision, ...(feedback && { feedback }) }),
   assign: (item: string, to: string) => callCapability<Todo>("todos.item.assign", { item, to }),
   remove: (item: string) => callCapability<{ deleted: boolean }>("todos.item.delete", { item }),
 };

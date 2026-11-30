@@ -2,7 +2,7 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { EventDefinition } from "@open-workspace/core/event";
 import { instantSchema, localDateTimeSchema, plainDateSchema, plainTimeSchema, timeZoneSchema, type Instant, type LocalDateTime, type PlainDate, type PlainTime, type TimeZoneId } from "@open-workspace/core/localization";
 import { mentionCreatedEvent } from "@open-workspace/core/mention";
-import type { TodoCreator, TodoState } from "./repository.ts";
+import type { TodoAgentWork, TodoCreator, TodoState } from "./repository.ts";
 
 /*
  * The to-dos as programs and the page see them (L2; CAL-001 to CAL-007, CAL-020 to CAL-032, AGF-001). A to-do's due
@@ -50,6 +50,8 @@ export interface TodoView {
   assignedBy?: PersonView;
   source?: SourceView;
   sourceChanged?: boolean;
+  canDelegate?: boolean;
+  agentWork?: Pick<TodoAgentWork, "state" | "run" | "file" | "error">;
   createdBy: TodoCreator;
   createdAt: Instant;
   updatedAt: Instant;
@@ -125,6 +127,10 @@ export const todoSchema: JsonSchema = {
       properties: { type: { type: "string" }, id: { type: "string" }, anchor: { type: "object", description: "The place in it." }, available: { type: "boolean" } },
     },
     sourceChanged: { type: "boolean", description: "The meeting action changed since it was first proposed. Review the pending task before confirming." },
+    canDelegate: { type: "boolean", description: "The owner may ask their personal agent for a private editable draft." },
+    agentWork: { type: "object", additionalProperties: false, required: ["state"], properties: {
+      state: { type: "string", enum: ["queued", "working", "in_review", "accepted", "failed"] }, run: { type: "string" }, file: { type: "string" }, error: { type: "string" },
+    } },
     createdBy: {
       type: "object", required: ["kind", "id"], description: "Who made it: a person, a person's Workspace Agent, or an app working for a person.",
       properties: { kind: { type: "string", enum: ["person", "agent", "app"] }, id: { type: "string" }, name: { type: "string" }, for: { type: "string" } },
@@ -233,6 +239,21 @@ export const todoOperations = {
     description: "Reads one to-do the caller may see, with its due date, planned time, repetition, steps counted, related members and its source, which shows only if the caller may read it now.",
     input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId, timeZone: { ...timeZoneSchema, description: "The zone overdue is read in." } } },
     output: todoSchema,
+  },
+  delegateItem: {
+    ...command, id: "todos.item.delegate",
+    acts: [{ act: "edit", resource: "todos.todo", target: "item" }, { act: "run_once", resource: "copilot.agent" }, { act: "spend", resource: "models.use" }],
+    description: "The owner gives an open to-do to their personal agent to prepare a private editable draft. Read the task for progress, the run and the resulting file.",
+    input: { type: "object", additionalProperties: false, required: ["item", "expectedVersion"], properties: { item: itemId, expectedVersion, instruction: notes } },
+    output: todoSchema,
+  },
+  reviewItem: {
+    ...command, id: "todos.item.review",
+    acts: [{ act: "edit", resource: "todos.todo", target: "item" }],
+    description: "The owner accepts the delivered draft or asks for a revision with feedback. Acceptance leaves the to-do open for the owner to mark completed.",
+    input: { type: "object", additionalProperties: false, required: ["item", "expectedVersion", "decision"], properties: {
+      item: itemId, expectedVersion, decision: { type: "string", enum: ["revise", "accept"] }, feedback: notes,
+    } }, output: todoSchema,
   },
   createItem: {
     ...command, id: "todos.item.create",

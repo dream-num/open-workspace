@@ -80,10 +80,10 @@ test.beforeEach(async ({ request }) => {
   await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
 });
 
-const panel = (page: Page) => page.getByRole("complementary", { name: "Ask Copilot" });
-const composer = (page: Page) => panel(page).getByRole("textbox", { name: "Ask Copilot" });
+const panel = (page: Page) => page.getByRole("complementary", { name: /^Ask / });
+const composer = (page: Page) => panel(page).getByRole("textbox", { name: /^Ask / });
 async function openPanel(page: Page) {
-  await page.getByRole("button", { name: "Ask Copilot" }).click();
+  await page.locator('button[data-panel="copilot"]').click();
   await expect(panel(page)).toBeVisible();
   return panel(page);
 }
@@ -151,7 +151,7 @@ test("from an app without a context provider the panel says Copilot does not see
   const box = (await side.boundingBox())!;
   expect(Math.round(box.x + box.width)).toBe(1440);
   expect(Math.round(box.width)).toBe(360);
-  await expect(page.getByRole("button", { name: "Ask Copilot" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('button[data-panel="copilot"]')).toHaveAttribute("aria-pressed", "true");
   await expect(side.getByRole("status").filter({ hasText: "This app doesn't share what's on screen with Copilot" })).toBeVisible();
   await expect(side.getByRole("heading", { name: /^Hello/ })).toBeVisible();
   await script([{ text: "I can read and change your files, sheets and documents, as you could." }]);
@@ -699,7 +699,7 @@ test.describe("voice input in the composer (V2)", () => {
     await expect(prompt.getByRole("img", { name: "Spoken" })).toBeVisible();
     await expect(side.locator(".cp-text strong")).toHaveText("1300");
     await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
-    await expect(side.getByRole("textbox", { name: "Ask Copilot" })).toHaveValue("");
+    await expect(side.getByRole("textbox", { name: /^Ask / })).toHaveValue("");
     // The run is the person's spoken prompt with what was open, as a typed one has it.
     const id = await side.locator(".cp-turn").getAttribute("data-run");
     const { run } = (await capability(request, "copilot.run.read", { id })).body;

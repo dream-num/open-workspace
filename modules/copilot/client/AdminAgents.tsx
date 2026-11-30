@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { AgentView } from "@open-workspace/copilot-contracts";
 import { AgentFaceView } from "./face";
+import { OrganizationAgents } from "./OrganizationAgents";
 import "./copilot.css";
 
 /*
@@ -18,6 +19,7 @@ export default function AdminAgents() {
   useEffect(() => { void callCapability<AgentView[]>("copilot.agent.list").then(setAgents, (failure) => setError(errorText(failure))); }, []);
   return <>
     <h1>{t("copilot.adminAgents.title")}</h1>
+    <OrganizationAgents/>
     <p className="ad-lead">{t("copilot.adminAgents.lead")}</p>
     <p><a href="#/admin/copilot">{t("copilot.adminAgents.rules")}</a></p>
     {error && <p className="ad-error" role="alert">{error}</p>}

@@ -70,9 +70,10 @@ const fixture: ServerModule = {
         definition: definition("upgradefixture.work.start", "Queues a task that counts that it ran, for the tests of upgrades. Answers the task's id."),
         run: async (input, context) => ({ task: (await tasks.enqueue("upgradefixture.work.run", input, context, { idempotencyKey: `work-${(input as { n: number }).n}` })).id }),
       }, {
-        definition: definition("upgradefixture.work.hold", "Holds this process for a tenth of a second, one call at a time, as a machine at its capacity would, for the tests of scale."),
+        definition: definition("upgradefixture.work.hold", "Holds this process for one call at a time, as a machine at its capacity would, for the tests of scale."),
         run: (input) => {
-          const turn = busy.then(() => wait(100));
+          // Keep the simulated API work slower than the shared test database even on a busy runner.
+          const turn = busy.then(() => wait(300));
           busy = turn;
           return turn.then(() => ({ n: (input as { n: number }).n }));
         },
@@ -84,6 +85,7 @@ const available = [...installed, fixture];
 
 const standInPath = fileURLToPath(new URL("../../../tests/support/s3-server.mjs", import.meta.url));
 let standIn: { url: string; stop(): void } | undefined;
+let postgres: Awaited<ReturnType<typeof startTestPostgres>> | undefined;
 before(async () => {
   const child = spawn(process.execPath, [standInPath], { stdio: ["ignore", "pipe", "inherit"] });
   const lines = createInterface({ input: child.stdout! });
@@ -92,6 +94,7 @@ before(async () => {
   standIn = { url: `http://127.0.0.1:${(JSON.parse(line) as { port: number }).port}`, stop: () => child.kill() };
 });
 after(() => standIn?.stop());
+after(() => postgres?.stop());
 
 test("a machine's turn to be upgraded waits until every other is heard from, serving and not leaving; it is back once its row says the release", async () => {
   let clock = 1_000_000;
@@ -216,11 +219,11 @@ async function freePort() {
  * A cluster on PostgreSQL and an object store: its first machine made by `init` and started as a member, an operator
  * signed in, machines that join by token and start, and a gateway machine in front.
  */
-async function cluster(t: TestContext) {
-  const pg = await startTestPostgres();
-  t.after(() => pg.stop());
+async function cluster(t: TestContext, modules = MODULES) {
+  // Each cluster gets an empty database. PostgreSQL stays up until every member has closed.
+  postgres ??= await startTestPostgres();
   const stores = {
-    WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(),
+    WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await postgres.database(),
     WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n7-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
   };
@@ -229,7 +232,7 @@ async function cluster(t: TestContext) {
     t.after(() => rmSync(made, { recursive: true, force: true }));
     return made;
   };
-  const common = { WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "", WORKSPACE_DRAIN_SECONDS: "5", WORKSPACE_WORKER_INTERVAL: "100" };
+  const common = { WORKSPACE_MODULES: modules, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "", WORKSPACE_DRAIN_SECONDS: "5", WORKSPACE_WORKER_INTERVAL: "100" };
   const setup = await accountsServer(t, { ...common, ...stores }, available);
   const firstData = setup.data;
   const terminal = { out: () => {}, err: () => {}, fetch: (async () => { throw new Error("not used"); }) as typeof fetch };
@@ -378,6 +381,57 @@ test("postgres: CL-05: every machine upgraded one at a time while people send co
   t.diagnostic(`${next} distinct commands in ${sent.length} submissions; ${sent.filter((entry) => entry.attempts > 1).length} needed more than one try`);
 });
 
+test("postgres: the responsible person approves pending mail through the gateway after its first API node stops", async (t) => {
+  const { firstDayInbox } = await import(new URL("../../../tests/support/first-day-inbox.ts", import.meta.url).href);
+  const inbox = await firstDayInbox();
+  t.after(() => inbox.stop());
+  const { first, olga, machine, gateway } = await cluster(t, "organization,authorization,admin,files,drive,automation,mail,notifications");
+  const reviewer = await first.server.person("bob", "member");
+  const call = (id: string, input: object, who: Headers) => ask(gateway.port, "POST", "/workspace-api/capabilities/" + id, who, input);
+  async function ok(id: string, input: object, who = olga) {
+    const answer = await call(id, input, who);
+    assert.equal(answer.status, 200, id + ": " + JSON.stringify(answer.body));
+    return answer.body;
+  }
+  for (const [name, value] of [["mode", "test"], ["url", inbox.url], ["secret", inbox.secret]]) {
+    await ok("admin.setting.change", { key: "mail.stalwart." + name, value, expectedVersion: 0 });
+  }
+  const { account } = await ok("identity.serviceaccount.create", { name: "Operations", responsible: "bob", purpose: "Send reviewed reports" });
+  const message = { mailbox: "alice@openworkspace.test", to: ["bob@openworkspace.test"], subject: "Weekly report", text: "The approved report." };
+  await ok("mail.admin.binding.set", { serviceAccount: account.id, address: message.mailbox, bound: true });
+  await ok("mail.admin.binding.set", { user: "bob", address: message.to[0], bound: true });
+  const flow = await ok("automation.flow.create", { definition: {
+    document: { dsl: "1.0.0", namespace: "default", name: "weekly-report", version: "1.0.0" },
+    do: [{ send: { call: "mail.message.send:1@default", with: message } }],
+  } });
+  await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id, taskOwner: "bob" });
+  const { run } = await ok("automation.flow.run", { id: flow.id, mode: "live" });
+  const view = () => ok("automation.run.get", { id: run });
+  const received = async () => (await ok("mail.message.search", { mailbox: message.to[0], folder: "inbox", subject: message.subject }, reviewer)).messages;
+  await t.waitFor(async () => assert.equal((await view()).state, "waiting"), { timeout: 20_000 });
+  const request = (await view()).steps[0].awaiting.request;
+  assert.deepEqual((await ok("workspace.request.get", { id: request }, reviewer)).shown.recipients, message.to);
+  assert.deepEqual(await received(), []);
+
+  await machine(["api", "worker"], "second");
+  await gateway.gateway.reload();
+  assert.deepEqual(gateway.gateway.current().api.map(entry => entry.name).sort(), ["first", "second"]);
+  await first.server.server.close();
+
+  assert.equal((await ask(gateway.port, "GET", "/workspace-api/session", reviewer)).body.principal.user.id, "bob");
+  const approve = { id: request, decision: "approve" };
+  assert.equal((await call("workspace.request.decide", approve, olga)).status, 404);
+  assert.equal((await ok("workspace.request.get", { id: request }, reviewer)).state, "waiting");
+  await ok("workspace.request.decide", approve, reviewer);
+  await ok("workspace.request.decide", approve, reviewer);
+  await t.waitFor(async () => assert.equal((await view()).state, "done"), { timeout: 20_000 });
+  await t.waitFor(async () => assert.equal((await received()).length, 1), { timeout: 10_000 });
+  const [delivered] = await received();
+  const thread = await ok("mail.thread.get", { mailbox: message.to[0], message: delivered.id }, reviewer);
+  assert.deepEqual([delivered.from, thread.messages[0].to, thread.messages[0].text.trim()], [message.mailbox, message.to, message.text]);
+  assert.equal((await ok("workspace.request.get", { id: request }, reviewer)).decidedBy.id, "bob");
+});
+
 test("postgres: CL-09: api machines go from two to four under load: throughput rises, and people stay signed in", async (t) => {
   const { olga, machine, gateway } = await cluster(t);
   // The first machine and one more are the two api machines; two more join under load.
@@ -390,22 +444,25 @@ test("postgres: CL-09: api machines go from two to four under load: throughput r
     const until = Date.now() + ms;
     const statuses: number[] = [];
     let n = 0;
+    let answered = 0;
     await Promise.all(Array.from({ length: 12 }, async () => {
       while (Date.now() < until) {
         const answer = await ask(gateway.port, "POST", "/workspace-api/capabilities/upgradefixture.work.hold", olga, { n: n++ });
         statuses.push(answer.status);
+        if (Date.now() <= until && answer.status === 200) answered++;
       }
     }));
-    return { answered: statuses.filter((status) => status === 200).length, statuses };
+    return { answered, statuses };
   };
-  const two = await load(3_000);
+  const two = await load(4_500);
   machines.push(await machine(["api"], "api-3"), await machine(["api"], "api-4"));
   assert.equal(machines.length, 3);
   await gateway.gateway.reload();
   assert.equal(gateway.gateway.current().api.length, 4);
-  const four = await load(3_000);
-  t.diagnostic(`answered in 3 s: ${two.answered} with two api machines, ${four.answered} with four`);
+  const four = await load(4_500);
+  t.diagnostic(`answered in 4.5 s: ${two.answered} with two api machines, ${four.answered} with four`);
   assert.deepEqual([...new Set([...two.statuses, ...four.statuses])], [200], "every call was answered, as someone signed in");
+  assert.ok(two.answered > 0, "two machines answered requests during the measurement");
   assert.ok(four.answered >= two.answered * 1.5, `throughput rises: ${two.answered} with two, ${four.answered} with four`);
   const session = await ask(gateway.port, "GET", "/workspace-api/session", olga);
   assert.equal(session.body.principal?.user?.id, "olga", "still signed in");

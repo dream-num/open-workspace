@@ -315,7 +315,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     services.provide(MENTION_TASK_RECORD, mentionTasks.record);
     const goals = addressedGoals(repository, events, () => services.find(CHAT_ANNOUNCEMENTS), services.find(SERVICE_ACCOUNTS), context.isOn);
     services.provide(ORGANIZATION_GOALS, goals);
-    const ai = startAi({ authorizeGoal: goals.authorize, models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
+    const ai = startAi({ authorizeGoal: goals.authorize, serviceAccounts: services.find(SERVICE_ACCOUNTS), models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
     // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);

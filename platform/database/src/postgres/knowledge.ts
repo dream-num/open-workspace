@@ -15,7 +15,7 @@ function lexicalPages() {
     if (pages.size > 128) pages.delete(pages.keys().next().value!);
   }
   return async (query: IndexQuery, store: IndexSql) => {
-    if (query.limit > 100 || query.limit <= 0 || !query.words.length) return rankedPassages(store, query, "postgres");
+    if (query.resources || query.limit > 100 || query.limit <= 0 || !query.words.length) return rankedPassages(store, query, "postgres");
     const key = createHash("sha256").update(JSON.stringify([query.workspace, query.words, query.module, query.type,
       query.place && resourceKey(query.place), query.entities ? [query.entities.type ?? null] : null, query.about, query.after?.score, query.after?.id, query.limit])).digest("hex");
     const previous = pages.get(key);

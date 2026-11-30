@@ -1,4 +1,5 @@
 import type { AuthorizationDetail, GrantItem } from "@open-workspace/core/grant";
+import type { OrganizationAgentProfile } from "@open-workspace/core/agent-face";
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
 import type { TaskCredential, User } from "@open-workspace/core/api";
 import { token } from "@open-workspace/server-core/module";
@@ -167,6 +168,7 @@ export interface StoredSigningKey {
  * its own. It has no membership: it belongs to `workspace` by this row alone.
  */
 export interface StoredServiceAccount {
+  agentProfile?: OrganizationAgentProfile;
   id: string;
   workspace: string;
   name: string;

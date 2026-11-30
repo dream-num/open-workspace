@@ -161,11 +161,18 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   // One reading at a time; one asked for while another runs is read once it ends, so that none is missed.
   let reading: Promise<void> | undefined;
   let again = false;
-  async function reload(): Promise<void> {
+  function reload(): Promise<void> {
     if (reading) { again = true; return reading; }
-    reading = read().finally(() => { reading = undefined; });
-    await reading;
-    if (again) { again = false; await reload(); }
+    reading = readRequested();
+    return reading;
+  }
+  async function readRequested() {
+    try {
+      do {
+        again = false;
+        await read();
+      } while (again);
+    } finally { reading = undefined; }
   }
   async function read() {
     try {

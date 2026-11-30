@@ -1,7 +1,10 @@
 /** Live events shared by the private Chat and call controls. */
+export const agentProfileChanged = "copilot.agent.changed";
 export const conversationChanged = "copilot.agent.conversation.changed";
 export const copilotRunStarted = "copilot.run.started";
 export const copilotSessionRemoved = "copilot.session.removed";
+/** The mail thread or generated report shown in an employee's private secretary conversation has changed. */
+export const secretarySourceChanges = ["mail.message.sent", "mail.message.arrived", "mail.message.moved", "files.file.changed"];
 
 /** A private conversation with the signed-in person's Workspace Agent. */
 export interface AgentNotice {
@@ -10,6 +13,9 @@ export interface AgentNotice {
   kind: "proposal" | "work";
   title: string;
   minutes?: { recording: string; points: string[] };
+  todo?: { id: string; title: string };
+  report?: { id: string; name: string };
+  followup?: { mailbox: string; message: string; item: string; subject: string; excerpt: string; recipients: string[]; reply?: string };
   request?: string;
 }
 

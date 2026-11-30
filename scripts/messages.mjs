@@ -48,8 +48,9 @@ for (const path of client.filter((path) => !isCatalog(path))) {
   const text = readFileSync(path, "utf8");
   // A capability's id, such as admin.setting.list, looks like a message id and is not one. Pages name it to
   // `capability(...)`, `callCapability(...)` or to the hooks that call one, `useAnswer(...)`, possibly under a condition.
-  // An Admin page's id, such as organization.users, is not one either.
+  // Pages also compare a request's capability to its id. An Admin page's id is not a message either.
   const messages = text.replace(/\b(capability|callCapability|useAnswer)(<[^>]*(?:<[^>]*>[^>]*)?>)?\(\s*(?:[\w.!]+\s*\?\s*)?"[^"]*"/g, "$1(")
+    .replace(/\bcapability\s*===\s*"[^"]*"/g, "capability ===")
     .replace(/\bid: "[^"]*"(?=, section: )/g, "id: ");
   for (const match of messages.matchAll(id)) {
     // A namespace of its own, such as the menus' `office.menu`, is not a message.

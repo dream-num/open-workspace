@@ -28,6 +28,7 @@ import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentStep, finishAgentSetup } from "./setup.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { mailHistory } from "./mail-history.ts";
+import { secretaryRoutines } from "./secretary.ts";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { CALLS } from "@open-workspace/server-core/calls";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
@@ -233,7 +234,8 @@ export const copilot: ServerModule = {
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
-    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, documents: services.find(DOCUMENTS), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
+    const time = services.find(TIME) ?? createTimeService();
+    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, documents: services.find(DOCUMENTS), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
     // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
     services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
@@ -245,7 +247,7 @@ export const copilot: ServerModule = {
       voiceFiles: recordings,
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
       tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), taskModel: (context) => models.available(CHAT_USE, context),
-      work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time: services.find(TIME) ?? createTimeService(),
+      work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time,
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
       async calendar(id, version, context) {
         const found = await registry.execute("calendar.businesscalendar.get", { id, ...(version !== undefined ? { version } : {}) }, context).catch(() => undefined) as
@@ -269,6 +271,7 @@ export const copilot: ServerModule = {
     services.provide(AGENT_RUNS, createMentionRuns(runs));
     work.attach(runs);
     work.define();
+    const secretary = secretaryRoutines({ registry, repository, work, tasks, documents: services.find(DOCUMENTS), events, time });
     // With flows (WA4): deciding when a flow runs, a flow's step, proposing flows, approvals by rule.
     const flows = createFlowAgents({ repository, registry, configuration, policy, agents, work, runs, events });
     services.provide(FLOW_AGENTS, flows.provider);
@@ -337,7 +340,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

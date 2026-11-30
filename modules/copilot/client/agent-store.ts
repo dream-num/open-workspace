@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { session, sessionScope, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import type { AgentChange, AgentView, RunView } from "@open-workspace/copilot-contracts";
+import { useLiveEvents } from "@open-workspace/client-core/live";
+import { agentProfileChanged, type AgentChange, type AgentView, type RunView } from "@open-workspace/copilot-contracts";
 import type { FaceState } from "./face";
 
 /*
@@ -8,31 +10,52 @@ import type { FaceState } from "./face";
  * each change answers, so the panel's face and the settings agree.
  */
 
-let agent: AgentView | undefined;
-let error = "";
+const empty: { agent?: AgentView; error: string } = { error: "" };
+let current = empty;
+let scope: string | undefined;
 let loading: Promise<void> | undefined;
 const listeners = new Set<() => void>();
-const set = (next: AgentView | undefined, failure = "") => { agent = next; error = failure; for (const listener of listeners) listener(); };
+const set = (next: typeof empty) => { current = next; for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
-let snapshot = { agent, error };
-const read = () => { if (snapshot.agent !== agent || snapshot.error !== error) snapshot = { agent, error }; return snapshot; };
+const read = () => current;
 
-export function loadAgent(force = false) {
+export async function loadAgent(force = false) {
+  const who = await session(), key = sessionScope(who);
+  if (key !== scope) { scope = key; loading = undefined; set(empty); }
+  if (!key) return;
   if (loading && !force) return loading;
-  loading = callCapability<AgentView>("copilot.agent.get").then((found) => set(found), (failure: unknown) => set(undefined, failure instanceof Error ? failure.message : String(failure)));
-  return loading;
+  const request = callCapability<AgentView>("copilot.agent.get").then(found => {
+    if (loading === request && found.person === who?.principal?.user.id && (!current.agent || found.version >= current.agent.version)) set({ agent: found, error: "" });
+  }, (failure: unknown) => {
+    if (loading === request) { loading = undefined; set({ error: failure instanceof Error ? failure.message : String(failure) }); }
+  });
+  loading = request;
+  return request;
 }
 
+// Several faces can hear the same change on the shared live channel.
+let scheduled = false;
+function refresh() {
+  if (scheduled) return;
+  scheduled = true;
+  queueMicrotask(() => { scheduled = false; void loadAgent(true); });
+}
 export function useAgent() {
-  const current = useSyncExternalStore(subscribe, read);
-  useEffect(() => { void loadAgent(); }, []);
-  return current;
+  const key = sessionScope(useSession());
+  const snapshot = useSyncExternalStore(subscribe, read);
+  useEffect(() => { void loadAgent(); }, [key]);
+  useLiveEvents(key ? [agentProfileChanged] : [], refresh, refresh);
+  return key && key === scope ? snapshot : empty;
 }
 
-export async function changeAgent(change: Omit<AgentChange, "expectedVersion">, expectedVersion = agent?.version) {
-  if (expectedVersion === undefined) throw new Error("The agent is not read yet.");
+export async function changeAgent(change: Omit<AgentChange, "expectedVersion">, expectedVersion = current.agent?.version) {
+  const key = sessionScope(await session());
+  if (!key || key !== scope || expectedVersion === undefined) throw new Error("The agent is not read yet.");
   const next = await callCapability<AgentView>("copilot.agent.update", { ...change, expectedVersion });
-  set(next);
+  if (key === scope && (!current.agent || next.version >= current.agent.version)) {
+    loading = Promise.resolve();
+    set({ agent: next, error: "" });
+  }
   return next;
 }
 

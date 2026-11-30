@@ -125,7 +125,7 @@ Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-work
 | WAT-20 | A routine losing access: one failure with a button, paused after five, resumed with access | `server/work.test.ts`, with a routine of the test's: the routines are WA3's |
 | WAT-21 | The model connection down: retried with backoff, one notice, nothing lost | `server/work.test.ts` |
 
-Left for WA3: the routines themselves (`Routine` in `server/work.ts`), and with them the failures a person meets on the Agent page in practice.
+The first WA3 routine uses the employee's local date, Calendar working hours and private Chat. A durable delivery task per employee, to-do and due date rechecks completion, ownership, deadline and proactive settings. Concurrent wakes and a cleared conversation share the same delivery key. The worker, both databases and the desktop link are covered by [the work tests](server/work.test.ts), [the API scenario](../../apps/api/src/agent-work.test.ts) and [the browser scenario](../../tests/agent-due-reminder.spec.ts).
 
 ## AP4: Feeding My agents
 
@@ -216,6 +216,8 @@ For an outside app reading or changing its person's existing agent, Copilot look
 - [x] Check a delegated profile change on the stored agent and verify the rename without an audience grant (WAT-26).
 
 The two Sheets reading shortcuts limit the configured model to the active tab or selected A1 range. Workbook inventory and write tools stay outside these calls.
+
+The [weekly report and mail routines](server/secretary.ts) run at the times their owner sets in Flows, within Calendar working hours. A weekly report is a private, editable Doc. A mail follow-up keeps a quotation from the latest delivered message, proposes a pending task, and opens the native thread. Employees edit a reply before asking for an exact-recipient approval. The [two-database scenario](../../apps/api/src/secretary-routines.test.ts) covers concurrent schedules, declined tasks, an already answered email and a single delivery. The [desktop scenario](../../tests/agent-secretary.spec.ts) covers the source, report, draft and approval links.
 
 - [x] Summarize the unread timeline and followed thread replies of one selected Chat Home conversation. Chat supplies the reader's unread subset to the existing bounded summary flow.
 

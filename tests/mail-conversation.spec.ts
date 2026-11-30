@@ -64,8 +64,8 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     await expect(page.getByRole("heading", { name: "Project handoff" })).toBeVisible();
     const probe = page.waitForRequest(request => request.url().endsWith("/copilot.context.resolve") &&
       request.postDataJSON()?.context?.providerId === "mail.thread");
-    await page.getByRole("button", { name: "Ask Copilot" }).click();
-    const side = page.getByRole("complementary", { name: "Ask Copilot" });
+    await page.locator('button[data-panel="copilot"]').click();
+    const side = page.getByRole("complementary", { name: /^Ask / });
     const summary = side.getByText("Summarize this email conversation", { exact: true });
     await expect(summary).toBeVisible();
     await expect(side.getByText("Prepare a reply in Drafts for me to review")).toBeVisible();
@@ -158,7 +158,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     await page.goto("about:blank");
     await page.goto(server.origin + "/#/mail/" + encodeURIComponent(alice) + "/inbox/" + encodeURIComponent(opened.id));
     await expect(page.getByRole("heading", { name: "Project handoff" })).toBeVisible();
-    if (!await side.isVisible()) await page.getByRole("button", { name: "Ask Copilot" }).click();
+    if (!await side.isVisible()) await page.locator('button[data-panel="copilot"]').click();
     await side.getByRole("button", { name: "New conversation" }).click();
     const autonomy = (await call("copilot.policy.get")).find((rule: { key: string }) => rule.key === "copilot.agentAutonomy");
     await call("copilot.policy.update", { key: autonomy.key, value: "suggest", expectedVersion: autonomy.version });
@@ -194,7 +194,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     await page.goto("about:blank");
     await page.goto(server.origin + "/#/mail/" + encodeURIComponent(shared) + "/inbox/" + encodeURIComponent(sharedTarget.message));
     await expect(page.getByRole("heading", { name: "Shared question" })).toBeVisible();
-    const askInShared = page.getByRole("button", { name: "Ask Copilot" });
+    const askInShared = page.locator('button[data-panel="copilot"]');
     await expect(askInShared).toBeInViewport();
     await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeInViewport();
     const sharedProbe = page.waitForRequest(request => request.url().endsWith("/copilot.context.resolve") &&
@@ -234,7 +234,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
       await call("mail.message.move", { mailbox: alice, messages: [archived.id], to: "archive" });
       expect((await search("inbox")).map(row => row.id)).not.toContain(archived.id);
       await page.goto(server.origin + "/#/mail/" + encodeURIComponent(alice) + "/inbox");
-      if (!await side.isVisible()) await page.getByRole("button", { name: "Ask Copilot" }).click();
+      if (!await side.isVisible()) await page.locator('button[data-panel="copilot"]').click();
       await side.getByText("Ask about earlier mail", { exact: true }).click();
       const history = side.locator("details").filter({ hasText: "Ask about earlier mail" });
       await history.getByRole("textbox").fill("When does Cedar ship?");

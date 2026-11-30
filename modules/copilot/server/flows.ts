@@ -160,9 +160,8 @@ export function createFlowAgents(options: FlowAgentsOptions) {
   /** Refuses with the reason when the person's agent cannot work now; the budget and a model are its own to say. */
   async function ready(context: ExecutionContext, needsProactive: boolean) {
     if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only a person's own flow asks their Workspace Agent: an organization's flow has none.");
-    const idle = await work.idle(context);
+    const idle = await work.idle(context, !needsProactive);
     if (!idle) return;
-    if (idle.state === "off" && !needsProactive) return;
     if (idle.state === "notConfigured") throw new WorkspaceError("not_configured", idle.reason);
     if (idle.state === "outOfBudget") throw new WorkspaceError("rate_limited", idle.reason, { detail: { state: "agentBudget" }, retryable: false });
     if (idle.state === "off") throw new WorkspaceError("not_enabled", idle.reason);
@@ -457,8 +456,15 @@ export function createFlowAgents(options: FlowAgentsOptions) {
   }
 
   const provider: FlowAgents = { judge };
+  const todoSource = (workspace: string, item: string): WorkSource =>
+    ({ kind: "person", name: "todos.item.delegate", id: item, resource: { workspace, type: "todos.item", id: item } });
   const todoAgent: PersonalTodoAgent = {
     author: (context, item) => actingFor(context, `todos.item:${item}`),
+    async delivered(context, delivery) {
+      await work.record(context, { capability: "office.document.create", effect: "write", outcome: "done", source: todoSource(context.workspace, delivery.item),
+        run: delivery.run, title: delivery.title, input: { kind: "smartdoc", name: delivery.title }, output: { id: delivery.file },
+      }, { task: delivery.attempt, firstHour: false });
+    },
     async draft(context, task, signal, started) {
       await ready(context, false);
       await agents.ensure(context);
@@ -468,7 +474,7 @@ export function createFlowAgents(options: FlowAgentsOptions) {
         JSON.stringify(task),
       ].join("\n\n");
       const ended = await runs.background({
-        prompt, source: { kind: "person", name: "todos.item.delegate", id: task.item, resource: { workspace: context.workspace, type: "todos.item", id: task.item } },
+        prompt, source: todoSource(context.workspace, task.item),
         tools: () => false, answer: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string", minLength: 1, maxLength: 64000 } } },
         timeoutMs: AGENT_STEP_SECONDS * 1000, beside: true, started,
       }, context, signal);

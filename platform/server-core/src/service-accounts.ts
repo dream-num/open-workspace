@@ -1,5 +1,6 @@
 import { token } from "./module.ts";
 import type { Person } from "./memberships.ts";
+import type { OrganizationAgentProfile } from "@open-workspace/core/agent-face";
 
 /*
  * Which callers are service accounts (decision 0056), for the modules that decide about people by their
@@ -13,7 +14,9 @@ export interface ServiceAccounts {
    * The service account with this id, whichever organization it belongs to: the caller compares `workspace` with
    * the organization it decides for. `active` is false while its administrators have it disabled.
    */
-  of(id: string): Promise<{ id: string; workspace: string; name: string; responsible?: string; scopes?: ("read" | "write")[]; active: boolean } | undefined>;
+  of(id: string): Promise<{ id: string; workspace: string; name: string; responsible?: string; scopes?: ("read" | "write")[]; active: boolean; agentProfile?: OrganizationAgentProfile } | undefined>;
+  /** Internal homepage candidates. Chat admits the viewer and resolves each current space binding before returning any. */
+  homeSpaces?(workspace: string): Promise<{ account: string; conversation: string }[]>;
   /** The names of those of these ids that are service accounts of the organization, for where a member's would be shown. */
   people(workspace: string, ids: string[]): Promise<Person[]>;
 }
@@ -28,6 +31,8 @@ export interface OrganizationTaskReview {
 }
 export interface FlowTaskReviewers {
   forRun(workspace: string, run: string, service: string, transactional?: boolean): Promise<OrganizationTaskReview | undefined>;
+  /** Displayable input from a governed run, read on its current reviewer's request detail only. */
+  inputForReview?(run: string, request: string, capability: string, callKey?: string): Promise<Record<string, unknown> | undefined>;
 }
 export const FLOW_TASK_REVIEWERS = token<FlowTaskReviewers>("workspace.flow-task-reviewers", "current human reviewers of a governed service flow run", "on-use");
 

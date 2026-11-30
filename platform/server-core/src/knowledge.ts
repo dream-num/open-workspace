@@ -1,6 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { IndexingModule, IndexingState, IndexingTarget, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
@@ -23,6 +24,11 @@ export interface PassageSources {
 
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
 
+/** The space owns its file list. Knowledge also checks every passage as the service account that answers. */
+export interface SharedFileAnswers {
+  answer(question: string, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<Set<string>>, signal?: AbortSignal, persona?: AgentPersona): Promise<KnowledgeAnswer>;
+}
+export const SHARED_FILE_ANSWERS = token<SharedFileAnswers>("knowledge.shared-file-answers", "answer from currently shared, readable files", "on-use");
 
 export interface IndexingControls {
   modules(context: ExecutionContext): IndexingModule[];

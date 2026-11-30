@@ -18,12 +18,18 @@ type Translate = ReturnType<typeof useT>;
 
 /** The access a request for access asks for, by the action the resource's rules name. */
 const accessOf = (action: string | undefined) => action === "edit" || action === "create_child" ? "edit" : action === "comment" ? "comment" : "view";
-const deciderText = (decider: RequestDecider, t: Translate) => decider.kind === "administrators" ? t("identity.request.decider.administrators")
-  : decider.kind === "person" ? t("identity.request.decider.person")
-    : t(decider.type === "drive.drive" ? "identity.request.decider.driveManagers" : decider.type === SERVICE_ACCOUNT_RESOURCE ? "identity.request.decider.serviceAccount" : "identity.request.decider.managers");
+function deciderText(decider: RequestDecider, t: Translate) {
+  if (decider.kind === "administrators") return t("identity.request.decider.administrators");
+  if (decider.kind === "person") return t("identity.request.decider.person");
+  if (decider.type === "drive.drive") return t("identity.request.decider.driveManagers");
+  if (decider.type === SERVICE_ACCOUNT_RESOURCE) return t("identity.request.decider.serviceAccount");
+  if (decider.type === "automation.taskowner") return t("identity.request.decider.taskOwner");
+  return t("identity.request.decider.managers");
+}
 
 function titleOf(request: WorkspaceRequest, t: Translate) {
   const who = request.app?.name ?? request.asker.name;
+  if (request.kind === "confirmation" && request.capability === "mail.message.send") return t("identity.request.mail.title", { who });
   if (request.kind === "access") return t("identity.request.title.access", { who: request.asker.name, access: accessOf(request.action), named: request.resource?.name ? "yes" : "no", name: request.resource?.name ?? "" });
   return t(`identity.request.title.${request.kind}`, { who });
 }
@@ -36,7 +42,7 @@ function approveText(request: WorkspaceRequest, t: Translate) {
   return recipients.length ? t("identity.request.approve.once.to", { recipients: recipients.join(", "), count: recipients.length }) : t("identity.request.approve.once");
 }
 
-function Facts({ request }: { request: WorkspaceRequest }) {
+function Facts({ request, mail }: { request: WorkspaceRequest; mail?: WorkspaceRequest["input"] }) {
   const t = useT();
   const locale = useLocale();
   const when = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(value);
@@ -44,8 +50,20 @@ function Facts({ request }: { request: WorkspaceRequest }) {
   const rows: [string, string][] = [];
   if (request.app) rows.push([t("identity.request.fact.app"), request.app.name]);
   rows.push([t("identity.request.fact.for"), request.asker.name]);
-  if (resource) rows.push([t("identity.request.fact.resource"), resource.name ?? resource.id]);
-  if (shown?.recipients?.length) rows.push([t("identity.request.fact.recipients"), shown.recipients.join(", ")]);
+  if (mail) {
+    rows.push([t("identity.request.mail.from"), resource?.id ?? String(mail.mailbox)]);
+    for (const header of ["to", "cc", "bcc"] as const) {
+      const listed = mail[header];
+      if (!Array.isArray(listed)) continue;
+      const addresses = new Set(listed.filter((entry): entry is string => typeof entry === "string").map(entry => entry.trim().toLowerCase()));
+      const confirmed = shown?.recipients?.filter(entry => addresses.has(entry));
+      if (confirmed?.length) rows.push([t(`identity.request.mail.${header}`), confirmed.join(", ")]);
+    }
+    rows.push([t("identity.request.mail.subject"), typeof mail.subject === "string" && mail.subject.trim() || t("identity.request.mail.noSubject")]);
+  } else {
+    if (resource) rows.push([t("identity.request.fact.resource"), resource.name ?? resource.id]);
+    if (shown?.recipients?.length) rows.push([t("identity.request.fact.recipients"), shown.recipients.join(", ")]);
+  }
   if (shown?.guests?.length) rows.push([t("identity.request.fact.guests"), shown.guests.join(", ")]);
   if (shown?.attachments?.length) {
     rows.push([t("identity.request.fact.attachments"), shown.attachments.map((file) => file.version
@@ -107,13 +125,19 @@ function One({ id }: { id: string }) {
     } finally { setBusy(false); }
   }
 
+  const reviewingMail = request?.mayDecide && request.kind === "confirmation" && request.capability === "mail.message.send";
+  const mail = reviewingMail ? request.input : undefined;
+  const governedMail = reviewingMail && request.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
   return <main className="sign-in"><div className="sign-in-card consent consent-grants">
     <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
     <div>
       <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>
-      {request?.description && request.kind !== "access" && <p><UserText>{request.description}</UserText></p>}
-      {request?.message && <><h2>{t("identity.request.message")}</h2><p><UserText>{request.message}</UserText></p></>}
-      {request && <Facts request={request}/>}
+      {request?.description && request.kind !== "access" && !mail && <p><UserText>{request.description}</UserText></p>}
+      {request?.message && !governedMail && <><h2>{t("identity.request.message")}</h2><p><UserText>{request.message}</UserText></p></>}
+      {request && <Facts request={request} mail={mail}/>}
+      {mail && <><h2>{t("identity.request.mail.body")}</h2>
+        <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><UserText>{typeof mail.text === "string" && mail.text || t("identity.request.mail.empty")}</UserText></p></>}
+      {governedMail && !mail && <p role="alert">{t("identity.request.mail.unavailable")}</p>}
       {request?.kind === "plan" && <PlanActs request={request}/>}
       {request?.kind === "access" && request.resource && request.mayDecide && <p><a href={`/d/${encodeURIComponent(request.resource.id)}`}>{t("identity.request.openFile")}</a></p>}
     </div>
@@ -126,7 +150,7 @@ function One({ id }: { id: string }) {
             <input value={reason} disabled={busy} maxLength={1000} autoComplete="off" onChange={(event) => setReason(event.target.value)}/></label>
           <div className="consent-actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.request.decline")}</button>
-            <button type="button" className="primary" disabled={busy} onClick={() => void act("approve")}><UserText>{approveText(request, t)}</UserText></button>
+            <button type="button" className="primary" disabled={busy || !!governedMail && !mail} onClick={() => void act("approve")}><UserText>{approveText(request, t)}</UserText></button>
           </div>
         </>}
         {!request.mayDecide && request.state === "waiting" && <div className="consent-actions">

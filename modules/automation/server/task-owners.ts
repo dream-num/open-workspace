@@ -46,6 +46,17 @@ export function taskOwners(repository: AutomationRepository, memberships?: Membe
     return transactional && repository.withTransactionReads ? repository.withTransactionReads(read) : read();
   }
 
+  async function inputForReview(run: string, request: string, capability: string, callKey?: string) {
+    if (capability !== "mail.message.send") return;
+    // The request may be opened before the worker finishes recording the wait. Its running step already has
+    // the exact input for this call. Older requests carry only the matching wait once it has been recorded.
+    const step = (await repository.steps(run)).find(step => step.state === "waiting" && step.awaiting?.request === request
+      || step.state === "running" && callKey === `${run}:${step.key}`);
+    if (!step?.input || typeof step.input !== "object") return;
+    const { mailbox, to, cc, bcc, subject, text } = step.input as Record<string, unknown>;
+    return { mailbox, to, cc, bcc, subject, text };
+  }
+
   async function affected(workspace: string, user: string, admin: boolean) {
     const active = (await repository.documentFlows(workspace)).filter(flow => flow.enabled && flow.service?.reviewActivation);
     if (!admin) return active.filter(flow => flow.service?.taskOwner === user).map(flow => flow.id);
@@ -78,6 +89,6 @@ export function taskOwners(repository: AutomationRepository, memberships?: Membe
       return flow ? (await effective(flow))?.approvers ?? [] : [];
     },
   };
-  return { appointable, effective, managers, forRun, affected };
+  return { appointable, effective, managers, forRun, inputForReview, affected };
 }
 export type TaskOwners = ReturnType<typeof taskOwners>;

@@ -54,7 +54,7 @@ export const mayAdminister = (reader: SkillReader) => (!reader.delegation || rea
 
 /** The frontmatter of a SKILL.md: plain `key: value` lines, and one level of nested keys, as the skills here write it. */
 export function frontmatterOf(text: string): Record<string, unknown> {
-  const found = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  const found = /^---\n([\s\S]*?)\n---\n/.exec(text.replaceAll("\r\n", "\n"));
   if (!found) throw new Error("A SKILL.md starts with its frontmatter between --- lines.");
   const values: Record<string, unknown> = {};
   let nested: Record<string, unknown> | undefined;

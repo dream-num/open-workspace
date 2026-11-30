@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
+import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import type { BrandSource } from "./brand";
@@ -105,6 +106,12 @@ export interface FileKind {
 /** What an app's side panel is given: its app, and how to close it. */
 export interface SidePanelProps { app: AppManifest; close: () => void }
 
+/** A personalized app supplies its current identity to the surfaces where it appears. */
+export interface AppIdentity { id: string; name: string; active: boolean }
+export interface IdentityProps { children(identity: AppIdentity | undefined): ReactNode }
+export const StaticIdentity = ({ children }: IdentityProps) => children(undefined);
+export interface AppMarkProps { size: number; state?: "idle" | "thinking" | "working" | "waiting" | "blocked" | "done" }
+
 /**
  * A panel an app opens on the right of every page, from a button in each app's header, as Gemini's side panel opens
  * in Google Workspace (docs/ui/copilot.md). One panel is open at a time; the page narrows beside it.
@@ -112,7 +119,10 @@ export interface SidePanelProps { app: AppManifest; close: () => void }
 export interface SidePanel {
   /** The button's label and the panel's name. English, translated under `<namespace>.app.<app>.panel`. */
   label: string;
-  icon: LucideIcon;
+  icon: ComponentType<AppMarkProps>;
+  Identity?: ComponentType<IdentityProps>;
+  /** Message for the button when the app supplies a personal name. */
+  namedLabel?: string;
   /** Heavy, so wrapped in `lazy` by the app: it loads when first opened. */
   Panel: ComponentType<SidePanelProps>;
 }
@@ -132,7 +142,8 @@ export interface AppManifest {
   color: string;
   icon: LucideIcon;
   /** An app with a mark of its own draws it here; the others get a tile in their color with the icon on it. */
-  Mark?: ComponentType<{ size: number }>;
+  Mark?: ComponentType<AppMarkProps>;
+  Identity?: ComponentType<IdentityProps>;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
   /** A recorder that other apps can place in their composers. Retrying the same reviewed clip keeps its send id. */
@@ -140,6 +151,10 @@ export interface AppManifest {
     maxSeconds: number;
     onSend(clip: { audio: string; mediaType: string }, id: string): Promise<void>;
   }>;
+  /** Draws a supplied agent identity with the workspace's avatar engine. */
+  AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState }>;
+  /** An entry the app offers on the company home to the current member. */
+  companyHome?: ComponentType;
   /** A separate address for people outside the workspace. The page receives only its route and calls public APIs itself. */
   publicPage?: { path: string; Page: ComponentType<{ route: string }> };
   /**

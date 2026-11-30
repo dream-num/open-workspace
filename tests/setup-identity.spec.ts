@@ -68,7 +68,7 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
     expect((await read("copilot.agent.get")).version).toBe(initial.version);
     await page.getByRole("tab", { name: "Ask the agent" }).click();
     const help = page.getByRole("tabpanel", { name: "Ask the agent" });
-    const other = help.getByRole("textbox", { name: "Ask Copilot" });
+    const other = help.getByRole("textbox", { name: /^Ask / });
     await other.fill("Create an Onboarding group.");
     await other.press("Enter");
     const ask = help.getByRole("alertdialog");

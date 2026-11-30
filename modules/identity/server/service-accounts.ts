@@ -1,5 +1,7 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify, type KeyObject } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Principal, Scope, User } from "@open-workspace/core/api";
+import type { OrganizationAgentProfile } from "@open-workspace/core/agent-face";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -303,6 +305,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
     const credentials = (await store.serviceCredentials(account.id)).filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now);
     return {
       id: account.id, name: account.name, purpose: account.purpose, responsible: { id: account.responsible, name: account.responsibleName },
+      ...(account.agentProfile && { agentProfile: account.agentProfile }),
       scopes: serviceScopes.filter((scope) => account.scopes.includes(scope)),
       administers: account.scopes.includes("administer") && await administrationOpen(account.workspace),
       state: account.state, version: account.version, createdAt: account.createdAt, ...(account.usedAt !== undefined ? { usedAt: account.usedAt } : {}),
@@ -380,7 +383,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
         return { account: await shown((await store.serviceAccount(id))!, store, now), credential: issued, tokenEndpoint: options.tokenEndpoint };
       });
     }),
-    capability<{ id: string; expectedVersion: number; name?: string; purpose?: string; responsible?: string; scopes?: string[]; state?: "active" | "disabled" }>(
+    capability<{ id: string; expectedVersion: number; name?: string; purpose?: string; agentProfile?: OrganizationAgentProfile | null; responsible?: string; scopes?: string[]; state?: "active" | "disabled" }>(
       serviceAccountCapabilities.update, async (input, context) => {
         administering(context);
         if (input.responsible !== undefined) await answering(context.workspace, input.responsible);
@@ -389,10 +392,12 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
           const current = await owned(store, context, input.id);
           const next: StoredServiceAccount = {
             ...current, name: input.name === undefined ? current.name : trimmed(input.name, "A name"),
+            agentProfile: input.agentProfile === undefined ? current.agentProfile : input.agentProfile ?? undefined,
             purpose: input.purpose === undefined ? current.purpose : trimmed(input.purpose, "What it is for"),
             responsible: input.responsible ?? current.responsible, scopes: scopesOf(input.scopes, current.scopes as ServiceScope[]), state: input.state ?? current.state,
           };
-          const fields = (["name", "purpose", "responsible", "state"] as const).filter((field) => next[field] !== current[field]);
+          const fields: string[] = (["name", "purpose", "responsible", "state"] as const).filter((field) => next[field] !== current[field]);
+          if (!isDeepStrictEqual(next.agentProfile, current.agentProfile)) fields.push("agentProfile");
           const scoped = next.scopes.join(" ") !== serviceScopes.filter((scope) => current.scopes.includes(scope)).join(" ");
           if (!fields.length && !scoped) {
             if (current.version !== input.expectedVersion) throw new WorkspaceError("conflict", "Someone changed this service account after you opened it. Reload to see their change.");
@@ -438,7 +443,12 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
   const port: ServiceAccounts = {
     async of(id) {
       const account = await repository.serviceAccount(id);
-      return account && { id: account.id, workspace: account.workspace, name: account.name, responsible: account.responsible, scopes: (["read", "write"] as const).filter(scope => account.scopes.includes(scope)), active: account.state === "active" };
+      return account && { id: account.id, workspace: account.workspace, name: account.name, responsible: account.responsible, scopes: (["read", "write"] as const).filter(scope => account.scopes.includes(scope)), active: account.state === "active",
+        ...(account.agentProfile && { agentProfile: account.agentProfile }) };
+    },
+    async homeSpaces(workspace) {
+      return (await repository.serviceAccountsIn(workspace)).flatMap(account =>
+        account.state === "active" && account.agentProfile?.homeSpace ? [{ account: account.id, conversation: account.agentProfile.homeSpace }] : []);
     },
     async people(workspace, ids) {
       if (!ids.length) return [];

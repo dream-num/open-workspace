@@ -1,6 +1,7 @@
 import type { AuthorizationDetail, GrantDuration, TrustDuration } from "./grant.ts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
+import { organizationAgentProfileSchema, type OrganizationAgentProfile } from "./agent-face.ts";
 
 /*
  * Service accounts (decision 0056; AGF-031): an organization's own caller, for a program that works for the
@@ -45,6 +46,7 @@ export interface IssuedCredential extends ServiceCredential {
 }
 
 export interface ServiceAccount {
+  agentProfile?: OrganizationAgentProfile;
   /** Its id, which is also the `client_id` it signs in with and the subject a grant names it by (`{ kind: "user", id }`). */
   id: string;
   name: string;
@@ -101,7 +103,7 @@ const account: JsonSchema = {
   type: "object", additionalProperties: false,
   required: ["id", "name", "purpose", "responsible", "scopes", "administers", "state", "version", "createdAt", "credentials"],
   properties: {
-    id, name: { type: "string" }, purpose: { type: "string" },
+    id, name: { type: "string" }, purpose: { type: "string" }, agentProfile: organizationAgentProfileSchema,
     responsible: { type: "object", required: ["id", "name"], additionalProperties: false, properties: { id, name: { type: "string" } } },
     scopes: { type: "array", items: { type: "string", enum: [...serviceScopes] } }, administers: { type: "boolean" },
     state: { enum: ["active", "disabled"] }, version: { type: "integer" }, createdAt: { type: "number" }, usedAt: { type: "number" },
@@ -142,12 +144,13 @@ export const serviceAccountCapabilities = {
   update: {
     ...common, id: "identity.serviceaccount.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "edit", resource: "identity.serviceaccount" }],
-    description: "Changes a service account's name, purpose, who answers for it, its scopes, or disables and enables it, against the version it was read at. A disabled account is refused at its next call and keeps its grants. Answers the account.",
+    description: "Changes a service account's name, purpose, organization agent profile, responsible member, scopes or enabled state against its observed version. A disabled account is refused at its next call and keeps its grants. Returns the account.",
     input: {
       type: "object", required: ["id", "expectedVersion"], additionalProperties: false,
       properties: {
         id: { ...id, description: "The account, as identity.serviceaccount.list gives it." }, expectedVersion: { type: "integer", description: "The version the account was read at." },
         name: text("Its new name.", 100), purpose: text("What it is for.", 500), responsible: { ...id, description: "The id of the member who answers for it." },
+        agentProfile: { anyOf: [organizationAgentProfileSchema, { type: "null" }], description: "The organization agent's appearance, writing style and optional company home space. Null removes the profile." },
         scopes, state: { enum: ["active", "disabled"], description: "disabled refuses every call at once; active lets it call again." },
       },
     },

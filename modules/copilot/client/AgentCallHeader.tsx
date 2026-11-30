@@ -4,6 +4,8 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { conversationChanged, type AgentCallInvitation, type AgentConversation } from "@open-workspace/copilot-contracts";
+import { PersonalAgentMark } from "./agent-mark";
+import { useAgent } from "./agent-store";
 import "./agent-call.css";
 
 const ActiveCall = lazy(() => import("./AgentCall"));
@@ -41,6 +43,7 @@ function incomingTone() {
 
 function ScopedHeader({ scope }: { scope: string }) {
   const t = useT();
+  const { agent } = useAgent();
   const [call, setCall] = useState<AgentCallInvitation>();
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState("");
   const [paused, setPaused] = useState(false);
@@ -91,14 +94,15 @@ function ScopedHeader({ scope }: { scope: string }) {
   };
   const device = !paused && consent?.scope === scope && consent.invitation === call.id ? consent.device : undefined;
   return <aside className="cp-call" role={ringing ? "alertdialog" : "region"} aria-label={t("copilot.call.title")}>
-    <strong>{t(ringing ? "copilot.call.incoming" : "copilot.call.title")}</strong>
+    <PersonalAgentMark size={32} state={ringing ? "waiting" : "idle"}/>
+    <strong>{agent ? (ringing ? t("copilot.call.incomingNamed", { name: agent.name }) : agent.name) : t(ringing ? "copilot.call.incoming" : "copilot.call.title")}</strong>
     {ringing ? <>
       <p>{t("copilot.call.consent")}</p>
       <button type="button" disabled={busy} onClick={() => void respond("accept")}>{t("copilot.call.accept")}</button>
       <button type="button" disabled={busy} onClick={() => void respond("decline")}>{t("copilot.call.decline")}</button>
     </> : <>
       {device
-        ? <Suspense fallback={null}><ActiveCall key={call.id} id={call.id} session={call.session} device={device}/></Suspense>
+        ? agent && <Suspense fallback={null}><ActiveCall key={call.id} id={call.id} session={call.session} name={agent.name} device={device}/></Suspense>
         : <button type="button" disabled={busy} onClick={() => { consent = acceptedHere(scope, call.id); setPaused(false); setCall({ ...call }); }}>{t("copilot.call.resume")}</button>}
       <a href="#/chat/agent">{t("copilot.call.chat")}</a>
       <button type="button" disabled={busy} onClick={() => void respond("end")}>{t("copilot.call.end")}</button>

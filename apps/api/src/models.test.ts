@@ -66,6 +66,25 @@ test("only explicitly self-hosted connections start private (AI-08)", async (con
   }
 });
 
+test("OpenRouter setup and refresh find voice endpoints and offer the chat features each model advertises", async (context) => {
+  const { capability } = await localServer(context);
+  const setup = await capability("models.setup.connect", { preset: "openrouter", address: stub.url, key: KEY });
+  assert.equal(setup.status, 200);
+  const connection = setup.body.connection.id;
+  assert.equal(setup.body.connection.models, 4);
+  const models = async () => (await capability("models.model.list", { connection })).body as { model: string; capabilities: string[]; contextLength?: number }[];
+  assert.deepEqual(Object.fromEntries((await models()).map(({ model, capabilities }) => [model, capabilities])), {
+    "gpt-4.1": ["chat", "tools", "structured-output", "images-in"],
+    "deepseek/deepseek-v4.1-flash-1017": ["chat", "tools", "structured-output", "images-in", "reasoning"],
+    "google/gemini-3.8-flash-tts": ["speech"], "google/chirp-3": ["transcription"],
+  });
+  assert.equal((await models()).find(entry => entry.model === "google/gemini-3.8-flash-tts")!.contextLength, undefined);
+  assert.equal((await capability("models.model.update", { connection, model: "deepseek/deepseek-v4.1-flash-1017", capabilities: ["chat"] })).status, 200);
+  const tested = (await capability("models.connection.test", { id: connection })).body;
+  assert.deepEqual([tested.ok, tested.models], [true, 4]);
+  assert.deepEqual((await models()).find(entry => entry.model === "deepseek/deepseek-v4.1-flash-1017")!.capabilities, ["chat"]);
+});
+
 test("one connection is added and tested, five defaults are chosen and proposed, and a use works once its feature is turned on; the key is never shown again (AI-01)", async (context) => {
   const { data, call, capability, seen } = await localServer(context);
   const presets = (await capability("models.preset.list")).body as { id: string; key: string }[];

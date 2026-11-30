@@ -772,7 +772,7 @@ export default {
   "admin.setting.models.voice.tidy.label": "语音输入：整理所说的内容",
   "admin.setting.models.voice.tidy.description": "哪些语音用途的转写内容会在发送前由一个快速文本模型整理，按用途 ID 填写，例如 copilot.voice：去掉口头语和重复的开头，修正标点，不增加任何词，保持原意。模型只收到所说的话，不会收到其他内容。使用者会看到整理结果作为建议，并可以恢复为原话。未设置时为空，即不整理。",
   "admin.setting.models.speech.voice.label": "朗读：语音模型的声音",
-  "admin.setting.models.speech.voice.description": "语音模型朗读时使用的声音，按提供方的名称填写。alloy 是 OpenAI 语音模型的第一个声音；其他服务填写自己的声音名称。设备上的声音由设备选择。",
+  "admin.setting.models.speech.voice.description": "朗读时使用的提供方声音名称。未指定时，OpenRouter 上的 Gemini 使用 Zephyr，其他语音模型使用 alloy。设备自行选择本机声音。",
   "admin.setting.models.speech.maxCharacters.label": "朗读：最长文本",
   "admin.setting.models.speech.maxCharacters.description": "一次朗读的最多字符数，无论由语音模型还是设备的声音朗读。更长的文本会读到接近该长度的句末为止。4096 是 OpenAI 语音 API 单次请求的上限。",
   "admin.setting.copilot.readAloud.label": "朗读 Copilot 的回答",

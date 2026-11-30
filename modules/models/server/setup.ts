@@ -116,7 +116,7 @@ export function setupCapabilitiesOf(options: {
       const key = input.key?.trim() || undefined;
       if (preset.key === "required" && !key) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its key.`);
       const id = `c${randomBytes(6).toString("hex")}`;
-      const provider = providerFor({ family: preset.family, address: address ?? preset.address!, ...(key ? { key } : {}) });
+      const provider = providerFor({ preset: preset.id, family: preset.family, address: address ?? preset.address!, ...(key ? { key } : {}) });
       // Nothing is kept until a model answered: a wrong key leaves no connection, no models and no sealed secret (SUT-03).
       const refused = (error: unknown) => new WorkspaceError("precondition_failed", `${failureOf(error).message} Nothing was kept: check the key or the address and try again.`);
       let listed: FoundModel[];

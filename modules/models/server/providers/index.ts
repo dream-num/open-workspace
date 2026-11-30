@@ -1,4 +1,5 @@
 import { ProviderFailure, failureOf } from "./failures.ts";
+import type { ModelCapability } from "../repository.ts";
 import { deepLRequest } from "./translation.ts";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
@@ -20,10 +21,30 @@ import type { GenerateResult, Message, MessagePart, ToolDefinition } from "@open
 export type Family = "openai" | "anthropic" | "google" | "openai-compatible" | "deepl";
 
 /** How a connection is reached: its protocol, its address and its key, unsealed only for the call. */
-export interface Endpoint { family: Family; address: string; key?: string }
+export interface Endpoint { family: Family; address: string; key?: string; preset?: string }
+
+interface ListedModel {
+  id: string; display_name?: string; name?: string; context_length?: number;
+  architecture?: { input_modalities?: string[]; output_modalities?: string[] };
+  supported_parameters?: string[];
+}
+
+/** OpenRouter lists dedicated speech endpoints and chat model capabilities in the same catalog. */
+function openRouterCapabilities(entry: ListedModel): ModelCapability[] | undefined {
+  const outputs = entry.architecture?.output_modalities;
+  if (outputs?.includes("speech")) return ["speech"];
+  if (outputs?.includes("transcription")) return ["transcription"];
+  if (!outputs?.includes("text") || !entry.supported_parameters) return undefined;
+  const capabilities: ModelCapability[] = ["chat"];
+  if (entry.supported_parameters.includes("tools")) capabilities.push("tools");
+  if (entry.supported_parameters.includes("structured_outputs")) capabilities.push("structured-output");
+  if (entry.architecture?.input_modalities?.includes("image")) capabilities.push("images-in");
+  if (entry.supported_parameters.includes("reasoning")) capabilities.push("reasoning");
+  return capabilities;
+}
 
 /** A model a connection lists, with what its listing says about it. */
-export interface FoundModel { id: string; name?: string; contextLength?: number; embeds?: boolean; translates?: boolean }
+export interface FoundModel { id: string; name?: string; contextLength?: number; embeds?: boolean; translates?: boolean; capabilities?: ModelCapability[] }
 
 export interface GenerateRequest {
   messages: Message[];
@@ -111,20 +132,22 @@ export function providerFor(endpoint: Endpoint): Provider {
       const headers: Record<string, string> = endpoint.family === "anthropic" ? { "x-api-key": endpoint.key ?? "", "anthropic-version": "2023-06-01" }
         : endpoint.family === "google" ? { "x-goog-api-key": endpoint.key ?? "" }
         : endpoint.key ? { Authorization: `Bearer ${endpoint.key}` } : {};
+      const openRouter = endpoint.preset === "openrouter";
+      const listUrl = `${base}/models${openRouter ? "?output_modalities=text,speech,transcription" : ""}`;
       let response: Response;
       try {
-        response = await fetch(`${base}/models`, { headers, signal });
+        response = await fetch(listUrl, { headers, signal });
       } catch (error) {
         if (signal.aborted) throw failureOf(error, signal);
         throw new ProviderFailure("failed", "The provider could not be reached.");
       }
       if (!response.ok) {
         const headersOf = Object.fromEntries(response.headers.entries());
-        throw failureOf(new APICallError({ message: "Model list request failed.", url: `${base}/models`, requestBodyValues: {}, statusCode: response.status, responseHeaders: headersOf }), signal);
+        throw failureOf(new APICallError({ message: "Model list request failed.", url: listUrl, requestBodyValues: {}, statusCode: response.status, responseHeaders: headersOf }), signal);
       }
       try {
         const body = await response.json() as {
-          data: { id: string; display_name?: string; name?: string; context_length?: number }[];
+          data: ListedModel[];
           models: { name: string; displayName?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[];
         };
         const models = endpoint.family === "google"
@@ -132,7 +155,12 @@ export function providerFor(endpoint: Endpoint): Provider {
             id: entry.name.replace(/^models\//, ""), name: entry.displayName, contextLength: entry.inputTokenLimit,
             embeds: entry.supportedGenerationMethods?.includes("embedContent") && !entry.supportedGenerationMethods.includes("generateContent"),
           }))
-          : body.data.map((entry) => ({ id: entry.id, name: entry.display_name ?? entry.name, contextLength: entry.context_length }));
+          : body.data.map((entry) => ({
+            id: entry.id, name: entry.display_name ?? entry.name,
+            // OpenRouter reports zero when a speech model has no token context limit.
+            contextLength: openRouter && entry.context_length === 0 ? undefined : entry.context_length,
+            capabilities: openRouter ? openRouterCapabilities(entry) : undefined,
+          }));
         if (models.every((model) => typeof model.id === "string" && model.id.trim()
           && (model.name === undefined || typeof model.name === "string")
           && (model.contextLength === undefined || Number.isSafeInteger(model.contextLength) && model.contextLength > 0))) return models;

@@ -57,7 +57,7 @@ A model's capabilities, as the Models page lists them, add `streaming transcript
 | `models.voice.silence` | Organization, then person | Off, or 1 to 10 seconds | Off |
 | `models.voice.maxSeconds` | Deployment, then organization, per use | Seconds | 120 for voice input, 600 for voice messages |
 | `models.voice.tidy` | Organization | The uses whose transcripts are tidied, by their ids (V5). The fast model's own switch is the use `models.voiceTidy` | None |
-| `models.speech.voice`, `models.speech.maxCharacters` | Organization | The speech model's voice, and the most characters read aloud at once, a limit (V5) | `alloy`; 4096, what one request of OpenAI's speech API takes |
+| `models.speech.voice`, `models.speech.maxCharacters` | Organization | The speech model's voice, and the most characters read aloud at once, a limit (V5) | The selected speech model's default (Zephyr for OpenRouter Gemini, alloy otherwise); 4096, what one request of OpenAI's speech API takes |
 | `copilot.readAloud` | Organization, then person | Whether each new answer of Copilot is read aloud as it arrives (V5) | Off |
 | `models.voice.language` | Person | A language tag, or the interface language | The interface language |
 | `models.voice.engine` | Person | One of the engines the organization allows, where it lets people choose | The organization's |

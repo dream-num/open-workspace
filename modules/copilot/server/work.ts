@@ -508,12 +508,12 @@ export function createWork(options: WorkOptions) {
   }
 
   /** Why the agent does nothing on its own now, or nothing. */
-  async function idleBecause(context: ExecutionContext, work: StoredWork): Promise<{ state: WorkState; reason: string } | undefined> {
+  async function idleBecause(context: ExecutionContext, work: StoredWork, requestedByPerson = false): Promise<{ state: WorkState; reason: string } | undefined> {
     if (options.memberships && !(await options.memberships.of(context.actor.id)).some((entry) => entry.id === context.workspace)) {
       return { state: "suspended", reason: "Its person is not an active member of the organization." };
     }
     const mode = await proactive(context);
-    if (!mode.on) return { state: "off", reason: `Proactive mode is off (copilot.agentProactive, set by ${mode.level}).` };
+    if (!mode.on && !requestedByPerson) return { state: "off", reason: `Proactive mode is off (copilot.agentProactive, set by ${mode.level}).` };
     // Its person paused it in My agents (AGP-041): it does nothing until they resume it there.
     if (await options.agents.pausedAt(context.workspace, context.actor.id) !== undefined) return { state: "stopped", reason: "Paused by its person in My agents; it does nothing until it is resumed there." };
     if (work.stoppedAt !== undefined) return { state: "stopped", reason: `Stopped by ${work.stoppedBy === context.actor.id ? "its person" : "an administrator"}; it does nothing on its own until it is resumed.` };
@@ -849,7 +849,9 @@ export function createWork(options: WorkOptions) {
     /** The requests the person's agent asked of them that wait for their decision. */
     asked: (context: ExecutionContext, agent: string) => waitingFor(context, agent),
     /** Why the person's agent does nothing on its own now, or nothing: for what flows ask of it (WA4). */
-    async idle(context: ExecutionContext) { return idleBecause(context, await workOf(context.workspace, context.actor.id, zoneOf(context))); },
+    async idle(context: ExecutionContext, requestedByPerson = false) {
+      return idleBecause(context, await workOf(context.workspace, context.actor.id, zoneOf(context)), requestedByPerson);
+    },
 
     /** Defines the queue and the wake on the task service, and listens for what concerns people (W14, WSA-014). */
     conversation,

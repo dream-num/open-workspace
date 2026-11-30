@@ -160,9 +160,8 @@ export function createFlowAgents(options: FlowAgentsOptions) {
   /** Refuses with the reason when the person's agent cannot work now; the budget and a model are its own to say. */
   async function ready(context: ExecutionContext, needsProactive: boolean) {
     if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only a person's own flow asks their Workspace Agent: an organization's flow has none.");
-    const idle = await work.idle(context);
+    const idle = await work.idle(context, !needsProactive);
     if (!idle) return;
-    if (idle.state === "off" && !needsProactive) return;
     if (idle.state === "notConfigured") throw new WorkspaceError("not_configured", idle.reason);
     if (idle.state === "outOfBudget") throw new WorkspaceError("rate_limited", idle.reason, { detail: { state: "agentBudget" }, retryable: false });
     if (idle.state === "off") throw new WorkspaceError("not_enabled", idle.reason);

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -479,6 +480,28 @@ test("a recording job sends its Opus file to the selected speech queue and retai
   assert.equal(requests[0].digest, createHash("sha256").update(bytes).digest("hex"));
   assert.deepEqual(requests[0].granularity, ["segment"]);
   assert.match(requests[0].file, /\.ogg$/);
+});
+
+test("OpenRouter recording transcripts keep sparse provider timestamps and only reported speakers", async () => {
+  const { service, repository } = await setUp(patient);
+  const connection = (await repository.connection("c1"))!;
+  await repository.putConnection({ ...connection, preset: "openrouter" });
+  const model = { connection: connection.id, model: "google/gemini-3.5-transcribe" };
+  const use = "transcription.speech";
+  await repository.putModel({ ...model, name: "Meeting speech", capabilities: ["transcription"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use, model, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  await control("script", { model: model.model, responses: [{ transcript: { text: "Ready. Yes.", segments: [
+    { id: 0, start: 0.01, end: 0.05, text: "Ready." }, { id: 1, start: 0.06, end: 0.08, text: "Yes.", speaker: 0, speaker_label: "first", seek: 0, avg_logprob: -0.4 },
+    { id: 2, start: 0.08, end: 0.09, text: "And", speaker: 1 }, { id: 3, start: 0.09, end: 0.10, text: "me.", speaker: 0 },
+    { id: 4, start: 0.10, end: 0.11, text: "Okay.", speaker: " Unknown " }, { id: 5, start: 0.11, end: 0.12, text: "Thanks.", speaker_label: "Guest" },
+  ] } }] });
+  const bytes = await readFile(new URL("../../../tests/support/silent-microphone.ogg", import.meta.url));
+  const result = await service.transcribe({ use, audio: { bytes, mediaType: "audio/ogg", durationMs: 120, authorize: async () => {} } }, { ...context, taskId: "recording-speech" });
+  assert.deepEqual(result.segments, [{ start: 0.01, end: 0.05, text: "Ready." }, { start: 0.06, end: 0.08, text: "Yes.", speaker: 1, evidence: { model: model.model, whisper: { avg_logprob: -0.4 } } },
+    { start: 0.08, end: 0.09, text: "And", speaker: 2 }, { start: 0.09, end: 0.10, text: "me.", speaker: 1 }, { start: 0.10, end: 0.11, text: "Okay." }, { start: 0.11, end: 0.12, text: "Thanks.", speaker: 3 }]);
+  const requests = await control("requests") as { model: string; responseFormat: string; granularity: string[] }[];
+  const recording = requests.find(request => request.model === model.model);
+  assert.deepEqual([recording?.responseFormat, recording?.granularity], ["verbose_json", ["segment"]]);
 });
 
 test("a text model cannot receive a private transcript after its source was withdrawn", async () => {

@@ -1,3 +1,4 @@
+import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
@@ -46,6 +47,7 @@ export interface Settings {
 }
 
 export interface DocumentOptions {
+  goals?: Pick<AddressedGoals, "publishable">;
   repository: AutomationRepository;
   documents?: Documents;
   registry: CapabilityRegistry;
@@ -212,6 +214,11 @@ export function documentCapabilities(options: DocumentOptions) {
     const personal = needsPersonalActivation(definition);
     if (personal && serviceAccount) throw new WorkspaceError("invalid_input", "A personal event flow must run as the person turning it on.");
     const runAs = await principal(context, serviceAccount);
+    const addressed = startsOnGoal(definition);
+    if (addressed) {
+      if (!options.goals || !serviceAccount || context.actor.agent) throw new WorkspaceError("forbidden", "An administrator must enable the addressed goal as an authorized service account.");
+      await options.goals.publishable(runAs.asked, definition);
+    }
     const { findings } = await verify(runAs.asked, definition, id);
     const errors = findings.filter((finding) => finding.severity === "error");
     if (errors.length) {
@@ -228,7 +235,7 @@ export function documentCapabilities(options: DocumentOptions) {
       enabledBy: runAs.actor, ...(runAs.service ? { service: runAs.service } : {}), ...(starterEvent ? { starterEvent } : {}), ...(schedule ? { schedule } : {}),
     };
     await repository.atomically(async (store) => {
-      if (personal) {
+      if (personal || addressed) {
         const active = await store.documentFlow(flow.workspace, id);
         if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {
           on = active;
@@ -238,7 +245,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
       const enabled = await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
-      if (personal) {
+      if (personal || addressed) {
         on.personalActivation = await events.position(context.workspace, enabled.id);
         if (!on.personalActivation) throw new WorkspaceError("unavailable", "The personal activation was not recorded.");
       }
@@ -357,6 +364,7 @@ export function documentCapabilities(options: DocumentOptions) {
       revision = input.revision!;
       definition = await at(context, flow, revision);
     }
+    if (startsOnGoal(definition)) throw new WorkspaceError("forbidden", "Select the organization agent in the configured Chat space to start this flow.");
     if (input.mode === "test") {
       const malformed = workflowSchemaError(definition);
       if (malformed) throw new WorkspaceError("invalid_input", `This draft does not match Open Workflow ${flowDslVersion}: ${malformed.pointer} ${malformed.message}.`);

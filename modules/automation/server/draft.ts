@@ -1,3 +1,4 @@
+import { addressedGoalPlan } from "./addressed-goals.ts";
 import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
 import { Ajv } from "ajv";
 import { FLOW_PERSONAL_EVENT_METADATA, FLOW_SCHEDULE_METADATA, flowDslVersion, flowFunctionName, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
@@ -310,6 +311,12 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
         { kind: "step", name: "announcement", function: "automation.announcement.review", input: { conversation: "", text: "${ $context.draft.text }" } },
       ],
     },
+  },
+  {
+    id: "addressed-announcement", category: "organization", name: addressedGoalPlan.name,
+    description: "Let employees select the organization agent in one internal Chat space. Its responsible employee reviews the response before the space receives it.",
+    steps: ["An employee selects the agent in its space", "Draft a response using the addressed message", "Ask the responsible employee before posting"],
+    plan: addressedGoalPlan,
   },
   {
     id: "meeting-minutes", category: "ai", name: "Draft minutes when my meeting transcript is ready",

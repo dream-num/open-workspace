@@ -126,7 +126,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
     assert.ok(request);
     const decision = await ok("workspace.request.get", { id: request }, who);
     assert.equal(decision.mayDecide, true);
-    assert.equal(decision.asker.name, "Cedar");
+    assert.deepEqual([decision.asker.name, decision.asker.face], ["Cedar", { ...face, color: "#f2384b" }]);
     assert.deepEqual(decision.shown.recipients, [recipient]);
     assert.deepEqual([decision.input.mailbox, decision.input.subject, decision.input.text.trim()], [sender, subject, acceptedText.trim()]);
     return request;

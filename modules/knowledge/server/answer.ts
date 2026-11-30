@@ -1,7 +1,11 @@
 import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { knowledgeAnswerUse, type KnowledgeAnswer, type KnowledgeAnswerInput, type KnowledgeSearchInput, type KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { fileRef } from "@open-workspace/core/files";
+import { knowledgeAnswerUse, type KnowledgeAnswer, type KnowledgeAnswerInput } from "@open-workspace/core/knowledge";
+import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { knowledgeService } from "./service.ts";
 
 /*
  * Answers with their sources (KNO-031). The question is searched as the caller, so the model is handed only passages
@@ -26,25 +30,38 @@ const output: JsonSchema = {
   properties: { found: { type: "boolean" }, answer: { type: "string" }, used: { type: "array", items: { type: "integer" } } },
 };
 
-export function knowledgeAnswers(search: (input: KnowledgeSearchInput, context: ExecutionContext) => Promise<KnowledgeSearchPage>, models: ModelService | undefined) {
+type SharedFiles = Parameters<SharedFileAnswers["answer"]>[2];
+
+export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>, "search" | "get">, models: ModelService | undefined) {
   return {
     async available(context: ExecutionContext): Promise<Availability> {
       if (!models) return { state: "not_configured", reason: "Answers need the AI models service, which this server does not have." };
       return models.available(knowledgeAnswerUse, context);
     },
-    async answer(input: KnowledgeAnswerInput, context: ExecutionContext, signal?: AbortSignal): Promise<KnowledgeAnswer> {
+    async answer(input: KnowledgeAnswerInput, context: ExecutionContext, signal?: AbortSignal, shared?: SharedFiles): Promise<KnowledgeAnswer> {
       const nothing: KnowledgeAnswer = { found: false, sources: [] };
       if (!models) return nothing;
-      const { passages } = await search({ query: input.question, module: input.module, type: input.type, place: input.place, limit: input.limit ?? PASSAGES }, context);
+      const resources = shared && [...await shared()].map(id => fileRef(context.workspace, id));
+      const { passages } = await index.search({ query: input.question, module: input.module, type: input.type, place: input.place, limit: input.limit ?? PASSAGES },
+        context, resources, shared && (async () => { await shared([]); }));
       // Nothing the caller may read speaks of it: said without asking a model, which would only guess.
       if (!passages.length) return nothing;
+      // Both the model queue and a slow answer may outlive a share, a source revision or the space's agent.
+      const authorize = shared && (async () => {
+        const files = await shared([...new Set(passages.map(p => p.resource.id))]);
+        for (const passage of passages) {
+          if (!files.has(passage.resource.id) || (await index.get(passage.id, context)).revision !== passage.revision)
+            throw new WorkspaceError("forbidden", "A source or its audience changed. Ask the question again.");
+        }
+      });
       const result = await models.generate({
-        use: knowledgeAnswerUse, output, signal,
+        use: knowledgeAnswerUse, output, signal, authorize,
         messages: [
           { role: "system", content: instructions },
           { role: "user", content: JSON.stringify({ question: input.question, passages: passages.map((passage, position) => ({ number: position + 1, text: passage.text })) }) },
         ],
       }, context);
+      await authorize?.();
       const said = (result.output ?? {}) as { found?: unknown; answer?: unknown; used?: unknown };
       const used = Array.isArray(said.used) ? [...new Set(said.used.filter((number): number is number => Number.isInteger(number) && number >= 1 && number <= passages.length))] : [];
       if (said.found !== true || typeof said.answer !== "string" || !said.answer.trim() || !used.length) return nothing;

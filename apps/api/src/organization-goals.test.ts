@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { FlowDecision, FlowDiscover, FlowDocument, FlowRunView } from "@open-workspace/automation-server/flows";
+import type { KnowledgeAnswer } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, bearer, turnOnWithDefaults } from "./testing.ts";
 
@@ -12,7 +13,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   const port = await matrix.listen(0);
   t.after(() => matrix.close());
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,chat,notifications,automation,models,copilot",
+  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,exchange,knowledge,chat,notifications,automation,models,copilot",
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await site.person("ada", "owner"), reviewer = await site.person("bob", "member"), colleague = await site.person("carol", "member");
@@ -78,6 +79,43 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   assert.equal(agent?.name, "Atlas");
   assert.notEqual(agent.id, account.id);
   assert.deepEqual(await offers(other.id), []);
+  await t.test("the space agent cites shared files and a repeated question respects revocation", async () => {
+    await turnOnWithDefaults((id, args) => site.capability(id, args, admin), ["knowledge.answers"]);
+    const subject = { kind: "user", id: account.id };
+    const doc = async (name: string, text: string) => (await ok("office.document.create", { kind: "doc", name, text })).id as string;
+    const shared = await doc("Weekly brief", "Lodestar reports are due Friday.");
+    const hidden = await doc("Private notes", "Lodestar private notes say Wednesday.");
+    const elsewhere = await doc("Other room", "Lodestar in the other room says Monday.");
+    for (const file of [shared, elsewhere]) await ok("drive.access.grant", { id: file, subject, role: "viewer" });
+    await ok("chat.file.grant", { conversation: room.id, files: [shared], to: "conversation", role: "viewer" });
+    await ok("chat.file.grant", { conversation: other.id, files: [elsewhere], to: "conversation", role: "viewer" });
+    await ok("chat.message.send", { conversation: room.id, text: "Weekly attachments", files: [shared, hidden] });
+    await ok("chat.message.send", { conversation: other.id, text: "Other room attachment", files: [elsewhere] });
+    const until = Date.now() + 30_000;
+    while ((await ok("knowledge.search", { query: "Lodestar", module: "drive" })).passages.length < 3) {
+      assert.ok(Date.now() < until, "the files should reach the index"); await wait(60);
+    }
+    const question = { conversation: room.id, address: agent.id, question: "Lodestar?" };
+    assert.notEqual((await site.capability("chat.agent.ask", { ...question, conversation: other.id }, colleague)).status, 200);
+    assert.notEqual((await site.capability("chat.agent.ask", question, service)).status, 200);
+    const phrases = async () => JSON.stringify(await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json());
+    const scripted = await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ found: true, answer: "Friday.", used: [1] }) }] }) });
+    assert.ok(scripted.ok);
+    const answer: KnowledgeAnswer = await ok("chat.agent.ask", question, colleague);
+    assert.deepEqual([answer.answer, answer.sources.map(source => [source.resource.id, source.anchor.kind])], ["Friday.", [[shared, "paragraph"]]]);
+    const before = await phrases();
+    assert.ok(before.includes("Lodestar reports are due Friday."));
+    for (const privateText of ["private notes say Wednesday", "other room says Monday"]) assert.ok(!before.includes(privateText));
+    await ok("drive.access.revoke", { id: shared, subject });
+    const reply = (await site.mcp("tools/call", { name: "chat_agent_ask", arguments: question }, colleague)).body.result;
+    assert.notEqual(reply.isError, true, JSON.stringify(reply));
+    assert.deepEqual(JSON.parse(reply.content[0].text), { found: false, sources: [] });
+    await ok("drive.access.grant", { id: shared, subject, role: "viewer" });
+    await ok("drive.access.revoke", { id: shared, subject: { kind: "chat.conversation", id: room.id } });
+    assert.deepEqual(await ok("chat.agent.ask", question, colleague), { found: false, sources: [] });
+    assert.equal(await phrases(), before, "the model received no passages after either revocation");
+  });
   const goal = "Please summarize the private project brief in Drive.";
   const draft = "I can only read your addressed message. Please paste the information you want summarized.";
   const script = await fetch(model.url.replace(/\/v1\/?$/, "") + "/stub/script", { method: "POST", headers: { "Content-Type": "application/json" },

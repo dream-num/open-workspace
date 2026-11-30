@@ -123,6 +123,10 @@ export function addressedGoals(repository: AutomationRepository, events: Pick<Ev
   }
   return { publishable, read, authorize,
     async offers(workspace: string, conversation: string) { return (await bindings(workspace, conversation)).map(({ id, name }) => ({ id, name })); },
+    async resolve(workspace: string, conversation: string, address: string) {
+      const binding = (await bindings(workspace, conversation)).find(entry => entry.id === address);
+      if (binding) return { id: binding.service, name: binding.name };
+    },
   };
 }
 export type AddressedGoals = ReturnType<typeof addressedGoals>;

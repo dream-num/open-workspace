@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { isWorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
   indexingTargetProperties, knowledgeAnswerUse, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeGraphCapabilities,
   type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
@@ -12,7 +12,7 @@ import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { INDEXING_CONTROLS, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { INDEXING_CONTROLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
@@ -27,7 +27,7 @@ import { passageSources } from "./sources.ts";
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
     events: [{ type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
     } }],
@@ -63,7 +63,15 @@ export const knowledge: ServerModule = {
     const index = knowledgeService(store, types, () => secretKey(host.config.secretKey, join(host.config.data, "secret.key")), services.find(MODELS),
       (id, context) => graph.require(id, context));
     const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off });
-    const answers = knowledgeAnswers(index.search, services.find(MODELS));
+    const answers = knowledgeAnswers(index, services.find(MODELS));
+    services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal) {
+      const available = await answers.available(service);
+      if (available.state !== "ready") throw new WorkspaceError("not_enabled", available.reason ?? "Knowledge answers are unavailable.");
+      return answers.answer({ question, module: "drive" }, service, signal, async candidates => {
+        if (!await host.isOn(service.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
+        return shared(candidates);
+      });
+    } });
     const tasks = services.get(TASKS);
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", description: "Update the passages of a changed resource.",
@@ -164,7 +172,7 @@ export const knowledge: ServerModule = {
         }
       },
     });
-    const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: index.search };
+    const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: (input, context) => index.search(input, context) };
     const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => index.get(id, context) };
     const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => graph.describe(context) };
     const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: graph.get };

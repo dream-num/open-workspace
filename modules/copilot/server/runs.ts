@@ -87,7 +87,7 @@ function mentionsMail(prompt: string): boolean {
 }
 function mentionsCalendar(prompt: string): boolean {
   if (/\bcalendars?\b|\u65e5\u5386|\u65e5\u66c6|\u884c\u4e8b\u66c6/iu.test(prompt)) return true;
-  const meeting = /\b(?:meetings?|events?|appointments?|reviews?|calls?|check-ins?|syncs?)\b|\u4f1a\u8bae|\u958b\u6703|\u5f00\u4f1a|\u6703\u8b70|\u4f1a\u9762/iu;
+  const meeting = /\b(?:meetings?|events?|appointments?|calls?|check-ins?|syncs?|time\s+with)\b|[\u7ea6\u7d04]\u4e00?[\u4e2a\u500b\u573a\u5834][\u4f1a\u6703]|\u4f1a\u8bae|\u958b\u6703|\u5f00\u4f1a|\u6703\u8b70|\u4f1a\u9762/iu;
   const scheduling = /\b(?:schedule|reschedule|book|arrange|invite|set\s+up)\b|\u5b89\u6392|\u9080\u8bf7|\u9080\u8acb|\u7ea6|\u7d04/iu;
   return meeting.test(prompt) && scheduling.test(prompt);
 }
@@ -542,7 +542,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       takeTurns(item => item.entry.module);
     }
     ranked.sort((left, right) => left.priority - right.priority);
-    const own = ranked.slice(0, room).map(({ entry }) => tool(entry));
+    const selected = ranked.slice(0, room);
+    // Arranging a review with a colleague implies creating an event. Keep every existing choice when it already fits.
+    const review = /\b(?:schedule|book|arrange|set\s+up)\b[^.!?]*\breview\s+with\b/iu;
+    if (crowded && selected.length && (review.test(live.record.prompt) || review.test(previousPrompt)) &&
+        !selected.some(({ entry }) => entry.id === "calendar.event.create")) {
+      const create = ranked.find(({ entry }) => entry.id === "calendar.event.create");
+      if (create && selected[selected.length - 1].priority >= 2) selected[selected.length - 1] = create;
+    }
+    const own = selected.map(({ entry }) => tool(entry));
     return [...own, ...outside.slice(0, MAX_TOOLS).map((each) => tool(each.entry, each))];
   }
 

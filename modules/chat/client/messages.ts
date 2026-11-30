@@ -191,6 +191,8 @@ export default {
   "chat.deleteSpace": "Delete space",
   "chat.deleteText": "Everyone loses the space and its messages. Files sent in it stay in their owners' Drives.",
   "chat.deleteTitle": "Delete {name}?",
+  "chat.privateAgent": "Your agent",
+  "chat.agentUnavailable": "Your agent is unavailable in this workspace.",
   "chat.directMessages": "Direct messages",
   "chat.discoverable": "Anyone in your organization can find and join",
   "chat.discoverableMeans": "Members find this space by browsing spaces.",

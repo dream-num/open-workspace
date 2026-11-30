@@ -173,3 +173,42 @@ test("the background work is shown above the conversation while Ada talks to the
   await agentPage(page).getByRole("button", { name: "Resume" }).click();
   await expect(agentPage(page).getByRole("button", { name: "Stop" })).toBeVisible();
 });
+
+test("a person receives private agent messages and continues the same Chat conversation without a message server", async ({ page, request }) => {
+  const api = ok(request);
+  expect((await api("chat.status.get", {})).configured).toBe(false);
+  await agentOf(request);
+  await ownRule(request, "copilot.agentAutonomy", null);
+  await script([
+    { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Intake review", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" } } }] },
+    { text: "I proposed an intake review." },
+  ]);
+  await api("copilot.agent.wake", { task: "Propose an intake review on the calendar." });
+
+  await page.goto("/#/chat");
+  await page.getByRole("link", { name: "Your agent" }).click();
+  const thread = page.getByRole("region", { name: "Your agent" });
+  await expect(thread.getByRole("heading", { name: "Your agent" })).toBeVisible();
+  await expect(thread.getByRole("link", { name: "Open the request" }).first()).toBeVisible();
+  await script([
+    { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Invoice intake" } }] },
+    { text: "I created the Invoice intake folder." },
+  ]);
+  const ask = thread.getByRole("textbox", { name: "Ask Copilot" });
+  await ask.fill("Make a folder for Invoice intake.");
+  await ask.press("Enter");
+  await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
+  const matches = (await api("drive.file.list", {})).filter((file: { name: string; kind: string }) => file.name === "Invoice intake" && file.kind === "folder");
+  expect(matches).toHaveLength(1);
+
+  const session = (await api("copilot.agent.conversation.get", {})).session;
+  await page.reload();
+  await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
+  await script([{ text: "The folder is called Invoice intake." }]);
+  await ask.fill("What did you call it?");
+  await ask.press("Enter");
+  await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
+  const kept = await api("copilot.session.read", { id: session });
+  expect(kept.turns.slice(-2).map((turn: { prompt: string; context: { resources: unknown[] } }) => [turn.prompt, turn.context.resources]))
+    .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
+});

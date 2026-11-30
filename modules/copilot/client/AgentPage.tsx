@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, useCallback, useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -77,7 +77,13 @@ function ApprovalRule() {
   </fieldset>;
 }
 
-export default function AgentPage({ app }: AppPageProps) {
+const PrivateConversation = lazy(() => import("./PrivateConversation"));
+
+export default function AgentPage(props: AppPageProps) {
+  return props.route.split("?")[0] === "/chat/agent" ? <PrivateConversation/> : <WorkPage {...props}/>;
+}
+
+function WorkPage({ app }: AppPageProps) {
   const t = useT();
   const { agent } = useAgent();
   const { status, error, load } = useWorkStatus();

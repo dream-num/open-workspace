@@ -18,7 +18,7 @@ import { barsOf, clock, RECORDING_TYPE, wavOf } from "./recording";
  */
 
 type Phase = "starting" | "recording" | "recorded" | "sending";
-interface Clip { bytes: Uint8Array; seconds: number; waveform: number[]; url: string }
+interface Clip { id: string; bytes: Uint8Array; seconds: number; waveform: number[]; url: string }
 
 /** How far a finger slides to delete (left) or to lock (up), and how long a press is a hold: the voice input's own. */
 const SLIDE = 55;
@@ -34,7 +34,7 @@ const base64 = (bytes: Uint8Array) => new Promise<string>((resolve, reject) => {
 export interface VoiceRecorderProps {
   /** The longest recording, in seconds: reached, it stops and waits to be heard or sent. */
   maxSeconds: number;
-  onSend(clip: VoiceDraft): Promise<void>;
+  onSend(clip: VoiceDraft, id: string): Promise<void>;
   /** The composer's own choices for the microphone's menu. */
   children?: ReactNode;
 }
@@ -118,7 +118,7 @@ export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderPro
     if (capture.current !== own) return;
     if (!own.bytes) { reset(); setStatus(t("chat.voice.nothing")); return; }
     const bytes = wavOf(own.frames, VOICE_AUDIO.sampleRate);
-    const made: Clip = { bytes, seconds: own.bytes / VOICE_AUDIO.bytesPerSecond, waveform: barsOf(own.levels), url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: RECORDING_TYPE })) };
+    const made: Clip = { id: crypto.randomUUID(), bytes, seconds: own.bytes / VOICE_AUDIO.bytesPerSecond, waveform: barsOf(own.levels), url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: RECORDING_TYPE })) };
     capture.current = undefined;
     kept.current = made;
     setClip(made);
@@ -134,7 +134,7 @@ export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderPro
     setPhase("sending");
     setStatus(t("chat.voice.sending"));
     try {
-      await send.current({ audio: await base64(made.bytes), mediaType: RECORDING_TYPE, seconds: Math.round(made.seconds * 10) / 10, waveform: made.waveform });
+      await send.current({ audio: await base64(made.bytes), mediaType: RECORDING_TYPE, seconds: Math.round(made.seconds * 10) / 10, waveform: made.waveform }, made.id);
       if (!root.current) return;
       reset();
       setStatus(t("chat.voice.sent"));

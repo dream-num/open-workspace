@@ -184,6 +184,8 @@ export default {
   "copilot.profile.skipped": "{item} was not changed: {reason}",
   "copilot.profile.import": "Import agent.md",
   "copilot.profile.export": "Export agent.md",
+  "copilot.private.record": "Record a voice message",
+  "copilot.private.notice": "Message from your agent",
   "copilot.agent.title": "Your agent",
   "copilot.agent.intro": "Your agent works for you in Copilot. Give it a name, a persona and a face. It never holds more access than you do.",
   "copilot.agent.introShort": "I'm {name}, your agent. I work for you and only with your access.",

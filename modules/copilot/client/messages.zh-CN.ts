@@ -186,6 +186,8 @@ export default {
   "copilot.profile.skipped": "{item} 未更改：{reason}",
   "copilot.profile.import": "导入 agent.md",
   "copilot.profile.export": "导出 agent.md",
+  "copilot.private.record": "录制语音消息",
+  "copilot.private.notice": "来自我的智能体的消息",
   "copilot.agent.title": "你的智能体",
   "copilot.agent.intro": "你的智能体在智能助手中为你工作。给它起名字、选性格和形象。它拥有的权限绝不会超过你。",
   "copilot.agent.introShort": "我是{name}，你的智能体。我只为你工作，也只使用你的权限。",

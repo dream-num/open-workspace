@@ -54,8 +54,8 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
           if (!active()) return;
           const turn = ++latestTurn.current;
           forget();
-          const run = await callCapability<MeetingRun>("copilot.meeting.ask", { call, endpoint, utterance, prompt, generation: conversation.generation ?? 0 });
-          if (active() && turn === latestTurn.current) setSubmitted({ id: run.id, session: run.session });
+          const run = await callCapability<Pick<MeetingRun, "id" | "session">>("copilot.meeting.ask", { call, endpoint, utterance, prompt, generation: conversation.generation ?? 0 });
+          if (active() && turn === latestTurn.current) setSubmitted({ id: run.id, session: run.session, generation: conversation.generation ?? 0 });
         },
         phase: setPhase,
         failed(detail) { if (current === lease.current) { stop(); setProblem(detail || t("meet.agent.failed")); } },

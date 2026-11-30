@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { realpath } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect, type WebSocketRoute } from "@playwright/test";
 import { createServer } from "vite";
 import { accountsServer, turnOnWithDefaults } from "../../../apps/api/src/testing.ts";
 import { createMediasoupEngine } from "../../../services/media/mediasoup.ts";
@@ -70,6 +70,8 @@ test("only an addressed final from the employee's meeting microphone creates a p
     const context = await browser.newContext({ locale: "en-US", viewport: { width: 1440, height: 900 } });
     await context.addCookies([{ name: "ow_session", value: employee.cookie.slice(employee.cookie.indexOf("=") + 1), url: pageUrl }]);
     const page = await context.newPage();
+    let live: WebSocketRoute | undefined;
+    await page.routeWebSocket(/\/workspace-api\/live(?:\?|$)/, socket => { live = socket; socket.connectToServer(); });
     const microphone = await synthesizedMicrophone(page, pageUrl, true);
     await page.goto(pageUrl + "/#/meet/" + meeting.code);
     await page.getByRole("button", { name: "Join now", exact: true }).click();
@@ -137,6 +139,8 @@ test("only an addressed final from the employee's meeting microphone creates a p
     await expect(reply).toHaveCount(0);
     await show.click();
     await expect(reply).toHaveText("Your next step is private.");
+    await page.getByRole("button", { name: "Hide private reply" }).click();
+    await expect(show).toBeVisible();
     await call("copilot.session.remove", { id: session });
     await expect(reply).toHaveCount(0);
     await expect(show).toHaveCount(0);
@@ -150,6 +154,18 @@ test("only an addressed final from the employee's meeting microphone creates a p
     await microphone.pulse();
     assert.equal((await last).status(), 200);
     await show.click();
+    await expect(reply).toHaveText("Yes, I am here.");
+    assert.ok(live);
+    // A resumed connection may replay the earlier deletion under the same, now recreated, session ID.
+    const recheck = () => page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.agent.conversation.get"));
+    const replay = recheck();
+    live.send(JSON.stringify({ type: "event", event: { specversion: "1.0", id: "previous-deletion", workspace: "default",
+      type: "copilot.session.removed", subject: session, data: { session } } }));
+    await replay;
+    await expect(reply).toHaveText("Yes, I am here.");
+    const reset = recheck();
+    live.send(JSON.stringify({ type: "reset", reason: "cursor_expired" }));
+    await reset;
     await expect(reply).toHaveText("Yes, I am here.");
     await page.getByRole("button", { name: "Stop my agent listening" }).click();
     await expect(page.getByRole("link", { name: "Open your private agent chat" })).toBeVisible();

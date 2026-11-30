@@ -1,11 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { requestPage } from "@open-workspace/core/request";
 
-export interface MeetingRun { id: string; session: string }
-interface Reply extends MeetingRun {
+export interface MeetingRun { id: string; session: string; generation: number }
+interface Reply extends Pick<MeetingRun, "id" | "session"> {
   state: "running" | "waiting" | "done" | "failed" | "cancelled";
   answer: string;
   error?: string;
@@ -15,6 +15,8 @@ interface Reply extends MeetingRun {
 const agentEvent = (name: string) => `copilot.${name}`;
 const removed = agentEvent("session.removed");
 const ended = agentEvent("run.ended");
+const conversationChanged = agentEvent("agent.conversation.changed");
+const denied = (error: unknown) => error instanceof CapabilityRefusal && ["not_found", "forbidden", "unauthenticated", "not_enabled"].includes(error.code);
 
 function Answer({ task, forget }: { task: MeetingRun; forget(): void }) {
   const t = useT();
@@ -38,7 +40,7 @@ function Answer({ task, forget }: { task: MeetingRun; forget(): void }) {
       }, (error: unknown) => {
         if (current !== revision) return;
         setAnswer(undefined);
-        if (error instanceof CapabilityRefusal && ["not_found", "forbidden", "unauthenticated", "not_enabled"].includes(error.code)) forget();
+        if (denied(error)) forget();
         else setFailed(true);
       });
     }
@@ -54,7 +56,7 @@ function Answer({ task, forget }: { task: MeetingRun; forget(): void }) {
       document.removeEventListener("visibilitychange", recheck);
     };
   }, [task, forget]);
-  useLiveEvents([ended, agentEvent("agent.conversation.changed"), agentEvent("policy.changed"), "authorization.access.changed"], event => {
+  useLiveEvents([ended, agentEvent("policy.changed"), "authorization.access.changed"], event => {
     if (event.type !== ended || event.subject === task.session) refresh.current();
   }, () => refresh.current());
   return <section className="mc-agent-answer" aria-label={t("meet.agent.answer")}>
@@ -72,11 +74,31 @@ function Answer({ task, forget }: { task: MeetingRun; forget(): void }) {
 export function MeetingAgentReply({ task, forget }: { task: MeetingRun; forget(): void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  useLiveEvents([removed], event => { if (event.subject === task.session) forget(); });
+  const [access, setAccess] = useState<"ready" | "checking" | "failed">("ready");
+  const revision = useRef(0);
+  const verify = useCallback(() => {
+    const current = ++revision.current;
+    setAccess("checking");
+    // Deleting a private thread advances its generation but leaves its session ID unchanged.
+    void callCapability<{ session: string; generation?: number }>("copilot.agent.conversation.get", { includeNotices: false }).then(view => {
+      if (current !== revision.current) return;
+      if (view.session !== task.session || (view.generation ?? 0) !== task.generation) forget();
+      else setAccess("ready");
+    }, (error: unknown) => {
+      if (current !== revision.current) return;
+      if (denied(error)) forget();
+      else setAccess("failed");
+    });
+  }, [task, forget]);
+  useLayoutEffect(() => () => { ++revision.current; }, []);
+  useLiveEvents([removed, conversationChanged], event => {
+    if (event.type !== removed || event.subject === task.session) verify();
+  }, verify);
   return <>
     <button type="button" className="mc-agent-disclosure" aria-expanded={open}
       onClick={() => setOpen(!open)}>{t(open ? "meet.agent.hideAnswer" : "meet.agent.showAnswer")}</button>
-    {open && <Answer task={task} forget={forget}/>}
+    {open && access === "ready" && <Answer task={task} forget={forget}/>}
+    {open && access === "failed" && <button type="button" className="mc-agent-disclosure" onClick={verify}>{t("workspace.tryAgain")}</button>}
     <a href="#/chat/agent" target="_blank" rel="noopener noreferrer">{t("meet.agent.privateReply")}</a>
   </>;
 }

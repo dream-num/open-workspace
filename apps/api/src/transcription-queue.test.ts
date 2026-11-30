@@ -256,7 +256,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     try {
       await t.waitFor(async () => assert.equal((await task(short, quiet)).state, "done"), timeout);
       assert.equal((await events()).length, 0);
-      assert.equal((await calls(endpoint)).filter(call => call.digest === longDigest).length, 1);
+      await t.waitFor(async () => assert.equal((await calls(endpoint)).filter(call => call.digest === longDigest).length, 1), timeout);
     } finally { release.resolve(); }
     await t.waitFor(async () => assert.equal((await events()).length, 50), { timeout: 45_000, interval: 100 });
     assert.deepEqual(new Set((await events()).map(event => event.subject)), new Set(noisy));

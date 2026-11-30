@@ -63,7 +63,7 @@ export function spaceQuestions(chat: Pick<Chat, "within" | "appOutside">, reposi
         return { ...space, service };
       }
       const { service } = await access();
-      const reader: ExecutionContext = { workspace: context.workspace, actor: { ...service, kind: "service" },
+      const reader: ExecutionContext = { workspace: context.workspace, actor: { id: service.id, name: service.name, kind: "service" },
         scopes: ["read"], channel: context.channel, requestId: context.requestId, localization: context.localization };
       return knowledge.answer(question.trim(), reader, async candidates => {
         const current = await access();

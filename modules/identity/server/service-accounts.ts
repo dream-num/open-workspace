@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify, type KeyObject } from "node:crypto";
-import type { Principal, Scope, User } from "@open-workspace/core/api";
 import { isDeepStrictEqual } from "node:util";
+import type { Principal, Scope, User } from "@open-workspace/core/api";
 import type { OrganizationAgentProfile } from "@open-workspace/core/agent-face";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -443,13 +443,13 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
   const port: ServiceAccounts = {
     async of(id) {
       const account = await repository.serviceAccount(id);
-        return account && { id: account.id, workspace: account.workspace, name: account.name, responsible: account.responsible, scopes: (["read", "write"] as const).filter(scope => account.scopes.includes(scope)), active: account.state === "active",
-          ...(account.agentProfile && { agentProfile: account.agentProfile }) };
+      return account && { id: account.id, workspace: account.workspace, name: account.name, responsible: account.responsible, scopes: (["read", "write"] as const).filter(scope => account.scopes.includes(scope)), active: account.state === "active",
+        ...(account.agentProfile && { agentProfile: account.agentProfile }) };
     },
-      async homeSpaces(workspace) {
-        return (await repository.serviceAccountsIn(workspace)).flatMap(account =>
-          account.state === "active" && account.agentProfile?.homeSpace ? [{ account: account.id, conversation: account.agentProfile.homeSpace }] : []);
-      },
+    async homeSpaces(workspace) {
+      return (await repository.serviceAccountsIn(workspace)).flatMap(account =>
+        account.state === "active" && account.agentProfile?.homeSpace ? [{ account: account.id, conversation: account.agentProfile.homeSpace }] : []);
+    },
     async people(workspace, ids) {
       if (!ids.length) return [];
       const wanted = new Set(ids);

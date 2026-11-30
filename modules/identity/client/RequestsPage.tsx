@@ -79,10 +79,7 @@ function PlanActs({ request }: { request: WorkspaceRequest }) {
 }
 
 function One({ id }: { id: string }) {
-  const t = useT();
   const [found, setRequest] = useState<WorkspaceRequest>();
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -93,6 +90,20 @@ function One({ id }: { id: string }) {
       (cause: unknown) => { if (live) setError(cause instanceof CapabilityRefusal && cause.code === "not_found" ? "missing" : "loadFailed"); });
     return () => { live = false; };
   }, [id]);
+
+  const show = (request?: WorkspaceRequest, identity?: ReactNode) =>
+    <Decision id={id} request={request} identity={identity} error={error} setRequest={setRequest} setError={setError}/>;
+  const Identity = found && apps().map(app => app.requestIdentity?.(found)).find(Boolean);
+  return found && Identity ? <Identity request={found}>{show}</Identity> : show(found);
+}
+
+function Decision({ id, request, identity, error, setRequest, setError }: {
+  id: string; request?: WorkspaceRequest; identity?: ReactNode; error?: string;
+  setRequest(request: WorkspaceRequest): void; setError(error?: string): void;
+}) {
+  const t = useT();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function act(action: "approve" | "decline" | "cancel") {
     if (busy) return;
@@ -107,7 +118,7 @@ function One({ id }: { id: string }) {
     } finally { setBusy(false); }
   }
 
-  const show = (request?: WorkspaceRequest, identity?: ReactNode) => <main className="sign-in"><div className="sign-in-card consent consent-grants">
+  return <main className="sign-in"><div className="sign-in-card consent consent-grants">
     <header>{identity ?? <><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</>}</header>
     <div>
       <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>
@@ -137,8 +148,6 @@ function One({ id }: { id: string }) {
       <p><a href="#/requests">{t("identity.request.all")}</a></p>
     </div>
   </div></main>;
-  const Identity = found && apps().map(app => app.requestIdentity?.(found)).find(Boolean);
-  return found && Identity ? <Identity request={found}>{show}</Identity> : show(found);
 }
 
 function All() {

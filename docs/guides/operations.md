@@ -247,6 +247,8 @@ People notice at most a retry: a request in flight on a machine that stops is fi
 4. Watch `sum(rate(workspace_http_requests_total[1m]))` rise with the machines, and the latency fall.
 5. To take a machine away: `open-workspace leave` on it, which drains it first, or remove it from Admin › Account › Cluster.
 
+To check pending approvals during a node outage, start with one API member behind the gateway and a test mailbox. Have the organization agent propose a message to that mailbox and let the named reviewer inspect its recipient. Join a second API and worker, wait until the gateway lists both API members, then stop the first. From the same gateway address and reviewer session, open the pending request and approve it. Check the delivered message and the recorded reviewer. Repeating the approval should leave one message in the mailbox. The PostgreSQL regression for this drill is in [the cluster tests](../../apps/api/src/upgrade.test.ts).
+
 ## 10. Backing up a cluster
 
 A cluster keeps its data in PostgreSQL and the bytes of files in the object store, and the two are backed up together, so that every file the database names has its bytes.

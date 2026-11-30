@@ -194,6 +194,20 @@ async function world(options: Options = {}) {
   };
 }
 
+test("private work delivered by agent id resolves the current employee's name", async () => {
+  const { work, repository, agent, now } = await world();
+  const stored = await repository.agent(ada.workspace, ada.actor.id);
+  assert.ok(stored);
+  assert.ok(await repository.putAgent({ ...stored, name: "Orion", version: stored.version + 1 }, stored.version));
+  const entry = { id: "scheduled-update", at: now, kind: "work" as const };
+  await work.conversation.deliver(repository, ada, "another-agent", entry, "work");
+  assert.equal((await work.conversation.read(ada)).notices.length, 0);
+  await work.conversation.deliver(repository, ada, agent.id, entry, "work");
+  const thread = await work.conversation.read(ada);
+  assert.deepEqual(thread.notices.map(notice => notice.id), [entry.id]);
+  assert.equal((await repository.session(ada.workspace, thread.session))?.title, "Orion");
+});
+
 test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050)", async () => {
   const world_ = await world();
   for (let wake = 0; wake < 30; wake++) {

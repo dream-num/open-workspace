@@ -91,7 +91,9 @@ export function createConversation(options: {
     return current;
   }
 
-  async function deliver(store: CopilotRepository, context: ExecutionContext, agent: { id: string; name: string }, entry: StoredNotice, trigger: "work" | "proposal" | "time", version?: number) {
+  async function deliver(store: CopilotRepository, context: ExecutionContext, identity: string | { id: string; name: string }, entry: StoredNotice, trigger: "work" | "proposal" | "time", version?: number) {
+    const agent = typeof identity === "string" ? await store.agent(context.workspace, context.actor.id) : identity;
+    if (!agent || typeof identity === "string" && agent.id !== identity) return;
     const work = await workOf(store, context);
     if (work.conversationClearedAt !== undefined && entry.at <= work.conversationClearedAt) return;
     const settings = work.calling ?? defaultCalling;

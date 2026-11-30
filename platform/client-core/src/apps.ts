@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
+import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { BrandSource } from "./brand";
 import type { EditorModule } from "./editor/session";
 import type { FormFactor } from "./formFactor";
@@ -34,6 +35,12 @@ export const returnLabel = (target: ReturnTarget) => target.label === "thread" ?
 
 /** What an app's own page is given. `route` is the address after `#`. */
 export interface AppPageProps { app: AppManifest; route: string; files: WorkspaceFile[] }
+
+/** A module can identify the actor in a readable approval, using its own live name and mark. */
+export interface RequestIdentityProps {
+  request: WorkspaceRequest;
+  children: (request: WorkspaceRequest, identity?: ReactNode) => ReactNode;
+}
 
 /** What a kind of file registers for phones. Each part is optional and stands in for the desktop one. */
 export interface MobileKind {
@@ -187,6 +194,7 @@ export interface AppManifest {
   landing?: () => Promise<string | undefined>;
   /** A module’s introduction to a newly joined member, loaded only on their short welcome. */
   memberWelcome?: ComponentType;
+  requestIdentity?: (request: WorkspaceRequest) => ComponentType<RequestIdentityProps> | undefined;
   /**
    * The organization's brand, when this app is where it is kept (brand.ts): its name, marks, color, font, shape and
    * links, which the frame writes over the interface pack for every app. Asked once who is signed in is known, and

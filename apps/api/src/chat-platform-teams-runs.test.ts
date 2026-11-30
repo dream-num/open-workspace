@@ -95,6 +95,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Teams b
   await turnOnWithDefaults((id, input) => ws.capability(id, input, admin), ["copilot.assistant"]);
   // Bob's own rules let his agent change things for him and others without asking: what follows asks only because of Teams.
   await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, bobAccount);
+  const profile = await ok<{ version: number }>("copilot.agent.get", {}, bobAccount);
+  await ok("copilot.agent.update", { name: "Teal Finch", expectedVersion: profile.version }, bobAccount);
 
   const created = await ok<{ installation: { id: string } }>(chatPlatformCapabilities.create.id, { platform: "teams", appName: "Workspace bot" }, admin);
   const configured = await ok<{ state: string; requestUrl: string }>(chatPlatformCapabilities.update.id,
@@ -172,6 +174,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Teams b
   await until(async () => privately("Your folder Secret plan is there.").length ? true : undefined, "Bob did not get the answer in his personal chat");
   assert.deepEqual(shown("Secret plan"), [], "the answer appeared in the shared thread");
   assert.equal(shown("Your Workspace Agent answered privately.").length > 0, true);
+  assert.deepEqual(shown("Teal Finch"), []);
+  assert.ok(privately("Only you see this answer from Teal Finch.").length);
   // Ada, over HTTP or MCP, cannot post Bob's answer, nor read it.
   assert.notEqual((await ws.capability(taskOps.post.id, { id: reading.id }, ada)).status, 200);
   assert.notEqual((await ws.capability(taskOps.get.id, { id: reading.id }, ada)).status, 200);

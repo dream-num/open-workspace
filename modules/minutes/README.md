@@ -14,6 +14,8 @@ The meeting organizer can also choose **Request private notes** in the active re
 
 An organization can enable **Automatically take meeting notes**. After the original organizer's automatic transcript is complete, the workspace rechecks its source revision and the organizer's access, drafts cited notes with the configured model and creates a private Smart Doc when Office and Drive are available. Editing or deleting that document keeps the user's changes on retries. A missing model leaves the recording and transcript available.
 
+With Tasks installed, the organizer can enable **Propose tasks from meetings I organize** in Flows or propose the current revision from the recording reader. An explicit owner must match a unique current employee. Other actions wait for the organizer. Employees can confirm a different title or due date, transfer the proposal or dismiss it. A task grants access only to its own content. Readers who already have access can go from the task to the cited words and recording time and back.
+
 Selecting Meeting minutes installs Transcription and AI models. Minutes refer to the transcript as evidence.
 
 The [documents skill](../../protocols/mcp/skills/documents/SKILL.md) shows a person's agent how to make a separate native action tracker, presentation or whiteboard from minutes the person may export. Run `node --test --test-concurrency=1 tests/verification/meet/office-deliverables.mts` to exercise the employee's MCP connection, the supporting passages, and the resulting file contents and access on SQLite and PostgreSQL. This drill uses synthetic speech and model responses.

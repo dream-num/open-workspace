@@ -15,7 +15,7 @@ Proves: LAT-01 with a to-do made by hand, LAT-02 to LAT-06, LAT-09 to LAT-17.
 
 ## L3: Pending to-dos from minutes
 
-Needs: L2, R7. Each action item proposed once to its owner or the organizer through `todos.item.create`, found again by its source and anchor, confirmed, edited, given or dismissed; the link back to the minutes at the action item. Proves LAT-01 from minutes, LAT-07, LAT-08.
+Needs L2 and R7. The organizer can enable the meeting-action Flow or use `minutes.summary.propose`. The employee confirms, edits, transfers or dismisses the pending item. The source opens the cited recording time when the reader has access. LAT-01 from minutes, LAT-07 and LAT-08 are exercised in `apps/api/src/meeting-action-todos.test.ts` on both databases and in `tests/meeting-action-todos.spec.ts` through Calendar and Tasks.
 
 ## L4: Agents take the to-dos over
 

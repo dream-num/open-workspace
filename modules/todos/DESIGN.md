@@ -60,7 +60,7 @@ The setting `todos.reminderMinutes` (organization and person, 30 by default as G
 
 ## Where L3 and L4 go
 
-- L3 proposes each action item of minutes with `todos.item.create` (`proposed: true`, the minutes as `source` with the action item as `anchor`), as the person it is for. To propose each item once it needs to find the to-do an anchor made, alive or dismissed: a repository method by source, and a column or a table for it, belong to L3.
+- The organizer authorizes `minutes.summary.propose` directly or in a personal Flow. Minutes verifies export access, the current transcript revision and the recorded organizer again inside the Tasks write. The task uses its transcript passage IDs and occurrence within that passage as a repeatable key. Existing JSON rows keep their format. The proposal snapshot lets a pending action reflect changed minutes while preserving employee edits and transfers. The confirmed or dismissed row prevents another delivery. Opening a source rechecks access to the minutes, transcript and original recording.
 - L4's agent works through these capabilities as its person, already held to its rules by the authorization service; "marked as the agent's" is `createdBy.kind: "agent"` for what it makes, and needs a field for what it changes.
 
 ## Open

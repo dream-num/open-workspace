@@ -133,6 +133,7 @@ There is no Google page to follow for the Agent page; its lists follow Workspace
 | Part | Copilot | From |
 | --- | --- | --- |
 | The launcher's entry | "Agent" at `#/agent`, under the agent's own name, its face 40×40 still as the tile, offered only while proactive mode is on, gone when it is off | WSA-016, WAT-19 |
+| My agents | Each of the person's organization cards shows its own 32×32 face. The card's accessible name includes the organization. A paused secretary shows the still waiting face. Reduced motion uses the still image. | AGP-040, WSA-001 |
 | The page | Under the product bar, one column at most 840 px wide with 24 px around it (16 px and 12 px at 600 px and below) | The interface pack's spacing |
 | Its head | The face 56×56, its state following the work; the label 22px/28px/400 in the display family; a chip 24 px high, radius 8 px, 12px/16px/500, filled with the secondary container while working and the error container while stopped, out of budget or not set up, outlined otherwise; the reason in 14px/20px; "Check now", "Stop" or "Resume", and the settings as a 40×40 icon button | Copilot's own chips above |
 | Each section | A heading 16px/24px/500 over rows at least 48 px high, padding 8 px 12 px, radius 8 px, the hover color of the pack, a 1 px divider in the outline variant under the section: Now, Waiting for you (with the count as a 20 px pill in the primary color), Needs your attention, Activity, Made by your agent, Today's budget, Settings | Workspace Studio's Activity, not compared |

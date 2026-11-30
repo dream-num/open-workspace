@@ -47,7 +47,7 @@ export function agentFeed(options: { repository: CopilotRepository; policy: Poli
   return {
     async identity(workspace, person) {
       const agent = await repository.agent(workspace, person);
-      return agent && { id: agent.id, name: agent.name };
+      return agent && { id: agent.id, name: agent.name, face: agent.face };
     },
     async work(context) {
       try {

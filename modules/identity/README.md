@@ -104,6 +104,7 @@ Reports that summarize file content and other kinds of scheduled team work need 
 - A service account has what it was given by name. Nothing here gives it a member's standing, a group or another organization
 - An agent's account signs in nowhere and holds no credential: it acts only through the workspace's runs, on its person's actor
 - My agents keeps no second log: what an agent did is the audit's record of it. Nothing of a call's input or output, and no credential, is in it
+- My agents shows the signed-in person's chosen name and face for each organization they belong to. Each card names its organization, and only the agent in the active organization offers Pause or Resume.
 - A resource in the activity is named only where its reader may see it now, read as the reader through the catalog
 - What a person's agents may do, and taking it back, is the person's own to decide: no agent and no app is shown another's permissions or undoes for its person
 

@@ -159,7 +159,7 @@ export interface AppManifest {
     onSend(clip: { audio: string; mediaType: string }, id: string): Promise<void>;
   }>;
   /** Draws a supplied agent identity with the workspace's avatar engine. */
-  AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState }>;
+  AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState; still?: boolean }>;
   /** An entry the app offers on the company home to the current member. */
   companyHome?: ComponentType;
   /** A separate address for people outside the workspace. The page receives only its route and calls public APIs itself. */

@@ -1,5 +1,7 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.voiceMessage.play": "Play original voice message",
+  "copilot.voiceMessage.failed": "The recording could not be played.",
   "copilot.mail.history": "Ask about earlier mail",
   "copilot.mail.historyQuestion": "Question about {mailbox}",
   "copilot.mail.historyAsk": "Find an answer",

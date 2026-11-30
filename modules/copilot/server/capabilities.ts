@@ -9,6 +9,8 @@ import type { Contexts } from "./context.ts";
 import type { Profiles, ProfileChange } from "./profile.ts";
 import { identityProposalSchema } from "./setup-conversation.ts";
 import { CHAT_USE, type Runs } from "./runs.ts";
+import type { RecordedMessage, voiceFiles } from "./voice-messages.ts";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ReadAloud } from "./speech.ts";
 
 /*
@@ -95,6 +97,7 @@ const run: JsonSchema = {
   type: "object", required: ["id", "session", "state", "prompt", "answer", "profileVersion", "provider", "use", "startedAt", "steps"],
   properties: {
     id: { type: "string" }, session: { type: "string", description: "The conversation it belongs to." }, state: { type: "string", enum: [...runStates] },
+    voiceMessage: { type: "boolean", description: "True when the person can replay the original audio." },
     prompt: { type: "string" }, input: { type: "string", enum: ["voice"], description: "voice when the person said the prompt; left out for a typed one." },
     answer: { type: "string", description: "The answer as far as it is written." }, target,
     context: { type: "object", description: "What Copilot saw when the run started.", properties: { moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, identityProposal: identityProposalSchema, slideParagraphs: { type: "array", items: { type: "array", items: { type: "string" } } }, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
@@ -313,4 +316,31 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
       output: { type: "object", required: ["removed"], properties: { removed: { type: "boolean" } } },
     }, async ({ id: session }, call) => ({ removed: await runs.removeSession(session, call).catch((error: unknown) => { if ((error as { code?: string }).code === "not_found") return false; throw error; }) })),
   ];
+}
+
+export function recordedMessageCapabilities(files: ReturnType<typeof voiceFiles>, models: ModelService, registry: CapabilityRegistry, runs: Runs): Capability[] {
+  const direct = { channels: ["http", "mcp", "cli"], leftOut: { automation: "Only the employee may send or replay a personal voice message." } } as const;
+  const send: Capability<RecordedMessage> = {
+    definition: {
+      ...command, ...direct, id: "copilot.agent.voice.send", idempotent: true, effect: "external", openWorld: true,
+      acts: [{ act: "run_once", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+      description: "Send an original voice message to your personal agent. The configured speech model transcribes it and the words start an ordinary agent turn. Reuse the same message id on retries. The original recording and transcript belong to the conversation and are removed with it.",
+      input: { type: "object", required: ["id", "session", "mediaType", "audio"], additionalProperties: false, properties: {
+        id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,100}$" }, session: { type: "string" }, mediaType: { type: "string", enum: ["audio/wav"] },
+        audio: { type: "string", description: "Base64 of the original mono 16 kHz 16-bit PCM WAV with a 44-byte header." },
+        language: { type: "string", maxLength: 48 },
+      } }, output: run,
+    },
+    retainResult: false,
+    run: (input, context) => files.send(input, context, registry, models, runs),
+  };
+  const get: Capability<{ run: string }> = {
+    definition: {
+      ...query, ...direct, id: "copilot.agent.voice.get", acts: [{ act: "read", resource: "copilot.run" }],
+      description: "Replay the original voice message from a turn of your private agent conversation. Returns the original WAV recording.",
+      input: { type: "object", required: ["run"], additionalProperties: false, properties: { run: id } },
+      output: { type: "object", required: ["mediaType", "audio"], properties: { mediaType: { type: "string" }, audio: { type: "string" } } },
+    }, run: ({ run }, context) => files.get(run, context),
+  };
+  return [send, get] as Capability[];
 }

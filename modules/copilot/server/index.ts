@@ -28,7 +28,9 @@ import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentStep, finishAgentSetup } from "./setup.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { mailHistory } from "./mail-history.ts";
-import { copilotCapabilities } from "./capabilities.ts";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { voiceFiles } from "./voice-messages.ts";
+import { copilotCapabilities, recordedMessageCapabilities } from "./capabilities.ts";
 import { createPolicy, policySettings } from "./policy.ts";
 import { createAgents } from "./workspace-agent.ts";
 import { createReadAloud, readAloudSetting } from "./speech.ts";
@@ -235,7 +237,10 @@ export const copilot: ServerModule = {
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
     services.provide(SKILLS, skills.port);
+    const storage = services.find(BLOB_STORAGE);
+    const recordings = storage && voiceFiles(repository, storage.area("agent-voice"));
     const runs = createRuns({
+      voiceFiles: recordings,
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
       tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time: services.find(TIME) ?? createTimeService(),
@@ -329,7 +334,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

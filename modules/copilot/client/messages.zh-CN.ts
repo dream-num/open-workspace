@@ -1,5 +1,7 @@
 // Copilot's messages in Simplified Chinese.
 export default {
+  "copilot.voiceMessage.play": "播放原始语音消息",
+  "copilot.voiceMessage.failed": "无法播放这条录音。",
   "copilot.mail.history": "询问以前的邮件",
   "copilot.mail.historyQuestion": "询问 {mailbox} 中的邮件",
   "copilot.mail.historyAsk": "查找答案",

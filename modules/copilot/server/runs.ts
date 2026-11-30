@@ -154,7 +154,13 @@ interface Live {
   calendar?: BusinessCalendarRules;
 }
 
+export interface SentRecording { run: string; key: string; digest: string; sessionCreatedAt: number }
+
 export interface RunsOptions {
+  voiceFiles?: {
+    remove(workspace: string, key: string): Promise<void>;
+    sweep(workspace: string, before: number): Promise<void>;
+  };
   repository: CopilotRepository;
   /**
    * The request service (AP3): where a call the rules ask first about waits for its person's decision. Without it
@@ -249,7 +255,7 @@ function forgetTaskReads(record: StoredRun) {
 }
 
 export function createRuns(options: RunsOptions): CopilotRuns & {
-  start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal): Promise<RunView & { resumeAfter?: number }>;
+  start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, recording?: SentRecording): Promise<RunView & { resumeAfter?: number }>;
   sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]>;
   session(id: string, context: ExecutionContext): Promise<SessionView>;
   removeSession(id: string, context: ExecutionContext): Promise<boolean>;
@@ -286,8 +292,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   const view = (record: StoredRun, live?: Live): RunView => {
     const ask = live && [...live.asks.values()][0]?.ask;
-    const { workspace: _workspace, user: _user, artifacts: _artifacts, context, ...shown } = record;
-    return { ...structuredClone(shown), ...(context && !("mentionRead" in context) ? { context: structuredClone(context) } : {}), ...(ask ? { ask } : {}) };
+    const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, ...shown } = record;
+    return { ...structuredClone(shown), ...(voiceBlob ? { voiceMessage: true } : {}), ...(context && !("mentionRead" in context) ? { context: structuredClone(context) } : {}), ...(ask ? { ask } : {}) };
   };
   const answerOf = (live: Live) => [...live.texts.values()].filter(Boolean).join("\n\n");
 
@@ -878,6 +884,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     purged.set(workspace, now());
     const { retentionDays } = await options.settings(context);
     await repository.purge(workspace, now() - retentionDays * DAY).catch(() => undefined);
+    await options.voiceFiles?.sweep(workspace, now() - DAY).catch(() => undefined);
   }
 
   /**
@@ -910,7 +917,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       return { frame, mentions: readTimes(text, frame, options.time, calendar?.rules) };
     },
 
-    async start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal): Promise<RunView & { resumeAfter?: number }> {
+    async start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, recording?: SentRecording): Promise<RunView & { resumeAfter?: number }> {
       await requireEnabled(context.workspace);
       const prompt = input.prompt.trim();
       if (!prompt) throw new WorkspaceError("invalid_input", "Say what Copilot should do.");
@@ -978,13 +985,21 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
         && !(preferences.value && preferences.source !== "person") && !profile.items.name.value && !profile.items.language.value;
       const record: StoredRun = {
-        id: mention?.task ?? randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
+        id: recording?.run ?? mention?.task ?? randomUUID(), ...(recording && { voiceBlob: recording.key }), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
         ...(target ? { target } : {}), ...used, ...(timing.time ? { time: timing.time } : {}),
         ...(traced ? { context: { mentionRead: [] } } : {}),
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
       const earlier = await repository.atomically(async (store) => {
+        if (recording) {
+          const kept = await store.run(context.workspace, recording.run);
+          if (kept) {
+            if (kept.user !== context.actor.id || kept.session !== sessionId || !kept.voiceBlob?.endsWith("." + recording.digest))
+              throw new WorkspaceError("conflict", "This voice message id already names a different recording.");
+            return undefined;
+          }
+        }
         if (mention) {
           const kept = await store.run(context.workspace, mention.task);
           if (kept) {
@@ -994,6 +1009,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         // Both database adapters serialize these transactions across processes. Claim the name and admit a turn together.
         const found = await store.session(context.workspace, sessionId);
+        if (recording && found?.createdAt !== recording.sessionCreatedAt)
+          throw new WorkspaceError("not_found", "The conversation was removed before the recording was sent.");
         if (found && (mention || found.user !== context.actor.id)) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
         const turns = found ? await store.runs(context.workspace, sessionId, context.actor.id) : [];
         const firstContext = turns[0]?.context;
@@ -1267,6 +1284,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         return turns;
       });
       for (const turn of removed) {
+        if (turn.voiceBlob) await options.voiceFiles?.remove(context.workspace, turn.voiceBlob).catch(() => undefined);
         const live = lives.get(runKey(turn.workspace, turn.id));
         if (live && live.record.workspace === context.workspace && live.record.user === context.actor.id) {
           live.removed = true;

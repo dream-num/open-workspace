@@ -49,7 +49,13 @@ test("the employee opens their weekly report and edits a mail reply before revie
     await expect(note.getByText("Reply to " + sender)).toBeVisible();
     await expect(note.getByRole("link", { name: "Review follow-up task" })).toHaveAttribute("href", /#\/calendar\/tasks\/item\//);
     await expect(note.getByRole("textbox", { name: "Reply draft" })).toHaveValue("I will check.");
-    const answer = "The review is on Friday.";
+    const editor = note.getByRole("textbox", { name: "Reply draft" });
+    const oversized = '"'.repeat(4000);
+    await editor.fill(oversized);
+    await note.getByRole("button", { name: "Review before sending" }).click();
+    await expect(note.getByRole("alert")).toContainText("Shorten it here");
+    await expect(editor).toHaveValue(oversized);
+    const answer = "The review is on Friday.\n" + "Reviewed in detail. ".repeat(35) + "End of the reviewed reply.";
     await note.getByRole("textbox", { name: "Reply draft" }).fill(answer);
     await info.attach("private-weekly-report-and-followup", { body: await page.screenshot(), contentType: "image/png" });
     await note.getByRole("button", { name: "Review before sending" }).click();
@@ -60,8 +66,26 @@ test("the employee opens their weekly report and edits a mail reply before revie
     expect(asked.input.text).toBe(answer);
     expect(asked.state).toBe("waiting");
     expect((await call("mail.message.search", { mailbox: mine, folder: "sent", subject: "Schedule decision" })).total).toBe(0);
+    // An older request can omit input that exceeded the request store's display limit.
+    await page.route("**/capabilities/workspace.request.get", async route => {
+      const response = await route.fetch();
+      const old = await response.json();
+      delete old.input;
+      await route.fulfill({ response, json: old });
+    }, { times: 1 });
     await review.click();
     await expect(page).toHaveURL(/#\/requests\//);
+    const approval = page.getByRole("main");
+    await expect(approval.getByRole("link", { name: /shorten this reply/ })).toHaveAttribute("href", "#/chat/agent");
+    await expect(approval.getByRole("button", { name: new RegExp(sender) })).toBeDisabled();
+    await expect(approval.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
+    await page.reload();
+    await expect(approval.getByRole("heading", { name: "Reply to be sent" })).toBeVisible();
+    await expect(approval.getByText(answer, { exact: true })).toBeVisible();
+    await info.attach("complete-personal-reply-approval", { body: await approval.screenshot(), contentType: "image/png" });
+    await approval.getByRole("button", { name: new RegExp(sender) }).click();
+    await expect(approval.getByRole("status")).toHaveText("Approved");
+    await expect.poll(async () => (await call("mail.message.search", { mailbox: mine, folder: "sent", subject: "Schedule decision" })).total).toBe(1);
   } finally {
     await server.stop();
     await model.close();

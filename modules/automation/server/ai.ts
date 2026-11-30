@@ -139,9 +139,11 @@ export function startAi(options: AiOptions) {
    */
   async function answer<T>(what: string, use: string, instruction: string, material: string | undefined, declared: Record<string, unknown>, context: ExecutionContext, signal?: AbortSignal): Promise<T> {
     if (!models) throw new WorkspaceError("not_configured", "AI steps need the models module, which this server has not loaded.");
+    const authorize = sourceAuthorization(context, options.authorizeGoal);
+    const rules = authorize ? RULES + "\nFor this addressed Chat goal, only the text in the employee's message is available. You cannot open attachments or links. When the needed source is missing, ask the employee to paste the relevant text they may share. Never suggest attaching a file, sending a link, or granting access as a way for you to read it." : RULES;
     const result = await models.generate({
-      use, priority: "batch", authorize: sourceAuthorization(context, options.authorizeGoal), output: transport(declared), ...(signal ? { signal } : {}),
-      messages: [{ role: "system", content: RULES }, { role: "user", content: `<instruction>\n${instruction}\n</instruction>${materialBlock(material)}` }],
+      use, priority: "batch", authorize, output: transport(declared), ...(signal ? { signal } : {}),
+      messages: [{ role: "system", content: rules }, { role: "user", content: `<instruction>\n${instruction}\n</instruction>${materialBlock(material)}` }],
     }, context);
     let value: unknown = result.output;
     if (value === undefined) {

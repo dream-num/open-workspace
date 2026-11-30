@@ -145,6 +145,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   assert.deepEqual(writing[0].tools, []);
   const prompt = writing[0].messages.map(m => m.content).join("\n");
   assert.ok(prompt.includes("cannot read that source"));
+  assert.match(writing[0].messages[0].content, /cannot open attachments or links.*paste the relevant text/);
   assert.ok(!prompt.includes(unrelated) && !prompt.includes(personal.id) && !prompt.includes(room.id));
   const second = selected("employee-goal-2");
   await ok("chat.message.send", second, colleague);

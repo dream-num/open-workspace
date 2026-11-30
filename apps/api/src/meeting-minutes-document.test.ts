@@ -116,4 +116,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a private
   assert.notEqual((await pending).status, 200);
   assert.equal(await store.minutesDocument("default", "ada", next.args.summary, next.args.expectedRevision), undefined);
   assert.equal((await store.catalog("default")).filter(row => row.name === "Meeting minutes").length, 1);
+  const fresh = await artifact();
+  const createdByProgram = await app.mcp("tools/call", { name: toolName(capability), arguments: fresh.args }, program.headers);
+  assert.equal(createdByProgram.body.result.isError, undefined, JSON.stringify(createdByProgram.body));
+  const { file: freshFile } = JSON.parse(createdByProgram.body.result.content[0].text);
+  assert.match(String(await ok("office.doc.read", { id: freshFile })), /Private evidence for the native minutes document/);
 });

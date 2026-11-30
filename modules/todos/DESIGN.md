@@ -61,7 +61,7 @@ The setting `todos.reminderMinutes` (organization and person, 30 by default as G
 ## Where L3 and L4 go
 
 - The organizer authorizes `minutes.summary.propose` directly or in a personal Flow. Minutes verifies export access, the current transcript revision and the recorded organizer again inside the Tasks write. The task uses its transcript passage IDs and occurrence within that passage as a repeatable key. Existing JSON rows keep their format. The proposal snapshot lets a pending action reflect changed minutes while preserving employee edits and transfers. The confirmed or dismissed row prevents another delivery. Opening a source rechecks access to the minutes, transcript and original recording.
-- L4's agent works through these capabilities as its person, already held to its rules by the authorization service; "marked as the agent's" is `createdBy.kind: "agent"` for what it makes, and needs a field for what it changes.
+- The employee's explicit handoff queues a private run. Tasks stores the attempt, run and delivered file as optional JSON on the existing to-do. The worker checks current ownership at each stage. Its Office write uses the employee's current agent rules, a private checkpoint and a per-attempt receipt. Each delivery appears in the agent's existing private activity. Acceptance and completion are separate decisions by the task owner.
 
 ## Open
 

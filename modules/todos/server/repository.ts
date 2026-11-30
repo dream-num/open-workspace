@@ -59,6 +59,7 @@ export interface TodoAgentWork {
   person: string;
   state: "queued" | "working" | "in_review" | "accepted" | "failed";
   requestVersion: number;
+  requestText?: string;
   decision: "delegate" | "revise" | "accept";
   instruction?: string;
   feedback?: string;

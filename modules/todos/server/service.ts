@@ -414,6 +414,7 @@ export function todoService(options: {
       if (input.skip) {
         if (!next) invalid("This is the repetition's last occurrence: there is no next one to skip to.");
         const moved: TodoRecord = { ...current, due: next, ...shifted(current, current.due!, next), repeat: { ...current.repeat!, after: dueKey(current.due!) }, version: current.version + 1, updatedAt: stamp };
+        delete moved.agentWork;
         await store.putTodo(moved);
         await publish(context, todoEvents.completed.type, moved, { skipped: true });
         return { item: moved };

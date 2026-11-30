@@ -49,6 +49,8 @@ export const AGENT_RUNS = token<AgentRuns>("workspace.agent-runs", "run a person
 export interface PersonalTodoAgent {
   /** The acting identity for reading and writing the private draft under the person's current agent rules. */
   author(context: ExecutionContext, item: string): Promise<ExecutionContext>;
+  /** Links the editable delivery and its run in the employee's existing private agent activity. */
+  delivered(context: ExecutionContext, delivery: { item: string; run: string; attempt: string; file: string; title: string }): Promise<void>;
   draft(context: ExecutionContext, task: {
     item: string; title: string; notes?: string; due?: string; instruction?: string; feedback?: string; previous?: string;
   }, signal: AbortSignal, started: (run: string) => Promise<void>): Promise<{ run: string; text: string }>;

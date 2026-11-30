@@ -156,6 +156,7 @@ interface Live {
   calendar?: BusinessCalendarRules;
 }
 
+type MeetingTurn = { run: string; generation: number; callId: string; meetingId: string };
 export interface SentRecording { run: string; key: string; token: string }
 
 export interface RunsOptions {
@@ -257,7 +258,7 @@ function forgetTaskReads(record: StoredRun) {
 }
 
 export function createRuns(options: RunsOptions): CopilotRuns & {
-  start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, recording?: SentRecording): Promise<RunView & { resumeAfter?: number }>;
+  start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, source?: SentRecording | MeetingTurn): Promise<RunView & { resumeAfter?: number }>;
   sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]>;
   session(id: string, context: ExecutionContext): Promise<SessionView>;
   removeSession(id: string, context: ExecutionContext): Promise<boolean>;
@@ -970,7 +971,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       return { frame, mentions: readTimes(text, frame, options.time, calendar?.rules) };
     },
 
-    async start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, recording?: SentRecording): Promise<RunView & { resumeAfter?: number }> {
+    async start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, source?: SentRecording | MeetingTurn): Promise<RunView & { resumeAfter?: number }> {
+      const recording = source && "key" in source ? source : undefined;
+      const meeting = source && "generation" in source ? source : undefined;
       await requireEnabled(context.workspace);
       const prompt = input.prompt.trim();
       if (!prompt) throw new WorkspaceError("invalid_input", "Say what Copilot should do.");
@@ -1043,7 +1046,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
         && !(preferences.value && preferences.source !== "person") && !profile.items.name.value && !profile.items.language.value;
       const record: StoredRun = {
-        id: recording?.run ?? mention?.task ?? randomUUID(), ...(recording && { voiceBlob: recording.key }), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
+        id: source?.run ?? mention?.task ?? randomUUID(), ...(recording && { voiceBlob: recording.key }), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
         ...(target ? { target } : {}), ...used, ...(timing.time ? { time: timing.time } : {}),
         ...(traced ? { context: { mentionRead: [] } } : {}),
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
@@ -1052,10 +1055,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const earlier = await repository.atomically(async (store) => {
         if (recording && (await store.work(context.workspace, context.actor.id))?.voiceClaim?.token !== recording.token)
           throw new WorkspaceError("conflict", "The conversation changed before the recording was sent.");
-        if (mention) {
-          const kept = await store.run(context.workspace, mention.task);
+        if (meeting && ((await store.work(context.workspace, context.actor.id))?.conversationClearedAt ?? 0) !== meeting.generation)
+          throw new WorkspaceError("conflict", "Your private conversation changed. Enable the meeting assistant again.");
+        if (mention || meeting) {
+          const kept = await store.run(context.workspace, record.id);
           if (kept) {
-            if (kept.session !== sessionId || kept.user !== context.actor.id) throw new WorkspaceError("conflict", "The task id already belongs to another run.");
+            if (kept.session !== sessionId || kept.user !== context.actor.id || (meeting && kept.prompt !== prompt)) throw new WorkspaceError("conflict", "The task id already belongs to another run.");
             return undefined;
           }
         }
@@ -1113,6 +1118,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
           privateChat ? await options.work?.conversation?.context(context) : "",
+          meeting ? `The employee addressed you from Meet. Current meeting ID: ${meeting.meetingId}. Current call ID: ${meeting.callId}. Use authorized tools for meeting details. Only the addressed instruction was supplied from the microphone.` : "",
           identity && agent ? introduceIdentity(agent.stored, earlier.length) : "",
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",

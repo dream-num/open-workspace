@@ -108,8 +108,8 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
 
   /** Follows a run's events from the last one the turn has, until it ends. */
   function follow(runId: string) {
-    if (following.has(runId) || !state.turns.some(turn => turn.run.id === runId)) return;
     const turn = state.turns.find((each) => each.run.id === runId);
+    if (!turn || following.has(runId) || (ended(turn.run) && turn.parts.length > 0)) return;
     const source = new EventSource(`${runEventsRoute(runId)}?after=${turn?.seq ?? 0}`);
     following.set(runId, source);
     const stop = () => { source.close(); following.delete(runId); };
@@ -212,7 +212,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       following.clear();
     }
     stopReading();
-    set({ turns: [] });
+    set(mode === "private" ? { session: state.session, turns: [] } : { turns: [] });
   }
 
   /** Opens a conversation from the history, and follows its turn still going. */
@@ -226,7 +226,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       // A turn still going is replayed from its first event, so that its text is not shown twice.
       const turns = kept.turns.map(turn => {
         const current = mode === "private" ? state.turns.find(each => each.run.id === turn.id) : undefined;
-        if (current && (!ended(turn) || ended(current.run))) return current;
+        if (current && (!ended(turn) || ended(current.run) || following.has(turn.id))) return current;
         return ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 };
       });
       // A typed or spoken turn may have been accepted while the private thread was reloading.
@@ -240,9 +240,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
 
   async function remove(session: string) {
     await callCapability("copilot.session.remove", { id: session });
-    if (state.session !== session) return;
-    stopReading();
-    set({ turns: [] });
+    if (state.session === session) startOver();
   }
 
   function discardSummary(runId: string) {

@@ -1,8 +1,9 @@
 import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { Mic } from "@open-workspace/client-core/ui/icons";
+import { Mic, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { VoiceState } from "@open-workspace/core/voice";
 import type { AgentConversation } from "@open-workspace/copilot-contracts";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -33,11 +34,27 @@ function Recorder({ session, sent }: { session: string; sent(): Promise<void> })
   }}/></Suspense>;
 }
 
-function Thread({ conversation }: { conversation: AgentConversation }) {
+function DeleteHistory({ onRemove }: { onRemove(): Promise<void> }) {
   const t = useT();
-  const { store, ready, error, load } = usePrivateThread(conversation.session);
-  if (error && !ready) return <p role="alert">{error} <button type="button" onClick={() => void load()}>{t("workspace.tryAgain")}</button></p>;
-  return ready ? <Conversation wide privateThread={{ store, notices: conversation.notices, recorder: <Recorder session={conversation.session} sent={() => store.open(conversation.session)}/> }}/> : <p role="status">{t("copilot.loading")}</p>;
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const close = () => { if (!busy) { setConfirming(false); setError(""); } };
+  const remove = async () => {
+    setBusy(true);
+    try { await onRemove(); setConfirming(false); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    finally { setBusy(false); }
+  };
+  return <>
+    <button type="button" className="cp-icon" aria-label={t("copilot.private.delete")} title={t("copilot.private.delete")} onClick={() => setConfirming(true)}><Trash2 size={18}/></button>
+    {confirming && <Dialog title={t("copilot.private.delete")} onClose={close}>
+      <p>{t("copilot.private.deleteMessage")}</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="dialog-actions"><button type="button" className="text-button" disabled={busy} onClick={close}>{t("workspace.cancel")}</button>
+        <button type="button" className="text-button" disabled={busy} onClick={() => void remove()}>{t("workspace.deleteForever2")}</button></div>
+    </Dialog>}
+  </>;
 }
 
 export default function PrivateConversation() {
@@ -45,6 +62,7 @@ export default function PrivateConversation() {
   const [conversation, setConversation] = useState<AgentConversation>();
   const [error, setError] = useState("");
   const request = useRef(0);
+  const thread = usePrivateThread(conversation?.session ?? "");
   const load = useCallback(async () => {
     const current = ++request.current;
     try {
@@ -56,15 +74,20 @@ export default function PrivateConversation() {
   }, []);
   useEffect(() => { void load(); return () => { ++request.current; }; }, [load]);
   useLiveEvents(["copilot.agent.conversation.changed", "copilot.session.removed"], event => {
-    if (event.type === "copilot.session.removed") {
-      if (event.subject !== conversation?.session) return;
-      setConversation(undefined);
-    }
+    if (event.type === "copilot.session.removed" && event.subject !== conversation?.session) return;
     void load();
   }, () => void load());
+  const failure = error || (!thread.ready && thread.error);
   return <section className="cp-agent-thread" aria-label={t("copilot.agent.title")}>
-    <header className="cp-agent-heading"><h1>{t("copilot.agent.title")}</h1>{conversation && <AgentCallSettings/>}</header>
-    {conversation ? <Thread key={conversation.session} conversation={conversation}/>
-      : error ? <p role="alert">{error} <button type="button" onClick={() => void load()}>{t("workspace.tryAgain")}</button></p> : <p role="status">{t("copilot.loading")}</p>}
+    <header className="cp-agent-heading"><h1>{t("copilot.agent.title")}</h1>
+      {conversation && <><AgentCallSettings/>{(thread.hasTurns || conversation.notices.length > 0) && <DeleteHistory onRemove={async () => {
+        await thread.store.remove(conversation.session);
+        await load();
+      }}/>}</>}
+    </header>
+    {conversation && thread.ready ? <Conversation key={conversation.session} wide privateThread={{
+      store: thread.store, notices: conversation.notices, recorder: <Recorder session={conversation.session} sent={() => thread.store.open(conversation.session)}/>,
+    }}/> : failure ? <p role="alert">{failure} <button type="button" onClick={() => void (conversation ? thread.load() : load())}>{t("workspace.tryAgain")}</button></p>
+      : <p role="status">{t("copilot.loading")}</p>}
   </section>;
 }

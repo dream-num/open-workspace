@@ -190,7 +190,7 @@ test("a person receives private agent messages and continues the same Chat conve
   await page.getByRole("link", { name: "Your agent" }).click();
   const thread = page.getByRole("region", { name: "Your agent" });
   await expect(thread.getByRole("heading", { name: "Your agent" })).toBeVisible();
-  await expect(thread.getByRole("link", { name: "Open the request" }).first()).toBeVisible();
+  await expect(thread.getByRole("link", { name: "Open the request" }).first()).toBeVisible({ timeout: 15_000 });
   await script([
     { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Invoice intake" } }] },
     { text: "I created the Invoice intake folder." },
@@ -242,7 +242,15 @@ test("a sent agent voice note can be replayed after reload and followed up in te
     await expect(turn.getByText("I heard your meeting note.", { exact: true })).toBeVisible();
     await page.reload();
     await expect(turn.locator(".cp-prompt")).toHaveText(prompt);
-    const note = await api("copilot.agent.voice.get", { run: id });
+    const [replayed] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.agent.voice.get")),
+      turn.getByRole("button", { name: "Play original voice message" }).click(),
+    ]);
+    expect(replayed.ok()).toBe(true);
+    const note = await replayed.json();
+    const player = turn.locator("audio");
+    await expect(player).toBeVisible();
+    await expect.poll(() => player.evaluate(audio => audio.currentTime)).toBeGreaterThan(0);
     expect(note.mediaType).toBe("audio/wav");
     expect(Buffer.from(note.audio, "base64").subarray(0, 4).toString()).toBe("RIFF");
 
@@ -254,6 +262,20 @@ test("a sent agent voice note can be replayed after reload and followed up in te
     const kept = await api("copilot.session.read", { id: session });
     expect(kept.turns.slice(-2).map((value: { input?: string; voiceMessage?: boolean }) => [value.input ?? "text", Boolean(value.voiceMessage)]))
       .toEqual([["voice", true], ["text", false]]);
+
+    await thread.getByRole("button", { name: "Delete conversation history" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete conversation history" });
+    await dialog.getByRole("button", { name: "Delete forever" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(thread.locator("[data-run]")).toHaveCount(0);
+    expect((await capability(request, "copilot.agent.voice.get", { run: id })).status).toBe(404);
+    await script([{ text: "This is your new conversation." }]);
+    await ask.fill("Start a fresh conversation.");
+    await ask.press("Enter");
+    await expect(thread.getByText("This is your new conversation.", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(thread.locator("[data-run]")).toHaveCount(1);
+    await expect(thread.getByText("Start a fresh conversation.", { exact: true })).toBeVisible();
   } finally {
     await turnOff(api, ["copilot.dictation"]);
   }

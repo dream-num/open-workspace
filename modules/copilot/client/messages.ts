@@ -224,6 +224,8 @@ export default {
   "copilot.profile.import": "Import agent.md",
   "copilot.profile.export": "Export agent.md",
   "copilot.private.record": "Record a voice message",
+  "copilot.private.delete": "Delete conversation history",
+  "copilot.private.deleteMessage": "This permanently deletes the messages, original recordings, and transcripts in this private conversation.",
   "copilot.private.notice": "Message from your agent",
   "copilot.agent.title": "Your agent",
   "copilot.agent.intro": "Your agent works for you in Copilot. Give it a name, a persona and a face. It never holds more access than you do.",

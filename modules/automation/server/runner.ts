@@ -1,7 +1,7 @@
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatStarter, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
@@ -805,8 +805,16 @@ export function startRunner(options: RunnerOptions) {
       }
       const limits = await options.limits(flow.workspace);
       const at = now();
+      // These private starters describe a specific business occurrence. Republished envelopes can have a
+      // different ID while still referring to the same meeting or minutes revision.
+      const data = event.data as { event?: string; summary?: string; revision?: number };
+      const occurrence = personal && (event.type === "calendar.event.created" && data.event ? [data.event]
+        : event.type === "minutes.summary.ready" && data.summary && Number.isSafeInteger(data.revision) ? [data.summary, data.revision] : undefined);
+      const runId = occurrence
+        ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, flow.enabledBy.id, event.type, ...occurrence])).digest("hex")
+        : ruleFlow ? event.id : randomUUID();
       const run: DocumentRun = {
-        id: ruleFlow ? event.id : randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
+        id: runId, flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
         ...(personal && { personalActivation: flow.personalActivation }),
         correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
       };

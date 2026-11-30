@@ -7,6 +7,7 @@ import { ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { requestEvents, requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
+import { personalReplyPreview, ReplyBody } from "./RequestReply.tsx";
 
 /*
  * The page a request is decided on (AP3; AGP-030, AGP-033). It is the sign-in card, which is one column at a phone's
@@ -176,17 +177,12 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
       {governedMail && !mail && <p role="alert">{t("identity.request.mail.unavailable")}</p>}
       {request?.kind === "plan" && <PlanActs request={request}/>}
       {request?.kind === "access" && request.resource && request.mayDecide && <p><a href={`/d/${encodeURIComponent(request.resource.id)}`}>{t("identity.request.openFile")}</a></p>}
-      {isPersonalReply(request) && <>
-        <h2>{t("identity.request.reply.body")}</h2>
-        {typeof request.input?.text === "string"
-          ? <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><UserText>{request.input.text}</UserText></p>
-          : <p role="alert"><a href="#/chat/agent">{t("identity.request.reply.revise")}</a></p>}
-      </>}
+      {request?.mayDecide && <ReplyBody request={request}/>}
     </div>
     <div className="sign-in-ways">
       {request ? <>
         <p role="status">{t(`identity.request.state.${request.state}`)}{request.state === "declined" && request.reason ? <> <UserText>{request.reason}</UserText></> : null}</p>
-        {isPersonalReply(request) && typeof request.input?.text !== "string" ? <div className="consent-actions">
+        {request.mayDecide && personalReplyPreview(request) === null ? <div className="consent-actions">
           <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.request.decline")}</button>
           <button type="button" className="primary" disabled><UserText>{approveText(request, t)}</UserText></button>
         </div> : request.mayDecide && <>
@@ -206,11 +202,6 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
       <p><a href="#/requests">{t("identity.request.all")}</a></p>
     </div>
   </div></main>;
-}
-
-function isPersonalReply(request?: WorkspaceRequest): request is WorkspaceRequest {
-  return !!request?.mayDecide && request.kind === "confirmation" && request.capability === "mail.message.reply"
-    && request.app?.client.startsWith("agent:") === true;
 }
 
 function All() {

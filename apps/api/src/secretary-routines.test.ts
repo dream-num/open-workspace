@@ -131,6 +131,19 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   assert.deepEqual(review.shown.recipients, [aliceBox]);
   const sent = async () => (await ok("mail.message.search", { mailbox: bobBox, folder: "sent", subject: "Release estimate" })).total;
   assert.equal(await sent(), 0);
+  // Older confirmations kept an oversized reply's fingerprint without its displayable input.
+  const originalRequest = await app.database.work.requests.get(asked.request);
+  assert.ok(originalRequest);
+  const legacy = await app.database.work.requests.add({ ...originalRequest, id: "legacy-" + originalRequest.id,
+    key: "legacy:" + originalRequest.key, input: undefined, task: undefined });
+  assert.equal((await ok("workspace.request.get", { id: legacy.id })).mayDecide, true);
+  assert.equal((await app.capability("workspace.request.decide", { id: legacy.id, decision: "approve" }, alice)).status, 404);
+  const attempt = await app.capability("workspace.request.decide", { id: legacy.id, decision: "approve" }, bob);
+  assert.equal(attempt.status, 412);
+  assert.equal(attempt.body.code, "precondition_failed");
+  assert.equal((await ok("workspace.request.get", { id: legacy.id })).state, "waiting");
+  assert.equal((await ok("workspace.request.decide", { id: legacy.id, decision: "decline" })).state, "declined");
+  assert.equal(await sent(), 0);
   await ok("workspace.request.decide", { id: asked.request, decision: "approve" });
   await ok("workspace.request.decide", { id: asked.request, decision: "approve" });
   await t.waitFor(async () => assert.equal(await sent(), 1), { timeout: 20000 });

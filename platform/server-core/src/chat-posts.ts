@@ -38,13 +38,13 @@ export interface ChatPosts {
 export const CHAT_POSTS = token<ChatPosts>("workspace.chat-posts", "post as an admitted app in a Chat thread", "on-use");
 
 /** Internal handoff from the durable human review step. Chat checks the same recipient snapshot just before sending. */
-export interface AnnouncementDestination { conversation: string; name: string; members: string[]; responsible: string; service: string }
+export interface AnnouncementDestination { conversation: string; name: string; members: string[]; service: string }
 export interface ChatAnnouncements {
   available(workspace: string): Promise<boolean>;
   destination(context: ExecutionContext, conversation: string): Promise<AnnouncementDestination>;
   /** Read only the addressed message, checking current membership, signed selection and live service access. */
   goal(context: ExecutionContext, receipt: OrganizationGoalReceipt): Promise<string | undefined>;
-  publish(context: ExecutionContext, destination: AnnouncementDestination, text: string, decision: string, authorizeSource?: () => Promise<void>): Promise<string>;
+  publish(context: ExecutionContext, destination: AnnouncementDestination, text: string, decision: { id: string; by: string }, authorize?: () => Promise<void>): Promise<string>;
 }
 export const CHAT_ANNOUNCEMENTS = token<ChatAnnouncements>("workspace.chat-announcements", "publish a reviewed service account announcement in an explicitly authorized space", "on-use");
 

@@ -18,5 +18,18 @@ export interface ServiceAccounts {
   people(workspace: string, ids: string[]): Promise<Person[]>;
 }
 
+/** The effective reviewer of a particular live service run, independent of its credential custodian. */
+export interface OrganizationTaskReview {
+  flow: string;
+  revision: number;
+  version: number;
+  owner?: string;
+  approvers: string[];
+}
+export interface FlowTaskReviewers {
+  forRun(workspace: string, run: string, service: string): Promise<OrganizationTaskReview | undefined>;
+}
+export const FLOW_TASK_REVIEWERS = token<FlowTaskReviewers>("workspace.flow-task-reviewers", "current human reviewers of a governed service flow run", "on-use");
+
 /** The accounts module provides it when the deployment has accounts. */
 export const SERVICE_ACCOUNTS = token<ServiceAccounts>("workspace.service-accounts", "which callers are service accounts of an organization");

@@ -96,7 +96,7 @@ What the restore cannot undo: a copy of a file already downloaded or printed sta
 
 A drill restores the latest backup into a separate environment, under another address, without touching any of the company's systems.
 
-1. On another machine, or with another data directory and database, set `WORKSPACE_URL` to the drill's address and leave the company's identity provider settings as they are, or point them at a test client.
+1. Give the drill its own data directory, an empty database and its own `WORKSPACE_URL`. With S3, select an empty `WORKSPACE_S3_BUCKET` or an unused `WORKSPACE_S3_PREFIX` in the shared bucket. Use these settings for both the restore command and the drill server. The drill can use the company's identity provider settings or a test client.
 2. Restore with `--apart`:
 
    ```sh

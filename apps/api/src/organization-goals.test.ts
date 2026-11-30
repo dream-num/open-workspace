@@ -37,11 +37,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     ["chat.message.send", { conversation: room.id, text: "Direct publication is unavailable" }],
   ] as const) assert.ok([403, 404].includes((await site.capability(id, args, service)).status), id);
   const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
-  const hold = Promise.withResolvers<void>(), arrived = Promise.withResolvers<void>();
+  let releaseSlot!: () => void;
+  const hold = new Promise<void>(resolve => { releaseSlot = resolve; });
+  let occupyingSlot = false;
   const occupied = "Keep this synthetic writer slot busy.";
   const withdrawn = "This queued goal must never reach the provider.";
   const model = await startModelStub({ async onChat(prompt: string) {
-    if (prompt.includes(occupied)) { arrived.resolve(); await hold.promise; }
+    if (prompt.includes(occupied)) { occupyingSlot = true; await hold; }
   } });
   t.after(() => model.close());
   await site.database.accounts.addAdministrator("ada@example.com", Date.now());
@@ -151,14 +153,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   const before = new Set((await runs()).map(run => run.id));
   await ok("chat.message.send", { ...selected("slot-holder"), text: "@Atlas " + occupied }, colleague);
   try {
-    await arrived.promise;
+    const deadline = Date.now() + 10_000;
+    while (!occupyingSlot && Date.now() < deadline) await wait(25);
+    assert.ok(occupyingSlot, "the model provider is holding the only slot");
     await ok("chat.message.send", { ...selected("withdrawn"), text: "@Atlas " + withdrawn }, colleague);
     const until = Date.now() + 10_000;
     const waiting = () => site.database.work.tasks.list({ workspace: "default", queue: "models." + connection.id, states: ["queued"], limit: 5 });
     while (!(await waiting()).length && Date.now() < until) await wait(25);
     assert.ok((await waiting()).length, "the second model work is already in the occupied provider queue");
     await ok("chat.message.edit", { conversation: room.id, message: "withdrawn", text: "The employee withdrew this before the provider call." }, colleague);
-  } finally { hold.resolve(); }
+  } finally { releaseSlot(); }
   const recent = (await runs()).filter(run => !before.has(run.id));
   assert.equal(recent.length, 2);
   const active = await reviewForNew();

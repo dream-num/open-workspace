@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { authorizationDetailType } from "@open-workspace/core/grant";
-import type { AgentConversation } from "@open-workspace/copilot-contracts";
 import type { ActivityStep, ActivityTask, AgentList } from "@open-workspace/core/agent-activity";
 import { copilotScenario } from "./copilot-testing.ts";
 import { accountsServer, almostNothing, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
@@ -351,6 +350,7 @@ copilotScenario("a scheduled private agent message refers to the current calenda
   const server = await workspace(context, db);
   const { ok, ada } = server;
   const employee = await server.person("grace", "member");
+  type AgentConversation = { session: string; notices: { title: string }[]; invitation?: { id: string; state: string } };
   const read = () => ok<AgentConversation>("copilot.agent.conversation.get", {}, employee);
   const before = await read();
   const made = await ok<{ id: string }>("calendar.event.create", { title: "Budget review Thursday",

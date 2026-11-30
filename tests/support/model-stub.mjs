@@ -128,7 +128,8 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
           scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
       }
       if (scripted?.status) return json(response, scripted.status, { error: { message: "The stub failed on purpose.", type: "server_error" } });
-      if (!STUB_MODELS.includes(body.model)) return json(response, 404, { error: { message: `The model ${body.model} does not exist.`, type: "invalid_request_error" } });
+      const geminiSpeech = url.pathname === "/v1/audio/speech" && body.model === "google/gemini-3.8-flash-tts";
+      if (!geminiSpeech && !STUB_MODELS.includes(body.model)) return json(response, 404, { error: { message: `The model ${body.model} does not exist.`, type: "invalid_request_error" } });
 
       if (url.pathname === "/v1/audio/speech") {
         const file = silence(scripted?.seconds ?? 1);

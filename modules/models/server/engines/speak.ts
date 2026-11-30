@@ -13,8 +13,8 @@ export interface SynthesisRequest {
   model: string;
   /** Plain text, already cut to what is read at once. */
   text: string;
-  /** A voice of the service, by its name there. */
-  voice: string;
+  /** A voice selected by the caller or organization, by its name at the provider. */
+  voice?: string;
   signal: AbortSignal;
 }
 
@@ -31,13 +31,14 @@ export function synthesisEngineFor(endpoint: Endpoint): SynthesisEngine {
     async speak(request) {
       if (!speaks) throw new ProviderFailure("refused", "This kind of connection offers no speech synthesis the workspace can call: use an OpenAI or OpenAI-compatible one.");
       try {
-        // MP3 is what every browser plays and the smallest of what these services make; the SDK's own retries are
-        // off, since the connection's queue and the use's fallbacks decide what follows a failure (calls.ts).
+        // OpenRouter's Gemini speech models offer PCM and WAV. WAV carries the header a browser needs.
+        const gemini = endpoint.preset === "openrouter" && /^google\/gemini-.*-tts(?:[-:]|$)/.test(request.model);
         const answer = await generateSpeech({
           model: createOpenAI({ baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "" }).speech(request.model),
-          text: request.text, voice: request.voice, outputFormat: "mp3", maxRetries: 0, abortSignal: request.signal,
+          text: request.text, voice: request.voice ?? (gemini ? "Zephyr" : "alloy"), outputFormat: gemini ? "wav" : "mp3",
+          maxRetries: 0, abortSignal: request.signal,
         });
-        return { bytes: answer.audio.uint8Array, mediaType: answer.audio.mediaType || "audio/mpeg" };
+        return { bytes: answer.audio.uint8Array, mediaType: answer.audio.mediaType || (gemini ? "audio/wav" : "audio/mpeg") };
       } catch (error) {
         throw failureOf(error, request.signal);
       }

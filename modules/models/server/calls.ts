@@ -14,6 +14,7 @@ import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { serves } from "./catalog.ts";
 import { recordingPcm, resampler } from "./engines/audio.ts";
 import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
+import { MAX_SPEECH_CHARACTERS } from "./voice-settings.ts";
 import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
@@ -82,7 +83,7 @@ export interface CallsOptions {
   speechFor?(endpoint: Endpoint): SpeechEngine;
   synthesisFor?(endpoint: Endpoint): SynthesisEngine;
   /** What an organization set for reading aloud: the voice, and the most characters read at once. */
-  reading?(context: ExecutionContext): Promise<{ voice: string; maxCharacters: number }>;
+  reading?(context: ExecutionContext): Promise<{ voice?: string; maxCharacters: number }>;
   /** What the organization allows of a call; without it, everything its uses name. */
   policy?: ModelPolicy;
   /**
@@ -121,7 +122,7 @@ interface Call {
   transcribe?: Recording;
   translate?: TranslateInput;
   /** What a voice reads: the excerpt, the voice, and whether the excerpt is the whole text. */
-  speak?: { text: string; voice: string; complete: boolean };
+  speak?: { text: string; voice?: string; complete: boolean };
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -399,7 +400,7 @@ export function createCalls(options: CallsOptions): Calls {
       return { ok: false, outcome: "failed", detail };
     }
     const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-    const endpoint: Endpoint = { family: preset.family, address, ...(key ? { key } : {}) };
+    const endpoint: Endpoint = { preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
     const provider = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
     const authorizeSource = call.generate?.authorize ?? call.translate?.authorize ?? call.transcribe?.authorize;
@@ -650,7 +651,7 @@ export function createCalls(options: CallsOptions): Calls {
     const use = uses.get(input.use);
     if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
     if (use.declaration.kind !== "speech") throw new WorkspaceError("invalid_input", `${input.use} is not a use that reads text aloud.`);
-    const reading = await options.reading?.(context) ?? { voice: "alloy", maxCharacters: 4096 };
+    const reading = await options.reading?.(context) ?? { maxCharacters: MAX_SPEECH_CHARACTERS };
     const excerpt = speechExcerpt(input.text, reading.maxCharacters);
     if (!excerpt.text) throw new WorkspaceError("invalid_input", "There is nothing to read aloud.");
     return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal }) as SpokenAudio;

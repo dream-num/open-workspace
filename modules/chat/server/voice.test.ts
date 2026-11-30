@@ -118,7 +118,8 @@ test("VAT-17: a voice message is kept with its recording, played by its readers,
 
   // It is a message like any other: reacted to, replied to in a thread, by voice as well.
   await call("chat.reaction.add", { conversation: room.id, message: sent.id, emoji: "\u{1F44D}" }, as("grace"));
-  await call("chat.message.send", { conversation: room.id, thread: sent.id, text: "I will bring the slides" }, as("grace"));
+  const quoted = await call<ChatMessage>("chat.message.send", { conversation: room.id, thread: sent.id, quote: sent.id, text: "I will bring the slides" }, as("grace"));
+  assert.deepEqual(quoted.quote, { state: "available", message: sent.id, sender: transcribed.sender, kind: "voice", text: transcribed.text });
   const spoken = await call<ChatMessage>("chat.voice.send", { conversation: room.id, thread: sent.id, ...recording(1) }, as("grace"));
   await setup.chat.settled();
   const thread = await call<Page>("chat.message.list", { conversation: room.id, thread: sent.id }, as("ada"));

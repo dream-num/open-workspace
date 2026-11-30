@@ -31,6 +31,38 @@ async function space(setup: ReturnType<typeof chatFor>, people: string[], extra:
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
 
+test("CHAT-014: quoted replies keep their timeline and read the current source under each reader's history", async () => {
+  const setup = chatFor(homeserver.url), { call } = setup;
+  const room = await space(setup, ["grace"]);
+  const send = (text: string, options: { quote?: string; thread?: string } = {}) =>
+    call<ChatMessage>("chat.message.send", { conversation: room.id, text, ...options }, as("ada"));
+  const get = (id: string, reader = "grace") => call<ChatMessage>("chat.message.get", { conversation: room.id, message: id }, as(reader));
+  const original = await send("Original budget");
+  await call("chat.member.add", { conversation: room.id, people: ["bob"], history: { mode: "none" } }, as("ada"));
+  const reply = await send("I'll check it.", { quote: original.id });
+  assert.equal(reply.thread, undefined);
+  assert.deepEqual(reply.quote, { state: "available", message: original.id, sender: original.sender, text: "Original budget", kind: "text" });
+  assert.equal((await get(original.id)).replies?.replies, 0);
+  assert.deepEqual((await get(reply.id, "bob")).quote, { state: "unavailable" });
+  assert.equal(await refusal(call("chat.message.send", { conversation: room.id, text: "No history", quote: original.id }, as("bob"))), "not_found");
+  const elsewhere = await space(setup, ["grace"]);
+  assert.equal(await refusal(call("chat.message.send", { conversation: elsewhere.id, text: "Wrong room", quote: original.id }, as("ada"))), "not_found");
+  const first = await send("Normal thread reply", { thread: original.id });
+  assert.equal(first.quote, undefined, "Matrix's thread fallback is not a quote");
+  const threaded = await send("Threaded quote", { thread: original.id, quote: first.id });
+  assert.equal(threaded.thread, original.id);
+  assert.equal(threaded.quote?.state === "available" && threaded.quote.message, first.id);
+  assert.equal((await get(original.id)).replies?.replies, 2);
+  assert.equal(await refusal(send("Wrong timeline", { quote: first.id })), "not_found");
+  await call("chat.message.edit", { conversation: room.id, message: original.id, text: "Revised budget" }, as("ada"));
+  await call("chat.message.edit", { conversation: room.id, message: reply.id, text: "Checked." }, as("ada"));
+  const revised = await get(reply.id);
+  assert.equal(revised.quote?.state === "available" && revised.quote.text, "Revised budget");
+  await call("chat.message.remove", { conversation: room.id, message: original.id }, as("ada"));
+  assert.deepEqual((await get(reply.id)).quote, { state: "unavailable" });
+  assert.equal(await refusal(send("Deleted original", { quote: original.id })), "not_found");
+});
+
 test("assistant reads respect conversation membership, visible history and encrypted content", async () => {
   const setup = chatFor(homeserver.url);
   const room = await space(setup, ["grace"]);

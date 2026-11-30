@@ -217,7 +217,11 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       ...(proof ? { pickProof: proof } : {}), ...(message.app ? { app: message.app } : {}), ...(message.meeting ? { meeting: message.meeting } : {}),
       ...(message.audience && audience ? { audience: message.audience, audienceProof: audience } : {}),
     };
-    const thread = message.root ? { "m.relates_to": { rel_type: "m.thread", event_id: message.root, is_falling_back: true, "m.in_reply_to": { event_id: message.root } } } : {};
+    const replyTo = message.quote ?? message.root;
+    const thread = replyTo ? { "m.relates_to": {
+      ...(message.root && { rel_type: "m.thread", event_id: message.root, is_falling_back: !message.quote }),
+      "m.in_reply_to": { event_id: replyTo },
+    } } : {};
     const mentions = { "m.mentions": { user_ids: mentionIds, ...(message.everyone ? { room: true } : {}) } };
     const { voice } = message;
     if (voice) {
@@ -266,7 +270,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
   async function eventOf(workspace: string, roomId: string, event: MatrixEventJson): Promise<ProviderEvent | undefined> {
     const base = { room: roomId, eventId: event.event_id, at: event.origin_server_ts, sender: userOf(workspace, event.sender) };
     if (event.state_key !== undefined) return undefined;
-    const relates = event.content["m.relates_to"] as { rel_type?: string; event_id?: string; key?: string } | undefined;
+    const relates = event.content["m.relates_to"] as { rel_type?: string; event_id?: string; key?: string; is_falling_back?: boolean; "m.in_reply_to"?: { event_id?: unknown } } | undefined;
     if (event.type === "m.room.redaction") {
       const target = event.redacts ?? (event.content.redacts as string | undefined);
       return target ? { ...base, type: "redaction", target } : undefined;
@@ -288,6 +292,8 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const content = target ? (event.content["m.new_content"] ?? {}) as Record<string, unknown> : event.content;
     const message = messageOf(target ?? event.event_id, content, relates?.rel_type === "m.thread" ? relates.event_id : undefined);
     if (!message) return undefined;
+    const quoted = relates?.["m.in_reply_to"]?.event_id;
+    if ((!relates?.rel_type || relates.rel_type === "m.thread") && !relates?.is_falling_back && typeof quoted === "string") message.quote = quoted;
     const record = content[RECORD] as { app?: ProviderMessage["app"]; pickProof?: unknown; audience?: unknown; audienceProof?: unknown } | undefined;
     // An audience narrows who is given the message from then on, so it is taken only as the workspace signed it.
     if (!target && Array.isArray(record?.audience) && typeof record.audienceProof === "string" && record.audience.every((user) => typeof user === "string")) {

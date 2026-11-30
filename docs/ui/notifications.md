@@ -22,12 +22,14 @@ Taken from the workspace's tokens, which hold Google's measured values for the h
 | Unread count | 16 high, at least 16 wide, radius 8, 11/16 medium, on the error color, at the button's upper right; "99+" beyond 99 |
 | Panel | 380 wide, at most the window less 16; radius 16; the popup's elevation; at most 560 high, the list scrolling |
 | Title row | 56 high, title 16/24, a text button "Mark all as read", a 40px settings button |
-| Entry | At least 72 high, padding 12 × 20, a 40px mark (the person's picture or initial, else the app's mark), 16 between mark and text |
+| Entry | At least 72 high, padding 12 × 20, a 40px mark, 16 between mark and text. A personal agent's entry shows its owner's chosen Open Bot Avatar. Other entries show the sender's picture or initial, or the app's mark. |
 | Entry text | Title 14/20, medium while unread; text and "app · time" 12/16 in on-surface-variant; an 8px dot in the primary color while unread |
 | Entry actions | Two 36px round buttons at the entry's right, shown on hover and on focus, always on a phone |
 | Page | A column 760 wide; tabs 48 high with a 3px underline; cards with radius 16 and a 1px outline; table rows 48, device rows at least 56 |
 
 ## Behavior
+
+The bell and full list show the employee's current agent name beside its private messages, reminders, drafts awaiting review and approval requests. Renaming the agent or changing its face updates open lists. Its face waits for the employee, shows completed work, or shows a blocked run. Reduced motion keeps the corresponding still. The browser can show the same still in a desktop notification, while phone push carries the name and localized message.
 
 - The bell stands before the launcher in every header that has one: Drive's, the products' home pages, and every app's bar. It shows only where the workspace server answers and the organization has notifications on.
 - The count follows the live channel: a new notification raises it without a reload, and reading on another device lowers it.

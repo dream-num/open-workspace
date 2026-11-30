@@ -99,6 +99,8 @@ export interface NotificationView {
   link?: string;
   resource?: { type: string; id: string };
   actor?: { id: string; name: string; picture?: string };
+  /** The reader's own agent sent this. Its current name and the state of its face when shown. */
+  personalAgent?: { id: string; name: string; state: "waiting" | "done" | "blocked" };
   /** When it happened, in milliseconds since the epoch. */
   at: number;
   /** When its reader read it, or absent while it is unread. */
@@ -112,6 +114,12 @@ export interface NotificationPage {
   unread: number;
   /** Pass as `before` to read on, when there is more. */
   next?: string;
+}
+
+/** The title and text shown by a desktop or phone when it has no separate sender field. */
+export function notificationAlert(view: Pick<NotificationView, "title" | "body" | "personalAgent">) {
+  if (view.personalAgent) return { title: view.personalAgent.name, body: [view.title, view.body].filter(Boolean).join("\n") };
+  return { title: view.title, ...(view.body ? { body: view.body } : {}) };
 }
 
 /** A person's choice for one app: whether it shows in the list at all, and whether it reaches their phones. */

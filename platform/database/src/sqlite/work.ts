@@ -200,9 +200,13 @@ export function sqliteRequests(database: SqliteDatabase): RequestRepository {
     add: (request: RequestRecord) => add.run(...requestValues(request)).changes ? one(get.get(request.id))! : one(waiting.get(request.workspace, request.key))!,
     get: (id) => one(get.get(id)),
     latest: (workspace, key) => one(latest.get(workspace, key)),
-    list: ({ workspace, asker, deciders, states, before, limit }) => {
+    list: ({ workspace, ids, asker, deciders, states, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
+      if (ids) {
+        if (!ids.length) return [];
+        where.push(`id IN (${ids.map(() => "?").join(", ")})`); values.push(...ids);
+      }
       if (asker) { where.push("asker_id = ?"); values.push(asker); }
       if (before) { where.push("(created_at, id) < (?, ?)"); values.push(before.createdAt, before.id); }
       if (deciders) {

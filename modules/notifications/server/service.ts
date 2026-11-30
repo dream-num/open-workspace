@@ -3,18 +3,21 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import {
-  NOTIFICATION_INBOX, PUSH_PAYLOAD_VERSION, type DeviceRegistration, type DeviceView, type NotificationPage, type NotificationPreference,
+  NOTIFICATION_INBOX, PUSH_PAYLOAD_VERSION, notificationAlert, type DeviceRegistration, type DeviceView, type NotificationPage, type NotificationPreference,
   type NotificationPreferences, type NotificationRequest, type NotificationView, type PushPayload, type PushService,
 } from "@open-workspace/core/notification";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Identity } from "@open-workspace/server-core/identity";
 import { productLocalization, type LocalizationService } from "@open-workspace/server-core/localization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
+import type { Requests } from "@open-workspace/server-core/requests";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { PushMessage, PushProvider, PushSettings } from "./push/provider.ts";
+import { personalSenders } from "./personal-agent.ts";
 import type { Renderer } from "./render.ts";
 import type { DeviceRevocation, NotificationsRepository, StoredDevice, StoredNotification } from "./repository.ts";
 
@@ -90,6 +93,8 @@ export interface ServiceOptions {
   events?: Events;
   localization?: LocalizationService;
   memberships?: Memberships;
+  personalIdentity?: InsideAgentFeed["identity"];
+  requests?: Pick<Requests, "fromPersonalAgent">;
   /** Asked when needed: whoever answers who is calling may start after this module. */
   identity?(): Identity | undefined;
   /** Whether the organization has notifications on. */
@@ -175,13 +180,18 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
         }
       } catch (error) { log(error); }
     }
-    return stored.map((entry) => ({
-      id: entry.id, app: entry.app, category: entry.category, title: renderer.text(entry.title, reader, kept),
-      ...(entry.body ? { body: renderer.text(entry.body, reader, kept) } : {}), ...(entry.link ? { link: entry.link } : {}),
-      ...(entry.resource ? { resource: entry.resource } : {}),
-      ...(entry.actor ? { actor: { id: entry.actor.id, name: kept.get(entry.actor.id) ?? entry.actor.name, ...(pictures.has(entry.actor.id) ? { picture: pictures.get(entry.actor.id)! } : {}) } } : {}),
-      at: entry.at, ...(entry.readAt !== undefined ? { readAt: entry.readAt } : {}), urgency: entry.urgency,
-    }));
+    const senders = await personalSenders(stored, options.personalIdentity, options.requests);
+    return stored.map((entry) => {
+      const personalAgent = senders.get(entry.id);
+      const title = personalAgent ? { ...entry.title, params: { ...entry.title.params, [entry.app === "requests" ? "who" : "agent"]: personalAgent.name } } : entry.title;
+      return {
+        id: entry.id, app: entry.app, category: entry.category, title: renderer.text(title, reader, kept), ...(personalAgent ? { personalAgent } : {}),
+        ...(entry.body ? { body: renderer.text(entry.body, reader, kept) } : {}), ...(entry.link ? { link: entry.link } : {}),
+        ...(entry.resource ? { resource: entry.resource } : {}),
+        ...(entry.actor ? { actor: { id: entry.actor.id, name: kept.get(entry.actor.id) ?? entry.actor.name, ...(pictures.has(entry.actor.id) ? { picture: pictures.get(entry.actor.id)! } : {}) } } : {}),
+        at: entry.at, ...(entry.readAt !== undefined ? { readAt: entry.readAt } : {}), urgency: entry.urgency,
+      };
+    });
   }
   const readerOf = async (context: ExecutionContext) =>
     context.localization ?? await options.localization?.resolve({ workspace: context.workspace, user: context.actor.id }) ?? productLocalization;
@@ -281,7 +291,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       const ttl = await configuration.value<number>("notifications.push.ttlSeconds", placesOf(context.workspace)) ?? 2_419_200;
       const ends = stored.call?.expiresAt ?? stored.expiresAt;
       const message: PushMessage = {
-        title: view.title, ...(view.body ? { body: view.body } : {}), payload: payloadOf(stored, unread, view.actor && { id: view.actor.id, name: view.actor.name }),
+        ...notificationAlert(view), payload: payloadOf(stored, unread, view.actor && { id: view.actor.id, name: view.actor.name }),
         urgency: stored.urgency, collapse: stored.call ? `call-${stored.call.id}` : stored.id, thread: stored.app, badge: unread,
         ttlSeconds: ends !== undefined ? Math.max(stored.call ? RING_FLOOR_SECONDS : 60, Math.min(ttl, Math.ceil((ends - now()) / 1000))) : ttl,
       };

@@ -44,6 +44,8 @@ export interface AgentWorkNote {
 }
 
 export interface InsideAgentFeed {
+  /** The person's existing agent, without starting its work or creating an agent for a reader. */
+  identity?(workspace: string, person: string): Promise<{ id: string; name: string } | undefined>;
   /** Where the person's agent stands in its work on its own, or nothing when they have none. */
   work(context: ExecutionContext): Promise<InsideAgentWork | undefined>;
   /** The rules in effect for the person's agent, each with the level that set it and whether it is locked (decision 0042, item 5). */

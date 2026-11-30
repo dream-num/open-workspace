@@ -414,8 +414,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
-      // Autonomous work delivers its own private notices. Leave unrelated inbox and device controls behind the work itself.
-      if (crowded && live.background && entry.module === "notifications") return 4;
+      // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
+      if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
       return 3;
     };
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({

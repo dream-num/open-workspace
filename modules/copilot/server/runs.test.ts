@@ -536,15 +536,23 @@ test("past the most tools a request takes, a tool the person named by a word of 
   assert.ok(offered[1].includes("other0.thing.list"), "one large app cannot consume every slot at equal priority");
 });
 
-test("a crowded autonomous catalog offers notification tools when the person asks about them", async () => {
+test("a crowded autonomous catalog keeps the notification inbox across languages and defers unrequested device controls", async () => {
   const entries = [
     ...Array.from({ length: 150 }, (_, index) => catalogTool(`drive.item${index}.get`, "drive")),
+    catalogTool("notifications.device.register", "notifications", "command"),
     catalogTool("notifications.notification.list", "notifications"),
+    catalogTool("notifications.notification.count", "notifications"),
+    catalogTool("notifications.notification.read", "notifications", "command"),
   ];
-  const [work, inbox] = await offeredFor(entries, ["Check the project.", "Check my notifications."], true);
-  assert.equal(work.length, 128);
-  assert.ok(!work.includes("notifications.notification.list"));
-  assert.ok(inbox.includes("notifications.notification.list"));
+  const [chinese, english, device] = await offeredFor(entries, ["查看我的通知", "Show my alerts", "Register my device."], true);
+  for (const inbox of [chinese, english]) {
+    assert.equal(inbox.length, 128);
+    assert.ok(inbox.includes("notifications.notification.list"));
+    assert.ok(inbox.includes("notifications.notification.count"));
+    assert.ok(inbox.includes("notifications.notification.read"));
+    assert.ok(!inbox.includes("notifications.device.register"));
+  }
+  assert.ok(device.includes("notifications.device.register"));
 });
 
 test("a crowded app still offers reading and changing each kind of item before repeating either", async () => {

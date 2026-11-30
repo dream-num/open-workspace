@@ -163,6 +163,7 @@ export interface MeetingActionProposal {
 
 /** Minutes supplies the authorized original under the same write fence as the pending to-dos. */
 export interface MeetingTodos {
+  enabled(context: ExecutionContext): Promise<boolean>;
   propose(context: ExecutionContext, summary: string, source: () => Promise<MeetingActionProposal[]>): Promise<number>;
   visible(context: ExecutionContext, ids: string[]): Promise<Set<string>>;
 }

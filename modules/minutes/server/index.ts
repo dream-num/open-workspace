@@ -55,12 +55,22 @@ export const minutes: ServerModule = {
       check: async (input, ctx) => { await liveNotes.active(ctx, input); return []; }, run: (input, ctx) => liveNotes.request(ctx, input),
     };
     const meetingTasks = () => services.find(MEETING_TODOS);
-    const service = meetingMinutes(services.get(MEETING_SUMMARIES), reader, permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS), () =>
-      meetingTasks() && registry.definitions().some(definition => definition.id === "organization.people.search")
-        ? async (context, query) => await registry.execute("organization.people.search", { query, kinds: ["person"], limit: 50 }, context) as PeopleSearchResult
+    const service = meetingMinutes(services.get(MEETING_SUMMARIES), reader, permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY), services.find(MEMBERSHIPS), async context =>
+      await meetingTasks()?.enabled(context) && registry.definitions().some(definition => definition.id === "organization.people.search")
+        ? async (caller, query) => {
+          try { return await registry.execute("organization.people.search", { query, kinds: ["person"], limit: 50 }, caller) as PeopleSearchResult; }
+          catch (error) {
+            if (error instanceof WorkspaceError && ["forbidden", "not_enabled", "not_configured", "not_found"].includes(error.code)) return { results: [], more: false };
+            throw error;
+          }
+        }
         : undefined);
     services.provide(MEETING_MINUTES_SOURCE, { async checkRead(context, id) {
       if (!await server.isOn(context.workspace)) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
+      if (context.delegation || context.actor.agent) {
+        const { refusal } = await registry.check("minutes.summary.get", { summary: id }, context);
+        if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+      }
       await service.get(context, id);
     }, async read(context, { summary, expectedRevision }, automatic) {
       if (automatic) {
@@ -88,7 +98,7 @@ export const minutes: ServerModule = {
         acts: [{ act: "export", resource: "minutes.summary", target: "summary" }, { act: "create", resource: "todos.todo", reaches: ["people"] }],
         description: "Propose each action in the current meeting minutes once, as its organizer. A named active employee gets a pending task; uncertain assignments go to the organizer. Employees confirm, edit, transfer or dismiss the proposals. The minutes themselves keep their existing access." },
       retainResult: false,
-      availability: () => meetingTasks() ? { state: "ready" } : { state: "not_configured", reason: "Install Tasks to propose meeting actions." },
+      availability: async context => await meetingTasks()?.enabled(context) ? { state: "ready" } : { state: "not_configured", reason: "Enable Tasks to propose meeting actions." },
       async check(input, context) { await actions(context, input); return []; },
       async run(input, context) {
         const todos = meetingTasks();
@@ -153,6 +163,7 @@ export const minutes: ServerModule = {
         const actions = todos && actionProposals(result);
         if (todos && actions?.length) {
           const visible = await todos.visible(ctx, actions.map(action => action.id));
+          result.structuredResult = result.structuredResult.slice();
           for (const action of actions) if (visible.has(action.id)) result.structuredResult[action.item] = { ...result.structuredResult[action.item], todo: action.id };
           if (!download.refusal && !(await registry.check(proposeMinutesTodos.id, { summary, expectedRevision: result.revision }, ctx)).refusal)
             Object.assign(you, { proposeTodos: true });

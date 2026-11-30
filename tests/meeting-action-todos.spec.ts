@@ -19,9 +19,10 @@ test("LAT-01: Bob receives the weekly report once, opens the spoken commitment a
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
-    await expect.poll(async () => (await session(page))?.workspace?.id).toBe("default");
+    await expect(page.getByRole("heading", { name: /A model that works|Your workspace is ready/ })).toBeVisible({ timeout: 30000 });
+    await expect.poll(async () => (await session(page))?.user?.name).toBe("Ada Lovelace");
     const organizer = (await session(page)).user.id;
-    const invite = await call("organization.invitation.create", { email: "bob@example.test", link: true });
+    const invite = await call("organization.invitation.create", { email: "bob@example.test", role: "member", link: true });
     await bob.goto(invite.body.link);
     await bob.getByLabel("Your name").fill("Bob");
     const password = bob.getByRole("button", { name: "Use a password instead" });

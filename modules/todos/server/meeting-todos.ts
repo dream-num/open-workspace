@@ -4,7 +4,7 @@ import type { MeetingTodos } from "@open-workspace/server-core/call-permissions"
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import { todoEvents } from "./definitions.ts";
+import { TODO, todoEvents } from "./definitions.ts";
 import { primaryList, PRIMARY_TITLE, type TodoCreator, type TodoListRecord, type TodoRecord, type TodoRepository, type TodoStore } from "./repository.ts";
 
 export function meetingTodos(options: {
@@ -13,7 +13,7 @@ export function meetingTodos(options: {
   creatorOf(context: ExecutionContext): TodoCreator;
   keptList(store: TodoStore, list: TodoListRecord): Promise<TodoListRecord>;
   positionIn(store: TodoStore, record: Pick<TodoRecord, "workspace" | "list" | "owner">): Promise<number>;
-}): MeetingTodos {
+}): Pick<MeetingTodos, "propose" | "visible"> {
   const { repository, memberships, events } = options;
   return {
     async visible(context, ids) {
@@ -63,7 +63,7 @@ export function meetingTodos(options: {
           else await events.publish(context, todoEvents.created.type, { item: record.id, list: record.list, state: "pending", by: record.createdBy.kind }, { subject: record.id });
           if (!previous || previous.owner !== holder) await options.notifications?.notify(context, {
             recipients: [holder], includeActor: true, app: "todos", category: "assignment", key: `minutes:${record.id}:pending:${holder}`,
-            resource: { type: "todos.item", id: record.id }, link: `/#/calendar/tasks/item/${record.id}`, title: { id: "todos.notify.proposed" },
+            resource: { type: TODO, id: record.id }, link: `/#/calendar/tasks/item/${record.id}`, title: { id: "todos.notify.proposed" },
           });
         }
         return actions.length;

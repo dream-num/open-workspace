@@ -63,7 +63,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
     anchor: { kind: "action", id: "0", at: 1000 }, available: true });
   assert.equal((await ok("minutes.summary.get", { summary }, bob)).structuredResult[0].todo, report.id);
   assert.notEqual((await app.capability("minutes.summary.propose", request, bob)).status, 200);
+  await app.database.access.removeGrant("default", "transcription.transcript", transcript, { kind: "user", id: "bob" });
+  assert.deepEqual((await ok("todos.item.get", { item: report.id }, bob)).source, { type: "minutes.summary", available: false });
   await ok("todos.item.assign", { item: forecast.id, to: "grace" });
+  assert.deepEqual((await pending(grace)).map((item: { id: string }) => item.id), [forecast.id]);
   await ok("todos.item.dismiss", { item: forecast.id }, grace);
   await ok("todos.item.dismiss", { item: report.id }, bob);
   await ok("minutes.summary.propose", request);
@@ -86,8 +89,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
   const nextMeeting = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port);
   const second = await ok("transcription.transcript.create", { recording: nextMeeting.recording });
   await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", { transcript: second.transcript })).state, "ready"), { timeout: 15000 });
+  // This separately proofread transcript includes the organizer's own named action as well as an unassigned one.
+  const proofread = await ok("transcription.transcript.get", second);
+  await ok("transcription.transcript.edit", { ...second, expectedRevision: proofread.revision, segmentId: "mic-1:2", text: "Ada will review the budget at noon." });
+  await script("gpt-4.1", { text: JSON.stringify({ items: [...notes.items, { kind: "action", text: "Review the budget", segments: ["mic-1:2"],
+    owner: { phrase: "Ada", segmentId: "mic-1:2" }, due: null }] }) });
   const generated = await ok("minutes.summary.generate", { transcript: second.transcript });
   await t.waitFor(async () => assert.equal((await pending(bob)).length, 1), { timeout: 15000 });
+  assert.deepEqual((await pending(ada)).map((item: { title: string }) => item.title).sort(), ["Prepare the staffing forecast", "Review the budget"]);
   const [nextReport] = await pending(bob);
   const latest = await ok("minutes.summary.get", generated);
   await ok("minutes.summary.edit", { ...generated, item: 0, expectedRevision: latest.revision, text: "Deliver the revised weekly report" });
@@ -100,6 +109,5 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
   await ok("todos.item.complete", { item: planned.id }, bob);
   assert.deepEqual((await ok("todos.item.list", { view: "done" }, bob)).items.map((item: { id: string }) => item.id), [planned.id]);
   await ok("recording.recording.delete", { recording });
-  assert.deepEqual((await ok("todos.item.get", { item: report.id }, bob)).source, { type: "minutes.summary", available: false });
   assert.notEqual((await app.capability("minutes.summary.get", { summary }, bob)).status, 200);
 });

@@ -1,6 +1,7 @@
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { createTimeService } from "@open-workspace/intl/time";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { BUSY_TIME } from "@open-workspace/server-core/busy";
 import { MEETING_MINUTES_SOURCE, MEETING_TODOS } from "@open-workspace/server-core/call-permissions";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -56,7 +57,7 @@ const texts = {
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
+    provides: [MEETING_TODOS], optional: [TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
   },
   start(server, services) {
@@ -93,7 +94,16 @@ export const todos: ServerModule = {
       });
     }
     services.provide(MEETING_TODOS, {
-      visible: async (context, ids) => await server.isOn(context.workspace) ? service.meetingTodos.visible(context, ids) : new Set(),
+      enabled: context => server.isOn(context.workspace),
+      async visible(context, ids) {
+        if (!await server.isOn(context.workspace)) return new Set();
+        const visible = await service.meetingTodos.visible(context, ids);
+        if (context.delegation || context.actor.agent) {
+          const registry = services.find(CAPABILITIES);
+          for (const id of visible) if (!registry || (await registry.check("todos.item.get", { item: id }, context)).refusal) visible.delete(id);
+        }
+        return visible;
+      },
       propose: (context, summary, source) => service.meetingTodos.propose(context, summary, async () => {
         if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Tasks is turned off.");
         return source();

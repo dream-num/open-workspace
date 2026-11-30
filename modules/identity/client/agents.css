@@ -11,6 +11,7 @@
 
 .ma-local { margin: 0 0 1.5rem; text-align: center; }
 .ma-agent > header { flex-wrap: wrap; }
+.ma-monogram { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--ow-color-surface-container, #f0f4f9); }
 .ma-agent > header > div { flex: 1 1 12rem; min-width: 0; }
 .ma-chip { flex: none; align-self: center; padding: .125rem .5rem; border-radius: .5rem; background: var(--ow-color-surface-container, #f0f4f9); color: var(--ow-color-on-surface-variant, #444746); font-size: .75rem; line-height: 1rem; white-space: nowrap; }
 .ma-chip[data-state="active"], .ma-chip[data-state="done"] { background: #c4eed0; color: #0d652d; }

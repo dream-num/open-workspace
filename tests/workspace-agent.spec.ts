@@ -143,6 +143,8 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await expect(still.locator(".cp-face-still svg")).toHaveCount(1);
   await expect(still.locator("canvas")).toHaveCount(0);
   await capability(request, "copilot.agent.update", { name: agent.name, expectedVersion: (await capability(request, "copilot.agent.get")).body.version });
+  await expect(page.locator(".ph-logo")).toHaveText(`Ask ${agent.name}`);
+  await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
 });
 
 test("the agent's rules show who set each, a rule the organization fixed overrides the person's choice with the reason, and what a level above forbids is not offered (WAT-05, WAT-23)", async ({ page, request }) => {

@@ -43,7 +43,7 @@ export async function personalSenders(entries: StoredNotification[], identity?: 
       const client = entry.title.params?.client;
       if (client === undefined ? !owned.has(entry.resource!.id) : client !== `agent:${agent.id}`) continue;
     }
-    senders.set(entry.id, { ...agent, state });
+    senders.set(entry.id, { id: agent.id, name: agent.name, state });
   }
   return senders;
 }

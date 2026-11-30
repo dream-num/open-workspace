@@ -14,7 +14,7 @@ Needs: W6.
 Needs: A1.1.
 
 1. Connections from presets, their keys sealed among the workspace's secrets (`SECRETS`), the test of a connection as an action of its own. Done
-2. Model lists fetched where a connection publishes one, capabilities from the module's catalog, corrections by an administrator. Done
+2. Model lists fetched where a connection publishes one, capabilities from the module's catalog, corrections by an administrator. OpenRouter discovery includes its dedicated speech and transcription models and uses its published capabilities for chat models. Done
 3. Defaults by kind. Done
 
 ## A1.3: Calls

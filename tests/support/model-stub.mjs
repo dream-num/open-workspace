@@ -87,6 +87,14 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
       if (url.pathname === "/v1/models" && request.method === "GET") {
         requests.push({ path: url.pathname, at: Date.now(), keyed });
         if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
+        if (url.searchParams.get("output_modalities") === "text,speech,transcription") {
+          return json(response, 200, { data: [
+            { id: "gpt-4.1" },
+            { id: "deepseek/deepseek-v4.1-flash-1017", architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] }, supported_parameters: ["tools", "structured_outputs", "reasoning"] },
+            { id: "google/gemini-3.8-flash-tts", context_length: 0, architecture: { output_modalities: ["speech"] } },
+            { id: "google/chirp-3", context_length: 0, architecture: { output_modalities: ["transcription"] } },
+          ] });
+        }
         return json(response, 200, { object: "list", data: STUB_MODELS.map((id) => ({ id, object: "model", created: 0, owned_by: "stub" })) });
       }
       if (request.method === "POST" && url.pathname === "/v1/audio/transcriptions") {

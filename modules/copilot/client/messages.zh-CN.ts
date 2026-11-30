@@ -236,7 +236,7 @@ export default {
   "copilot.followup.task": "审核跟进待办",
   "copilot.followup.to": "回复给 {recipients}",
   "copilot.followup.reply": "回复草稿",
-  "copilot.followup.review": "审核后发送",
+  "copilot.followup.review": "发送前审核",
   "copilot.private.notice": "来自我的智能体的消息",
   "copilot.agent.title": "你的智能体",
   "copilot.agent.intro": "你的智能体在智能助手中为你工作。给它起名字、选性格和形象。它拥有的权限绝不会超过你。",

@@ -4,6 +4,7 @@ import { platformAgentRunTask, platformAgentRunTaskSchema, type PlatformAgentRun
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { askedInPerson, CAPABILITIES, contextFor, fingerprintOf } from "@open-workspace/server-core/capabilities";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -22,7 +23,7 @@ import { stopWaitingRun } from "./chat-platform-task-page.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
-export const platformAgentRunServices = [AGENT_RUNS, MEMBERSHIPS, CONFIGURATION];
+export const platformAgentRunServices = [AGENT_RUNS, AGENT_ACCOUNTS, MEMBERSHIPS, CONFIGURATION];
 const verifiedMention = Symbol("received platform mention");
 const signedOnly = "Only Identity's signed mention hand-over can start this task.";
 
@@ -31,6 +32,7 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
   const events = services.find(EVENTS), tasks = services.find(TASKS), registry = services.find(CAPABILITIES);
   const identity = services.get(IDENTITY), runs = services.find(AGENT_RUNS), memberships = services.find(MEMBERSHIPS);
   const grants = services.find(PLATFORM_GRANT_REPOSITORY);
+  const agents = services.find(AGENT_ACCOUNTS);
   if (!store || !grants || !platforms || !events || !tasks || !registry) return;
 
   const clock = services.find(TIME), sendPrivate = services.find(CHAT_PRIVATE_SEND), settings = services.find(CONFIGURATION);
@@ -109,7 +111,7 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
       if (!connector) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
       const hours = await settings?.value<number>(platformTaskInputHours.key, { organization: context.workspace }) ?? platformTaskInputHours.default;
       try {
-        await reportPlatformRun(runs, run, tasks, store, grants, now, original.row.id, connector, original.mention, server.config.url, hours * 3_600_000);
+        await reportPlatformRun(runs, run, tasks, store, grants, now, original.row.id, connector, original.mention, server.config.url, hours * 3_600_000, agents);
       } catch (error) {
         if (error instanceof RetryLater || !sendPrivate || !connector.supports.privateReplies) throw error;
         // Only a still-linked speaker whose item ended during this run receives a private consent notice.

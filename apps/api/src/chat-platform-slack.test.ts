@@ -78,6 +78,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Slack m
   await turnOnWithDefaults((id, input) => ws.capability(id, input, admin), ["copilot.assistant"]);
   // Ada's own rule: her agent proposes every change, so the write below waits for her.
   await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "suggest", expectedVersion: 0 }, ada);
+  const initial = await ok<{ version: number }>("copilot.agent.get", {}, ada);
+  let agent = await ok<{ name: string; version: number }>("copilot.agent.update", { name: "Juniper", expectedVersion: initial.version }, ada);
 
   const created = await ok<{ installation: { id: string; requestUrl: string } }>(chatPlatformCapabilities.create.id, { platform: "slack", installation: mention.team_id, appName: "Workspace bot" }, admin);
   const installation = created.installation;
@@ -126,7 +128,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Slack m
     await until(async () => (await ws.database.work.tasks.get(task.id))?.state === "waiting" || undefined, "the waiting task kept its worker");
     const shown = await until(async () => sent.slice(before).find(message => message.text.includes("#/platform-task/")), "the thread did not get the waiting state");
     assert.equal(shown.channel, mention.event.channel);
-    assert.ok(shown.text.includes(origin + "/#/platform-task/" + encodeURIComponent(task.id)));
+    assert.equal(shown.text, `${agent.name} is waiting for your input in Open Workspace. ${origin}/#/platform-task/${encodeURIComponent(task.id)}`);
+    if (channel === "http") agent = await ok("copilot.agent.update", { name: "Clover", expectedVersion: agent.version }, ada);
     assert.deepEqual(await folders(), allow ? [] : ["Quarterly review http"]);
 
     const decided = await call(taskOps.answer.id, { id: task.id, ask: waiting.ask, allow });
@@ -144,7 +147,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Slack m
     assert.equal(answers[0].thread_ts, thread);
     assert.ok(posts.every(message => message.channel === mention.event.channel && !message.text.includes(waiting.question!) && !message.text.includes(waiting.ask!)));
     const states = posts.filter(message => message.method === "/api/chat.update").map(message => message.text);
-    assert.ok(states.includes("Your Workspace Agent finished the task."), JSON.stringify(states));
+    assert.ok(states.includes(`${agent.name} finished the task.`), JSON.stringify(states));
     assert.deepEqual(await folders(), allow ? [name] : ["Quarterly review http"]);
     // A decided approval is not decided again.
     const again = channel === "http" ? await ws.capability(taskOps.answer.id, { id: task.id, ask: waiting.ask, allow }, ada) : undefined;
@@ -175,7 +178,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Slack m
     assert.deepEqual(await folders(), ["Quarterly review http"]);
     const states = sent.slice(before).filter(message => message.method === "/api/chat.update").map(message => message.text);
     // From the task page the bot's task shows the cancellation in the thread; from the task list the task ends at once.
-    assert.equal(states.at(-1) === "Your Workspace Agent task was cancelled.", channel === "http", JSON.stringify(states));
+    assert.equal(states.at(-1) === `The task for ${agent.name} was cancelled.`, channel === "http", JSON.stringify(states));
   });
   const serialized = JSON.stringify([sent, await ws.database.work.tasks.list({ workspace: "default", limit: 200 }), await ws.database.work.audit.list({ workspace: "default", limit: 200 })]);
   assert.ok(!serialized.includes(botToken) && !serialized.includes(testSecret), "a Slack credential escaped");

@@ -75,6 +75,12 @@ export const CHAT_USE = "copilot.chat";
 export class NoTaskModel extends Error {}
 /** OpenAI's published limit of tools in one request; a catalog larger than it is cut, the open app's first. */
 const MAX_TOOLS = 128;
+// Everyday file names differ from the nouns in Office capability IDs.
+const officeKindsInSpeech: [string, RegExp][] = [
+  ["sheet", /\b(?:spreadsheets?|workbooks?|sheets?|excel|xlsx?)\b|\u8868\u683c|\u5de5\u4f5c[\u8868\u7c3f]/iu],
+  ["slide", /\b(?:presentations?|slides?|decks?|powerpoint|pptx?)\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f/iu],
+  ["board", /\b(?:whiteboards?|boards?|diagrams?)\b|[\u753b\u767d]\u677f|\u5173\u7cfb\u56fe/iu],
+];
 /** How much of a tool's answer the model reads, in characters. */
 const TOOL_TEXT = 16_000;
 /** How many earlier turns of the conversation a run is given. */
@@ -402,6 +408,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // "summary" and "summarize"; descriptions are left out, since their common words would name every tool.
     const stems = (text: string) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((word) => word.slice(0, 5)));
     const asked = stems(live.record.prompt);
+    const documentKinds = officeKindsInSpeech.filter(([, match]) => match.test(live.record.prompt)).map(([kind]) => kind);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
@@ -413,6 +420,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const first = (entry: CatalogEntry) => {
       if (entry.administrative) return named(entry) ? 4 : 5;
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
+      if (crowded && documentKinds.length && entry.module === "office" &&
+          (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.

@@ -1,10 +1,10 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredNotice, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "./repository.ts";
 
 /* Conversations and runs in memory: the repository's second implementation, for tests. */
 export function memoryCopilot(): CopilotRepository {
   let state = {
-    sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>(), agents: new Map<string, StoredAgent>(), notes: new Map<string, StoredNote>(),
+    notices: new Map<string, Map<string, StoredNotice>>(), sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>(), agents: new Map<string, StoredAgent>(), notes: new Map<string, StoredNote>(),
     work: new Map<string, StoredWork>(), inbox: new Map<string, StoredInboxItem>(),
     activity: new Map<string, StoredActivity>(), failures: new Map<string, StoredFailure>(),
     skills: new Map<string, StoredSkill>(), skillStates: new Map<string, StoredSkillState>(),
@@ -14,6 +14,20 @@ export function memoryCopilot(): CopilotRepository {
   const copy = <T>(value: T): T => structuredClone(value);
   let queue = Promise.resolve();
   const store: CopilotRepository = {
+    async addNotice(workspace, session, notice) {
+      const thread = key(workspace, session);
+      if (!state.sessions.has(thread)) throw new WorkspaceError("not_found", "There is no such conversation.");
+      const notices = state.notices.get(thread) ?? new Map<string, StoredNotice>();
+      if (notices.has(notice.id)) return false;
+      notices.set(notice.id, copy(notice));
+      state.notices.set(thread, notices);
+      return true;
+    },
+    async notices(workspace, session, limit) {
+      return [...(state.notices.get(key(workspace, session))?.values() ?? [])]
+        .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)).slice(0, limit).map(copy);
+    },
+    async notice(workspace, session, id) { return copy(state.notices.get(key(workspace, session))?.get(id)); },
     async putSession(session) {
       const previous = state.sessions.get(key(session.workspace, session.id));
       if (previous && previous.user !== session.user) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
@@ -26,6 +40,7 @@ export function memoryCopilot(): CopilotRepository {
     },
     async removeSession(workspace, id, user) {
       if (state.sessions.get(key(workspace, id))?.user !== user) return false;
+      state.notices.delete(key(workspace, id));
       const had = state.sessions.delete(key(workspace, id));
       for (const [at, run] of state.runs) if (run.workspace === workspace && run.session === id) state.runs.delete(at);
       return had;

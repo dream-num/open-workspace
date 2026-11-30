@@ -7,6 +7,7 @@ import type { CapabilityRegistry } from "@open-workspace/server-core/capabilitie
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import { contentDigest } from "@open-workspace/server-core/requests";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
 import { TODO, todoEvents, type TodoView } from "./definitions.ts";
 import type { TodoAgentWork, TodoRecord, TodoRepository, TodoStore } from "./repository.ts";
@@ -48,8 +49,10 @@ export function todoAgentWork(options: {
     const { run, file } = work;
     const { state, error, request } = await progress(work);
     const readable = file && registry && !(await registry.check("office.doc.read", { id: file }, context)).refusal;
+    const accepted = readable && state === "accepted" && work.acceptedDigest
+      ? { acceptedDigest: work.acceptedDigest, acceptedLink: `/d/${encodeURIComponent(file)}?review=${work.acceptedDigest}` } : {};
     return { ...(record.state === "open" && state === "failed" && installed() && { canDelegate: true }),
-      agentWork: { state, ...(run && { run }), ...(readable && { file }), ...(error && { error }), ...(request && { request }) } };
+      agentWork: { state, ...(run && { run }), ...(readable && { file }), ...accepted, ...(error && { error }), ...(request && { request }) } };
   }
   async function save(store: TodoStore, context: ExecutionContext, todo: TodoRecord, work: TodoAgentWork) {
     const next = { ...todo, agentWork: work, version: todo.version + 1, updatedAt: options.now() };
@@ -71,18 +74,21 @@ export function todoAgentWork(options: {
     const priorWork = current?.owner === context.actor.id ? current.agentWork : undefined;
     const prior = priorWork && await progress(priorWork);
     const reviewedFile = decision !== "delegate" && priorWork?.state === "in_review" ? priorWork.file : undefined;
-    if (reviewedFile) await registry.execute("office.doc.read", { id: reviewedFile }, context);
+    const reviewedText = reviewedFile ? await registry.execute("office.doc.read", { id: reviewedFile }, context) : undefined;
     return repository.atomically(async store => {
       const record = await store.todo(context.workspace, input.item);
       if (!record || record.owner !== context.actor.id) throw new WorkspaceError("not_found", "There is no such to-do in your own list.");
-      if (record.state !== "open") throw new WorkspaceError("conflict", "Confirm the to-do before giving it to your agent.");
       const previous = record.agentWork;
       if (previous?.requestVersion === input.expectedVersion && previous.decision === decision &&
         (decision === "accept" || previous.requestText === requestText)) return record;
+      if (record.state !== "open") throw new WorkspaceError("conflict", "Confirm the to-do before giving it to your agent.");
       if (record.version !== input.expectedVersion) throw stale();
       if (decision === "delegate" ? previous && (previous.attempt !== priorWork?.attempt || prior?.state !== "failed")
         : !reviewedFile || previous?.state !== "in_review" || previous.file !== reviewedFile) throw stale();
-      if (decision === "accept" && previous) return save(store, context, record, { ...previous, state: "accepted", decision, requestVersion: record.version });
+      if (decision === "accept" && previous) {
+        if (typeof reviewedText !== "string") throw stale();
+        return save(store, context, record, { ...previous, state: "accepted", decision, requestVersion: record.version, acceptedDigest: contentDigest(reviewedText) });
+      }
       const attempt = randomUUID();
       const work: TodoAgentWork = {
         person: record.owner, attempt, decision, requestVersion: record.version, state: "queued",

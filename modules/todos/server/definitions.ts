@@ -51,7 +51,7 @@ export interface TodoView {
   source?: SourceView;
   sourceChanged?: boolean;
   canDelegate?: boolean;
-  agentWork?: Pick<TodoAgentWork, "state" | "run" | "file"> & { error?: string; request?: string };
+  agentWork?: Pick<TodoAgentWork, "state" | "run" | "file" | "acceptedDigest"> & { error?: string; request?: string; acceptedLink?: string };
   createdBy: TodoCreator;
   createdAt: Instant;
   updatedAt: Instant;
@@ -130,6 +130,8 @@ export const todoSchema: JsonSchema = {
     canDelegate: { type: "boolean", description: "The owner may ask their personal agent for a private editable draft." },
     agentWork: { type: "object", additionalProperties: false, required: ["state"], properties: {
       state: { type: "string", enum: ["queued", "working", "in_review", "accepted", "failed"] }, run: { type: "string" }, file: { type: "string" }, error: { type: "string" }, request: { type: "string" },
+      acceptedDigest: { type: "string", pattern: "^[a-f0-9]{64}$", description: "SHA-256 of the UTF-8 document text the employee accepted." },
+      acceptedLink: { type: "string", description: "The report link with the employee's accepted content digest, available to its owner while they can read the file." },
     } },
     createdBy: {
       type: "object", required: ["kind", "id"], description: "Who made it: a person, a person's Workspace Agent, or an app working for a person.",

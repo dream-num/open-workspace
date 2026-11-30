@@ -85,7 +85,7 @@ Needs: V1 (the shared voice input and the voice service), M1.
 4. The composer: the shared voice input with `chat.voice`, in place of Send on a phone, the choice between text and a voice message, the recorder; the voice message in the timeline with play and its transcript
 5. Left for later steps, each under [Open](DESIGN.md#open): the shorter keeping of recordings, transcripts as tasks, Opus, voice in encrypted conversations
 
-Proves: VAT-04, VAT-09, VAT-11, VAT-15 and VAT-17 of [the voice requirements](../../docs/requirements-voice-input.md#5-acceptance-scenarios), in `server/voice.test.ts`, `apps/api/src/chat-voice.test.ts` on both databases and `tests/chat-voice.spec.ts`. VAT-17's "quoted" waits for quoting.
+Proves: VAT-04, VAT-09, VAT-11, VAT-15 and VAT-17 of [the voice requirements](../../docs/requirements-voice-input.md#5-acceptance-scenarios), in `server/voice.test.ts`, `apps/api/src/chat-voice.test.ts` on both databases and `tests/chat-voice.spec.ts`. The CHAT-014 browser case covers a quoted reply in the conversation and in a thread.
 
 ## Optional integration pilots after the first release
 

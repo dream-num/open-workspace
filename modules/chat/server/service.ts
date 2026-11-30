@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
-  type AnswerKept, type ChatAuthor, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  quoteOf, type MessageQuote, type AnswerKept, type ChatAuthor, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SpaceSettings, type ThreadState,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
@@ -10,6 +10,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
+import { agentCall } from "@open-workspace/server-core/agents";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { confirmedActOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -84,6 +85,12 @@ export function createChat(deps: ChatDeps) {
   const transcribing = new Set<Promise<void>>();
   /** Messages sent in the last minute, by person: the rate limit of CHAT-015. */
   const recent = new Map<string, number[]>();
+
+  async function quotedEvent(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string, thread?: string) {
+    const source = await oneMessage(context, conversation, member, id);
+    if (source.removedAt || source.notice || (source.thread !== (thread ?? "") && source.id !== thread)) throw messageNotFound();
+    return source.eventId;
+  }
 
   // ---------------------------------------------------------------------------------------------------------------
   // People and who belongs.
@@ -256,19 +263,48 @@ export function createChat(deps: ChatDeps) {
   const visibleMentions = (message: StoredMessage, record?: ProviderMessage) =>
     record?.mentions.filter(({ ref }) => ref.kind !== "person" || message.mentions.includes(ref.id)) ?? [];
 
+  // Resolve quoted event ids in a batch. Their content comes from the current source, including edits and transcripts.
+  async function messageQuotes(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, eventIds: string[]) {
+    const quotes = new Map<string, MessageQuote>();
+    if (!eventIds.length || !conversation.room) return quotes;
+    let sources = (await repository.messagesByEvents(context.workspace, eventIds)).filter(source =>
+      source.conversation === conversation.id && source.position >= member.firstPosition && !source.removedAt && !source.notice);
+    if (agentCall(context) || context.flowStep) {
+      // A grant on one message alone must not open the message it happens to quote.
+      const checks = await Promise.all(sources.map(source => deps.registry?.check("chat.message.get", { conversation: conversation.id, message: source.id }, context)));
+      sources = sources.filter((_, index) => checks[index] && !checks[index].refusal);
+    }
+    if (!sources.length) return quotes;
+    const events = await provider.read(context.workspace, conversation.room, sources.map(source => source.editEvent ?? source.eventId)).catch(() => new Map<string, ProviderEvent>());
+    const mentions = sources.flatMap(source => visibleMentions(source, contentOf(events.get(source.editEvent ?? source.eventId))));
+    const [people, names] = await Promise.all([
+      peopleOf(context.workspace, sources.flatMap(source => [source.sender, ...source.mentions])),
+      referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined),
+    ]);
+    for (const source of sources) {
+      const record = contentOf(events.get(source.editEvent ?? source.eventId));
+      if (!record) continue;
+      const { text } = displayMentions(record.text, visibleMentions(source, record), people, names);
+      quotes.set(source.eventId, quoteOf({ ...source, text, sender: authorOf(people, source) }));
+    }
+    return quotes;
+  }
+
   async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, stored: StoredMessage[]): Promise<ChatMessage[]> {
     if (!stored.length) return [];
     const { workspace } = context;
     const readable = stored.filter((message) => !message.removedAt && !message.notice);
     const contents = conversation.room
-      ? await provider.read(workspace, conversation.room, readable.map((message) => message.editEvent ?? message.eventId)).catch(() => new Map<string, ProviderEvent>())
+      ? await provider.read(workspace, conversation.room, readable.flatMap(message => message.editEvent ? [message.eventId, message.editEvent] : [message.eventId])).catch(() => new Map<string, ProviderEvent>())
       : new Map<string, ProviderEvent>();
     const roots = stored.filter((message) => !message.thread && !message.notice).map((message) => message.id);
-    const [threads, unread, follows, reactions] = await Promise.all([
+    const quoteIds = readable.flatMap(message => contentOf(contents.get(message.eventId))?.quote ?? []);
+    const [threads, unread, follows, reactions, quotes] = await Promise.all([
       repository.threads(workspace, conversation.id, roots, member.firstPosition),
       repository.threadUnread(workspace, context.actor.id, conversation.id, roots, member.firstPosition),
       repository.follows(workspace, context.actor.id, conversation.id),
       repository.reactions(workspace, stored.map((message) => message.id)),
+      messageQuotes(context, conversation, member, [...new Set(quoteIds)]),
     ]);
     const people = await peopleOf(workspace, [
       ...stored.filter((message) => !message.app).map((message) => message.sender), ...readable.flatMap((message) => message.mentions), ...threads.flatMap((thread) => thread.repliers),
@@ -286,6 +322,10 @@ export function createChat(deps: ChatDeps) {
     })));
     return stored.map((message): ChatMessage => {
       const record = contentOf(contents.get(message.editEvent ?? message.eventId));
+      const quoted = contentOf(contents.get(message.eventId))?.quote;
+      const preview = quoted && quotes.get(quoted);
+      const quote: MessageQuote | undefined = !quoted ? undefined : preview && preview.state === "available" &&
+        ((preview.thread ?? "") === message.thread || preview.message === message.thread) ? preview : { state: "unavailable" };
       const thread = threads.find((entry) => entry.root === message.id);
       const own = unread.find((entry) => entry.root === message.id);
       const following = follows.find((entry) => entry.thread === message.id);
@@ -300,6 +340,7 @@ export function createChat(deps: ChatDeps) {
       return {
         id: message.id, conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), position: message.position,
         sender: authorOf(people, message), sentAt: message.sentAt,
+        ...(!removed && quote && { quote }),
         ...(!removed && forwardSources.has(message.id) && { forwarded: forwardSources.get(message.id) }),
         ...(removed || !record ? { text: "", mentions: [] } : displayMentions(record.text, visibleMentions(message, record), people, names)),
         ...(!removed && message.app?.task && message.app.state ? { task: {
@@ -1056,7 +1097,7 @@ export function createChat(deps: ChatDeps) {
       return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
     },
 
-    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post, including a guest in a space that allows them.
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
@@ -1076,7 +1117,8 @@ export function createChat(deps: ChatDeps) {
         root = await oneMessage(context, conversation, member, input.thread);
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
-      const message: ProviderMessage = { id, ...draft, ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
+      const quote = input.quote && await quotedEvent(context, conversation, member, input.quote, input.thread);
+      const message: ProviderMessage = { id, ...draft, ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, authorize);
       await projectOwn(context, conversation, sent);
       return service.message(context, { conversation: conversation.id, message: id });
@@ -1086,7 +1128,7 @@ export function createChat(deps: ChatDeps) {
      * Sends a voice message (VOI-033): the recording goes to the provider's media store, the message to the timeline
      * or a thread like any other, and its transcript follows in the background where a speech model serves the use.
      */
-    async sendVoice(context: ExecutionContext, input: RecordingInput & { conversation: string; thread?: string; id?: string }) {
+    async sendVoice(context: ExecutionContext, input: RecordingInput & { conversation: string; thread?: string; quote?: string; id?: string }) {
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       const existing = await repository.message(context.workspace, id);
@@ -1102,6 +1144,7 @@ export function createChat(deps: ChatDeps) {
         root = await oneMessage(context, conversation, member, input.thread);
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
+      const quote = input.quote && await quotedEvent(context, conversation, member, input.quote, input.thread);
       // Asked before anything is kept, so that the message says from the start whether a transcript is coming.
       const heard = models ? (await models.available(CHAT_VOICE_MESSAGE_USE, context).catch(() => undefined))?.state === "ready" : false;
       const media = await provider.putMedia(context.workspace, context.actor.id, { bytes: recording.bytes, mediaType: recording.mediaType, name: recordingName(recording.mediaType) });
@@ -1109,7 +1152,7 @@ export function createChat(deps: ChatDeps) {
         media, mediaType: recording.mediaType, size: recording.bytes.byteLength, seconds: recording.seconds, waveform: recording.waveform,
         ...(recording.language ? { language: recording.language } : {}), transcript: heard ? "pending" : "none",
       };
-      const message: ProviderMessage = { id, text: "", mentions: [], everyone: false, files: [], voice, ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context) };
+      const message: ProviderMessage = { id, text: "", mentions: [], everyone: false, files: [], voice, ...(quote && { quote }), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context) };
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
       await projectOwn(context, conversation, sent);
       if (heard && sent.message.voice?.media === media) {

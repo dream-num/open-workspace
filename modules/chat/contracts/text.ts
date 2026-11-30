@@ -4,7 +4,8 @@ import { mentionRefSchema, type MentionRef } from "@open-workspace/core/mention"
 /*
  * A message's text and how it is shown (CHAT-010, CHAT-015). The text is kept as people type it, with the marks of
  * Google Chat's formatting: *bold*, _italic_, ~strikethrough~, `code`, a block of code between ``` lines, lines
- * starting "- " or "1. " as lists, and web addresses as links. It is shown from this fixed set and never as HTML from
+ * starting "- " or "1. " as lists, and web addresses as links. Paired BBCode tags can explicitly format part of a word.
+ * It is shown from this fixed set and never as HTML from
  * the sender: `blocks` turns it into a tree a page draws with its own elements. A mention is a reference
  * by id with the place of its text in the message, never the text alone (CHAT-011).
  */
@@ -41,6 +42,29 @@ const LINK = /\bhttps?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}]/g;
 /** The marks that wrap a span, and what each makes. */
 const marks: Record<string, "bold" | "italic" | "strike"> = { "*": "bold", _: "italic", "~": "strike" };
 
+const openingBoundary = (char: string | undefined) => char === undefined || /[\s([{"']/.test(char);
+const closingBoundary = (char: string | undefined) => char === undefined || /[\s.,;:!?)\]}"']/.test(char);
+
+/** BBCode's fixed inline tags distinguish an explicitly formatted span within a word from ordinary punctuation. */
+export const inlineTags = {
+  "*": { open: "[b]", close: "[/b]" }, _: { open: "[i]", close: "[/i]" },
+  "~": { open: "[s]", close: "[/s]" }, "`": { open: "[code]", close: "[/code]" },
+} as const;
+export type InlineMark = keyof typeof inlineTags;
+const tags = Object.entries(inlineTags);
+
+export function inlineDelimiters(text: string, start: number, end: number, mark: InlineMark): { open: string; close: string } {
+  return openingBoundary(text[start - 1]) && closingBoundary(text[end])
+    ? { open: mark, close: mark } : inlineTags[mark];
+}
+
+export function hasInlineTag(text: string, at: number, tag: string) {
+  if (at < 0 || !text.startsWith(tag, at)) return false;
+  let slashes = 0;
+  while (at > 0 && text[--at] === "\\") slashes++;
+  return slashes % 2 === 0;
+}
+
 /** Parses one line or a run of lines without blocks, given which parts are mentions. */
 function inline(text: string, offset: number, mentions: Mention[], everyone: boolean): Inline[] {
   // Mentions, the everyone mention and links are cut out first: their text is not read for marks.
@@ -49,7 +73,7 @@ function inline(text: string, offset: number, mentions: Mention[], everyone: boo
   for (const mention of mentions) {
     const start = mention.start - offset;
     const end = start + mention.length;
-    if (start >= 0 && end <= text.length) pieces.push({ start, end, node: { type: "mention", ref: mention.ref, text: text.slice(start, end) } });
+    if (start >= 0 && end > start && end <= text.length) pieces.push({ start, end, node: { type: "mention", ref: mention.ref, text: text.slice(start, end) } });
   }
   if (everyone) {
     for (let at = text.indexOf(EVERYONE); at >= 0; at = text.indexOf(EVERYONE, at + EVERYONE.length)) {
@@ -61,42 +85,61 @@ function inline(text: string, offset: number, mentions: Mention[], everyone: boo
     pieces.push({ start, end: start + found[0].length, node: { type: "link", href: found[0], text: found[0] } });
   }
   pieces.sort((left, right) => left.start - right.start);
-  const kept: Piece[] = [];
-  for (const piece of pieces) if (!kept.length || piece.start >= kept[kept.length - 1].end) kept.push(piece);
-  const out: Inline[] = [];
-  let at = 0;
-  for (const piece of kept) {
-    if (piece.start > at) out.push(...marked(text.slice(at, piece.start)));
-    out.push(piece.node);
-    at = piece.end;
+  const kept = new Map<number, Piece>();
+  let end = 0;
+  for (const piece of pieces) {
+    if (piece.start < end) continue;
+    kept.set(piece.start, piece);
+    end = piece.end;
   }
-  if (at < text.length) out.push(...marked(text.slice(at)));
-  return out;
+  return marked(text, kept, 0, text.length);
 }
 
 /** Applies the marks to plain text: code first, whose content is literal, then the others, which may nest. */
-function marked(text: string): Inline[] {
+function marked(text: string, pieces: Map<number, { end: number; node: Inline }>, start: number, end: number): Inline[] {
   const out: Inline[] = [];
   let plain = "";
   const flush = () => { if (plain) out.push({ type: "text", text: plain }); plain = ""; };
-  for (let at = 0; at < text.length;) {
-    const char = text[at];
+  for (let at = start; at < end;) {
+    const piece = pieces.get(at);
+    if (piece) {
+      flush();
+      if (piece.node.type === "link" && piece.end > end) {
+        const href = text.slice(at, end);
+        out.push({ type: "link", href, text: href });
+      } else out.push(piece.node);
+      at = piece.end;
+      continue;
+    }
+    const tag = text[at] === "[" ? tags.find(([, tag]) => hasInlineTag(text, at, tag.open)) : undefined;
+    const char = tag?.[0] ?? text[at];
+    const body = at + (tag?.[1].open.length ?? 1);
     // A mark opens at a word's start and closes at a word's end, as in Google Chat: "2*3*4" stays as it is.
-    const opens = (char === "`" || char in marks) && (at === 0 || /[\s([{"']/.test(text[at - 1])) && at + 1 < text.length && !/\s/.test(text[at + 1]);
+    const opens = (char === "`" || char in marks) && (tag || at === start || openingBoundary(text[at - 1])) && body < end && !/\s/.test(text[body]);
     if (opens) {
-      let close = at + 1;
-      for (; close < text.length; close++) {
-        if (text[close] === char && !/\s/.test(text[close - 1]) && (close + 1 === text.length || /[\s.,;:!?)\]}"']/.test(text[close + 1]))) break;
+      let close = body;
+      for (; close < end; close++) {
+        const inside = pieces.get(close);
+        if (inside && char !== "`") {
+          const last = Math.min(inside.end, end) - 1;
+          // A URL may contain ordinary marks. A closing tag can also end the link.
+          const delimiter = tag && inside.node.type === "link" ? text.indexOf(tag[1].close, close) : -1;
+          close = delimiter >= 0 && delimiter <= last ? delimiter : last;
+          if (inside.node.type !== "link") continue;
+        }
+        const closes = tag
+          ? close + tag[1].close.length <= end && hasInlineTag(text, close, tag[1].close)
+          : text[close] === char && (close + 1 === end || closingBoundary(text[close + 1]));
+        if (closes && !/\s/.test(text[close - 1])) break;
       }
-      if (close < text.length && close > at + 1) {
+      if (close < end && close > body) {
         flush();
-        const inside = text.slice(at + 1, close);
-        out.push(char === "`" ? { type: "code", text: inside } : { type: marks[char], children: marked(inside) });
-        at = close + 1;
+        out.push(char === "`" ? { type: "code", text: text.slice(body, close) } : { type: marks[char], children: marked(text, pieces, body, close) });
+        at = close + (tag?.[1].close.length ?? 1);
         continue;
       }
     }
-    plain += char;
+    plain += text[at];
     at++;
   }
   flush();
@@ -151,9 +194,14 @@ export function blocks(text: string, mentions: Mention[] = [], everyone = false)
   return out;
 }
 
+function inlineText(nodes: Inline[]): string {
+  return nodes.map((node) => "children" in node ? inlineText(node.children) : node.text).join("");
+}
+
 /** The text without its marks, on one line: for a conversation's last message in a list, or a notification. */
 export function snippet(text: string, length = 140): string {
-  const plain = text.replace(/```/g, "").replace(/(^|\s)[*_~`](\S(?:.*?\S)?)[*_~`](?=\s|$|[.,;:!?])/g, "$1$2").replace(/\s+/g, " ").trim();
+  const source = tags.some(([, tag]) => text.includes(tag.open)) ? inlineText(inline(text, 0, [], false)) : text;
+  const plain = source.replace(/```/g, "").replace(/(^|\s)[*_~`](\S(?:.*?\S)?)[*_~`](?=\s|$|[.,;:!?])/g, "$1$2").replace(/\s+/g, " ").trim();
   return plain.length > length ? `${plain.slice(0, length - 1)}…` : plain;
 }
 

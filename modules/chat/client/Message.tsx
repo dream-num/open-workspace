@@ -1,4 +1,5 @@
 import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
+import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
 import { displayDate } from "@open-workspace/client-core/model";
@@ -195,6 +196,7 @@ export interface MessageActions {
   edit?(message: ChatMessage): void;
   remove?(message: ChatMessage): void;
   cancelTask(message: ChatMessage, task: string): Promise<void>;
+  quote?(message: ChatMessage): void;
   forward?(message: ChatMessage): void;
   copyLink(message: ChatMessage): void;
 }
@@ -271,8 +273,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);
-  return <article className={`ch-message ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={actions.translate && readable ? 0 : undefined} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
+  return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
+    tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
@@ -281,16 +283,19 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
       </div>}
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
-        {message.forwarded && <p className="ch-forward-origin">
-          {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,
-            time: displayDate(message.forwarded.sentAt, locale, { dateStyle: "medium", timeStyle: "short" }) })}
-          {message.forwarded.source && <> <a href={`#${chatRoute(message.forwarded.source)}`}>{t("chat.forward.original")}</a></>}
-        </p>}
-        {message.voice && !app ? <VoiceMessage message={message}/>
-          : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
-          : app ? message.text && <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
-          : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
-          : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
+        <div className={!app && !message.voice && !message.unavailable && (message.text || message.quote) ? "ch-bubble" : undefined}>
+          {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
+          {message.forwarded && <p className="ch-forward-origin">
+            {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,
+              time: displayDate(message.forwarded.sentAt, locale, { dateStyle: "medium", timeStyle: "short" }) })}
+            {message.forwarded.source && <> <a href={`#${chatRoute(message.forwarded.source)}`}>{t("chat.forward.original")}</a></>}
+          </p>}
+          {message.voice && !app ? <VoiceMessage message={message}/>
+            : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
+            : app ? message.text && <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
+            : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
+            : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
+        </div>
         {translation && readable && <TranslationToggle from={translation.from} original={original} onToggle={() => setOriginal(!original)}/>}
         {asking && !translation && <div className="ch-translation">
           {asking === "loading" ? <p role="status">{t("chat.translating")}</p> : <p role="alert">{asking.error}</p>}
@@ -308,14 +313,21 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {children}
     </div>
     {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")}>
+      {["👍", "❤️", "🎉"].map((emoji) => {
+        const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
+        const label = t("chat.quickReaction", { emoji });
+        return <button key={emoji} type="button" aria-label={label} title={label} aria-pressed={pressed}
+          onClick={() => actions.react(message, emoji, !pressed)}>{emoji}</button>;
+      })}
       <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => setReacting(!reacting)}><SmilePlus size={18}/></button>
       {canTranslate && <button type="button" disabled={asking === "loading"} aria-label={t("chat.translateMessage")} title={t("chat.translateMessage")}
         onClick={() => void translate()}><Globe size={18}/></button>}
       {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
       {mine && actions.edit && !message.voice && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
       {(mine || manager) && actions.remove && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>}
-      {actions.forward && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
-        <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>
+      {(actions.quote || actions.forward) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
+        {actions.quote && <button type="button" onClick={() => actions.quote!(message)}><Reply size={18}/>{t("chat.quote.action")}</button>}
+        {actions.forward && <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>}
       </Popover>}
       <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink(message)}><LinkIcon size={18}/></button>
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}

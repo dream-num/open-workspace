@@ -124,11 +124,12 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(actsOf("mailfixture.provider.point"), [{ act: "edit", resource: "test.fixture" }]);
   const conditions = (id: string) => actsOf(id)
     .filter(entry => entry.when !== undefined).map(({ act, when }) => [act, when]);
-  assert.deepEqual(conditions("chat.message.send"), [["reply", "thread"]]);
+  for (const id of ["chat.message.send", "chat.voice.send"]) {
+    assert.deepEqual(conditions(id), [["read", "quote"], ["reply", "thread"]], id);
+  }
   assert.deepEqual(conditions("chat.message.list"), [["read", "thread"]]);
   assert.deepEqual(actsOf("chat.message.list").filter(entry => entry.unless !== undefined).map(({ act, resource, unless }) => [act, resource, unless]),
     [["read", "chat.conversation", "thread"]]);
-  assert.deepEqual(conditions("chat.voice.send"), [["reply", "thread"]]);
   assert.deepEqual(conditions("chat.conversation.create"), [["add_member", "people"]]);
   assert.deepEqual(conditions("calendar.event.create"), [["change_guests", "attendees"], ["send_invitation", "attendees"]]);
   assert.deepEqual(conditions("calendar.event.update"), [

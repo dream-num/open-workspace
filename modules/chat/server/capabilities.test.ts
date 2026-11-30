@@ -24,13 +24,17 @@ test("Chat grants posting a file link separately from sharing the file", () => {
     assert.equal(acts(id)?.[0].undo, undefined, id);
   }
   const send = acts("chat.message.send");
+  const quote = { act: "read", resource: "chat.message", target: "quote", when: "quote" };
   const post = { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove", unless: "thread" };
   const reply = { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" };
   assert.deepEqual(selectCapabilityActs(send, {}), [post]);
   // A reply asks for its thread alone, so an item on one thread covers replying there (AGP-085).
   assert.deepEqual(selectCapabilityActs(send, { thread: "parent" }), [reply]);
+  assert.deepEqual(selectCapabilityActs(send, { quote: "source" }), [quote, post]);
+  assert.deepEqual(selectCapabilityActs(send, { quote: "source", thread: "parent" }), [quote, reply]);
   // A voice message into a thread is a reply there too; reading, replying and adding members are apart (AGP-025).
   assert.deepEqual(acts("chat.voice.send"), [
+    quote,
     { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people", "outside"], undo: "chat.message.remove" },
     reply,
     { act: "spend", resource: "models.use" },

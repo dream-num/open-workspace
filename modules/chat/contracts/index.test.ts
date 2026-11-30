@@ -31,6 +31,17 @@ test("picked names use UTF-16 ranges across emoji, newlines and repeated display
   ]);
 });
 
+test("a marked mention keeps its identity, and inline code displays names and URLs literally", () => {
+  const text = "*Ask @Ada* about `https://example.com/<draft>`. See *https://example.com/docs*.";
+  assert.deepEqual(blocks(text, [{ ref: ref("ada"), start: 5, length: 4 }]), [
+    { type: "paragraph", children: [
+      { type: "bold", children: [{ type: "text", text: "Ask " }, { type: "mention", ref: ref("ada"), text: "@Ada" }] },
+      { type: "text", text: " about " }, { type: "code", text: "https://example.com/<draft>" }, { type: "text", text: ". See " },
+      { type: "bold", children: [{ type: "link", href: "https://example.com/docs", text: "https://example.com/docs" }] }, { type: "text", text: "." },
+    ] },
+  ]);
+});
+
 test("a selected short name never claims the beginning of a different mention", () => {
   const ada = { ref: ref("ada"), name: "Ada" }, adam = { ref: ref("adam"), name: "Adam" }, adaLee = { ref: ref("ada-lee"), name: "Ada Lee" };
   const text = "@Adam then @Ada Lee, then @Ada.";

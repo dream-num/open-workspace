@@ -34,18 +34,30 @@ test("Matrix returns the committed draft on retry and authenticates picks and ap
 
   // Include a copy carrying the original proof and a person's claim to app authorship in the recovered timeline.
   const fetch = globalThis.fetch;
+  const replies = [
+    { eventId: "$legacy", body: "> <@ada:chat.test> Earlier message\n> Second line\n\nNew reply", expected: "New reply" },
+    { eventId: "$emote", body: "> * <@ada:chat.test> smiles\r\n\r\n> 90% is our target", expected: "> 90% is our target" },
+    { eventId: "$own", body: "> 90% is our target", expected: "> 90% is our target" },
+    { eventId: "$paragraphs", body: "> 90% is our target\n\nLet's review.", expected: "> 90% is our target\n\nLet's review." },
+    { eventId: "$attributed", body: "> <@ada:chat.test> Good point\nAgreed", expected: "> <@ada:chat.test> Good point\nAgreed" },
+  ];
   context.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
     const response = await fetch(...args);
     if (!response.url.includes("/sync?")) return response;
-    type Event = { event_id: string; content: { [RECORD]: { id: string; app?: ProviderMessage["app"] } } };
+    type Event = { event_id: string; content: Record<string, unknown> & { [RECORD]?: { id: string; app?: ProviderMessage["app"] } } };
     const sync = await response.json() as { rooms: { join: Record<string, { timeline: { events: Event[] } }> } };
     const events = sync.rooms.join[room].timeline.events;
     const source = events.find(event => event.event_id === first.eventId)!;
     const copied = structuredClone(source);
     copied.event_id = "$copy";
+    assert.ok(copied.content[RECORD]);
     copied.content[RECORD].id = "copied-message";
     copied.content[RECORD].app = state.app;
-    events.push(copied);
+    const external = replies.map(({ eventId, body }) => ({ ...source, event_id: eventId, content: {
+      msgtype: "m.text", body,
+      "m.relates_to": { "m.in_reply_to": { event_id: first.eventId } },
+    } }));
+    events.push(copied, ...external);
     return Response.json(sync);
   });
   const recovered = (await provider.sync("acme", next, 0)).events;
@@ -54,6 +66,11 @@ test("Matrix returns the committed draft on retry and authenticates picks and ap
   const edit = recovered.find(event => event.eventId === edited.eventId);
   assert.ok(edit?.type === "edit");
   assert.equal(edit.message.app?.state, "running");
+  for (const { eventId, expected } of replies) {
+    const reply = recovered.find(event => event.eventId === eventId);
+    assert.ok(reply?.type === "message", eventId);
+    assert.deepEqual([reply.message.quote, reply.message.text], [first.eventId, expected], eventId);
+  }
   const copy = recovered.find(event => event.eventId === "$copy");
   assert.ok(copy?.type === "message");
   assert.equal(copy.message.picked, undefined);

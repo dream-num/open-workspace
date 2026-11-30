@@ -4,10 +4,9 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Assistant } from "@open-workspace/client-core/ui/icons";
 import { listen } from "@open-workspace/client-core/voice";
-import type { VoiceState } from "@open-workspace/core/voice";
+import { COPILOT_VOICE_USE, type VoiceState } from "@open-workspace/core/voice";
 import { listenForWakeName } from "./call/wake-name";
 
-const voiceUse = ["copilot", "voice"].join(".");
 type Phase = "off" | "starting" | "listening" | "transcribing";
 
 export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint: string; track?: MediaStreamTrack }) {
@@ -39,14 +38,14 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
       const [profile, conversation, voice] = await Promise.all([
         callCapability<{ name: string; state: string }>("copilot.agent.get"),
         callCapability<{ generation?: number }>("copilot.agent.conversation.get", { includeNotices: false }),
-        callCapability<VoiceState>("models.voice.get", { use: voiceUse, recognizers: [] }),
+        callCapability<VoiceState>("models.voice.get", { use: COPILOT_VOICE_USE, recognizers: [] }),
       ]);
       if (!active()) return;
       if (profile.state !== "active" || voice.state !== "ready") throw Error(voice.reason || t("meet.agent.unavailable"));
       setName(profile.name);
       cancel.current = listenForWakeName({
         name: profile.name, now: Date.now, waiting: setWaiting,
-        capture: events => listen({ use: voiceUse, hints: [profile.name] }, events, track),
+        capture: events => listen({ use: COPILOT_VOICE_USE, hints: [profile.name] }, events, track),
         id: () => crypto.randomUUID(),
         async submit(utterance, prompt) {
           if (!active()) return;

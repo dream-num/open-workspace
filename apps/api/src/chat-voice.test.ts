@@ -1,4 +1,4 @@
-import { wav } from "../../../tests/support/voice-recording.ts";
+import { wav } from "./testing-voice-recording.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

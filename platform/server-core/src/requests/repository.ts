@@ -58,6 +58,7 @@ export interface RequestFilter {
   /** Only waiting requests whose stage in turn names one of these deciders. */
   deciders?: string[];
   states?: RequestState[];
+  before?: { createdAt: number; id: string };
   limit: number;
 }
 

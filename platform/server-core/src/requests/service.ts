@@ -83,6 +83,8 @@ export interface RequestDraft {
 
 export interface Requests {
   registerManagers(provider: ManagersProvider): void;
+  /** Notify current reviewers of still-pending requests after a manager assignment changes. */
+  refreshManagers(workspace: string, type: string, id: string): Promise<void>;
   registerAccess(provider: AccessProvider): void;
   /** Told of every request made, passed on and ended, after it is kept. A failure to tell fails nothing. */
   listen(listener: (news: RequestNews) => Promise<void>): void;
@@ -294,6 +296,8 @@ export function createRequests(options: RequestsOptions): Requests {
   }
 
   async function peopleOf(request: RequestRecord): Promise<string[]> {
+    const run = reviewRun(request);
+    if (run) return (await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id))?.approvers ?? [];
     const found = new Set<string>();
     for (const key of decidersNow(request)) {
       const decider = deciderOf(key);
@@ -360,6 +364,18 @@ export function createRequests(options: RequestsOptions): Requests {
     registerManagers(provider) {
       if (managers.has(provider.type)) throw new Error(`Two modules answer who manages ${provider.type}.`);
       managers.set(provider.type, provider);
+    },
+    async refreshManagers(workspace, type, id) {
+      const deciders = [deciderKey({ kind: "managers", type, id })];
+      let before: { createdAt: number; id: string } | undefined;
+      for (;;) {
+        const batch = await repository.list({ workspace, deciders, before, limit: 100 });
+        for (const request of batch) {
+          if (request.expiresAt > now()) await tell("asked", request);
+        }
+        if (batch.length < 100) return;
+        before = batch[batch.length - 1];
+      }
     },
     registerAccess(provider) {
       if (accesses.has(provider.type)) throw new Error(`Two modules answer requests for access to ${provider.type}.`);

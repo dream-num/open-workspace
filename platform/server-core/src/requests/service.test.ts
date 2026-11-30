@@ -202,7 +202,10 @@ test("governed service actions follow the current human assignment through appro
   const act = { capability: definition.id, input: { to: ["team@example.test"] }, targets: [] };
   const rule = { decision: "ask" as const, rule: { key: "organization-task", level: "organization" }, because: "The team asked for an update." };
   const ask = (as: ExecutionContext) => requests.confirmation(as, definition, act, rule, { make: true });
+  const notified: RequestNews[] = [];
+  requests.listen(async entry => { notified.push(entry); });
   const first = (await ask(worker))!;
+  assert.deepEqual(notified.at(-1)?.recipients, ["lead"]);
   assert.deepEqual(first.route, [["managers:automation.taskowner:team"]]);
   const raw = (await ask(robot))!;
   assert.notEqual(raw.id, first.id);
@@ -221,6 +224,9 @@ test("governed service actions follow the current human assignment through appro
   assert.deepEqual((await requests.list(person("next"), { role: "decider" })).map(request => request.id), [next.id]);
   owner = undefined;
   version++;
+  await requests.refreshManagers("default", "automation.taskowner", "team");
+  assert.deepEqual(notified.at(-1)?.recipients, ["root", "rae"]);
+  assert.equal(notified.at(-1)?.request.id, next.id);
   assert.equal((await refusal(requests.decide(person("next"), next.id, "approve"))).code, "not_found");
   assert.deepEqual((await requests.list(person("root", "admin"), { role: "decider" })).map(request => request.id), [next.id]);
   await Promise.all([requests.decide(person("root", "admin"), next.id, "approve"), requests.decide(person("rae", "admin"), next.id, "approve")]);

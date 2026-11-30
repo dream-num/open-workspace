@@ -285,11 +285,25 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   const lives = new Map<string, Live>();
   /** Who waits here for each request's decision, told by its event as soon as it is committed, here or elsewhere. */
   const waiters = new Map<string, Set<() => void>>();
+  function recheckPrivateRuns(workspace?: string, session?: string) {
+    for (const live of lives.values()) {
+      if (!live.record.session.startsWith(privateChatPrefix) || workspace && live.record.workspace !== workspace || session && live.record.session !== session) continue;
+      // An old removal can arrive after this person starts a new turn under the same session id.
+      void requireKeptRun(live).catch(() => discard(live));
+    }
+  }
+  const resumed = events?.missed?.(() => recheckPrivateRuns());
   const unlisten = typeof events?.listen !== "function" ? undefined : events.listen((event) => {
+    if (event.type === copilotSessionRemoved && event.subject?.startsWith(privateChatPrefix)) {
+      recheckPrivateRuns(event.workspace, event.subject);
+      return;
+    }
     if (!event.type.startsWith("workspace.request.") || !event.subject) return;
     for (const look of waiters.get(event.subject) ?? []) look();
   });
   const runKey = (workspace: string, id: string) => JSON.stringify([workspace, id]);
+  const sameTurn = (record: StoredRun, kept?: StoredRun): kept is StoredRun => kept?.session === record.session &&
+    kept.user === record.user && kept.startedAt === record.startedAt && kept.voiceBlob === record.voiceBlob;
   const purged = new Map<string, number>();
   const sweeping = new Set<string>();
 
@@ -307,7 +321,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   const save = (live: Live) => repository.atomically(async (store) => {
     const { record } = live;
     const existing = await store.run(record.workspace, record.id);
-    if (existing?.user === record.user && existing.session === record.session && !endedStates.includes(existing.state)) await store.putRun(record);
+    if (sameTurn(record, existing) && !endedStates.includes(existing.state)) await store.putRun(record);
   }).catch(() => undefined);
   function setState(live: Live, state: RunState) {
     if (live.record.state === state) return;
@@ -560,6 +574,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               ...(act.why?.trim() ? { why: act.why.trim().slice(0, 500) } : {}),
             });
           }
+          await requireKeptRun(live);
           const request = await requests.plan(context, { title: asked.title.trim(), ...(asked.runbook ? { runbook: asked.runbook } : {}), acts });
           const ref: RequestRef = { id: request.id, state: request.state, link: requestPage(request.id), ...(request.state === "waiting" ? { expiresAt: request.expiresAt } : {}) };
           const state = request.state === "waiting"
@@ -583,6 +598,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
                 const ruled = await registry.agentDecision(now, { id: act.capability, effect: act.effect });
                 if (ruled.decision === "forbidden") throw new WorkspaceError("forbidden", ruled.because);
                 if (live.self) await options.agents?.prepare(now);
+                await requireKeptRun(live);
                 const output = await registry.execute(act.capability, act.input, now, signal);
                 done.push({ capability: act.capability, output: output ?? null });
               } catch (error) {
@@ -672,6 +688,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       try {
         // The same call made again once approved is the same call: its record names the same request id.
         if (asked) await again();
+        await requireKeptRun(live);
         return await registry.execute(tool.capability, input, context, signal);
       } catch (error) {
         const ref = waitingRequest(error);
@@ -706,8 +723,29 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return effect !== "none" && live.record.time && carriesTime(input) ? waitingFor(live.record.time.mentions) : undefined;
   }
 
+  function discard(live: Live) {
+    if (live.removed) return;
+    live.removed = true;
+    stop(live);
+    for (const wake of live.listeners) wake();
+    const key = runKey(live.record.workspace, live.record.id);
+    if (lives.get(key) === live) lives.delete(key);
+  }
+
+  /** A best-effort removal event wakes streams. Tool admission also reads the particular turn from shared storage. */
+  async function requireKeptRun(live: Live) {
+    if (!live.record.session.startsWith(privateChatPrefix)) return;
+    const record = live.record;
+    const kept = await repository.run(record.workspace, record.id);
+    if (live.removed || !sameTurn(record, kept)) {
+      discard(live);
+      throw new WorkspaceError("not_found", "This private conversation was removed.");
+    }
+  }
+
   async function checkAction(live: Live, tool: AgentTool, input: unknown): Promise<GateAnswer | undefined> {
     if (live.stopping) return { allow: false, outcome: "refused", reason: "The run was stopped." };
+    await requireKeptRun(live);
     const { base } = live;
     if (live.mention?.connector !== undefined) await requireMentionAccess(live.record.id, base, true);
     // A stop of the agent holds in every process from the moment it is kept: nothing more is sent (WSA-032).
@@ -863,7 +901,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     for (const step of record.steps) if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });
     await repository.atomically(async (store) => {
       const existing = await store.run(record.workspace, record.id);
-      if (existing?.user !== record.user || existing.session !== record.session) return;
+      if (!sameTurn(record, existing)) return;
       if (endedStates.includes(existing.state)) {
         live.record = existing;
         return;
@@ -879,7 +917,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
     emit(live, { type: "run.finished", state: live.record.state, ...(proposal ? { identityProposal: proposal } : {}),
       ...(record.state === "done" && live.slideParagraphs && { slideParagraphs: live.slideParagraphs }), ...(live.record.error ? { error: live.record.error } : {}) });
-    setTimeout(() => lives.delete(runKey(record.workspace, record.id)), KEEP_MS).unref?.();
+    const key = runKey(record.workspace, record.id);
+    setTimeout(() => { if (lives.get(key) === live) lives.delete(key); }, KEEP_MS).unref?.();
   }
 
   async function purge(workspace: string, context: ExecutionContext) {
@@ -1299,10 +1338,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (turn.voiceBlob) await options.voiceFiles?.remove(context.workspace, turn.voiceBlob).catch(() => undefined);
         const live = lives.get(runKey(turn.workspace, turn.id));
         if (live && live.record.workspace === context.workspace && live.record.user === context.actor.id) {
-          live.removed = true;
-          stop(live);
-          for (const wake of live.listeners) wake();
-          lives.delete(runKey(turn.workspace, turn.id));
+          discard(live);
         }
       }
       return true;
@@ -1427,6 +1463,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
     close() {
       unlisten?.();
+      resumed?.();
       for (const live of lives.values()) stop(live);
     },
   };

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:net";
@@ -206,13 +207,24 @@ function ask(port: number, method: string, path: string, headers: Headers = {}, 
   });
 }
 
+// The node must publish its address before opening it. An ephemeral port released here can be
+// taken by the database and control clients connecting during that join.
+const listenerPorts = { first: 16_384, last: 32_767 };
+let nextListenerPort = randomInt(listenerPorts.first, listenerPorts.last + 1);
 async function freePort() {
-  return await new Promise<number>((resolve, reject) => {
-    const server = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
-  });
+  for (let tries = 0; tries <= listenerPorts.last - listenerPorts.first; tries++) {
+    const port = nextListenerPort;
+    nextListenerPort = port === listenerPorts.last ? listenerPorts.first : port + 1;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const probe = createServer().once("error", reject).listen(port, "127.0.0.1", () => probe.close(() => resolve()));
+      });
+      return port;
+    } catch (error) {
+      if (!["EADDRINUSE", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    }
+  }
+  throw new Error("No free cluster test listener port is available.");
 }
 
 /**

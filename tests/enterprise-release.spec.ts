@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { startTestPostgres, type TestPostgres } from "../platform/database/src/testing/postgres.ts";
 import { securityKey, useSecurityKey, type Device } from "./support/authenticator";
@@ -46,6 +46,7 @@ async function freePort() {
 
 /** The deployment's settings, as /etc/workspace/production.env holds them in the guides. */
 function settingsOf(data: string, origin: string, databaseUrl?: string, journal?: string): NodeJS.ProcessEnv {
+  const bucketPrefix = process.env.WORKSPACE_S3_PREFIX?.trim().replace(/\/+$/, "");
   return {
     ...process.env,
     WORKSPACE_DATA: data, WORKSPACE_URL: origin, WORKSPACE_WEB_ROOT: "dist",
@@ -53,6 +54,7 @@ function settingsOf(data: string, origin: string, databaseUrl?: string, journal?
     WORKSPACE_OIDC_NAME: PROVIDER.name, WORKSPACE_OIDC_DOMAINS: "example.com",
     WORKSPACE_WORKER_INTERVAL: "200",
     ...(databaseUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: databaseUrl } : { WORKSPACE_DATABASE: "sqlite", WORKSPACE_DATABASE_URL: "" }),
+    ...(process.env.WORKSPACE_STORAGE === "s3" && { WORKSPACE_S3_PREFIX: [bucketPrefix, basename(data)].filter(Boolean).join("/") }),
     ...(journal ? { WORKSPACE_JOURNAL: journal } : { WORKSPACE_JOURNAL: "" }),
   };
 }
@@ -314,6 +316,9 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     await signIn(graceDrill, drillOrigin, "Grace Hopper");
     await graceDrill.getByRole("searchbox", { name: "Search in Drive" }).fill("Budget 2027");
     await expect(graceDrill.getByRole("main").getByText("Budget 2027.txt", { exact: true })).toBeVisible({ timeout: 30_000 });
+    const restoredBudget = await graceDrill.request.get(`${drillOrigin}/workspace-api/files/${budget.id}/content`);
+    expect(restoredBudget.ok()).toBe(true);
+    expect(await restoredBudget.text()).toBe("Budget 2027: 42");
     expect((await graceDrill.request.get(`${drillOrigin}/workspace-api/files/${separate.id}/content`)).status()).toBe(404);
     const drillMembers = await call<{ name: string }[]>(hedyDrill, drillOrigin, "organization.member.list");
     expect(drillMembers.map((member) => member.name)).not.toContain("Ada Lovelace");

@@ -1118,3 +1118,36 @@ test("CAT-46: without a translator no message offers Translate message and Chat 
     await withdrawTranslation(grace);
   }
 });
+
+test("WAT-28: the responsible employee reviews a scheduled announcement and the space identifies its organization agent", async () => {
+  const [admin, reviewer, reader] = accounts;
+  const { account } = await call<{ account: { id: string; version: number } }>(admin, "identity.serviceaccount.create", {
+    name: "Atlas", purpose: "Announce the weekly internal briefing", responsible: ids.ada,
+  });
+  const room = await call<Conversation>(admin, "chat.conversation.create", { kind: "space", name: `All hands ${Date.now()}`, people: [ids.ada, ids.grace] });
+  let flow: { id: string; draftRevision: number } | undefined;
+  try {
+    await call(admin, "chat.announcement.publisher", { account: account.id, conversation: room.id, enabled: true });
+    const text = "The weekly internal briefing starts at nine.";
+    flow = await call(admin, "automation.flow.create", { definition: {
+      document: { dsl: "1.0.0", namespace: "default", name: "weekly-announcement", version: "1.0.0", title: "Weekly announcement" },
+      schedule: { after: "P7D" },
+      do: [{ announcement: { call: "automation.announcement.review:1@default", with: { conversation: room.id, text } } }],
+    } });
+    await call(admin, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id });
+    await openConversation(reader, room.id);
+    await expect(message(timeline(reader), text)).toHaveCount(0);
+    await visit(reviewer, "#/flows/activity");
+    const decision = reviewer.getByRole("region", { name: "Waiting for your approval" }).getByRole("listitem").filter({ hasText: text });
+    await expect(decision).toContainText(room.name);
+    await decision.getByRole("button", { name: "Approve" }).click();
+    const posted = message(timeline(reader), text);
+    await expect(posted).toContainText("Atlas");
+    await expect(posted).toContainText("Organization’s agent");
+    await expect(posted).toHaveCount(1);
+  } finally {
+    if (flow) await call(admin, "automation.flow.delete", { id: flow.id });
+    await call(admin, "chat.conversation.delete", { conversation: room.id });
+    await call(admin, "identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, state: "disabled" });
+  }
+});

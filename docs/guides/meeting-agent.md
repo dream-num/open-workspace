@@ -16,7 +16,9 @@ In **Flows › Discover**, choose the work you want your agent to start on its o
 | Review calendar time for my meeting actions | After minutes are ready, the agent proposes a free slot during your working hours for a dated action. Approve the private booking from the notification. If that time has gone, the decision tells you to choose another. |
 | Review a follow-up email from my meeting | Review the text from your minutes and the destination mailbox. Approval saves a draft without recipients. Tell your agent who should receive it and review the recipients before delivery. |
 
-For a recurring organization goal, an administrator can enable **Review a weekly space announcement**, set the goal and schedule, and grant the organization's service account one internal Chat space. The responsible employee sees the proposed announcement and its audience before approving publication. See the [Chat administrator guide](../../modules/chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements).
+For a recurring organization goal, choose **Review a weekly space announcement** in Flows. Set the goal, schedule and destination. In **Run for organization**, an administrator selects the service account and the employee who will review its tasks. Choose **Use organization administrators** to return decisions to the organization's current administrators. They also take over if the appointed employee leaves. Changing the assignment invalidates an unused approval.
+
+The same rule applies to a goal addressed to the organization agent in a shared Chat space. The reviewer sees the proposed announcement and its destination before approving. Sending mail or changing a calendar requires the workflow's service account to have access to that mailbox or calendar. A personal meeting request goes to the employee's own agent. [Chat administrator guide](../../modules/chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements)
 
 ## Give the agent a task during the meeting
 

@@ -16,7 +16,8 @@ test("an employee shares a report with the named organization agent and reviews 
   try {
     await page.goto(site.link);
     await makeAdministrator(page);
-    await expect.poll(async () => (await session(page))?.workspace?.id).toBe("default");
+    await expect(page.getByRole("heading", { name: /A model that works|Your workspace is ready/ })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(async () => (await session(page))?.user?.name).toBe("Ada Lovelace");
     const { link } = await call(page, "organization.invitation.create", { email: "bob@example.test", role: "member", link: true });
     await bob.goto(link);
     await bob.getByLabel("Your name").fill("Bob");

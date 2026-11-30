@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createConversation, personalAgentSession } from "./conversation.ts";
 import { selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -145,6 +146,7 @@ export interface WorkOptions {
   memberships?: Pick<Memberships, "of" | "partnerForWork">;
   documents?: Pick<Documents, "metadata">;
   localize?: LocalizationResolver;
+  ensureConversationAgent?(context: ExecutionContext): Promise<{ id: string }>;
   now?: () => number;
 }
 
@@ -194,6 +196,16 @@ export function createWork(options: WorkOptions) {
   const { repository, registry, models, configuration, events, notifications, tasks } = options;
   const now = options.now ?? Date.now;
   const routines = new Map<string, Routine>();
+  const conversation = createConversation({
+    repository, registry, models, events, tasks, notifications, now, contextFor: (workspace, person) => personContext(workspace, person),
+    active: async (context, work) => !await idleBecause(context, work),
+    waiting: async id => (await options.requests?.standing(id))?.state === "waiting",
+    ensureAgent: async context => {
+      const agent = await options.ensureConversationAgent?.(context) ?? await agentOf(context.workspace, context.actor.id);
+      if (!agent) throw new WorkspaceError("not_found", "There is no Workspace Agent for this person.");
+      return agent;
+    },
+  });
   let runs: BackgroundRuns | undefined;
   /** The last refusal of a model during each agent's work, to tell a model out of reach from other failures. */
   const trouble = new Map<string, unknown>();
@@ -326,6 +338,7 @@ export function createWork(options: WorkOptions) {
       ...(made ?? entry.resource ? { resource: made ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
       ...(entry.request ? { request: entry.request } : {}), ...(entry.chain ? { chain: entry.chain } : {}),
     };
+    const shouldNotify = entry.source.kind !== "conversation" && (entry.outcome === "proposed" || entry.outcome === "done" && entry.effect !== "none") && await conversation.active(context);
     await repository.atomically(async (store) => {
       if (delivery && await store.activity(context.workspace, delivery.task)) return;
       if (delivery?.firstHour && entry.outcome === "proposed") {
@@ -333,6 +346,16 @@ export function createWork(options: WorkOptions) {
         if (!await store.putWork({ ...work, firstHourRequest: entry.confirmation, version: work.version + 1 }, work.version)) throw new WorkspaceError("conflict", "The agent's work changed while recording its proposal.");
       }
       await store.addActivity(stored);
+      if (shouldNotify) {
+        const proposal = entry.outcome === "proposed";
+        const event = made?.type === "calendar.event" ? made.id :
+          entry.capability.startsWith("calendar.event.") && typeof input.event === "string" ? input.event : undefined;
+        await conversation.deliver(store, context, agent.id, {
+          id: (proposal ? "proposal-" : "work-") + (entry.confirmation ?? entry.request ?? stored.id),
+          at: stored.at, kind: proposal ? "proposal" : "work", ...(entry.run ? { sourceRun: entry.run } : {}), ...(proposal && entry.confirmation ? { request: entry.confirmation } : {}),
+          ...(event ? { calendarEvent: event } : {}),
+        }, proposal ? "proposal" : "work");
+      }
       await events?.publish(context, "copilot.agent.acted", {
         agent: agent.id, activity: stored.id, capability: stored.capability, outcome: stored.outcome, source: stored.source.kind, ...(stored.resource ? { resource: stored.resource } : {}),
       }, { subject: agent.id });
@@ -377,7 +400,7 @@ export function createWork(options: WorkOptions) {
       // The asking's request id, which the audit's records of the asking and of the task's waiting call carry too: one
       // step in My agents.
       capability: proposal.capability, effect: proposal.effect, outcome: "proposed", source: proposal.source, confirmation: asked.id, chain: acting.correlationId, request: acting.requestId,
-      ...(proposal.run ? { run: proposal.run } : {}), ...(proposal.rule ? { rule: proposal.rule } : {}), reason: why, title, ...(proposal.sources ? { sources: proposal.sources } : {}),
+      input: proposal.input, ...(proposal.run ? { run: proposal.run } : {}), ...(proposal.rule ? { rule: proposal.rule } : {}), reason: why, title, ...(proposal.sources ? { sources: proposal.sources } : {}),
     }, delivery && { task: delivery.run.task.id, firstHour: !delivery.partner });
     return { request: asked.id, ...(task ? { task: task.id } : {}) };
   }
@@ -690,7 +713,24 @@ export function createWork(options: WorkOptions) {
           if (refused) throw refused;
           throw new WorkFailure("other", "internal", ended.error ?? "The agent's run failed.");
         }
-        await repository.takeInbox(workspace, person, prompt.items);
+        if (!run.signal.aborted) {
+          // The queue may replay a completed run before acknowledging its input. Deliver once per set of inbox items.
+          const id = "inbox-" + createHash("sha256").update(JSON.stringify([...prompt.items].sort())).digest("hex");
+          const sourceItems = items.filter(item => prompt.items.includes(item.id));
+          const sourceAt = Math.max(...sourceItems.map(item => item.at));
+          const event = sourceItems.find(item => item.source.resource?.type === "calendar.event")?.source.resource;
+          const mayNotify = await conversation.active(context);
+          await repository.atomically(async store => {
+            const work = await store.work(workspace, person);
+            if (mayNotify && (work?.conversationClearedAt === undefined || sourceAt > work.conversationClearedAt)) {
+              // A proposal or completed action already tells the person what this run did. Keep that as the latest context.
+              const delivered = await store.notices(workspace, personalAgentSession(person), 50);
+              if (!delivered.some(notice => notice.sourceRun === ended.id))
+                await conversation.deliver(store, context, agent.id, { id, at: now(), kind: "work", ...(event ? { calendarEvent: event.id } : {}) }, "work");
+            }
+            await store.takeInbox(workspace, person, prompt.items);
+          });
+        }
         if (run.signal.aborted) break;
       }
       await resolve(workspace, person, "model");
@@ -797,10 +837,12 @@ export function createWork(options: WorkOptions) {
     async idle(context: ExecutionContext) { return idleBecause(context, await workOf(context.workspace, context.actor.id, zoneOf(context))); },
 
     /** Defines the queue and the wake on the task service, and listens for what concerns people (W14, WSA-014). */
+    conversation,
     define() {
       if (!tasks) return;
       // Batch work: conversations never wait behind it (WSA-055). One organization takes at most two at once.
       tasks.defineQueue({ name: QUEUE, concurrency: 4, timeoutMs: 10 * MINUTE, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2, breaker: { failures: 5, cooldownMs: MINUTE } });
+      conversation.define();
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
       tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
       tasks.define({ kind: PARTNER_WORK, queue: QUEUE, description: "Offer the inviter a shared to-do after the accepted partner arrives.", run: partnerProposal });

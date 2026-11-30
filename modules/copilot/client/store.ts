@@ -24,9 +24,11 @@ const ended = (run: RunView) => run.state === "done" || run.state === "failed" |
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** What the person has open now, as the envelope the server checks. */
-export async function captureContext(setup?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT): Promise<ContextEnvelope> {
+export async function captureContext(entry?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT): Promise<ContextEnvelope> {
   const workspaceId = (await whoIsHere())?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-  return { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.getRandomValues(new Uint32Array(4)).join("-"), workspaceId, capturedAt: Date.now(), ...(setup ? { moduleId: "admin", surfaceId: "#/setup", providerId: setup, resources: [] } : describeSurface()) };
+  const base = { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.getRandomValues(new Uint32Array(4)).join("-"), workspaceId, capturedAt: Date.now() } as const;
+  if (entry) return { ...base, moduleId: "admin", surfaceId: "#/setup", providerId: entry, resources: [] };
+  return { ...base, ...describeSurface() };
 }
 
 /** A turn as it was kept, for a conversation opened from the history: its calls, then its answer. */
@@ -88,8 +90,9 @@ function apply(turn: Turn, event: RunEvent): Turn {
 export const running = (conversation: Conversation) => conversation.turns.find((turn) => !ended(turn.run));
 
 /** A setup conversation and the regular panel follow their own sessions, turns and decisions. */
-export function createConversationStore(mode: "regular" | "setup" | "identity") {
+export function createConversationStore(mode: "regular" | "setup" | "identity" | "private") {
   const voiceOwner = Symbol(mode);
+  let generation = 0;
   let state: Conversation = { turns: [] };
   const listeners = new Set<() => void>();
   const set = (next: Conversation) => { state = next; for (const listener of listeners) listener(); };
@@ -104,8 +107,8 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
 
   /** Follows a run's events from the last one the turn has, until it ends. */
   function follow(runId: string) {
-    if (following.has(runId)) return;
     const turn = state.turns.find((each) => each.run.id === runId);
+    if (!turn || following.has(runId) || (ended(turn.run) && turn.parts.length > 0)) return;
     const source = new EventSource(`${runEventsRoute(runId)}?after=${turn?.seq ?? 0}`);
     following.set(runId, source);
     const stop = () => { source.close(); following.delete(runId); };
@@ -138,7 +141,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
    */
   async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, sources?: string[]) {
     const text = prompt.trim();
-    if (!text || (action && surfaceGeneration() !== checkedGeneration)) return;
+    if (!text || (mode === "private" && (!state.session || action)) || (action && surfaceGeneration() !== checkedGeneration)) return;
     // A new prompt ends whatever answer is being read aloud, at once.
     stopReading();
     const current = running(state);
@@ -152,9 +155,10 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
       const setup = setupContext(state.turns[0]?.run.context?.providerId)
         ?? (mode === "identity" ? IDENTITY_CONTEXT : mode === "setup" ? SETUP_CONTEXT : undefined);
       const draftTarget = action === "draftChatReply" ? surfaceDraftTarget() : undefined;
-      const context = await captureContext(setup);
+      const context = mode === "private" ? undefined : await captureContext(setup);
       if (action && surfaceGeneration() !== checkedGeneration) return;
       if (action === "referenceDocuments" && sources) {
+        if (!context) return;
         const [open] = context.resources;
         if (!open) return;
         context.resources = [open, ...sources.map(id => ({ ...open, id }))];
@@ -168,8 +172,8 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
       const box = action === "reviseSlideText" ? slideTextBox(context) : undefined;
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
-      const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), context });
-      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
+      const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), ...(context ? { context } : {}) });
+      if (!state.turns.some(turn => turn.run.id === run.id)) set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
       follow(run.id);
     } catch (error) {
       set({ ...state, error: messageOf(error) });
@@ -202,17 +206,32 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
 
   /** A new conversation. A run still going goes on, and stays in the history. */
   function startOver() {
+    if (mode === "private") {
+      generation++;
+      for (const stream of following.values()) stream.close();
+      following.clear();
+    }
     stopReading();
-    set({ turns: [] });
+    set(mode === "private" ? { session: state.session, turns: [] } : { turns: [] });
   }
 
   /** Opens a conversation from the history, and follows its turn still going. */
   async function open(session: string) {
-    stopReading();
+    if (mode !== "private") stopReading();
+    const revision = generation;
+    const before = state.turns;
     try {
       const kept = await callCapability<SessionView>("copilot.session.read", { id: session });
+      if (revision !== generation) return;
       // A turn still going is replayed from its first event, so that its text is not shown twice.
-      set({ session: kept.id, turns: kept.turns.map((turn) => ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 }) });
+      const turns = kept.turns.map(turn => {
+        const current = mode === "private" ? state.turns.find(each => each.run.id === turn.id) : undefined;
+        if (current && (!ended(turn) || ended(current.run) || following.has(turn.id))) return current;
+        return ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 };
+      });
+      // A typed or spoken turn may have been accepted while the private thread was reloading.
+      if (mode === "private") turns.push(...state.turns.filter(turn => !before.includes(turn) && !turns.some(each => each.run.id === turn.run.id)));
+      set({ session: kept.id, turns });
       for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
     } catch (error) {
       set({ ...state, error: messageOf(error) });
@@ -221,9 +240,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
 
   async function remove(session: string) {
     await callCapability("copilot.session.remove", { id: session });
-    if (state.session !== session) return;
-    stopReading();
-    set({ turns: [] });
+    if (state.session === session) startOver();
   }
 
   function discardSummary(runId: string) {

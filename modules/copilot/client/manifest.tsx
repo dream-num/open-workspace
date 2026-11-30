@@ -18,6 +18,7 @@ export const copilot: AppManifest = {
   icon: Assistant,
   Page: lazy(() => import("./Page")),
   memberWelcome: lazy(() => import("./MemberIntroduction")),
+  header: lazy(() => import("./AgentCallHeader")),
   sidePanel: { label: "Ask Copilot", icon: Assistant, Panel: lazy(() => import("./Panel")) },
   title: (_route, _files, t) => t("copilot.pageTitle"),
   // A person's skill is a Drive file of its own kind (WA6): opened from Drive, it is Copilot's skill editor.

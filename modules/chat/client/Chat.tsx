@@ -1,13 +1,13 @@
 import { chatPlace, chatRoute, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
-import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
+import { appById, appName, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { AppsLauncher, appPath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
+import { Assistant, AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -37,7 +37,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const me = who?.principal?.user.id ?? "";
   const workspace = who?.principal?.workspace?.id;
   const storage = useMemo(() => workspace && me ? chatStorage(workspace, me) : undefined, [workspace, me]);
-  const place = taskPlace(route) ?? chatPlace(route);
+  const place = route.split("?")[0] === "/chat/agent" ? { view: "agent" as const } : taskPlace(route) ?? chatPlace(route);
+  const agentApp = appById("agent");
+  const AgentPage = agentApp && !turnedOff(agentApp, who?.servicesOff) ? agentApp.Page : undefined;
   const [status, setStatus] = useState<Status>();
   const [conversations, setConversations] = useState<ConversationView[]>();
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
@@ -140,19 +142,27 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </div>
   </header>;
 
-  // Without a message server Chat says so, and nothing else in the workspace changes (AT-20).
+  const agentLink = AgentPage && <a className="ch-nav-item" href="#/chat/agent" aria-current={place.view === "agent" ? "page" : undefined}>
+    <Assistant size={24}/><span className="ch-nav-name">{t("chat.privateAgent")}</span>
+  </a>;
+  const privateConversation = AgentPage && agentApp && storage && <AgentPage key={storage.scope} app={agentApp} route={route} files={files}/>;
+
+  // The private agent uses its own conversation service, including on an installation without a Matrix server.
   if (status && !ready) {
+    if (place.view === "agent" && privateConversation) return <main className="ch">{bar}<div className="ch-content ch-agent-only">{privateConversation}</div></main>;
     return <main className="ch">{bar}
       <section className="ch-panel ch-blank ch-setup" aria-label={t("chat.notSetUp")}>
         <ProductIcon kind={app.id} size={96}/><h1>{t("chat.notSetUp")}</h1>
         <p>{"missing" in status ? status.missing : t("chat.notSetUpHint")}</p>
+        {agentLink}
       </section>
     </main>;
   }
 
   if (!status || !storage) return <main className="ch"><>{bar}</><p className="ch-wait" role="status">{t("chat.loading")}</p></main>;
 
-  const direct = (conversations ?? []).filter((view) => view.kind !== "space");
+  const self = conversations?.find((view) => view.kind === "self");
+  const direct = (conversations ?? []).filter((view) => view.kind !== "space" && view.kind !== "self");
   const spaces = (conversations ?? []).filter((view) => view.kind === "space");
   const people = [...new Map((conversations ?? []).flatMap((view) => view.people).map((person) => [person.id, person])).values()] as ChatPerson[];
   const navLink = (href: string, label: string, icon: React.ReactNode, active: boolean) =>
@@ -186,7 +196,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
         {navLink("#/chat/starred", t("chat.starred"), <Star size={20}/>, place.view === "starred")}
         <h2>{t("chat.directMessages")}</h2>
-        {direct.length ? direct.map(conversationLink) : <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
+        {self && conversationLink(self)}
+        {agentLink}
+        {direct.map(conversationLink)}
+        {!self && !agentLink && direct.length === 0 && <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
         <h2>{t("chat.spaces")}</h2>
         {spaces.length ? spaces.map(conversationLink) : <p className="ch-nav-empty">{t("chat.noSpaces")}</p>}
         <h2>{t("chat.apps")}</h2>
@@ -194,7 +207,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
       </nav>
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
       <div className="ch-content">
-        {place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
+        {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
+          : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>

@@ -165,9 +165,19 @@ const skills = (big: string) => `
 export const copilotSkillTables = ["copilot_skills", "copilot_skill_states"] as const;
 
 /** The agents' work tables, in the order a move copies them (schema/index.ts). */
-export const copilotWorkTables = ["copilot_agent_work", "copilot_agent_inbox", "copilot_activity", "copilot_failures"] as const;
+export const copilotWorkTables = ["copilot_agent_work", "copilot_agent_inbox", "copilot_activity", "copilot_failures", "copilot_thread_notices"] as const;
+
+const threadNotices = (big: string) => `
+  CREATE TABLE copilot_thread_notices (
+    workspace_id TEXT NOT NULL, session_id TEXT NOT NULL, id TEXT NOT NULL, at ${big} NOT NULL, body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, session_id, id),
+    FOREIGN KEY (workspace_id, session_id) REFERENCES copilot_sessions (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX copilot_thread_notices_recent ON copilot_thread_notices (workspace_id, session_id, at, id);
+`;
 
 export const copilotMigrations: Migration[] = [
+  { id: 300, name: "private notices in a person's agent conversation", sqlite: threadNotices("INTEGER"), postgres: threadNotices("BIGINT") },
   { id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // How a run's prompt was given (V2, VOI-020): `voice` for one the person said, nothing for a typed one, which is
   // what every run kept before this step is.
@@ -178,6 +188,7 @@ export const copilotMigrations: Migration[] = [
   // The time a run reads its prompt in and the expressions it worked out (G8, GLB-051): JSON text, read with the run.
   // Runs kept before this step have none, which is what a run that names no time is.
   { id: 206, name: "the time a Copilot run reads its prompt in", sqlite: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;" },
+  { id: 301, name: "original recordings of private agent messages", sqlite: "ALTER TABLE copilot_runs ADD COLUMN voice_blob TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN voice_blob TEXT;" },
   // AP3, step 6: what a person's agent proposes is a request of the request service, with a task that waits for it
   // (migration 250). Its own store goes, with what it held: nothing is kept for compatibility before the first release.
   {
@@ -221,15 +232,16 @@ export const sessionRow = (row: SessionRow): StoredSession => ({
 export interface RunRow {
   workspace_id: string; id: string; session_id: string; user_id: string; state: string; prompt: string; answer: string; target: string | null;
   context: string | null; profile_version: string; provider: string; use_id: string; started_at: number | string; ended_at: number | string | null;
-  error: string | null; steps: string; artifacts: string; input: string | null; skills: string | null; run_time?: string | null;
+  error: string | null; steps: string; artifacts: string; input: string | null; skills: string | null; run_time?: string | null; voice_blob?: string | null;
 }
-export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts, input, skills, run_time";
+export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts, input, skills, run_time, voice_blob";
 export const runValues = (entry: StoredRun) => [
   entry.workspace, entry.id, entry.session, entry.user, entry.state, entry.prompt, entry.answer, json(entry.target), json(entry.context), entry.profileVersion,
-  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts), entry.input ?? null, json(entry.skills), json(entry.time),
+  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts), entry.input ?? null, json(entry.skills), json(entry.time), entry.voiceBlob ?? null,
 ];
 export const runRow = (row: RunRow): StoredRun => ({
   id: row.id, session: row.session_id, workspace: row.workspace_id, user: row.user_id, state: row.state as RunState, prompt: row.prompt,
+  ...(row.voice_blob ? { voiceBlob: row.voice_blob } : {}),
   ...(row.input === "voice" ? { input: row.input } : {}), answer: row.answer,
   ...(row.target !== null ? { target: JSON.parse(row.target) as RunTarget } : {}), ...(row.context !== null ? { context: JSON.parse(row.context) as NonNullable<RunView["context"]> } : {}),
   profileVersion: row.profile_version, provider: row.provider, use: row.use_id, startedAt: Number(row.started_at),

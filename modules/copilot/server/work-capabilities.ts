@@ -2,6 +2,8 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { EventDefinition } from "@open-workspace/core/event";
 import { activityOutcomes, failureKinds, sourceKinds, workStates } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { CallDecision, ConfigureCalling } from "./conversation.ts";
+import { agentCallStates, conversationChanged } from "@open-workspace/copilot-contracts";
 import type { Work } from "./work.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -20,6 +22,21 @@ const all = ["http", "mcp", "cli", "automation"] as const;
 const query = { ...base, kind: "query", effect: "none", idempotent: true, channels: all, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", channels: all, requires: { scopes: ["write"] } } as const;
 const personOnly = "Letting the agent work again is its person's own decision, made by them or an assistant they use, not a step of a flow that runs later.";
+
+const privateChannels = {
+  channels: ["http", "cli"], leftOut: {
+    mcp: "A private assistant conversation and permission to ring belong to the signed-in employee in person.",
+    automation: "A flow cannot read someone's private conversation, authorize ringing or answer a call for them.",
+  },
+} as const;
+const callingFields = { enabled: { type: "boolean" }, onProposal: { type: "boolean" }, at: { type: "integer", minimum: 1, description: "The employee's chosen upcoming callback instant in Unix milliseconds." }, calendarEvent: { type: "string", minLength: 1, maxLength: 200 } } as const;
+const calling: JsonSchema = { type: "object", required: ["enabled", "onProposal", "version"], properties: { ...callingFields, version: { type: "integer" } } };
+const invitation: JsonSchema = { type: "object", required: ["id", "session", "state", "createdAt", "expiresAt"], properties: {
+  id: { type: "string" }, session: { type: "string" }, state: { enum: [...agentCallStates] }, createdAt: { type: "integer" }, expiresAt: { type: "integer" },
+} };
+const notice: JsonSchema = { type: "object", required: ["id", "kind", "at", "title"], properties: {
+  id: { type: "string" }, kind: { enum: ["proposal", "work"] }, at: { type: "integer" }, title: { type: "string" }, request: { type: "string" },
+} };
 
 const effect = { type: "string", enum: ["none", "write", "external", "destructive"] };
 const ref = { type: "object", required: ["workspace", "type", "id"], properties: { workspace: { type: "string" }, type: { type: "string" }, id: { type: "string" } } } as const;
@@ -67,6 +84,8 @@ const id = { type: "string", minLength: 1, maxLength: 100 };
 
 const agentData = (properties: Record<string, JsonSchema>, required: string[]) => ({ type: "object" as const, required: ["agent", ...required], properties: { agent: { type: "string", description: "The agent's account." }, ...properties } });
 export const workEvents: EventDefinition[] = [
+  { type: conversationChanged, version: 1, resource: AGENT_RESOURCE, description: "The employee's private agent messages, call or calling preferences changed. The owner may reread copilot.agent.conversation.get.",
+    data: { type: "object", required: ["agent"], additionalProperties: false, properties: { agent: { type: "string" } } } },
   {
     type: "copilot.agent.acted", version: 1, resource: AGENT_RESOURCE,
     description: "A person's agent did something on its own, or tried to: done, refused by a rule, proposed to its person, or failed. Read what it did with identity.activity.list.",
@@ -92,6 +111,25 @@ export const workEvents: EventDefinition[] = [
 export function workCapabilities(work: Work, agents: Agents): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], resources?: Capability<Input>["resources"]) => ({ definition, run, resources }) as Capability;
   return [
+    define<{ includeNotices?: boolean }>({ ...query, ...privateChannels, id: "copilot.agent.conversation.get", acts: [{ act: "read", resource: "copilot.agent" }],
+      description: "Reads the signed-in employee's private agent conversation ID, recent proactive messages in chronological order, their calling preferences and the current invitation. Read or continue the same session with copilot.session.read and copilot.run.start.",
+      input: { type: "object", additionalProperties: false, properties: { includeNotices: { type: "boolean", description: "False to read only the call state and preferences without loading message history." } } },
+      output: { type: "object", required: ["session", "notices", "calling"], properties: { session: { type: "string" }, generation: { type: "integer" }, notices: { type: "array", items: notice }, calling, invitation } },
+    }, (input, call) => work.conversation.read(call, input.includeNotices)),
+    define<ConfigureCalling>({ ...command, ...privateChannels, id: "copilot.agent.call.configure", idempotent: false,
+      acts: [{ act: "edit", resource: "copilot.agent" }], description: "Sets the employee's own permission to receive agent calls and the exact callback time or proposal rule they choose. Without both permission and a matching trigger, the agent leaves a private text.",
+      input: { type: "object", additionalProperties: false, required: ["enabled", "onProposal", "expectedVersion"], properties: { ...callingFields, expectedVersion: { type: "integer", minimum: 0 } } }, output: calling,
+    }, (input, call) => work.conversation.configure(call, input)),
+    define<{ id: string; decision: CallDecision }>({ ...command, ...privateChannels, id: "copilot.agent.call.respond", idempotent: true,
+      acts: [{ act: "edit", resource: "copilot.agent" }], description: "Accepts or declines the employee's own pending private agent call, or ends their accepted call. Repeating the same decision keeps its result.",
+      input: { type: "object", additionalProperties: false, required: ["id", "decision"], properties: { id: { type: "string" }, decision: { enum: ["accept", "decline", "end"] } } }, output: invitation,
+    }, (input, call) => work.conversation.respond(call, input.id, input.decision)),
+    define<{ id: string }>({ ...query, ...privateChannels, id: "copilot.agent.call.speak", openWorld: true,
+      acts: [{ act: "read", resource: "copilot.agent", reaches: ["outside"] }, { act: "spend", resource: "models.use" }], description: "Reads aloud the server's private message for a call the employee has accepted, through the organization's Copilot speech model. The call ID is the only input.",
+      input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
+      output: { type: "object", required: ["run", "audio", "mediaType", "size", "characters", "complete"], properties: { run: { type: "string" }, audio: { type: "string" }, mediaType: { type: "string" }, size: { type: "integer" }, characters: { type: "integer" }, complete: { type: "boolean" } } },
+    }, (input, call) => work.conversation.speak(call, input.id)),
+
     define({
       ...query, id: "copilot.agent.status", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Reads where the caller's Workspace Agent stands in its work on its own (the Agent page): whether proactive mode is on and who set it; its state (working, idle, outside working hours, out of budget, stopped, off, not configured, suspended) with the reason; what it is doing now; when it looks next and last looked; today's model calls against its daily budget; the working hours it keeps; how many of its requests wait for the person's decision; what failed, with what to do; and what it made.",

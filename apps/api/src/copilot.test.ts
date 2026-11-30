@@ -1,3 +1,4 @@
+import { wav } from "./testing-voice-recording.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -1476,4 +1477,62 @@ copilotScenario("an inline document summary reads the current body without the o
   const withheld = await until(asWriter, tooLong.body.id, ended);
   assert.deepEqual([withheld.state, withheld.answer], ["failed", ""]);
   assert.equal((await asked(model.port)).length, 3, "an incomplete document cannot reach the model");
+});
+
+copilotScenario("a personal voice note replays only for its employee and is deleted with its conversation", async (context, db) => {
+  const site = await accountsServer(context, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+  const owner = await site.person("owner", "owner");
+  const ada = await site.person("ada", "member");
+  const grace = await site.person("grace", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const admin = (id: string, input: object = {}) => site.capability(id, input, owner);
+  const connection = await admin("models.connection.create", { preset: "openai-compatible", name: "Speech and chat", address: stub.url, key: KEY });
+  assert.equal(connection.status, 200, JSON.stringify(connection.body));
+  assert.equal((await admin("models.connection.test", { id: connection.body.id })).body.ok, true);
+  for (const [kind, model] of [["chat", "gpt-4.1"], ["transcription", "whisper-1"]]) {
+    assert.equal((await admin("models.default.set", { kind, model: { connection: connection.body.id, model } })).status, 200);
+  }
+  await turnOnWithDefaults(admin);
+  const capability = (id: string, input: object = {}) => site.capability(id, input, ada);
+  const { session } = (await capability("copilot.agent.conversation.get")).body;
+  const bytes = wav(1);
+  const note = { session, id: "employee-note-01", audio: bytes.toString("base64"), mediaType: "audio/wav" };
+  assert.equal((await capability("copilot.agent.voice.send", { ...note, audio: "invalid audio!" })).status, 400);
+  const invalidWave = Buffer.from(bytes);
+  invalidWave[0] |= 128;
+  assert.equal((await capability("copilot.agent.voice.send", { ...note, audio: invalidWave.toString("base64") })).status, 400);
+  assert.equal((await site.capability("copilot.agent.voice.send", note, grace)).status, 404);
+  await script([{ text: "Meeting noted." }]);
+  await script([{ delayMs: 500 }], "whisper-1");
+  const sending = capability("copilot.agent.voice.send", note);
+  const heard = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as Asked[]).filter(request => request.path === "/v1/audio/transcriptions");
+  for (let i = 0; i < 100 && !(await heard()).length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal((await capability("copilot.agent.voice.send", note)).status, 409);
+  const received = await sending;
+  assert.equal((await heard()).length, 1);
+  assert.equal(received.status, 200, JSON.stringify(received.body));
+  const { id, prompt } = received.body;
+  assert.deepEqual([received.body.input, received.body.voiceMessage, prompt], ["voice", true, "A short meeting."]);
+  assert.equal((await until({ capability }, id, ended)).state, "done");
+  const features = (await admin("models.feature.list")).body.features as { id: string; version: number }[];
+  const dictation = features.find(feature => feature.id === "copilot.dictation")!;
+  assert.equal((await admin("models.feature.disable", { feature: dictation.id, expectedVersion: dictation.version })).status, 200);
+  const retry = await site.mcp("tools/call", { name: "copilot_agent_voice_send", arguments: note }, ada);
+  assert.equal(JSON.parse(retry.body.result.content[0].text).id, id);
+  const recordings = () => readdirSync(join(site.data, "agent-voice"), { withFileTypes: true }).filter(file => file.isFile());
+  assert.equal(recordings().length, 1);
+  bytes[44]++;
+  assert.equal((await capability("copilot.agent.voice.send", { ...note, audio: bytes.toString("base64") })).status, 409);
+  assert.equal((await capability("copilot.session.read", { id: session })).body.turns.length, 1);
+  const replay = await site.mcp("tools/call", { name: "copilot_agent_voice_get", arguments: { run: id } }, ada);
+  assert.equal(JSON.parse(replay.body.result.content[0].text).audio, note.audio);
+  for (const who of [grace, owner]) assert.equal((await site.capability("copilot.agent.voice.get", { run: id }, who)).status, 404);
+  assert.equal((await capability("copilot.session.remove", { id: session })).status, 200);
+  assert.equal((await capability("copilot.agent.voice.get", { run: id })).status, 404);
+  assert.equal((await capability("copilot.run.read", { id })).status, 404);
+  assert.equal(recordings().length, 0);
+  await turnOnWithDefaults(admin, ["copilot.dictation"]);
+  assert.equal((await capability("copilot.agent.voice.send", note)).status, 409);
+  assert.equal((await capability("copilot.agent.conversation.get")).body.notices.length, 0);
 });

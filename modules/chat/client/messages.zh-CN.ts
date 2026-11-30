@@ -194,6 +194,8 @@ export default {
   "chat.deleteSpace": "删除聊天室",
   "chat.deleteText": "所有人都将失去此聊天室及其消息。在其中发送的文件仍保留在所有者的云端硬盘中。",
   "chat.deleteTitle": "要删除 {name} 吗？",
+  "chat.privateAgent": "我的智能体",
+  "chat.agentUnavailable": "此工作区无法使用你的智能体。",
   "chat.directMessages": "私信",
   "chat.discoverable": "组织中的任何人都可以查找并加入",
   "chat.discoverableMeans": "成员可通过浏览聊天室找到此聊天室。",

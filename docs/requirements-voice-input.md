@@ -22,7 +22,7 @@ What follows are requirements to implement and accept, not a description of code
 | Engine | What turns speech into text: a speech model reached through the workspace's models module (a cloud provider, a relay, a company's own server, the optional local speech service), or a recognizer on the person's device |
 | Use | A place that needs a model, declared by a module, configured in Admin › Apps › AI models ([design/models.md](design/models.md)) |
 
-Out of scope here: transcription of meetings and recordings (RTC-043 to RTC-045), which shares the engines; a live voice conversation with Copilot in which it answers aloud and can be interrupted (Gemini Live), which the design must not rule out (VOI-023); voice commands that edit a document, as Docs voice typing has.
+Out of scope here: transcription of meetings and recordings (RTC-043 to RTC-045), which shares the engines; voice commands that edit a document, as Docs voice typing has.
 
 ## 2 What Google's products do, as the reference
 
@@ -35,7 +35,7 @@ Measured and compared when built, by the rules of [ui/references.md](ui/referenc
 | Gemini app, 2024 | Voice prompts were sent automatically once the person stopped speaking; people with longer prompts asked for a way to keep the microphone open | Ending on silence is an option, not the default |
 | Google Chat | On a phone the send button is a microphone while the composer is empty. A recording shows a waveform and a timer, can be heard, recorded again or deleted before sending, and is a message like any other: quoted, reacted to, replied to in a thread. A transcript can be shown under it, in the account's language. On the web the microphone records too | The microphone in place of Send on a phone; voice messages with transcripts (P1) |
 | Google Docs | Tools › Voice typing, with a language picker and spoken punctuation; an administrator can turn it off | The language picker; the administrator's switch |
-| Gmail, Docs, Keep Live (2026) | Conversations with Gemini by voice that draft and organize | A later step (VOI-023) |
+| Gmail, Docs, Keep Live (2026) | Conversations with Gemini by voice that draft and organize | An interruptible conversation with the person’s Workspace Agent (VOI-023) |
 
 Where the reference and these requirements differ, these requirements govern: Google offers no choice of speech engine, and its Chat sends voice messages rather than dictated text.
 
@@ -94,7 +94,9 @@ The person may speak while an answer is being written. Sending then does what se
 A person may have Copilot's answers read aloud, by a speech model of the models module (a use of its own) or the device's voice. Off by default.
 
 **VOI-023 P2 A live conversation**
-A mode in which Copilot listens and answers aloud continuously and can be interrupted, as Gemini Live. Not built now. The design keeps it possible: streaming recognition, speech output, and a session that both share.
+An employee can allow their Workspace Agent to call them inside the workspace at a time they choose or when a proposal needs their decision. They can associate a scheduled callback with a calendar event they can read. With calling off, the agent sends private text. An invitation gives the employee a choice to accept or decline. Accepting opens an interruptible spoken conversation in the same private thread as their typed replies. The agent can act through its ordinary tools, including Calendar, subject to the same permission and confirmation rules.
+
+Call audio is transient. The thread retains sent text and transcripts. Only an explicitly sent voice message retains a recording, which the sender can play and delete. Muting, declining, hanging up and leaving the page release the microphone. Reopening the page requires the person to resume an accepted call before it can use the microphone again.
 
 ### 3.3 Chat
 
@@ -162,6 +164,8 @@ The settings and the engines' state are read through capabilities like every set
 | VAT-16 | A voice input session ends | The audit log shows who, the use, the engine, the duration and the outcome, and neither audio nor text |
 | VAT-17 | A voice message is recorded, heard, recorded again and sent | Members play it on the web and on a phone, open its transcript, find it by a word of it in search; it is quoted and replied to in a thread |
 | VAT-18 | The keyboard shortcut and a screen reader | Listening starts and ends from the keyboard, and each state is announced |
+| VAT-19 | An employee enables a scheduled or proposal callback, then accepts or declines it on the web | Declining uses no microphone. Accepting allows speech and typing in the same private thread. Starting to speak interrupts the agent’s audio. A denied or disconnected microphone leaves private text and Hang up available |
+| VAT-20 | The employee sends a recording as a private voice message, replays it, then deletes it | Playback checks the owner’s access and deletion removes replay. Dictation and live call turns retain only their sent text |
 
 ## 6 Relation to the main requirements
 

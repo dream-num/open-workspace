@@ -1,3 +1,4 @@
+import { wav } from "./testing-voice-recording.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -57,14 +58,6 @@ async function homeserver(context: TestContext) {
 }
 
 /** A WAV file of 16-bit PCM at 16 kHz, mono: silence, which the speech stand-in takes for speech. */
-function wav(seconds: number): Buffer {
-  const samples = Buffer.alloc(Math.round(seconds * 16_000) * 2);
-  const head = Buffer.alloc(44);
-  head.write("RIFF", 0, "ascii"); head.writeUInt32LE(36 + samples.length, 4); head.write("WAVE", 8, "ascii"); head.write("fmt ", 12, "ascii");
-  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(16_000, 24); head.writeUInt32LE(32_000, 28);
-  head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36, "ascii"); head.writeUInt32LE(samples.length, 40);
-  return Buffer.concat([head, samples]);
-}
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: Chat's microphone is turned off apart from Copilot's, listens only on the device in an encrypted conversation, and a voice message is played, transcribed and found (VAT-04, VAT-09, VAT-11, VAT-17)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {

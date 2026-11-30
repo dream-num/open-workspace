@@ -182,6 +182,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
+    "copilot_agent_voice_get", "copilot_agent_voice_send",
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
     // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and

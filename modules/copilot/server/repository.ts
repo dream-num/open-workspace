@@ -1,6 +1,6 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type {
-  ActivityView, AgentFace, AgentPersona, FailureView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
+  ActivityView, AgentCallInvitation, AgentCallingSettings, AgentFace, AgentPersona, FailureView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
 import type { SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
 import { token } from "@open-workspace/server-core/module";
@@ -23,6 +23,7 @@ export interface StoredRun {
   prompt: string;
   /** `voice` when the person said the prompt (VOI-020); a typed prompt has none. */
   input?: "voice";
+  voiceBlob?: string;
   answer: string;
   target?: RunTarget;
   /** Task-only source receipts share the stored context JSON with ordinary runs' editor context. Absence means unknown. */
@@ -91,7 +92,16 @@ export interface StoredNote { workspace: string; person: string; id: string; tex
  */
 
 /** An agent's work: whether its person stopped it, when it looks next, and today's spending (WSA-015). */
+export interface StoredNotice {
+  id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean; sourceRun?: string;
+}
+
 export interface StoredWork {
+  calling?: AgentCallingSettings;
+  invitation?: AgentCallInvitation;
+  conversationClearedAt?: number;
+  /** A bounded claim before forwarding a recorded message to a paid speech model. */
+  voiceClaim?: { token: string; expires: number };
   workspace: string;
   person: string;
   /** When its person stopped it; a stop holds until they resume it (WSA-032). */
@@ -149,6 +159,10 @@ export type StoredActivity = ActivityView & {
 export type StoredFailure = FailureView & { workspace: string; person: string; key: string; resolvedAt?: number };
 
 export interface CopilotRepository {
+  /** A private thread's deliveries are unique by source and disappear with its session. */
+  addNotice(workspace: string, session: string, notice: StoredNotice): Promise<boolean>;
+  notices(workspace: string, session: string, limit: number): Promise<StoredNotice[]>;
+  notice(workspace: string, session: string, id: string): Promise<StoredNotice | undefined>;
   putSession(session: StoredSession): Promise<void>;
   session(workspace: string, id: string): Promise<StoredSession | undefined>;
   /** A person's conversations in an organization, the latest first. */

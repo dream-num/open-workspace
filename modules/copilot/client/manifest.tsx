@@ -1,9 +1,9 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
+import { AgentFaceView } from "./face";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Assistant, BookOpen } from "@open-workspace/client-core/ui/icons";
 import { AgentLauncherMark } from "./agent-mark";
-import { AgentFaceView } from "./face";
 import { agentOffered, launcherAgent } from "./work-store";
 
 registerMessages("copilot", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });

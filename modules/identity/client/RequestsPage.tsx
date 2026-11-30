@@ -116,11 +116,20 @@ function One({ id }: { id: string }) {
       {request && <Facts request={request}/>}
       {request?.kind === "plan" && <PlanActs request={request}/>}
       {request?.kind === "access" && request.resource && request.mayDecide && <p><a href={`/d/${encodeURIComponent(request.resource.id)}`}>{t("identity.request.openFile")}</a></p>}
+      {isPersonalReply(request) && <>
+        <h2>{t("identity.request.reply.body")}</h2>
+        {typeof request.input?.text === "string"
+          ? <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><UserText>{request.input.text}</UserText></p>
+          : <p role="alert"><a href="#/chat/agent">{t("identity.request.reply.revise")}</a></p>}
+      </>}
     </div>
     <div className="sign-in-ways">
       {request ? <>
         <p role="status">{t(`identity.request.state.${request.state}`)}{request.state === "declined" && request.reason ? <> <UserText>{request.reason}</UserText></> : null}</p>
-        {request.mayDecide && <>
+        {isPersonalReply(request) && typeof request.input?.text !== "string" ? <div className="consent-actions">
+          <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.request.decline")}</button>
+          <button type="button" className="primary" disabled><UserText>{approveText(request, t)}</UserText></button>
+        </div> : request.mayDecide && <>
           <p>{t(`identity.request.effect.${request.kind}`)}</p>
           <label className="sign-in-field"><span>{t("identity.request.reason")}</span>
             <input value={reason} disabled={busy} maxLength={1000} autoComplete="off" onChange={(event) => setReason(event.target.value)}/></label>
@@ -137,6 +146,11 @@ function One({ id }: { id: string }) {
       <p><a href="#/requests">{t("identity.request.all")}</a></p>
     </div>
   </div></main>;
+}
+
+function isPersonalReply(request?: WorkspaceRequest): request is WorkspaceRequest {
+  return !!request?.mayDecide && request.kind === "confirmation" && request.capability === "mail.message.reply"
+    && request.app?.client.startsWith("agent:") === true;
 }
 
 function All() {

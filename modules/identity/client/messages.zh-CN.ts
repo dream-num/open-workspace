@@ -403,6 +403,8 @@ export default {
   "identity.request.title.plan": "{who} 请你批准一项计划",
   "identity.request.title.access": "{access, select, edit {{named, select, yes {{who} 申请编辑“{name}”} other {{who} 申请编辑一个文件}}} comment {{named, select, yes {{who} 申请评论“{name}”} other {{who} 申请评论一个文件}}} other {{named, select, yes {{who} 申请打开“{name}”} other {{who} 申请打开一个文件}}}}",
   "identity.request.message": "对方的留言",
+  "identity.request.reply.body": "即将发送的回复",
+  "identity.request.reply.revise": "打开专属助理私聊，缩短回复后重新提交审批。",
   "identity.request.openFile": "打开文件",
   "identity.request.fact.app": "通过",
   "identity.request.fact.for": "代表",

@@ -397,6 +397,8 @@ export default {
   "identity.request.title.plan": "{who} asks you to approve a plan",
   "identity.request.title.access": "{access, select, edit {{named, select, yes {{who} asks to edit {name}} other {{who} asks to edit a file}}} comment {{named, select, yes {{who} asks to comment on {name}} other {{who} asks to comment on a file}}} other {{named, select, yes {{who} asks to open {name}} other {{who} asks to open a file}}}}",
   "identity.request.message": "Their message",
+  "identity.request.reply.body": "Reply to be sent",
+  "identity.request.reply.revise": "Open private Chat to shorten this reply and request approval again.",
   "identity.request.openFile": "Open the file",
   "identity.request.fact.app": "Through",
   "identity.request.fact.for": "Acting for",

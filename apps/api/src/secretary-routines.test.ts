@@ -115,7 +115,11 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   assert.deepEqual(note.followup!.recipients, [aliceBox]);
   assert.equal(note.followup!.excerpt, request);
   assert.equal((await ok("todos.item.get", { item: note.followup!.item })).state, "pending");
-  const body = { notice: note.id, text: "The estimated date is Friday.", recipients: [aliceBox] };
+  const body = { notice: note.id, text: "The estimated date is Friday.\n" + "Reviewed in detail. ".repeat(35) + "The final copy is attached separately.", recipients: [aliceBox] };
+  const oversize = await app.capability("copilot.agent.followup.reply", { ...body, text: '"'.repeat(4000) }, bob);
+  assert.equal(oversize.status, 400);
+  assert.match(oversize.body.message, /Shorten/);
+  assert.ok(!(await ok("workspace.request.list", { role: "decider" })).some((entry: { capability?: string }) => entry.capability === "mail.message.reply"));
   assert.notEqual((await app.capability("copilot.agent.followup.reply", body, alice)).status, 200);
   assert.notEqual((await app.capability("copilot.agent.followup.reply", { ...body, recipients: ["elsewhere@example.test"] }, bob)).status, 200);
   const privateReply = await app.mcp("tools/call", { name: "copilot_agent_followup_reply", arguments: body }, bob);
@@ -123,7 +127,7 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   const asked = await ok("copilot.agent.followup.reply", body);
   const review = await ok("workspace.request.get", { id: asked.request });
   assert.equal(review.state, "waiting");
-  assert.ok(JSON.stringify(review).includes(aliceBox) && JSON.stringify(review).includes(body.text));
+  assert.equal(review.input.text, body.text);
   assert.deepEqual(review.shown.recipients, [aliceBox]);
   const sent = async () => (await ok("mail.message.search", { mailbox: bobBox, folder: "sent", subject: "Release estimate" })).total;
   assert.equal(await sent(), 0);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { REQUEST_INPUT_MAX } from "@open-workspace/core/request";
 import { addDays, epochMilliseconds, type ITimeService } from "@open-workspace/intl/time";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -156,9 +157,10 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
         const send = ownKey(context, "followup-reply", source.mailbox, source.message);
         const operation = digest([send, text, mail.recipients]);
         const words = secretaryTexts(context.localization?.uiLocale);
+        const draft = { mailbox: source.mailbox, message: source.message, ifUnanswered: true, text, send };
+        if (JSON.stringify(draft).length > REQUEST_INPUT_MAX) throw new WorkspaceError("invalid_input", words.shorten);
         return work.propose(context, { capability: "mail.message.reply", effect: "external", operation, title: words.reply + " " + mail.recipients.join(", "),
-          input: { mailbox: source.mailbox, message: source.message, ifUnanswered: true, text, send },
-          why: words.review + "\n" + text,
+          input: draft, why: words.review,
           source: { kind: "person", id: notice!.id } });
       } },
   ];

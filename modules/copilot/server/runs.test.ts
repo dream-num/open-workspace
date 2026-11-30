@@ -15,6 +15,13 @@ import { memoryIdempotency } from "@open-workspace/server-core/idempotency";
 import type { AgentProvider, AgentRun } from "./agent.ts";
 import { createRequests } from "@open-workspace/server-core/requests";
 import { memoryRequests } from "@open-workspace/server-core/requests/memory";
+import { createBusNetwork } from "@open-workspace/server-core/bus";
+import { createEvents } from "@open-workspace/server-core/events";
+import { memoryOutbox } from "@open-workspace/server-core/events/repository";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
+import { copilotRunStarted, copilotSessionRemoved } from "@open-workspace/copilot-contracts";
+import { personalAgentSession } from "./conversation.ts";
 import { piProvider } from "./providers/pi.ts";
 import { copilotCapabilities } from "./capabilities.ts";
 import type { Contexts } from "./context.ts";
@@ -242,6 +249,94 @@ function asking(entries: Partial<CatalogEntry>[]) {
   return { registry: base, requests, state };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test("clearing a private thread on another server revokes pending tool calls before or after approval without a relay", async t => {
+  for (const afterApproval of [false, true]) await t.test(afterApproval ? "waiting for approval" : "admitted by the model gate", async () => {
+    const repository = memoryCopilot();
+    const entry = { id: "drive.file.trash", module: "drive", channels: ["mcp"], availability: { state: "ready" }, effect: "destructive", kind: "command", description: "Moves a file to Trash.", input: { type: "object" } } as Partial<CatalogEntry>;
+    const { registry: trashing, requests, state } = asking([entry]);
+    const ready = deferred<void>(), dispatch = deferred<void>();
+    const result = deferred<{ isError: boolean; text: string }>();
+    const options = { repository, registry: trashing, requests, contexts, profiles, settings };
+    const runner = createRuns({ ...options, provider: {
+      ...scripted(async () => ({ answer: "", state: "done" })),
+      start(_task, [tool], hooks) {
+        const done = (async () => {
+          const input = { id: "f1" };
+          assert.equal((await hooks.before({ id: "c1", tool, input })).allow, true);
+          ready.resolve();
+          await dispatch.promise;
+          result.resolve(await tool.execute("c1", input, AbortSignal.timeout(5000)));
+          return { answer: "", state: "done" as const };
+        })();
+        return { done, abort() {}, steer() {} };
+      },
+    } });
+    const other = createRuns({ ...options, provider: scripted(async () => ({ answer: "New conversation.", state: "done" })) });
+    try {
+      const session = personalAgentSession(ada.actor.id);
+      const run = await runner.start({ session, prompt: "Trash the file." }, ada);
+      await ready.promise;
+      if (afterApproval) {
+        dispatch.resolve();
+        for await (const event of runner.follow(run.id, 0, ada, AbortSignal.timeout(5000))) if (event.type === "ask") break;
+        assert.equal(state.request?.state, "waiting");
+      }
+      await other.removeSession(session, ada);
+      // The canonical session id belongs to the new conversation too. It must not authorize an old turn.
+      const next = await other.start({ session, prompt: "Start again." }, ada);
+      if (afterApproval) await requests.decide(ada, "request-1", "approve");
+      else dispatch.resolve();
+      const refused = await result.promise;
+      assert.equal(refused.isError, true);
+      assert.match(refused.text, /conversation was removed/);
+      assert.equal(state.ran, 0);
+      assert.equal(await repository.run(ada.workspace, run.id), undefined);
+      assert.equal((await other.session(session, ada)).turns[0].id, next.id);
+    } finally { runner.close(); other.close(); }
+  });
+});
+
+test("a private deletion wakes the other API's existing stream and stops its provider", async t => {
+  for (const missed of [false, true]) await t.test(missed ? "when the event relay reconnects" : "on the committed event", async () => {
+    const repository = memoryCopilot(), outbox = memoryOutbox(), network = createBusNetwork();
+    const eventsFor = (node: string) => {
+      const events = createEvents({ outbox, tasks: createTasks({ repository: memoryTasks() }), bus: { node, bus: network.connect() } });
+      events.declare("copilot", [copilotRunStarted, copilotSessionRemoved, "copilot.run.ended"].map(type => ({ type, version: 1, description: type, data: { type: "object" } })));
+      return events;
+    };
+    const deleted = deferred<void>(), stopped = deferred<{ answer: string; state: "cancelled" }>();
+    const options = { repository, registry: registry(), profiles, contexts, settings };
+    const runner = createRuns({ ...options, events: eventsFor("a"), provider: {
+      ...scripted(async () => ({ answer: "", state: "done" })),
+      start() { return { done: stopped.promise, steer() {}, abort() { stopped.resolve({ answer: "", state: "cancelled" }); } }; },
+    } });
+    const events = eventsFor("b");
+    const off = events.listen(event => { if (event.type === copilotSessionRemoved) deleted.resolve(); });
+    const other = createRuns({ ...options, events, provider: scripted(async () => ({ answer: "", state: "done" })) });
+    try {
+      const session = personalAgentSession(ada.actor.id);
+      const run = await runner.start({ session, prompt: "Prepare a response." }, ada);
+      const timeout = AbortSignal.timeout(5000);
+      const stream = runner.follow(run.id, 0, ada, timeout)[Symbol.asyncIterator]();
+      assert.equal((await stream.next()).value.type, "run.started");
+      const following = stream.next();
+      if (missed) network.stop();
+      await other.removeSession(session, ada);
+      await deleted.promise;
+      if (missed) network.start();
+      assert.equal((await following).done, true);
+      timeout.throwIfAborted();
+      assert.equal((await stopped.promise).state, "cancelled");
+    } finally { off(); runner.close(); other.close(); }
+  });
+});
+
 test("a page that stops following stops nothing; cancelling does, and takes back the request the run waits on", async () => {
   const repository = memoryCopilot();
   let result: Promise<{ text: string; isError: boolean }> | undefined;
@@ -407,7 +502,7 @@ function catalogTool(id: string, module: string, kind: "query" | "command" = "qu
   return { id, module, kind, description: "Does something.", input: { type: "object" }, effect: kind === "query" ? "none" : "write", channels: ["mcp"], availability: { state: "ready" } };
 }
 
-async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[]) {
+async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], background = false) {
   const offered: string[][] = [];
   const runs = createRuns({
     repository: memoryCopilot(), registry: registry(entries), contexts, profiles, settings,
@@ -417,6 +512,10 @@ async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[]) {
     },
   });
   for (const prompt of prompts) {
+    if (background) {
+      await runs.background({ prompt, source: { kind: "person" } }, ada, new AbortController().signal);
+      continue;
+    }
     const started = await runs.start({ prompt }, ada);
     for await (const _event of runs.follow(started.id, 0, ada, new AbortController().signal)) { /* to its end */ }
   }
@@ -435,6 +534,25 @@ test("past the most tools a request takes, a tool the person named by a word of 
   assert.ok(offered[0].includes("fixture.text.summarize"), "a word of its name was asked for");
   assert.ok(!offered[1].includes("fixture.text.summarize"), "nothing named it, and it is past the limit");
   assert.ok(offered[1].includes("other0.thing.list"), "one large app cannot consume every slot at equal priority");
+});
+
+test("a crowded autonomous catalog keeps the notification inbox across languages and defers unrequested device controls", async () => {
+  const entries = [
+    ...Array.from({ length: 150 }, (_, index) => catalogTool(`drive.item${index}.get`, "drive")),
+    catalogTool("notifications.device.register", "notifications", "command"),
+    catalogTool("notifications.notification.list", "notifications"),
+    catalogTool("notifications.notification.count", "notifications"),
+    catalogTool("notifications.notification.read", "notifications", "command"),
+  ];
+  const [chinese, english, device] = await offeredFor(entries, ["查看我的通知", "Show my alerts", "Register my device."], true);
+  for (const inbox of [chinese, english]) {
+    assert.equal(inbox.length, 128);
+    assert.ok(inbox.includes("notifications.notification.list"));
+    assert.ok(inbox.includes("notifications.notification.count"));
+    assert.ok(inbox.includes("notifications.notification.read"));
+    assert.ok(!inbox.includes("notifications.device.register"));
+  }
+  assert.ok(device.includes("notifications.device.register"));
 });
 
 test("a crowded app still offers reading and changing each kind of item before repeating either", async () => {

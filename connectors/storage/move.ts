@@ -64,7 +64,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 
     try {
       await stores.ping();
-      for (const [area, target] of [["blobs", stores], ["files", sdk]] as const) {
+      for (const [area, target] of [["blobs", stores], ["agent-voice", stores], ["files", sdk]] as const) {
         const { copied, kept, bytes } = await moveBytes(area, source.area(area), target.area(area));
         console.log(`${area} verified: ${copied} copied (${bytes} bytes), ${kept} already present.`);
       }

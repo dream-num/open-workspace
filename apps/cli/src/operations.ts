@@ -69,7 +69,7 @@ function objectAreas(config: Config) {
   const { objects, stores } = openBlobStores(config.storage, config.data);
   const sdk = s3BlobStores({ ...objects!, prefix: [objects!.prefix, "univer"].filter(Boolean).join("/") });
   const areas: Record<string, BlobStorage> = {
-    blobs: stores.area("blobs"), brand: stores.area("brand"), "univer-files": sdk.area("files"), "univer-blocks": sdk.area("blocks"),
+    blobs: stores.area("blobs"), brand: stores.area("brand"), "agent-voice": stores.area("agent-voice"), "univer-files": sdk.area("files"), "univer-blocks": sdk.area("blocks"),
   };
   return { areas, close: async () => { await stores.close(); await sdk.close(); } };
 }

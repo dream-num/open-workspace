@@ -52,6 +52,7 @@
 .ch-nav-empty { padding: 4px 12px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-scrim { display: none; }
 .ch-content { flex: 1; min-width: 0; display: flex; gap: 16px; padding: 0 16px 16px 0; }
+.ch-agent-only { min-height: 0; padding-inline: 16px; }
 .ch:not(.drawer-open) .ch-content { padding-left: 16px; }
 
 /* Panels */

@@ -244,7 +244,11 @@ Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, o
 
 Tidying (VOI-013, P1) is built in V5 too: the shared voice input hands a composer the words that were said and whether the organization tidies the use; Copilot's composer sends those words alone to `models.voice.tidy` and holds the answer as a proposal, the tidied words in the field and the words as said above it, until the person sends or undoes it. The models module takes an answer only when it adds no word. Chat's composer does not tidy yet.
 
-A live conversation (VOI-023, P2) would keep one socket open both ways: this session's frames for what the person says, `speak` for the answers, and the run cancelled when the person interrupts. Nothing here prevents it.
+**Workspace Agent calls (VOI-023).** The employee controls in-workspace calls in their private Chat thread. They choose a one-time callback in their selected time zone, optionally associated with a readable calendar event, or a rule for a new proposal that needs their decision. A private change event wakes the header. The header also checks the current invitation on entry and reconnect. The owner accepts, declines or ends the invitation through `copilot.agent.call.respond`.
+
+Accepting opens the same private thread used for typed replies. The server derives the opening for `copilot.agent.call.speak` from the owner's invitation. For each spoken turn the client uses the normal voice grant, microphone and transcription. A pause ends a turn hands-free. A review setting retains the text for the person to edit before sending. Both voice and text reach `copilot.run.start` or steer the current run. Tool execution and confirmations stay in that run. The agent reads completed replies with the configured speech engine. Beginning to speak, typing in Chat, or pressing the interrupt control stops playback. Microphone failure leaves the text conversation available. Hang-up releases the local microphone and playback immediately; reloading a tab requires an explicit resume.
+
+The call keeps its media in memory and the thread keeps the sent transcript. A person who explicitly records and sends a private voice message also sends an audio attachment for replay, with the thread's owner access and deletion. The workspace does not record an entire call.
 
 ## 8. Chat
 
@@ -257,7 +261,7 @@ Chat is built on Matrix ([its design](../../modules/chat/DESIGN.md), package M1)
 
 ## 9. Security, privacy and audit
 
-- **Audio is not kept.** It lives in memory for the length of a session, is never written to disk, logs or events, and is dropped at the end (VOI-011). A voice message's audio is kept as the message's attachment and nothing else.
+- **Audio retention.** Dictation and agent calls hold audio in memory for the session and release it afterwards (VOI-011). An explicitly sent voice message retains its audio as an attachment. Access and deletion follow the message.
 - **What crosses the socket is checked.** The page's origin for a socket opened with the session's cookie; a ticket used once, within 60 seconds, by the person it was made for; frames of at most 64 KiB; audio arriving faster than twice real time refused; a session closed after 10 seconds without audio or at its longest duration.
 - **Policy before engine.** Where data may not leave the company or a region (GLB-055 to GLB-057), the start offers only engines that keep to it; a fallback never crosses the policy, and an engine never changes mid-session.
 - **Audit.** Each session writes one record through the audit log: the person, the organization, the app (the grant, for a native app), the use, the engine and connection, seconds, the ending (`sent`, `reviewed`, `cancelled`, `failed`, `limit`) and the error, never the audio or the words (VAT-16). The message that is sent is recorded where messages are recorded, as any message is.
@@ -279,7 +283,7 @@ Chat is built on Matrix ([its design](../../modules/chat/DESIGN.md), package M1)
 
 The owner's answers of 2026-11-21:
 
-- **Ending on a pause** is off by default everywhere, phones included; a person turns it on where the organization allows.
+- **Ending on a pause** is off by default in composers, including on phones. A live call the employee accepts uses hands-free turn taking and honors their review setting.
 - **Voice messages** come with voice input in Chat (V3), not later.
 - **Tidying** is off by default.
 - **Engines.** OpenAI's realtime and OpenAI-compatible engines, Deepgram, AssemblyAI and ElevenLabs come as presets in V1; Google, Azure, Gladia, Speechmatics, Cartesia and the providers for China follow; any other is a model connection.

@@ -123,6 +123,8 @@ export interface RunView {
   prompt: string;
   /** `voice` when the person said the prompt; left out for a typed one. */
   input?: "voice";
+  /** The person sent a recording they can replay in this conversation. */
+  voiceMessage?: true;
   /** The answer as far as it is written. */
   answer: string;
   target?: RunTarget;

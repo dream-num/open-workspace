@@ -277,4 +277,8 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, ch
   </div>;
 }
 
+// A live conversation uses the same microphone, provider grants and device recognition as the composer.
+export { listen, type ListeningSession } from "./session";
+export { deviceRecognizers } from "./device";
+
 export default VoiceInput;

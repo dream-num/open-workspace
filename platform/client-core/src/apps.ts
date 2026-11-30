@@ -135,6 +135,11 @@ export interface AppManifest {
   Mark?: ComponentType<{ size: number }>;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
+  /** A recorder that other apps can place in their composers. Retrying the same reviewed clip keeps its send id. */
+  voiceRecorder?: ComponentType<{
+    maxSeconds: number;
+    onSend(clip: { audio: string; mediaType: string }, id: string): Promise<void>;
+  }>;
   /** A separate address for people outside the workspace. The page receives only its route and calls public APIs itself. */
   publicPage?: { path: string; Page: ComponentType<{ route: string }> };
   /**

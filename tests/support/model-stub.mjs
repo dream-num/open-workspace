@@ -107,6 +107,7 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         requests.push({ path: url.pathname, at: Date.now(), keyed, model, digest, file: file.name, granularity: form.getAll("timestamp_granularities[]") });
         const scripted = scripts.get(model)?.shift();
         await onTranscription?.(digest);
+        if (scripted?.delayMs) await new Promise(resolve => setTimeout(resolve, scripted.delayMs));
         if (scripted?.status) return json(response, scripted.status, { error: { message: "The speech fixture refused this request." } },
           scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
         return json(response, 200, scripted?.transcript ?? { task: "transcribe", text: "A short meeting.", language: "en", duration: 0.12,

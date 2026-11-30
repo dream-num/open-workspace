@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { turnOff, turnOnWithDefaults } from "./support/features";
+import { synthesizedMicrophone } from "./support/microphone";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -172,4 +173,122 @@ test("the background work is shown above the conversation while Ada talks to the
   await expect(agentPage(page).getByText("Stopped", { exact: true })).toBeVisible();
   await agentPage(page).getByRole("button", { name: "Resume" }).click();
   await expect(agentPage(page).getByRole("button", { name: "Stop" })).toBeVisible();
+});
+
+test("a person receives private agent messages and continues the same Chat conversation without a message server", async ({ page, request }) => {
+  const api = ok(request);
+  expect((await api("chat.status.get", {})).configured).toBe(false);
+  await agentOf(request);
+  await ownRule(request, "copilot.agentAutonomy", null);
+  await script([
+    { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Intake review", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" } } }] },
+    { text: "I proposed an intake review." },
+  ]);
+  await api("copilot.agent.wake", { task: "Propose an intake review on the calendar." });
+
+  await page.goto("/#/chat");
+  await page.getByRole("link", { name: "Your agent" }).click();
+  const thread = page.getByRole("region", { name: "Your agent" });
+  await expect(thread.getByRole("heading", { name: "Your agent" })).toBeVisible();
+  await expect(thread.getByRole("link", { name: "Open the request" }).first()).toBeVisible({ timeout: 15_000 });
+  await script([
+    { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Invoice intake" } }] },
+    { text: "I created the Invoice intake folder." },
+  ]);
+  const ask = thread.getByRole("textbox", { name: "Ask Copilot" });
+  await ask.fill("Make a folder for Invoice intake.");
+  await ask.press("Enter");
+  await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
+  const matches = (await api("drive.file.list", {})).filter((file: { name: string; kind: string }) => file.name === "Invoice intake" && file.kind === "folder");
+  expect(matches).toHaveLength(1);
+
+  const session = (await api("copilot.agent.conversation.get", {})).session;
+  await page.reload();
+  await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
+  await script([{ text: "The folder is called Invoice intake." }]);
+  await ask.fill("What did you call it?");
+  await ask.press("Enter");
+  await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
+  const kept = await api("copilot.session.read", { id: session });
+  expect(kept.turns.slice(-2).map((turn: { prompt: string; context?: { resources: unknown[] } }) => [turn.prompt, turn.context?.resources ?? []]))
+    .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
+
+  await page.goto("/#/drive");
+  await script([{ text: "The intake review is ready." }]);
+  await api("copilot.agent.wake", { task: "Review the intake plan and tell me when you finish." });
+  await page.getByRole("button", { name: /^Notifications/ }).click();
+  const message = page.getByRole("link", { name: /Your agent has finished work for you/ }).first();
+  await expect(message).toHaveAttribute("href", "/#/chat/agent", { timeout: 15_000 });
+  await message.click();
+  await expect(page).toHaveURL(/#\/chat\/agent$/);
+  await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
+  await expect(thread.getByRole("article", { name: "Message from your agent" }).filter({ hasText: "Your agent has finished work for you." }).first()).toBeVisible();
+});
+
+test("a sent agent voice note can be replayed after reload and followed up in text", async ({ page, request, baseURL }, info) => {
+  const api = ok(request);
+  await api("models.default.set", { kind: "transcription", model: { connection, model: "whisper-1" } });
+  await turnOnWithDefaults(api, ["copilot.dictation"]);
+  try {
+    await synthesizedMicrophone(page, new URL(baseURL!).origin);
+    await page.goto("/#/chat/agent");
+    const thread = page.getByRole("region", { name: "Your agent" });
+    const session = (await api("copilot.agent.conversation.get", {})).session;
+    const recording = thread.locator(".ch-rec");
+    const started = await api("copilot.session.read", { id: session });
+    await recording.getByRole("button", { name: "Record a voice message" }).click();
+    await expect(recording.locator(".ch-rec-time")).toHaveText(/^0:0[1-9]$/, { timeout: 15_000 });
+    await recording.getByRole("button", { name: "Stop and listen" }).click();
+    await expect(recording).toHaveAttribute("data-phase", "recorded");
+    expect((await api("copilot.session.read", { id: session })).turns.length).toBe(started.turns.length);
+    await script([{ text: "I heard your meeting note." }]);
+    const sent = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.agent.voice.send")),
+      recording.getByRole("button", { name: "Send voice message" }).click(),
+    ]);
+    expect(sent[0].ok()).toBe(true);
+    const { id, prompt } = await sent[0].json() as { id: string; prompt: string };
+    const turn = thread.locator(`[data-run="${id}"]`);
+    await expect(turn.locator(".cp-prompt")).toHaveText(prompt);
+    await expect(turn.getByText("I heard your meeting note.", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(turn.locator(".cp-prompt")).toHaveText(prompt);
+    const [replayed] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.agent.voice.get")),
+      turn.getByRole("button", { name: "Play original voice message" }).click(),
+    ]);
+    expect(replayed.ok()).toBe(true);
+    const note = await replayed.json();
+    const player = turn.locator("audio");
+    await expect(player).toBeVisible();
+    await expect.poll(() => player.evaluate((audio: HTMLMediaElement) => audio.currentTime)).toBeGreaterThan(0);
+    expect(note.mediaType).toBe("audio/wav");
+    expect(Buffer.from(note.audio, "base64").subarray(0, 4).toString()).toBe("RIFF");
+
+    await script([{ text: "Your follow-up is in the same conversation." }]);
+    const ask = thread.getByRole("textbox", { name: "Ask Copilot" });
+    await ask.fill("Continue from my voice note.");
+    await ask.press("Enter");
+    await expect(thread.getByText("Your follow-up is in the same conversation.", { exact: true })).toBeVisible();
+    const kept = await api("copilot.session.read", { id: session });
+    expect(kept.turns.slice(-2).map((value: { input?: string; voiceMessage?: boolean }) => [value.input ?? "text", Boolean(value.voiceMessage)]))
+      .toEqual([["voice", true], ["text", false]]);
+
+    await info.attach("private-agent-voice-and-text", { body: await page.screenshot(), contentType: "image/png" });
+    await thread.getByRole("button", { name: "Delete conversation history" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete conversation history" });
+    await dialog.getByRole("button", { name: "Delete forever" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(thread.locator("[data-run]")).toHaveCount(0);
+    expect((await capability(request, "copilot.agent.voice.get", { run: id })).status).toBe(404);
+    await script([{ text: "This is your new conversation." }]);
+    await ask.fill("Start a fresh conversation.");
+    await ask.press("Enter");
+    await expect(thread.getByText("This is your new conversation.", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(thread.locator("[data-run]")).toHaveCount(1);
+    await expect(thread.getByText("Start a fresh conversation.", { exact: true })).toBeVisible();
+  } finally {
+    await turnOff(api, ["copilot.dictation"]);
+  }
 });

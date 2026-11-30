@@ -39,7 +39,7 @@ test("LAT-01: Bob receives the weekly report once, opens the spoken commitment a
     const revision = { id: flow.id, revision: flow.draftRevision };
     await call("automation.flow.verify", revision);
     await call("automation.flow.turnon", revision);
-    const { recording } = await weeklyReportActions(db, server.data, organizer, "default", stub.port);
+    const { recording } = await weeklyReportActions(db, server.blobs, organizer, "default", stub.port);
     const { transcript } = (await call("transcription.transcript.create", { recording })).body;
     await expect.poll(async () => (await call("transcription.transcript.get", { transcript })).body.state).toBe("ready");
     await bob.goto(server.origin + "/#/calendar/tasks");

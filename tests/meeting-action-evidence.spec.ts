@@ -29,7 +29,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": two people sha
     const { meeting } = (await call("meet.meeting.create", {
       title: "Weekly report review", start: sample.startedAt, end: sample.startedAt + 3_600_000, invitees: ["bob"],
     })).body;
-    const { id, digest } = await finishedRecording(db, server.data, user.id, workspace.id, { audio: await readFile(sample.audio), durationMs: sample.durationMs });
+    const { id, digest } = await finishedRecording(db, server.blobs, user.id, workspace.id, { audio: await readFile(sample.audio), durationMs: sample.durationMs });
     await db.recordings.atomically(async store => {
       const recording = (await store.get(workspace.id, id))!;
       expect(await store.put({ ...recording, origin: { type: "meet.meeting", id: meeting.id }, startedAt: sample.startedAt,

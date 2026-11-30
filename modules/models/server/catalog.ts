@@ -29,6 +29,7 @@ const families: [RegExp, ModelCapability[]][] = [
 
 /** What a model of this id can do, by the catalog; a model nobody knows is taken for a chat model. */
 export function capabilitiesOf(found: FoundModel): ModelCapability[] {
+  if (found.capabilities) return found.capabilities;
   if (found.translates) return ["translation"];
   if (found.embeds) return ["embedding"];
   const id = found.id.split("/").at(-1) ?? found.id;

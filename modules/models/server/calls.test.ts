@@ -394,6 +394,23 @@ test("a text is read aloud through a use of the kind speech: what a voice reads 
   await assert.rejects(service.speak({ use: "copilot.speech", text: "   " }, context), /nothing to read aloud/);
 });
 
+test("OpenRouter Gemini reads with a playable WAV and its own default voice, honoring an explicit voice", async () => {
+  const { service, repository } = await setUp(patient);
+  const connection = (await repository.connection("c1"))!;
+  await repository.putConnection({ ...connection, preset: "openrouter" });
+  const model = { connection: connection.id, model: "google/gemini-3.8-flash-tts" };
+  await repository.putModel({ ...model, name: "Gemini speech", capabilities: ["speech"], corrected: false, enabled: true });
+  const use = "copilot.speech";
+  await repository.putUse({ workspace: "default", use, model, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+
+  const audio = await service.speak({ use, text: "Hello." }, context);
+  assert.deepEqual([audio.mediaType, Buffer.from(audio.bytes.subarray(0, 4)).toString()], ["audio/wav", "RIFF"]);
+  await service.speak({ use, text: "Hello.", voice: "Kore" }, context);
+  const requests = await control("requests") as { path: string; format?: string; voice?: string }[];
+  assert.deepEqual(requests.filter(row => row.path === "/v1/audio/speech").map(row => [row.format, row.voice]),
+    [["wav", "Zephyr"], ["wav", "Kore"]]);
+});
+
 test("a speech model that fails is not answered for: the next model of the use reads, and a provider that answers without audio has failed (V5-06)", async () => {
   let asked = 0;
   const { service, repository } = await setUp(patient, undefined, {

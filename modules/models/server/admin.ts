@@ -381,7 +381,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       else {
         try {
           const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-          listed = await providerFor({ family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
+          listed = await providerFor({ preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
           outcome = { ok: true, models: listed.length };
         } catch (error) {
           outcome = { ok: false, message: failureOf(error).message };

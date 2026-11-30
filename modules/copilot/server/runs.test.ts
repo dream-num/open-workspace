@@ -560,6 +560,25 @@ test("a mail request keeps the employee's mailbox, composition and delivery tool
   }
 });
 
+test("a calendar invitation keeps eligible event and attendee tools through confirmation in a crowded catalog", async () => {
+  const calendar = ["calendar.event.create", "calendar.event.get", "calendar.event.list", "calendar.freebusy.query", "organization.people.search"];
+  const entries = [...Array.from({ length: 150 }, (_, i) => catalogTool("app" + i + ".item.list", "app" + i)),
+    ...calendar.map(id => catalogTool(id, id.split(".")[0], id.endsWith(".create") ? "command" : "query")),
+    { ...catalogTool("calendar.event.update", "calendar", "command"), channels: ["http" as const] },
+    { ...catalogTool("calendar.scheduling.suggest", "calendar"), availability: { state: "not_enabled" as const, reason: "Off" } }];
+  const direct = await offeredFor(entries, ["请在日历里安排会议并邀请同事。", "请安排我跟同事开会。", "明天下午帮我和小李约个会。",
+    "Invite Bob to a meeting.", "Schedule time with Alice."]);
+  const [, confirmed] = await offeredFor(entries, ["Schedule a calendar event with Bob.", "Yes, go ahead."], false, "event-confirmation");
+  const [proposal] = await offeredFor(entries, ["Set up the Acme review with Bob."], true);
+  assert.equal(proposal.length, 128);
+  assert.ok(proposal.includes("calendar.event.create"));
+  for (const tools of [...direct, confirmed]) {
+    assert.equal(tools.length, 128);
+    for (const id of calendar) assert.ok(tools.includes(id), id);
+    assert.ok(!tools.includes("calendar.event.update") && !tools.includes("calendar.scheduling.suggest"));
+  }
+});
+
 test("a crowded autonomous catalog keeps the notification inbox across languages and defers unrequested device controls", async () => {
   const entries = [
     ...Array.from({ length: 150 }, (_, index) => catalogTool(`drive.item${index}.get`, "drive")),

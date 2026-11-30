@@ -12,7 +12,7 @@ In **Flows › Discover**, choose the work you want your agent to start on its o
 
 | Template | What you receive |
 | --- | --- |
-| Prepare an agenda for a meeting I organize | Add the goal to your Calendar event. The agent prepares an agenda from the event and asks you to save it to your private Drive. |
+| Prepare an agenda for a meeting I organize | Create a Calendar event, invite guests and put the goal in its description. The agent prepares an agenda from the event and asks you to save it to your private Drive. |
 | Review calendar time for my meeting actions | After minutes are ready, the agent proposes a free slot during your working hours for a dated action. Approve the private booking from the notification. If that time has gone, the decision tells you to choose another. |
 | Review a follow-up email from my meeting | Review the text from your minutes and the destination mailbox. Approval saves a draft without recipients. Tell your agent who should receive it and review the recipients before delivery. |
 
@@ -29,6 +29,6 @@ For a recurring organization goal, an administrator can enable **Review a weekly
 
 When private minutes finish and the organizer's proactive agent is enabled, the agent delivers a notice to its private Chat during working hours. Open the notice to see current decisions and actions and follow **Open recording, transcript and minutes** back to the source. Current access is checked again. The private Chat fetches the existing minutes without another summarization call.
 
-In the transcript, select a passage's time to hear the original audio. Speaker evidence comes from the recorded microphone tracks and corrections recorded by an editor. A shared microphone can leave a speaker uncertain. Keep unknown owners and deadlines open until confirmed. In the minutes reader, **Create private Doc** opens the cited output as an editable Smart Doc.
+In the transcript, select a passage's time to hear the original audio. Speaker evidence comes from the recorded microphone tracks and corrections recorded by an editor. A shared microphone can leave a speaker uncertain. Keep unknown owners and deadlines open until confirmed. In the minutes reader, expand **Uncited transcript passages** to review other spoken passages and select their times to listen. **Create private Doc** opens the cited output as an editable Smart Doc.
 
 For a decision tracker, presentation or diagram, ask for the desired file and audience. An agent can create a Sheet with owners and dates, a slide deck with source notes, or a Board with linked decisions and actions. Ask it to include transcript times and link the saved file. The employee's Drive permissions govern delivery and later access.

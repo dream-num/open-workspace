@@ -1539,6 +1539,48 @@ copilotScenario("a personal voice note replays only for its employee and is dele
   assert.equal((await capability("copilot.agent.conversation.get")).body.notices.length, 0);
 });
 
+copilotScenario("a meeting employee can review a pending private action on a second API replica", async (t, db) => {
+  const config = { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES };
+  const origin = await accountsServer(t, { ...config, WORKSPACE_WORKER: "embedded" });
+  const peer = await accountsServer(t, { ...config, WORKSPACE_DATA: origin.data });
+  const admin = await origin.person("admin", "owner"), employee = await origin.person("employee", "member");
+  await origin.database.accounts.addAdministrator("admin@example.com", Date.now());
+  await origin.database.accounts.claimAdministrator("admin@example.com", "admin");
+  await connect({ capability: (id, input = {}) => origin.capability(id, input, admin) });
+  const source = (id: string, input: object = {}) => origin.capability(id, input, employee);
+  const second = (id: string, input: object = {}) => peer.capability(id, input, employee);
+  const session = (await source("copilot.agent.conversation.get", { includeNotices: false })).body.session;
+  assert.equal((await source("copilot.policy.update", { key: "copilot.agentWriteActions", value: "ask", expectedVersion: 0 })).status, 200);
+  const program = await origin.app("Review fixture", employee, "read");
+  for (const decision of ["approve", "cancel"] as const) {
+    const name = "Review folder " + decision;
+    await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name } }] }, { text: "Finished reviewing." }]);
+    const started = await source("copilot.run.start", { session, input: "voice", prompt: "Create a folder in Drive named " + name });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const id = started.body.id;
+    const waiting = await until({ capability: second }, id, run => run.state === "waiting" && !!run.ask);
+    const ask = waiting.ask.id;
+    assert.equal(waiting.ask.link, "/#/requests/" + ask);
+    assert.equal((await second("copilot.session.read", { id: session })).body.turns.find((turn: { id: string }) => turn.id === id).ask.id, ask);
+    assert.equal((await peer.capability("copilot.run.read", { id }, admin)).status, 404);
+    assert.notEqual((await peer.capability("copilot.run.read", { id }, program.headers)).status, 200);
+    assert.ok(!JSON.stringify(waiting.steps).includes(ask));
+    if (decision === "approve") {
+      const approved = await second("workspace.request.decide", { id: ask, decision });
+      assert.equal(approved.status, 200);
+      assert.equal((await second("workspace.request.decide", { id: ask, decision })).body.decidedAt, approved.body.decidedAt);
+    } else {
+      assert.equal((await source("copilot.run.cancel", { id })).status, 200);
+    }
+    assert.equal((await second("copilot.run.read", { id })).body.run.ask, undefined);
+    const done = await until({ capability: second }, id, ended);
+    assert.equal(done.state, decision === "approve" ? "done" : "cancelled");
+    assert.ok(!(await origin.database.copilot.run("default", id))!.steps.some(step => step.pendingRequest));
+    const files = await origin.database.files.list("default", "employee");
+    assert.equal(files.filter(entry => entry.name === name).length, decision === "approve" ? 1 : 0);
+  }
+});
+
 copilotScenario("a spoken meeting task belongs to the connected employee and survives a retry once", async (t, db) => {
   const secret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret);

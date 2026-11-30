@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { realpath } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect, type WebSocketRoute } from "@playwright/test";
 import { createServer } from "vite";
 import { accountsServer, turnOnWithDefaults } from "../../../apps/api/src/testing.ts";
 import { createMediasoupEngine } from "../../../services/media/mediasoup.ts";
@@ -44,10 +44,12 @@ test("only an addressed final from the employee's meeting microphone creates a p
   await script("whisper-1", [
     { transcript: { text: "They asked Robin about the calendar." } },
     { transcript: { text: "Hey Robin, add a calendar event for the follow-up." } },
+    { transcript: { text: "Hey Robin, what happens next?" } },
+    { transcript: { text: "Hey Robin, are you still there?" } },
   ]);
   await script("gpt-4.1", [{ toolCalls: [{ name: "calendar_event_create", arguments: {
     title, time: { kind: "zoned", start: "2027-06-10T09:00", end: "2027-06-10T09:30", timeZone: "UTC" },
-  } }] }, { text: "I created your private follow-up." }]);
+  } }] }, { text: "I created your private follow-up." }, { text: "Your next step is private." }, { text: "Yes, I am here." }]);
   const connection = await call("models.connection.create", { name: "Local rehearsal", preset: "openai-compatible", address: stub.url, key: stub.key }, owner);
   assert.equal((await call("models.connection.test", { id: connection.id }, owner)).ok, true);
   for (const [kind, model] of [["chat", "gpt-4.1"], ["fast", "gpt-4.1-mini"], ["transcription", "whisper-1"]]) {
@@ -56,6 +58,7 @@ test("only an addressed final from the employee's meeting microphone creates a p
   await turnOnWithDefaults((id, input) => app.capability(id, input, owner), ["copilot.assistant", "copilot.dictation"]);
   const profile = await call("copilot.agent.get");
   await call("copilot.agent.update", { name: "Robin", expectedVersion: profile.version });
+  await call("copilot.policy.update", { key: "copilot.agentWriteActions", value: "ask", expectedVersion: 0 });
   const { session } = await call("copilot.agent.conversation.get", { includeNotices: false });
   const { meeting } = await call("meet.meeting.create");
   process.env.WORKSPACE_SERVER = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
@@ -67,6 +70,8 @@ test("only an addressed final from the employee's meeting microphone creates a p
     const context = await browser.newContext({ locale: "en-US", viewport: { width: 1440, height: 900 } });
     await context.addCookies([{ name: "ow_session", value: employee.cookie.slice(employee.cookie.indexOf("=") + 1), url: pageUrl }]);
     const page = await context.newPage();
+    let live: WebSocketRoute | undefined;
+    await page.routeWebSocket(/\/workspace-api\/live(?:\?|$)/, socket => { live = socket; socket.connectToServer(); });
     const microphone = await synthesizedMicrophone(page, pageUrl, true);
     await page.goto(pageUrl + "/#/meet/" + meeting.code);
     await page.getByRole("button", { name: "Join now", exact: true }).click();
@@ -93,16 +98,85 @@ test("only an addressed final from the employee's meeting microphone creates a p
     assert.equal(run.session, session);
     assert.equal(run.prompt, "add a calendar event for the follow-up.");
     await expect(page.getByRole("link", { name: "Open your private agent chat" })).toBeVisible();
+    const show = page.getByRole("button", { name: "Show private reply" });
+    const reply = page.getByRole("region", { name: "Private agent reply" });
+    const occurrences = async () => (await call("calendar.event.list", { from: "2027-06-10T00:00:00Z", to: "2027-06-11T00:00:00Z" })).occurrences
+      .filter((e: { title: string }) => e.title === title).length;
+    await expect(show).toHaveAttribute("aria-expanded", "false");
+    await expect(reply).toHaveCount(0);
+    await show.click();
+    const review = reply.getByRole("link", { name: "Review request" });
+    await expect(review).toBeVisible();
+    assert.equal(await occurrences(), 0);
+    const approval = page.waitForEvent("popup");
+    await review.click();
+    const request = await approval;
+    await expect(request.getByText("Waiting for a decision", { exact: true })).toBeVisible();
+    await request.getByRole("button", { name: "Allow this once", exact: true }).click();
+    await expect(request.getByText("Approved", { exact: true })).toBeVisible();
+    await request.close();
+    await page.bringToFront();
+    await expect(reply).toHaveText("I created your private follow-up.");
+    assert.equal(await occurrences(), 1);
+    const { meeting: active } = await call("meet.meeting.get", { code: meeting.code });
+    assert.deepEqual((await call("meet.message.list", { call: active.call.id })).messages, []);
+    assert.equal((await app.capability("copilot.run.read", { id: run.id }, owner)).status, 404);
+    const speechRequests = await (await fetch("http://127.0.0.1:" + stub.port + "/stub/requests")).json();
+    assert.equal(speechRequests.some((r: { path: string }) => r.path === "/v1/audio/speech"), false);
+    assert.ok(page.url().includes("/#/meet/"));
+    const box = await reply.boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0);
+    t.diagnostic(`Private reply at 1440×900: ${box.width}×${box.height} CSS pixels.`);
+    await page.getByRole("button", { name: "Hide private reply" }).click();
+    await expect(reply).toHaveCount(0);
+    await show.click();
+    await expect(reply).toHaveText("I created your private follow-up.");
+
+    const next = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.meeting.ask"));
+    await microphone.pulse();
+    assert.equal((await next).status(), 200);
+    await expect(show).toBeVisible();
+    await expect(reply).toHaveCount(0);
+    await show.click();
+    await expect(reply).toHaveText("Your next step is private.");
+    await page.getByRole("button", { name: "Hide private reply" }).click();
+    await expect(show).toBeVisible();
+    await call("copilot.session.remove", { id: session });
+    await expect(reply).toHaveCount(0);
+    await expect(show).toHaveCount(0);
     await page.getByRole("button", { name: "Stop my agent listening" }).click();
     await expect(page.getByRole("button", { name: "Turn off microphone", exact: true })).toBeEnabled();
     assert.deepEqual(await microphone.tracks(), ["live"]);
-    await expect.poll(async () => {
-      const { run: latest } = await call("copilot.run.read", { id: run.id });
-      if (latest.ask) await call("workspace.request.decide", { id: latest.ask.id, decision: "approve" });
-      return latest.state;
-    }).toBe("done");
-    const entries = await call("calendar.event.list", { from: "2027-06-10T00:00:00Z", to: "2027-06-11T00:00:00Z" });
-    assert.equal(entries.occurrences.filter((e: { title: string }) => e.title === title).length, 1);
+
+    await enable.click();
+    await expect(listening).toBeVisible();
+    const last = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.meeting.ask"));
+    await microphone.pulse();
+    assert.equal((await last).status(), 200);
+    await show.click();
+    await expect(reply).toHaveText("Yes, I am here.");
+    assert.ok(live);
+    // A resumed connection may replay the earlier deletion under the same, now recreated, session ID.
+    const recheck = () => page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.agent.conversation.get"));
+    const replay = recheck();
+    live.send(JSON.stringify({ type: "event", event: { specversion: "1.0", id: "previous-deletion", workspace: "default",
+      type: "copilot.session.removed", subject: session, data: { session } } }));
+    await replay;
+    await expect(reply).toHaveText("Yes, I am here.");
+    const reset = recheck();
+    live.send(JSON.stringify({ type: "reset", reason: "cursor_expired" }));
+    await reset;
+    await expect(reply).toHaveText("Yes, I am here.");
+    await page.getByRole("button", { name: "Stop my agent listening" }).click();
+    await expect(page.getByRole("link", { name: "Open your private agent chat" })).toBeVisible();
+    await expect(reply).toHaveText("Yes, I am here.");
+    await call("workspace.module.turn", { module: "copilot", on: false }, owner);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(reply).toHaveCount(0);
+    await expect(show).toHaveCount(0);
+    await page.getByRole("button", { name: "Leave call" }).click();
+    await expect(page.getByRole("button", { name: "Leave call" })).toBeHidden();
+    assert.deepEqual(await microphone.tracks(), ["ended"]);
   } finally {
     await browser.close();
     await client.close();

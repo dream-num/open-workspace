@@ -71,3 +71,9 @@ Open Workspace {{version}}. Use this when an organization's Chat says it is not 
 **Department forwarding.** In Admin → Apps → Chat, choose a group conversation or space and the department it represents. For programs, read the current binding with `capability:chat.admin.conversation.list`. Call `capability:chat.admin.department.set` with the conversation ID, the new organization group ID (or null to clear it), and its observed `expectedDepartment` (null when unbound). If the binding changed, read it again before deciding.
 
 When `setting:chat.forward.outsideScope` is set to `groups`, use `setting:chat.forward.allowedDepartments` for the organization groups that may send outside. A room without an eligible binding cannot forward there. Adding or removing participants preserves its department. Clearing a binding or removing the group prevents pending forwards when they recheck before sending. Guest, destination and file-copy policies still apply.
+
+## Approve an organization's announcements
+
+Choose an active service account with a named responsible employee. As an organization administrator who manages the target Chat space, grant the account permission with `capability:chat.announcement.publisher`, giving the space ID, the account ID and `enabled: true`. This grants announcement publishing only. Revoke it with `enabled: false` on the same space and account.
+
+Start from the **Review a weekly space announcement** template in Flows. Replace the example goal in the Write step’s material, choose the destination space in the review step, and adjust the schedule. Turn it on with `capability:automation.flow.turnon` and the selected `serviceAccount`. Its Write step uses the organization’s chosen model for AI steps in flows. The responsible employee sees the proposed text and space in their pending decisions. The flow rechecks the account, grant, reviewer and audience before posting. A decline or expiry leaves the space unchanged.

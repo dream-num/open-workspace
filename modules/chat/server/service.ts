@@ -125,7 +125,7 @@ export function createChat(deps: ChatDeps) {
   const personOf = (people: Map<string, ChatPerson>, id: string): ChatPerson => people.get(id) ?? { id, name: id };
 
   function authorOf(people: Map<string, ChatPerson>, message: StoredMessage): ChatAuthor {
-    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.organizationAgent && { organizationAgent: true }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
   }
 
   /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
@@ -1102,6 +1102,7 @@ export function createChat(deps: ChatDeps) {
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
+      if (id.startsWith("announcement-")) throw new WorkspaceError("invalid_input", "That message id is reserved for reviewed organization announcements.");
       if (id.startsWith("bridge-")) throw new WorkspaceError("invalid_input", "That message id is reserved for incoming private channels.");
       if (id.startsWith("rule-flow-") && (!context.flowStep || !authorize)) throw new WorkspaceError("invalid_input", "That message id is reserved for a customized forwarding rule.");
       if (id.startsWith("fwd-") && !forwardedAudience) throw new WorkspaceError("invalid_input", "That message id is reserved for forwarding.");

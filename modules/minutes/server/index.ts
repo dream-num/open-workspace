@@ -99,7 +99,14 @@ export const minutes: ServerModule = {
         description: "Propose each action in the current meeting minutes once, as its organizer. A named active employee gets a pending task; uncertain assignments go to the organizer. Employees confirm, edit, transfer or dismiss the proposals. The minutes themselves keep their existing access." },
       retainResult: false,
       availability: async context => await meetingTasks()?.enabled(context) ? { state: "ready" } : { state: "not_configured", reason: "Enable Tasks to propose meeting actions." },
-      async check(input, context) { await actions(context, input); return []; },
+      async check(input, context) {
+        try { await actions(context, input); }
+        catch (error) {
+          if (error instanceof WorkspaceError && error.code === "not_found") throw new WorkspaceError(error.code, error.message, { ...error.toBody(), detail: { fields: ["summary"] } });
+          throw error;
+        }
+        return [];
+      },
       async run(input, context) {
         const todos = meetingTasks();
         if (!todos) throw new WorkspaceError("not_configured", "Install Tasks to propose meeting actions.");

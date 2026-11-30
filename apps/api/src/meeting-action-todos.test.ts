@@ -15,7 +15,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
     WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,rtc,meet,recording,transcription,models,minutes,todos,calendar,automation,notifications",
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
-  const ada = await app.person("ada", "owner"), bob = await app.person("bob", "member"), grace = await app.person("grace", "member");
+  const ada = await app.person("ada", "owner", "default", 600000), bob = await app.person("bob", "member", "default", 600000), grace = await app.person("grace", "member", "default", 600000);
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
   const call = (name: string, data: object) => app.capability(name, data, ada);
@@ -36,7 +36,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
   const { transcript } = await ok("transcription.transcript.create", { recording });
   await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", { transcript })).state, "ready"), { timeout: 15000 });
   const { summary } = await ok("minutes.summary.generate", { transcript });
-  await t.waitFor(async () => assert.equal((await pending(bob)).length, 1), { timeout: 20000 });
+  await t.waitFor(async () => {
+    if (!(await pending(bob)).length) {
+      const runs = await ok("automation.run.list", { format: "document", flow: flow.id });
+      const minutes = await ok("minutes.summary.get", { summary });
+      assert.fail(JSON.stringify({ minutes: minutes.state, runs: runs.runs }));
+    }
+  }, { timeout: 20000 });
   const [report] = await pending(bob), [forecast] = await pending(ada);
   assert.deepEqual([report.title, report.owner.id, report.due.date], ["Deliver the weekly report", "bob", "2026-12-04"]);
   assert.deepEqual([forecast.title, forecast.owner.id, forecast.due], ["Prepare the staffing forecast", "ada", undefined]);

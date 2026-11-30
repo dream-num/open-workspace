@@ -9,6 +9,7 @@ import { weeklyReportMeeting as sample } from "./support/weekly-report-meeting.t
 
 for (const database of ["sqlite", "postgres"]) test(database + ": two people share a microphone and the organizer checks the weekly report and the omitted discussion against its audio", async ({ page }) => {
   const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,minutes,models", "embedded", { WORKSPACE_DATABASE: database });
+  expect(Boolean(server.databaseUrl)).toBe(database === "postgres");
   const models = await startModelStub();
   const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
   const call = async (name: string, data: object) => {

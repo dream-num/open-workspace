@@ -12,6 +12,9 @@ export const personWriting = (context: ExecutionContext) => context.actor.kind =
 export const offersApps = (context: ExecutionContext, conversation: StoredConversation) =>
   personWriting(context) && context.role !== "guest" && !conversation.encrypted;
 
+export const offersGoals = (context: ExecutionContext, conversation: StoredConversation) => offersApps(context, conversation)
+  && conversation.kind === "space" && !context.delegation && !context.taskId && (context.channel === "page" || context.channel === "http");
+
 const key = (ref: Pick<MentionRef, "kind" | "id">) => ref.kind + ":" + ref.id;
 
 /** Resolve groups and agents through the caller's directory, and connectors through current admission. */
@@ -46,7 +49,7 @@ export async function referenceNames(context: ExecutionContext, mentions: Mentio
 
 /** A picked reference acquires its message anchor here. Copying an earlier anchor sends ordinary text. */
 export async function draftMentions(context: ExecutionContext, conversation: StoredConversation, id: string, text: string,
-  mentions: Mention[], registry?: CapabilityRegistry, connectors?: Mentionable) {
+  mentions: Mention[], registry?: CapabilityRegistry, connectors?: Mentionable, agents?: () => Promise<{ id: string; name: string }[]>) {
   if (!mentionsFit(text, mentions)) throw new WorkspaceError("invalid_input", "A mention must point at its name in the text.");
   if (mentions.some(({ ref }) => ref.kind === "connector")) {
     if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot mention an app.");
@@ -66,6 +69,14 @@ export async function draftMentions(context: ExecutionContext, conversation: Sto
     picked.push({ ...mention, ref: { ...ref, anchor: { kind: "message", id } } });
   }
   const names = await referenceNames(context, picked, registry, connectors, true);
+  const addressed = picked.filter(({ ref }) => ref.kind === "organizationAgent");
+  if (addressed.length) {
+    const [choice] = addressed;
+    if (!offersGoals(context, conversation) || addressed.length !== 1) throw new WorkspaceError("forbidden", "An employee may select one organization agent in its internal space.");
+    const recipient = (await agents?.())?.find(entry => entry.id === choice.ref.id);
+    if (!recipient || text.slice(choice.start, choice.start + choice.length) !== "@" + recipient.name) throw new WorkspaceError("invalid_input", "Select an available organization agent in this space.");
+    names.set(key(choice.ref), recipient.name);
+  }
   for (const { ref } of picked) {
     if (ref.kind !== "person" && !names.has(key(ref))) {
       const reason = ref.kind === "connector" ? "This connector is not admitted for you in Chat." : "Choose an entry from your directory.";
@@ -83,7 +94,8 @@ export function displayMentions(text: string, mentions: Mention[], people: Map<s
   for (const mention of [...mentions].sort((a, b) => a.start - b.start)) {
     if (mention.start < end || !mentionsFit(text, [mention])) continue;
     const { ref } = mention;
-    const name = (ref.kind === "person" ? people.get(ref.id)?.name : names.get(key(ref))) ?? ref.id;
+    const name = ref.kind === "organizationAgent" ? text.slice(mention.start + 1, mention.start + mention.length)
+      : (ref.kind === "person" ? people.get(ref.id)?.name : names.get(key(ref))) ?? ref.id;
     displayed += text.slice(end, mention.start);
     placed.push({ ref, start: displayed.length, length: name.length + 1 });
     displayed += "@" + name;

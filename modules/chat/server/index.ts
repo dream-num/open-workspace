@@ -34,7 +34,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { chatPosts } from "./app-posts.ts";
 import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
-import { chatCapabilities } from "./capabilities.ts";
+import { chatAvailability, chatCapabilities } from "./capabilities.ts";
 import { chatPassages } from "./knowledge.ts";
 import { chatRecipients } from "./recipients.ts";
 import { startConsumer } from "./consumer.ts";
@@ -223,8 +223,8 @@ export const chat: ServerModule = {
     }
     return {
       capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
-        spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS)) as Capability,
-        spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS))],
+        { ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS)), availability: chatAvailability(settings) } as Capability,
+        { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) }],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

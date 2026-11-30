@@ -74,25 +74,6 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   const planned = await read();
   assert.deepEqual([planned.planned.start.slice(0, 16), planned.due.date], ["2026-12-03T14:00", "2026-12-04"]);
 
-  await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", toolCalls: [{ name: "give_answer", arguments: { text: "# Weekly report\nThe forecast review moved to noon." } }] });
-  await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", text: "The report is ready for review." });
-  await ok("todos.item.delegate", { ...item, expectedVersion: planned.version, instruction: "Draft the weekly report for my review." }, bob);
-  await until(async () => assert.equal((await read()).agentWork?.state, "in_review"));
-  const notices = (await ok("notifications.notification.list", { app: "todos" }, bob)).notifications;
-  assert.equal(notices.filter((notice: { title: string }) => notice.title.includes("Juniper")).length, 1);
-  const draft = await read();
-  assert.equal(draft.state, "open");
-  const file = { id: draft.agentWork.file };
-  assert.match(await ok("office.doc.read", file, bob), /forecast review/);
-  await ok("office.doc.write", { ...file, mode: "append", text: "Bob checked the totals against the approved forecast." }, bob);
-  const acceptedText: string = JSON.parse(await ok("office.doc.read", file, bob));
-  await ok("todos.item.review", { ...item, expectedVersion: draft.version, decision: "accept" }, bob);
-  const accepted = await read();
-  assert.deepEqual([accepted.agentWork.state, accepted.state], ["accepted", "open"]);
-  await ok("todos.item.complete", item, bob);
-  assert.equal((await read()).state, "done");
-
-  await tasks.stop();
   const { account } = await ok("identity.serviceaccount.create", { name: "Operations", responsible: "grace", purpose: "Deliver reviewed meeting reports" });
   await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, name: "Cedar",
     agentProfile: { face: { ...face, color: "#f2384b" }, persona: "precise" } });
@@ -109,8 +90,34 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   const activation = { id: delivery.id, revision: delivery.draftRevision };
   assert.equal((await app.capability("automation.flow.turnon", activation, ada)).status, 403);
   const live = await ok("automation.flow.turnon", { ...activation, serviceAccount: account.id, taskOwner: "bob" });
-  const runInput = { id: delivery.id, mode: "live", input: { report: "/#/file/" + file.id, sender, recipient, subject } };
-  const start = async () => (await ok("automation.flow.run", runInput)).run as string;
+
+  await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", toolCalls: [{ name: "give_answer", arguments: { text: "# Weekly report\nThe forecast review moved to noon." } }] });
+  await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", text: "The report is ready for review." });
+  await ok("todos.item.delegate", { ...item, expectedVersion: planned.version, instruction: "Draft the weekly report for my review." }, bob);
+  await until(async () => assert.equal((await read()).agentWork?.state, "in_review"));
+  const notices = (await ok("notifications.notification.list", { app: "todos" }, bob)).notifications;
+  assert.equal(notices.filter((notice: { title: string }) => notice.title.includes("Juniper")).length, 1);
+  const draft = await read();
+  assert.equal(draft.state, "open");
+  const file = { id: draft.agentWork.file };
+  assert.match(await ok("office.doc.read", file, bob), /forecast review/);
+  await ok("office.doc.write", { ...file, mode: "append", text: "Bob checked the totals against the approved forecast." }, bob);
+  const acceptedText: string = JSON.parse(await ok("office.doc.read", file, bob));
+  await ok("todos.item.review", { ...item, expectedVersion: draft.version, decision: "accept" }, bob);
+  const accepted = await read();
+  assert.deepEqual([accepted.agentWork.state, accepted.state], ["accepted", "open"]);
+  const reviewedLink = accepted.agentWork.acceptedLink;
+  assert.match(reviewedLink, /\?review=[a-f0-9]{64}$/);
+  await ok("todos.item.complete", item, bob);
+  assert.equal((await read()).state, "done");
+
+  await tasks.stop();
+  await tick(); await tasks.idle();
+  assert.equal((await ok("automation.flow.get", { id: delivery.id })).lastRun, undefined);
+  const pendingMail = async () => (await ok("workspace.request.list", { role: "decider" }, bob)).filter((request: { capability?: string }) => request.capability === "mail.message.send");
+  assert.deepEqual(await pendingMail(), []);
+  assert.deepEqual(await received(), []);
+  const start = async (report = reviewedLink) => (await ok("automation.flow.run", { id: delivery.id, mode: "live", input: { report, sender, recipient, subject } })).run as string;
   async function deliveryState(id: string, state: string, previous?: string) {
     const deadline = Date.now() + 30_000;
     for (;;) {
@@ -132,20 +139,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
     return request;
   }
   const decide = (id: string, decision: "approve" | "decline", who: typeof ada) => ok("workspace.request.decide", { id, decision }, who);
-  await deliveryState(await start(), "failed");
+  const unshared = await start();
+  await deliveryState(unshared, "failed");
   assert.deepEqual(await received(), []);
   await ok("drive.access.grant", { ...file, subject: { kind: "user", id: account.id }, role: "viewer" }, bob);
-  const first = await start();
-  const approved = await requestFor(first, bob);
+  await tick(); await tasks.idle();
+  assert.equal((await ok("automation.flow.get", { id: delivery.id })).lastRun.id, unshared);
+  assert.deepEqual(await pendingMail(), []);
   assert.deepEqual(await received(), []);
-  await decide(approved, "approve", bob);
-  await decide(approved, "approve", bob);
-  await deliveryState(first, "done");
-  await t.waitFor(async () => assert.equal((await received()).length, 1), { timeout: 15_000 });
-  const [message] = await received();
-  const thread = await ok("mail.thread.get", { mailbox: recipient, message: message.id }, grace);
-  assert.deepEqual([message.from, thread.messages[0].to, thread.messages[0].text.trim()], [sender, [recipient], acceptedText.trim()]);
-
+  await deliveryState(await start("/d/" + file.id), "failed");
   const reassign = async (taskOwner: string | null, expectedVersion: number) => ok("automation.flow.taskowner.set", { id: delivery.id, serviceAccount: account.id, taskOwner, expectedVersion });
   const changed = await start();
   const old = await requestFor(changed, bob);
@@ -156,12 +158,29 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   assert.equal((await app.capability("workspace.request.decide", { id: fresh, decision: "approve" }, bob)).status, 404);
   await decide(fresh, "decline", grace);
   await deliveryState(changed, "failed");
-  await reassign(null, reassigned.service.taskOwnerVersion);
+  const vacant = await reassign(null, reassigned.service.taskOwnerVersion);
   const unassigned = await start();
   const adminDecision = await requestFor(unassigned, ada);
   assert.equal((await app.capability("workspace.request.decide", { id: adminDecision, decision: "approve" }, grace)).status, 404);
   await decide(adminDecision, "decline", ada);
   await deliveryState(unassigned, "failed");
+  await reassign("bob", vacant.service.taskOwnerVersion);
+  const first = await start();
+  const approved = await requestFor(first, bob);
+  await ok("office.doc.write", { ...file, mode: "append", text: "New figures that Bob has not accepted." }, bob);
+  const stale = await deliveryState(await start(), "failed");
+  assert.match(stale.error?.message ?? "", /changed since it was reviewed/);
+  assert.deepEqual((await pendingMail()).map((request: { id: string }) => request.id), [approved]);
+  assert.equal((await ok("workspace.request.get", { id: approved }, bob)).input.text.trim(), acceptedText.trim());
+  assert.deepEqual(await received(), []);
+  await decide(approved, "approve", bob);
+  await decide(approved, "approve", bob);
+  await deliveryState(first, "done");
+  await t.waitFor(async () => assert.equal((await received()).length, 1), { timeout: 15_000 });
+  const [message] = await received();
+  const thread = await ok("mail.thread.get", { mailbox: recipient, message: message.id }, grace);
+  assert.deepEqual([message.from, thread.messages[0].to, thread.messages[0].text.trim()], [sender, [recipient], acceptedText.trim()]);
+
   assert.equal((await received()).length, 1);
   const audit = await ok("admin.audit.list", { capability: "mail.message.send" }) as { outcome: string; actor: { id: string }; operation?: { confirmedBy?: string } }[];
   assert.deepEqual(audit.filter(entry => entry.outcome === "done").map(entry => [entry.actor.id, entry.operation?.confirmedBy]), [[account.id, approved]]);

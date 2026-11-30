@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { FlowRunView } from "@open-workspace/automation-server/flows";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { installed } from "./modules.ts";
@@ -13,10 +15,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   // Advance the real queues explicitly: approval and reassignment can be committed before the worker resumes the act.
   let tasks!: Tasks;
   let events!: Events;
+  let registry!: CapabilityRegistry;
   const modules = installed.map(module => module.manifest.id === "automation" ? { ...module, start(...args: Parameters<typeof module.start>) {
     const [, services] = args;
     tasks = services.get(TASKS);
     events = services.get(EVENTS);
+    registry = services.get(CAPABILITIES);
     return module.start(...args);
   } } : module);
   async function tick() { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
@@ -51,12 +55,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   assert.notEqual((await site.capability("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, custodian)).status, 200);
 
   const run = async () => (await ok("automation.flow.run", { id: flow.id, mode: "live" })).run as string;
-  async function state(id: string, wanted: string) {
+  async function state(id: string, wanted: string, previousRequest?: string) {
     const deadline = Date.now() + 12_000;
     for (;;) {
       await tick();
       const view: FlowRunView = await ok("automation.run.get", { id });
-      if (view.state === wanted) return view;
+      if (view.state === wanted && (!previousRequest || view.steps[0]?.awaiting?.request !== previousRequest)) return view;
       assert.ok(!["failed", "done", "cancelled"].includes(view.state) && Date.now() < deadline, JSON.stringify(view));
       await delay(40);
     }
@@ -128,4 +132,61 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   assert.equal((await ok("automation.flow.turnon", { ...turnOn, serviceAccount: replacement.id, taskOwner: "bob" })).service.taskOwnerVersion, 4);
   assert.equal((await ok("automation.flow.turnon", { ...turnOn, taskOwner: "bob" })).service.taskOwnerVersion, 5);
   assert.equal((await site.capability("automation.flow.taskowner.set", assign(null, 3), admin)).status, 409);
+
+  // The named policy administrator may except an act from policy. The current task reviewer still decides that act.
+  let exceptionAdministrator = "grace";
+  registry.registerAgentPolicy({ decide: async (context, capability) => capability.id === "calendar.event.create"
+    ? { decision: "forbidden", rule: { level: "organization", key: "calendar.writes" }, because: "A calendar change needs an exception.", exception: { administrator: exceptionAdministrator } }
+    : defaultAgentPolicy.decide(context, capability) });
+  const governed = await run();
+  const nextRequest = async (runId: string, previous?: string) => {
+    const id = (await state(runId, "waiting", previous)).steps[0].awaiting?.request;
+    assert.ok(id);
+    return id;
+  };
+  const approve = (id: string, who: typeof admin) => ok("workspace.request.decide", { id, decision: "approve" }, who);
+  const policy = await nextRequest(governed);
+  assert.equal((await ok("workspace.request.get", { id: policy }, second)).kind, "exception");
+  assert.equal((await site.capability("workspace.request.decide", { id: policy, decision: "approve" }, bob)).status, 404);
+  await approve(policy, second);
+  const ownerConfirmation = await nextRequest(governed, policy);
+  assert.equal((await occurrences()).length, 2);
+  assert.equal((await ok("workspace.request.get", { id: ownerConfirmation }, bob)).kind, "confirmation");
+  assert.equal((await site.capability("workspace.request.decide", { id: ownerConfirmation, decision: "approve" }, second)).status, 404);
+  await approve(ownerConfirmation, bob);
+  // Before the worker runs, the task returns to the organization's administrators. Even an approved action waits again.
+  await ok("automation.flow.taskowner.set", assign(null, 5));
+  const reassigned = await nextRequest(governed, ownerConfirmation);
+  assert.equal((await occurrences()).length, 2);
+  assert.equal((await site.capability("workspace.request.get", { id: reassigned }, bob)).status, 404);
+  assert.equal((await ok("workspace.request.get", { id: reassigned }, second)).kind, "confirmation");
+  assert.equal((await ok("workspace.request.get", { id: policy }, second)).usedAt, undefined);
+  await approve(reassigned, second);
+  await state(governed, "done");
+  await tick();
+  assert.equal((await occurrences()).length, 3);
+  const spent = await ok("workspace.request.get", { id: reassigned }, second);
+  assert.ok(spent.usedAt);
+  assert.equal((await ok("workspace.request.get", { id: policy }, second)).usedAt, spent.usedAt);
+  assert.equal((await site.database.work.requests.get(ownerConfirmation))?.usedAt, undefined);
+
+  // Changing the policy's named exception reviewer invalidates the earlier pair before the worker resumes.
+  await ok("automation.flow.taskowner.set", assign("bob", 6));
+  const changedRule = await run();
+  const originalPolicy = await nextRequest(changedRule);
+  await approve(originalPolicy, second);
+  const originalOwner = await nextRequest(changedRule, originalPolicy);
+  await approve(originalOwner, bob);
+  exceptionAdministrator = "ada";
+  const replacementPolicy = await nextRequest(changedRule, originalOwner);
+  assert.equal((await ok("workspace.request.get", { id: replacementPolicy })).kind, "exception");
+  assert.equal((await site.capability("workspace.request.decide", { id: replacementPolicy, decision: "approve" }, second)).status, 404);
+  await approve(replacementPolicy, admin);
+  const replacementOwner = await nextRequest(changedRule, replacementPolicy);
+  assert.notEqual(replacementOwner, originalOwner);
+  assert.equal((await occurrences()).length, 3);
+  await ok("workspace.request.decide", { id: replacementOwner, decision: "decline" }, bob);
+  await state(changedRule, "failed");
+  assert.equal((await occurrences()).length, 3);
+  for (const id of [originalPolicy, originalOwner, replacementPolicy]) assert.equal((await site.database.work.requests.get(id))?.usedAt, undefined);
 });

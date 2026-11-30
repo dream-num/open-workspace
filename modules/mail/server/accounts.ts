@@ -282,11 +282,13 @@ export function createAccounts(deps: AccountsDeps) {
     endpoints: settings.endpoints,
     binding: credential,
     async lapse(workspace, binding, reason) {
-      const current = (await repository.bindings(workspace, binding.user)).find((entry) => entry.address === binding.address);
-      if (current && current.state !== "reconnect") {
-        await repository.putBinding({ ...current, state: "reconnect", reason });
-        await changed(systemContext(workspace), current, "reconnect");
-      }
+      const lapsed = await repository.atomically(async store => {
+        const current = (await store.bindings(workspace, binding.user)).find(entry => entry.address === binding.address);
+        if (!current || current.provider !== binding.provider || current.secret !== binding.secret || current.state === "reconnect") return;
+        await store.putBinding({ ...current, state: "reconnect", reason });
+        return current;
+      });
+      if (lapsed) await changed(systemContext(workspace), lapsed, "reconnect");
       return reconnectError(binding.address, reason);
     },
     async oauth(workspace, access) {
@@ -324,18 +326,32 @@ export function createAccounts(deps: AccountsDeps) {
     },
   };
 
-  const view = (binding: MailBindingRecord): MailAccount => ({
-    address: binding.address, name: binding.name ?? binding.address, provider: binding.provider as MailConnectKind, kind: binding.kind ?? "personal", state: binding.state,
-    ...(binding.reason ? { reason: binding.reason } : {}), ...(binding.via ? { via: binding.via } : {}),
-    ...(binding.server ? { imap: binding.server.imap, smtp: binding.server.smtp, auth: binding.server.auth ?? "password" } : {}), createdAt: binding.createdAt,
-  });
+  function view(binding: MailBindingRecord): MailAccount {
+    if (binding.kind === "organization-sender") throw new WorkspaceError("forbidden", "A sending grant is not a personal mailbox connection.");
+    return {
+      address: binding.address, name: binding.name ?? binding.address, provider: binding.provider as MailConnectKind, kind: binding.kind ?? "personal", state: binding.state,
+      ...(binding.reason ? { reason: binding.reason } : {}), ...(binding.via ? { via: binding.via } : {}),
+      ...(binding.server ? { imap: binding.server.imap, smtp: binding.server.smtp, auth: binding.server.auth ?? "password" } : {}), createdAt: binding.createdAt,
+    };
+  }
   const connectedOf = async (workspace: string, user: string) => (await repository.bindings(workspace, user)).filter((binding) => binding.provider !== "stalwart");
 
   /** Keeps a mailbox a person connected, in place of one at the same address, and forgets the credential it replaced. */
   async function keep(context: ExecutionContext, binding: MailBindingRecord) {
-    const before = (await repository.bindings(context.workspace, binding.user)).find((entry) => entry.address === binding.address);
-    if (before && before.provider !== binding.provider) throw new WorkspaceError("conflict", `You have ${binding.address} already, at another provider. Remove it first.`);
-    await repository.putBinding({ ...binding, createdAt: before?.createdAt ?? binding.createdAt });
+    let before: MailBindingRecord | undefined;
+    try {
+      await repository.atomically(async store => {
+        const rows = await store.bindings(context.workspace);
+        if (rows.some(row => row.kind === "organization-sender" && (row.address === binding.address || row.address === binding.via)))
+          throw new WorkspaceError("conflict", "Remove the organization sending grant before connecting this mailbox.");
+        before = rows.find(row => row.user === binding.user && row.address === binding.address);
+        if (before && before.provider !== binding.provider) throw new WorkspaceError("conflict", `You have ${binding.address} already, at another provider. Remove it first.`);
+        await store.putBinding({ ...binding, createdAt: before?.createdAt ?? binding.createdAt });
+      });
+    } catch (error) {
+      await forget(binding.secret);
+      throw error;
+    }
     if (before?.secret && before.secret !== binding.secret) await forget(before.secret);
     await changed(context, binding, "connected");
     return view({ ...binding, createdAt: before?.createdAt ?? binding.createdAt });
@@ -426,11 +442,12 @@ export function createAccounts(deps: AccountsDeps) {
     }
     const status = await delegation(context.workspace, made.token, address, own.address);
     if (status !== "accepted") throw new WorkspaceError("forbidden", notDelegated(address, own.address, status));
-    delegatedTokens.set(delegatedKey(context.workspace, address, own.address), made);
-    return keep(context, {
+    const binding = await keep(context, {
       workspace: context.workspace, user: context.actor.id, address, provider: "gmail", state: "active", createdAt: now(), kind: "delegated", via: own.address,
       name: name?.trim() || address,
     });
+    delegatedTokens.set(delegatedKey(context.workspace, address, own.address), made);
+    return binding;
   }
 
   return {

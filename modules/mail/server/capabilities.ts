@@ -235,8 +235,8 @@ const sharedSchema: JsonSchema = {
  * draft" approves its recipients, not only its id; the send then sends exactly that or nothing (`confirmedSend`).
  */
 const sending = (mail: Mail, capability: Parameters<Mail["outgoing"]>[1]) => async (input: Record<string, unknown>, context: ExecutionContext): Promise<ConfirmedAct> => {
-  const { from, message } = await mail.outgoing(context, capability, input);
-  return confirmedSend(from, message);
+  const { from, message, senderGrant } = await mail.outgoing(context, capability, input);
+  return confirmedSend(from, message, senderGrant);
 };
 
 export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: MailImports): Capability[] {
@@ -812,6 +812,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
             imapServers: { type: "array", items: { type: "string" } },
             accounts: { type: "array", items: { type: "object", properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, provider: { type: "string" }, state: { type: "string" } } } },
           } },
+          serviceSenders: { type: "array", items: { type: "object", required: ["serviceAccount", "name", "address"], properties: { serviceAccount: { type: "string" }, name: { type: "string" }, address: { type: "string" } } } },
           bindings: { type: "array", description: "Who has which mailbox on the instance.", items: { type: "object", required: ["user", "name", "address"], properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, retained: { type: "boolean" } } } },
         },
       },
@@ -873,9 +874,14 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({
       id: "mail.admin.binding.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "manage_access", resource: "mail.binding", reaches: ["people", "outside"] }],
-      description: "For the organization's administrators: gives a person of the organization a mailbox the mail server holds, which they then open in Web Mail as their own, or with bound false takes it away (MAIL-010). Answers the person, the address and whether they have it, and publishes mail.binding.changed.",
-      input: { type: "object", additionalProperties: false, required: ["user", "address", "bound"], properties: { user: { type: "string", minLength: 1, maxLength: 128, description: "The person's id in the organization." }, address, bound: { type: "boolean" } } },
-      output: { type: "object", required: ["user", "address", "bound"], properties: { user: { type: "string" }, address: { type: "string" }, bound: { type: "boolean" } } },
-    }, (input, context) => mail.bind(context, input as never)),
+      description: "Give an existing Stalwart mailbox to a person (user) or reserve an unassigned dedicated address for a service account (serviceAccount). Supply exactly one. Only a signed-in organization administrator assigns a service sender. The service can send new mail only through a human-approved organization workflow. Set bound to false to revoke.",
+      input: { type: "object", additionalProperties: false, required: ["address", "bound"], properties: {
+        user: { type: "string", minLength: 1, maxLength: 128 }, serviceAccount: { type: "string", minLength: 1, maxLength: 128 }, address, bound: { type: "boolean" },
+      } },
+      output: { type: "object", required: ["address", "bound"], properties: { user: { type: "string" }, serviceAccount: { type: "string" }, address: { type: "string" }, bound: { type: "boolean" } } },
+    }, (input, context) => {
+      if (Boolean(input.user) === Boolean(input.serviceAccount)) throw new WorkspaceError("invalid_input", "Choose exactly one person or service account.");
+      return input.serviceAccount ? mail.bindSender(context, input as never) : mail.bind(context, input as never);
+    }),
   ];
 }

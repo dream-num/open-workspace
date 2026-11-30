@@ -45,10 +45,11 @@ test("only an addressed final from the employee's meeting microphone creates a p
     { transcript: { text: "They asked Robin about the calendar." } },
     { transcript: { text: "Hey Robin, add a calendar event for the follow-up." } },
     { transcript: { text: "Hey Robin, what happens next?" } },
+    { transcript: { text: "Hey Robin, are you still there?" } },
   ]);
   await script("gpt-4.1", [{ toolCalls: [{ name: "calendar_event_create", arguments: {
     title, time: { kind: "zoned", start: "2027-06-10T09:00", end: "2027-06-10T09:30", timeZone: "UTC" },
-  } }] }, { text: "I created your private follow-up." }, { text: "Your next step is private." }]);
+  } }] }, { text: "I created your private follow-up." }, { text: "Your next step is private." }, { text: "Yes, I am here." }]);
   const connection = await call("models.connection.create", { name: "Local rehearsal", preset: "openai-compatible", address: stub.url, key: stub.key }, owner);
   assert.equal((await call("models.connection.test", { id: connection.id }, owner)).ok, true);
   for (const [kind, model] of [["chat", "gpt-4.1"], ["fast", "gpt-4.1-mini"], ["transcription", "whisper-1"]]) {
@@ -142,6 +143,24 @@ test("only an addressed final from the employee's meeting microphone creates a p
     await page.getByRole("button", { name: "Stop my agent listening" }).click();
     await expect(page.getByRole("button", { name: "Turn off microphone", exact: true })).toBeEnabled();
     assert.deepEqual(await microphone.tracks(), ["live"]);
+
+    await enable.click();
+    await expect(listening).toBeVisible();
+    const last = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.meeting.ask"));
+    await microphone.pulse();
+    assert.equal((await last).status(), 200);
+    await show.click();
+    await expect(reply).toHaveText("Yes, I am here.");
+    await page.getByRole("button", { name: "Stop my agent listening" }).click();
+    await expect(page.getByRole("link", { name: "Open your private agent chat" })).toBeVisible();
+    await expect(reply).toHaveText("Yes, I am here.");
+    await call("workspace.module.turn", { module: "copilot", on: false }, owner);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(reply).toHaveCount(0);
+    await expect(show).toHaveCount(0);
+    await page.getByRole("button", { name: "Leave call" }).click();
+    await expect(page.getByRole("button", { name: "Leave call" })).toBeHidden();
+    assert.deepEqual(await microphone.tracks(), ["ended"]);
   } finally {
     await browser.close();
     await client.close();

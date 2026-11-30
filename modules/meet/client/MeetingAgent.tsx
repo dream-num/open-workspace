@@ -26,7 +26,6 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
     cancel.current?.();
     cancel.current = undefined;
     setPhase("off");
-    forget();
   }
   useLayoutEffect(() => {
     function leave() { ++lease.current; cancel.current?.(); forget(); }

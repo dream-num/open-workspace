@@ -24,7 +24,7 @@ function SettingsForm() {
   }
   useEffect(() => {
     let here = true;
-    void callCapability<AgentConversation>("copilot.agent.conversation.get", {}).then(result => { if (here) load(result.calling); },
+    void callCapability<AgentConversation>("copilot.agent.conversation.get", { includeNotices: false }).then(result => { if (here) load(result.calling); },
       error => { if (here) setProblem(String(error)); });
     return () => { here = false; };
   }, [zone]);
@@ -54,7 +54,7 @@ function SettingsForm() {
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
       // Another tab or a scheduled call may have consumed this version while the form was open.
-      const latest = await callCapability<AgentConversation>("copilot.agent.conversation.get", {}).catch(() => undefined);
+      const latest = await callCapability<AgentConversation>("copilot.agent.conversation.get", { includeNotices: false }).catch(() => undefined);
       if (latest && latest.calling.version !== saved.version) load(latest.calling);
     } finally { setBusy(false); }
   }

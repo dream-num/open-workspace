@@ -48,7 +48,7 @@ function ScopedHeader({ scope }: { scope: string }) {
   const refresh = useCallback(async () => {
     const token = ++version.current;
     try {
-      const data = await callCapability<AgentConversation>("copilot.agent.conversation.get", {});
+      const data = await callCapability<AgentConversation>("copilot.agent.conversation.get", { includeNotices: false });
       if (token === version.current) {
         if (consent?.scope === scope && (data.invitation?.id !== consent.invitation || data.invitation.state !== "accepted")) consent = undefined;
         setCall(data.invitation);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MountedAvatar } from "open-bot-avatar/dom";
 import type { AgentFace, FaceMood, FaceState } from "@open-workspace/copilot-contracts";
+import "./face.css";
 
 export type { FaceState } from "@open-workspace/copilot-contracts";
 

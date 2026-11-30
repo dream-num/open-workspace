@@ -2,8 +2,8 @@
 export default {
   "meet.agent.awaiting": "{name}听到了。请说出您的请求。",
   "meet.agent.disclosure": "开启聆听后，工作区语音服务会转写您的会议麦克风音频。只有呼叫助手时提出的请求才会进入您与助手的私聊。",
-  "meet.agent.start": "让我的助手聆听我的麦克风",
-  "meet.agent.stop": "停止助手聆听",
+  "meet.agent.start": "让{name}聆听我的麦克风",
+  "meet.agent.stop": "停止{name}聆听",
   "meet.agent.micNeeded": "请先打开会议麦克风，然后呼叫您的助手。",
   "meet.agent.starting": "正在将您的麦克风连接到助手…",
   "meet.agent.listening": "正在聆听您的麦克风 · 请说“{name}”，然后说出请求。",

@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { ArrowLeft, History as HistoryIcon, Plus, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
 import { AgentMark } from "./AgentIntro";
+import { useAgent } from "./agent-store";
 import { BackgroundWork } from "./BackgroundWork";
 import { Conversation } from "./Conversation";
 import { History } from "./History";
@@ -17,6 +18,7 @@ import "./copilot.css";
  */
 export default function Panel({ close }: SidePanelProps) {
   const t = useT();
+  const { agent } = useAgent();
   const [view, setView] = useState<"conversation" | "history" | "profile" | "agent">("conversation");
   const titles = { conversation: "copilot.panelTitle", history: "copilot.conversations", profile: "copilot.profile.title", agent: "copilot.agent.title" } as const;
   return <div className="cp-panel">
@@ -24,7 +26,7 @@ export default function Panel({ close }: SidePanelProps) {
       {view === "conversation"
         ? <span className="cp-mark"><AgentMark/></span>
         : <button type="button" className="cp-icon" aria-label={t("copilot.back")} title={t("copilot.back")} onClick={() => setView("conversation")}><ArrowLeft size={20}/></button>}
-      <h2 className="cp-title">{t(titles[view])}</h2>
+      <h2 className="cp-title">{view === "conversation" && agent ? agent.name : t(titles[view])}</h2>
       {view === "conversation" && <>
         <button type="button" className="cp-icon" aria-label={t("copilot.newConversation")} title={t("copilot.newConversation")} onClick={startOver}><Plus size={20}/></button>
         <button type="button" className="cp-icon" aria-label={t("copilot.conversations")} title={t("copilot.conversations")} onClick={() => setView("history")}><HistoryIcon size={20}/></button>

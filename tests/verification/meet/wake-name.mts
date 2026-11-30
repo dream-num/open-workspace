@@ -43,9 +43,11 @@ test("only an addressed final from the employee's meeting microphone creates a p
   const title = "Meeting microphone follow-up";
   await script("whisper-1", [
     { transcript: { text: "They asked Robin about the calendar." } },
-    { transcript: { text: "Hey Robin, add a calendar event for the follow-up." } },
-    { transcript: { text: "Hey Robin, what happens next?" } },
-    { transcript: { text: "Hey Robin, are you still there?" } },
+    { transcript: { text: "Hey Robin." } },
+    { transcript: { text: "Hey Robin, use the previous name." } },
+    { transcript: { text: "Hey Lumen, add a calendar event for the follow-up." } },
+    { transcript: { text: "Hey Lumen, what happens next?" } },
+    { transcript: { text: "Hey Lumen, are you still there?" } },
   ]);
   await script("gpt-4.1", [{ toolCalls: [{ name: "calendar_event_create", arguments: {
     title, time: { kind: "zoned", start: "2027-06-10T09:00", end: "2027-06-10T09:30", timeZone: "UTC" },
@@ -75,19 +77,29 @@ test("only an addressed final from the employee's meeting microphone creates a p
     const microphone = await synthesizedMicrophone(page, pageUrl, true);
     await page.goto(pageUrl + "/#/meet/" + meeting.code);
     await page.getByRole("button", { name: "Join now", exact: true }).click();
-    const enable = page.getByRole("button", { name: "Let my agent listen to my microphone", exact: true });
+    const enable = page.getByRole("button", { name: "Let Robin listen to my microphone", exact: true });
     await expect(enable).toBeDisabled();
     await page.getByRole("button", { name: "Turn on microphone", exact: true }).click();
     await expect(enable).toHaveAccessibleDescription(/workspace speech provider transcribes your meeting microphone/);
     await enable.click();
-    const listening = page.getByText("Your microphone · Say “Robin” followed by your request.");
-    await expect(listening).toBeVisible();
+    const original = page.getByText("Your microphone · Say “Robin” followed by your request.");
+    await expect(original).toBeVisible();
     assert.deepEqual(await microphone.tracks(), ["live"]);
     await microphone.pulse();
-    await expect.poll(async () => {
+    const speechCalls = async () => {
       const requests = await (await fetch("http://127.0.0.1:" + stub.port + "/stub/requests")).json();
       return requests.filter((r: { path: string }) => r.path === "/v1/audio/transcriptions").length;
-    }, { timeout: 15_000 }).toBe(1);
+    };
+    await expect.poll(speechCalls, { timeout: 15_000 }).toBe(1);
+    await expect(original).toBeVisible();
+    await microphone.pulse();
+    await expect(page.getByText("Robin heard you. What would you like to do?")).toBeVisible();
+    const renamed = await call("copilot.agent.update", { name: "Lumen", expectedVersion: (await call("copilot.agent.get")).version });
+    const listening = page.getByText("Your microphone · Say “Lumen” followed by your request.");
+    await expect(listening).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop Lumen listening" }).getByRole("img")).toHaveAttribute("data-shape", renamed.face.shape);
+    await microphone.pulse();
+    await expect.poll(speechCalls, { timeout: 15_000 }).toBe(3);
     await expect(listening).toBeVisible();
     assert.equal((await call("copilot.session.read", { id: session })).turns.length, 0);
     const response = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.meeting.ask"));
@@ -144,11 +156,11 @@ test("only an addressed final from the employee's meeting microphone creates a p
     await call("copilot.session.remove", { id: session });
     await expect(reply).toHaveCount(0);
     await expect(show).toHaveCount(0);
-    await page.getByRole("button", { name: "Stop my agent listening" }).click();
+    await page.getByRole("button", { name: "Stop Lumen listening" }).click();
     await expect(page.getByRole("button", { name: "Turn off microphone", exact: true })).toBeEnabled();
     assert.deepEqual(await microphone.tracks(), ["live"]);
 
-    await enable.click();
+    await page.getByRole("button", { name: "Let Lumen listen to my microphone" }).click();
     await expect(listening).toBeVisible();
     const last = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.meeting.ask"));
     await microphone.pulse();
@@ -167,7 +179,7 @@ test("only an addressed final from the employee's meeting microphone creates a p
     live.send(JSON.stringify({ type: "reset", reason: "cursor_expired" }));
     await reset;
     await expect(reply).toHaveText("Yes, I am here.");
-    await page.getByRole("button", { name: "Stop my agent listening" }).click();
+    await page.getByRole("button", { name: "Stop Lumen listening" }).click();
     await expect(page.getByRole("link", { name: "Open your private agent chat" })).toBeVisible();
     await expect(reply).toHaveText("Yes, I am here.");
     await call("workspace.module.turn", { module: "copilot", on: false }, owner);

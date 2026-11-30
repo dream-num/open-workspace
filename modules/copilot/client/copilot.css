@@ -208,8 +208,6 @@
 
 /* The person's agent (WA1): its face, its settings, its rules and its memory. Not measured against Google's pages: see docs/ui/copilot.md, "The agent". */
 /* The face (decision 0061): a box of its size, with Open Bot Avatar's still SVG or its living canvas filling it. */
-.cp-face { display: inline-block; position: relative; flex: none; vertical-align: middle; }
-.cp-face > span, .cp-face-still > svg { display: block; width: 100%; height: 100%; }
 .cp-mark .cp-face { display: block; }
 .cp-agent-intro { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 16px; }
 .cp-agent-intro .secondary { align-self: flex-start; }

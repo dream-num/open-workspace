@@ -38,9 +38,9 @@ test("Docs and Smart Docs proofread an editable selection and wait for the autho
       for (let i = 0; i < original.length; i++) await page.keyboard.press("Shift+ArrowRight");
       const context = page.waitForResponse(async response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok() &&
         (await response.json()).contentRefs?.some((entry: { input: { range?: { end: number } } }) => entry.input.range?.end === original.length));
-      await page.getByRole("button", { name: "Ask Copilot" }).click();
+      await page.locator('button[data-panel="copilot"]').click();
       const source = (await (await context).json()).contentRefs[0].input;
-      const side = page.getByRole("complementary", { name: "Ask Copilot" });
+      const side = page.getByRole("complementary", { name: /^Ask / });
       const restart = side.getByRole("button", { name: "New conversation" });
       if (await restart.isVisible()) await restart.click();
       const prompt = side.getByRole("listitem").filter({ hasText: "Proofread the selected passage" });
@@ -73,7 +73,7 @@ test("Docs and Smart Docs proofread an editable selection and wait for the autho
       await side.getByRole("button", { name: "Dismiss corrections" }).click();
       await expect(apply).toHaveCount(0);
       await side.getByRole("button", { name: "Close", exact: true }).click();
-      await page.getByRole("button", { name: "Ask Copilot" }).click();
+      await page.locator('button[data-panel="copilot"]').click();
       await expect(side.locator(".cp-turn").last()).toBeVisible();
       await expect(apply).toHaveCount(0);
       expect(await call("office.doc.read", { id })).toBe(body);

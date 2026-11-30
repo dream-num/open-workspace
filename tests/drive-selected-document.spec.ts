@@ -36,8 +36,8 @@ test("Drive summarizes one native document and answers questions about the docum
 
     await page.goto(site.origin + "/#/files");
     await page.getByRole("radio", { name: "List layout" }).click();
-    await page.getByRole("button", { name: "Ask Copilot" }).click();
-    const panel = page.getByRole("complementary", { name: "Ask Copilot" });
+    await page.locator('button[data-panel="copilot"]').click();
+    const panel = page.getByRole("complementary", { name: /^Ask / });
     const shortcut = panel.getByRole("listitem").filter({ hasText: "Summarize the selected document" });
     await expect(panel).toBeVisible();
     await expect(shortcut).toHaveCount(0);
@@ -66,7 +66,7 @@ test("Drive summarizes one native document and answers questions about the docum
     await row(page, folderTitle).click({ modifiers: ["ControlOrMeta"] });
     await expect(panel.getByText("To ask about several files, select 2 to 20 readable Docs or Smart Docs.")).toBeVisible();
     await expect(compare).toHaveCount(0);
-    await expect(panel.getByRole("textbox", { name: "Ask Copilot" })).toBeDisabled();
+    await expect(panel.getByRole("textbox", { name: /^Ask / })).toBeDisabled();
     await row(page, title).click();
     await expect(shortcut).toBeVisible();
     await page.getByRole("button", { name: "Clear selection" }).click();
@@ -125,7 +125,7 @@ test("Drive summarizes one native document and answers questions about the docum
         const answer = "Use loading gate G-419 and staffing reserve XA-837.";
         await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ text: answer }] } });
         const start = page.waitForRequest(req => req.url().endsWith("/copilot.run.start"));
-        const field = panel.getByRole("textbox", { name: "Ask Copilot" });
+        const field = panel.getByRole("textbox", { name: /^Ask / });
         await field.fill("Which gate and staffing reserve should I use?");
         await field.press("Enter");
         const submitted = (await start).postDataJSON();
@@ -165,7 +165,7 @@ test("Drive summarizes one native document and answers questions about the docum
       const twentyFirst = row(page, "Source 21");
       await twentyFirst.click({ modifiers: ["ControlOrMeta"] });
       await expect(panel.getByText("To ask about several files, select 2 to 20 readable Docs or Smart Docs.")).toBeVisible();
-      await expect(panel.getByRole("textbox", { name: "Ask Copilot" })).toBeDisabled();
+      await expect(panel.getByRole("textbox", { name: /^Ask / })).toBeDisabled();
     });
   } finally {
     try { await model.close(); } finally { await site.stop(); }

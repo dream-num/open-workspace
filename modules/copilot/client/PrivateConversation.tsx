@@ -9,6 +9,8 @@ import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, type Age
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import AgentCallSettings from "./AgentCallSettings";
 import { Conversation } from "./Conversation";
+import { AgentMark } from "./AgentIntro";
+import { useAgent } from "./agent-store";
 import { usePrivateThread } from "./private-thread";
 
 const minutesEvents = ["minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed"];
@@ -61,6 +63,7 @@ function DeleteHistory({ onRemove }: { onRemove(): Promise<void> }) {
 
 export default function PrivateConversation() {
   const t = useT();
+  const { agent } = useAgent();
   const [conversation, setConversation] = useState<AgentConversation>();
   const [error, setError] = useState("");
   const request = useRef(0);
@@ -95,8 +98,9 @@ export default function PrivateConversation() {
     };
   }, [showsMinutes, load]);
   const failure = error || (!thread.ready && thread.error);
-  return <section className="cp-agent-thread" aria-label={t("copilot.agent.title")}>
-    <header className="cp-agent-heading"><h1>{t("copilot.agent.title")}</h1>
+  const name = agent?.name ?? t("copilot.agent.title");
+  return <section className="cp-agent-thread" aria-label={name}>
+    <header className="cp-agent-heading"><AgentMark store={thread.store} size={32}/><h1>{name}</h1>
       {conversation && <><AgentCallSettings/>{(thread.hasTurns || conversation.notices.length > 0) && <DeleteHistory onRemove={async () => {
         await thread.store.remove(conversation.session);
         await load();

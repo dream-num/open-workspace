@@ -76,9 +76,9 @@ test("a read-only recipient explicitly summarizes the two current messages with 
     await page.goto(site.origin + "/#/mail/" + encodeURIComponent(shared) + "/inbox/" + encodeURIComponent(selected.id));
     await expect(page.getByRole("heading", { name: subject })).toBeVisible();
     const resolved = page.waitForRequest(request => request.url().endsWith("/copilot.context.resolve") && request.postDataJSON()?.context?.providerId === "mail.thread");
-    await page.getByRole("button", { name: "Ask Copilot" }).click();
+    await page.locator('button[data-panel="copilot"]').click();
     const envelope = (await resolved).postDataJSON().context;
-    const panel = page.getByRole("complementary", { name: "Ask Copilot" });
+    const panel = page.getByRole("complementary", { name: /^Ask / });
     const action = panel.getByText("Summarize this email conversation", { exact: true });
     await expect(action).toBeVisible();
     await expect(panel.getByText("Prepare a reply in Drafts for me to review")).toHaveCount(0);
@@ -125,7 +125,7 @@ test("a read-only recipient explicitly summarizes the two current messages with 
       await page.goto("about:blank");
       await page.goto(site.origin + "/#/mail/" + encodeURIComponent(shared) + "/inbox/" + encodeURIComponent(large.id));
       await expect(page.getByRole("heading", { name: largeSubject })).toBeVisible();
-      if (!await panel.isVisible()) await page.getByRole("button", { name: "Ask Copilot" }).click();
+      if (!await panel.isVisible()) await page.locator('button[data-panel="copilot"]').click();
       const started = page.waitForResponse(response => response.url().endsWith("/copilot.run.start") && response.request().method() === "POST");
       await action.click();
       const run = await (await started).json();

@@ -442,10 +442,10 @@ export interface WaitRow {
   id: string; workspace_id: string; run_id: string; flow_id: string; step_key: string; kind: string; state: string; created_at: number | string; until_at: number | string;
   event_type: string | null; details: string | null; body: string | null; settled_at: number | string | null; settled_by: string | null;
 }
-type WaitDetails = Pick<RunWait, "filter" | "approvers" | "message" | "actor">;
+type WaitDetails = Pick<RunWait, "filter" | "approvers" | "requirePerson" | "message" | "actor">;
 export const waitColumns = "id, workspace_id, run_id, flow_id, step_key, kind, state, created_at, until_at, event_type, details, body, settled_at, settled_by";
 export const waitValues = (wait: RunWait) => {
-  const details: WaitDetails = { ...(wait.filter ? { filter: wait.filter } : {}), ...(wait.approvers ? { approvers: wait.approvers } : {}), ...(wait.message !== undefined ? { message: wait.message } : {}), ...(wait.actor ? { actor: wait.actor } : {}) };
+  const details: WaitDetails = { ...(wait.requirePerson && { requirePerson: true }), ...(wait.filter ? { filter: wait.filter } : {}), ...(wait.approvers ? { approvers: wait.approvers } : {}), ...(wait.message !== undefined ? { message: wait.message } : {}), ...(wait.actor ? { actor: wait.actor } : {}) };
   return [wait.id, wait.workspace, wait.run, wait.flow, wait.step, wait.kind, wait.state, wait.createdAt, wait.until, wait.eventType ?? null,
     Object.keys(details).length ? JSON.stringify(details) : null, json(wait.body), wait.settledAt ?? null, json(wait.settledBy)];
 };

@@ -104,10 +104,11 @@ export interface Requests {
    *
    * Where the capability resolves what the act will do (`act.resolved`), a request is bound to that as well: one
    * waiting that shows what would no longer happen is taken back and asked anew, and one approved for what no longer
-   * would happen is not answered. `unresolved` says the capability could not resolve it now, as for a draft sent and
+   * would happen is not answered. A governed confirmation can also bind the approved policy exception it needs.
+   * `unresolved` says the capability could not resolve it now, as for a draft sent and
    * gone: only a confirmation whose act ran already is answered then, for the pipeline to answer from what it left.
    */
-  confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean; unresolved?: boolean; message?: string; title?: string }): Promise<RequestRecord | undefined>;
+  confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean; unresolved?: boolean; message?: string; title?: string; policyException?: string }): Promise<RequestRecord | undefined>;
   /**
    * An administrator's own Workspace Agent asks them once for a whole set of administration acts (section 13.1 of the
    * agent permissions): each act as the pipeline resolved it, bound by its fingerprint. Asking the same set again while
@@ -429,7 +430,7 @@ export function createRequests(options: RequestsOptions): Requests {
       return undefined;
     },
 
-    async confirmation(context, definition, act, ruling, { make, renew, unresolved, message, title }) {
+    async confirmation(context, definition, act, ruling, { make, renew, unresolved, message, title, policyException }) {
       const kind: RequestKind = ruling.decision === "forbidden" ? "exception" : "confirmation";
       const fingerprint = fingerprintOfAct(act);
       // A caller's idempotency key names one operation: the same act under another key is another operation, asked
@@ -438,7 +439,11 @@ export function createRequests(options: RequestsOptions): Requests {
       const called = act.resolved ? fingerprintOfAct({ capability: act.capability, input: act.input, targets: act.targets }) : fingerprint;
       const run = kind === "confirmation" && context.actor.kind === "service" ? context.flowStep?.organizationReviewRun : undefined;
       // A credential used outside the worker cannot reuse or replace the human approval of a flow run.
-      const principal = run ? `flow:${JSON.stringify([context.actor.id, run])}` : kind;
+      let principal: string = kind;
+      if (run) principal = `flow:${JSON.stringify(policyException ? [context.actor.id, run, policyException] : [context.actor.id, run])}`;
+      else if (kind === "exception" && context.actor.kind === "service" && context.flowStep?.organizationReviewRun) {
+        principal = `flow-exception:${JSON.stringify([context.flowStep.organizationReviewRun, ruling.rule.level, ruling.rule.key, ruling.exception?.administrator ?? null])}`;
+      }
       const key = `${principal}:${context.actor.id}:${context.delegation?.grant ?? ""}:${called}:${context.idempotencyKey ?? ""}`;
       const review = run ? await options.taskReviewers?.()?.forRun(context.workspace, run, context.actor.id) : undefined;
       if (run && !review?.approvers.length) throw new WorkspaceError("forbidden", "The organization workflow no longer has a current reviewer.");
@@ -479,7 +484,7 @@ export function createRequests(options: RequestsOptions): Requests {
       const shown = act.resolved?.shown ?? shownOf(act.input);
       const readable = kind === "confirmation" && JSON.stringify(act.input).length <= REQUEST_INPUT_MAX;
       return service.ask(context, {
-        kind, key, route, fingerprint, ...(run ? { payload: { organizationReviewRun: run } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
+        kind, key, route, fingerprint, ...(run ? { payload: { organizationReviewRun: run, ...(policyException && { policyException }) } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
         ...(message?.trim() ? { message: message.trim().slice(0, 1000) } : {}), ...(readable ? { input: act.input } : {}),
         ...(first ? { resource: { type: first.type, id: first.id } } : {}), ...(Object.keys(shown).length ? { shown } : {}),
       });
@@ -525,10 +530,29 @@ export function createRequests(options: RequestsOptions): Requests {
     },
     registerActs(lookup) { actsOf = lookup; },
 
-    used: (id) => repository.atomically(async store => {
-      const request = await store.get(id);
-      return !!request && request.state === "approved" && await canUseApproval(request, true) && await store.use(id, now());
-    }),
+    async used(id) {
+      const alreadyClaimed = Symbol("approval was already spent");
+      try {
+        return await repository.atomically(async store => {
+          const request = await store.get(id);
+          if (!request || request.state !== "approved" || request.usedAt !== undefined || !await canUseApproval(request, true)) return false;
+          const at = now();
+          const data = request.payload;
+          if (reviewRun(request) && data && typeof data === "object" && "policyException" in data) {
+            const exception = typeof data.policyException === "string" ? await store.get(data.policyException) : undefined;
+            if (exception?.kind !== "exception" || exception.workspace !== request.workspace || exception.asker.id !== request.asker.id
+              || exception.fingerprint !== request.fingerprint || !await store.use(exception.id, at)) return false;
+            // Roll back both claims if another worker already spent either decision for this act.
+            if (!await store.use(id, at)) throw alreadyClaimed;
+            return true;
+          }
+          return store.use(id, at);
+        });
+      } catch (error) {
+        if (error === alreadyClaimed) return false;
+        throw error;
+      }
+    },
     async standing(id) {
       const request = await repository.get(id);
       if (!request) return undefined;

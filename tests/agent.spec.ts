@@ -101,7 +101,7 @@ test("with proactive mode on, the launcher has an Agent entry under the agent's 
   await chat.click();
   await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
   const header = page.locator(".ph-logo");
-  await expect(header).toHaveText(`Ask ${agent.name}`);
+  await expect(header).toHaveAccessibleName(`Ask ${agent.name}`);
   await expect(header.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await ownRule(request, "copilot.agentProactive", null);
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { FlowRunView } from "@open-workspace/automation-server/flows";
+import { requestPage } from "@open-workspace/core/request";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
@@ -88,8 +89,31 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   await state(later, "done");
   assert.equal((await occurrences()).length, 2);
 
+  await ok("organization.member.remove", { userId: "bob" });
+  const duringAbsence = await run();
+  const pending = (await state(duringAbsence, "waiting")).steps[0].awaiting?.request;
+  assert.ok(pending);
+  assert.equal((await ok("workspace.request.get", { id: pending })).mayDecide, true);
+  await site.organization("visitors", "Visitors");
+  const newcomer = await site.person("newcomer", "member", "visitors");
+  const join = async (person: string, session: typeof admin) => {
+    const invite = await ok("organization.invitation.create", { email: person + "@example.com", role: "member", link: true });
+    const accepted = await site.call("POST", "/workspace-api/invitations/" + invite.id, undefined, session);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    assert.equal(accepted.body.workspace?.id, "default", JSON.stringify(accepted.body));
+    await tick();
+  };
+  const alerts = async (who: typeof admin) => (await ok("notifications.notification.list", {}, who)).notifications
+    .filter((item: { link?: string }) => item.link === requestPage(pending));
+  await join("newcomer", newcomer);
+  assert.equal((await alerts(newcomer)).length, 0);
+  await join("bob", bob);
+  assert.equal((await alerts(bob)).length, 1, "the returning appointed member receives the pending decision");
+  assert.equal((await alerts(newcomer)).length, 0);
+  await ok("workspace.request.decide", { id: pending, decision: "decline" }, bob);
+  await state(duringAbsence, "failed");
+
   // A reviewed mutation must still be authorized when the worker claims it, even if the same person is appointed again.
-  await ok("organization.member.update", { userId: "bob", state: "active" });
   const old = await run();
   const approved = (await state(old, "waiting")).steps[0].awaiting?.request;
   assert.ok(approved);

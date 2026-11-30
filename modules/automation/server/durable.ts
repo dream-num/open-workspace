@@ -136,7 +136,7 @@ export function startDurable(options: DurableOptions) {
   async function affected(event: EventEnvelope) {
     if (event.type === "automation.flow.taskownerchanged") return event.subject ? [event.subject] : [];
     const member = event.data as { userId?: string; role?: WorkspaceRole };
-    if (!member.userId || (event.type === "organization.member.joined" && !administers(member.role))) return [];
+    if (!member.userId) return [];
     return await options.owners?.affected(event.workspace, member.userId, administers(member.role)) ?? [];
   }
   events.subscribe({

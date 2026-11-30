@@ -502,7 +502,7 @@ function catalogTool(id: string, module: string, kind: "query" | "command" = "qu
   return { id, module, kind, description: "Does something.", input: { type: "object" }, effect: kind === "query" ? "none" : "write", channels: ["mcp"], availability: { state: "ready" } };
 }
 
-async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[]) {
+async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], background = false) {
   const offered: string[][] = [];
   const runs = createRuns({
     repository: memoryCopilot(), registry: registry(entries), contexts, profiles, settings,
@@ -512,6 +512,10 @@ async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[]) {
     },
   });
   for (const prompt of prompts) {
+    if (background) {
+      await runs.background({ prompt, source: { kind: "person" } }, ada, new AbortController().signal);
+      continue;
+    }
     const started = await runs.start({ prompt }, ada);
     for await (const _event of runs.follow(started.id, 0, ada, new AbortController().signal)) { /* to its end */ }
   }
@@ -530,6 +534,17 @@ test("past the most tools a request takes, a tool the person named by a word of 
   assert.ok(offered[0].includes("fixture.text.summarize"), "a word of its name was asked for");
   assert.ok(!offered[1].includes("fixture.text.summarize"), "nothing named it, and it is past the limit");
   assert.ok(offered[1].includes("other0.thing.list"), "one large app cannot consume every slot at equal priority");
+});
+
+test("a crowded autonomous catalog offers notification tools when the person asks about them", async () => {
+  const entries = [
+    ...Array.from({ length: 150 }, (_, index) => catalogTool(`drive.item${index}.get`, "drive")),
+    catalogTool("notifications.notification.list", "notifications"),
+  ];
+  const [work, inbox] = await offeredFor(entries, ["Check the project.", "Check my notifications."], true);
+  assert.equal(work.length, 128);
+  assert.ok(!work.includes("notifications.notification.list"));
+  assert.ok(inbox.includes("notifications.notification.list"));
 });
 
 test("a crowded app still offers reading and changing each kind of item before repeating either", async () => {

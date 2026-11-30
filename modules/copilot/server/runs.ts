@@ -409,8 +409,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const outside = live.setup || live.bounded ? [] : await outsideTools(registry, catalog, acting(live), keep, connector);
     const room = Math.max(0, MAX_TOOLS - outside.length);
     const crowded = offered.length > room;
-    const first = (entry: CatalogEntry) => entry.administrative ? (named(entry) ? 4 : 5)
-      : entry.id === "workspace.skills.get" || entry.module === module ? 0 : crowded && named(entry) ? 1 : !crowded && entry.module === "drive" ? 2 : 3;
+    const first = (entry: CatalogEntry) => {
+      if (entry.administrative) return named(entry) ? 4 : 5;
+      if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
+      if (crowded && named(entry)) return 1;
+      if (!crowded && entry.module === "drive") return 2;
+      // Autonomous work delivers its own private notices. Leave unrelated inbox and device controls behind the work itself.
+      if (crowded && live.background && entry.module === "notifications") return 4;
+      return 3;
+    };
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
       ...(as ? { request: as.request, title: as.title } : {}),

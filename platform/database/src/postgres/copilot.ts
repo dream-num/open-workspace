@@ -1,6 +1,6 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import type { StoredActivity, StoredFailure, StoredInboxItem, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
+import type { StoredNotice, StoredActivity, StoredFailure, StoredInboxItem, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
 import {
   activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
   type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow, type SkillStateRow,
@@ -16,6 +16,9 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
         ON CONFLICT (workspace_id, id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at WHERE copilot_sessions.user_id = excluded.user_id`, sessionValues(entry));
       if (!result.rowCount) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
     },
+    addNotice: async (on, workspace, session, entry) => !!(await on.query("INSERT INTO copilot_thread_notices (workspace_id, session_id, id, at, body) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", [workspace, session, entry.id, entry.at, JSON.stringify(entry)])).rowCount,
+    notices: async (on, workspace, session, limit) => all<StoredNotice>((await on.query<BodyRow>("SELECT body FROM copilot_thread_notices WHERE workspace_id = $1 AND session_id = $2 ORDER BY at DESC, id DESC LIMIT $3", [workspace, session, limit])).rows),
+    notice: async (on, workspace, session, id) => one<StoredNotice>((await on.query<BodyRow>("SELECT body FROM copilot_thread_notices WHERE workspace_id = $1 AND session_id = $2 AND id = $3", [workspace, session, id])).rows),
     session: async (on, workspace, id) => {
       const row = (await on.query<SessionRow>("SELECT * FROM copilot_sessions WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
       return row && sessionRow(row);

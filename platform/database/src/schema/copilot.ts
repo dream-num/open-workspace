@@ -165,9 +165,19 @@ const skills = (big: string) => `
 export const copilotSkillTables = ["copilot_skills", "copilot_skill_states"] as const;
 
 /** The agents' work tables, in the order a move copies them (schema/index.ts). */
-export const copilotWorkTables = ["copilot_agent_work", "copilot_agent_inbox", "copilot_activity", "copilot_failures"] as const;
+export const copilotWorkTables = ["copilot_agent_work", "copilot_agent_inbox", "copilot_activity", "copilot_failures", "copilot_thread_notices"] as const;
+
+const threadNotices = (big: string) => `
+  CREATE TABLE copilot_thread_notices (
+    workspace_id TEXT NOT NULL, session_id TEXT NOT NULL, id TEXT NOT NULL, at ${big} NOT NULL, body TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, session_id, id),
+    FOREIGN KEY (workspace_id, session_id) REFERENCES copilot_sessions (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX copilot_thread_notices_recent ON copilot_thread_notices (workspace_id, session_id, at, id);
+`;
 
 export const copilotMigrations: Migration[] = [
+  { id: 300, name: "private notices in a person's agent conversation", sqlite: threadNotices("INTEGER"), postgres: threadNotices("BIGINT") },
   { id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // How a run's prompt was given (V2, VOI-020): `voice` for one the person said, nothing for a typed one, which is
   // what every run kept before this step is.

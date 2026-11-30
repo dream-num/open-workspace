@@ -79,7 +79,7 @@ export interface DocumentFlow {
   /** The enabling event’s private outbox sequence. Only later committed events qualify. */
   personalActivation?: string;
   /** An organization's flow: the administrator who had it run as a service account, and when (F3). */
-  service?: { by: { id: string; name: string }; at: number };
+  service?: { by: { id: string; name: string }; at: number; taskOwner?: string; taskOwnerVersion?: number; reviewActivation?: string };
   /** The event type the active revision starts on, so that an event finds its flows at once. */
   starterEvent?: string;
   paused?: { reason: string; at: number; by?: string };
@@ -114,6 +114,8 @@ export interface RunActor { id: string; name: string; kind?: "person" | "agent" 
 
 /** One run of a flow kept as a file. Its state is its own: a run waits, fails and is resumed apart from its tasks. */
 export interface DocumentRun {
+  /** The organization task activation under which this service run was admitted. */
+  reviewActivation?: string;
   /** Personal opt-in under which this occurrence was admitted. */
   personalActivation?: string;
   id: string;
@@ -456,7 +458,7 @@ export interface AutomationRepository {
   updateMentionTask(task: StoredMentionTask, expectedSequence: number): Promise<boolean>;
   documentFlows(workspace: string): Promise<DocumentFlow[]>;
   /** Hold the current enabled revision through the transaction that admits its event. */
-  documentFlow(workspace: string, id: string, lock?: "share"): Promise<DocumentFlow | undefined>;
+  documentFlow(workspace: string, id: string, lock?: "share" | "update"): Promise<DocumentFlow | undefined>;
   /** The enabled flows kept as files that an event of this type starts. */
   startingDocuments(workspace: string, event: string): Promise<DocumentFlow[]>;
   /** The enabled flows on a schedule, of every organization: what the server looks over when it starts. */

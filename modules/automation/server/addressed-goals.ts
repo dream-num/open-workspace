@@ -1,3 +1,4 @@
+import { announcementReviewStep } from "@open-workspace/automation-contracts/durable";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { flowFunctionName, type FlowDocument } from "@open-workspace/automation-contracts";
@@ -12,7 +13,7 @@ import type { ChatAnnouncements } from "@open-workspace/server-core/chat-posts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { AutomationRepository, DocumentFlow } from "./repository.ts";
 
-export const announcementStep = "automation.announcement.review";
+
 const material = "${ $workflow.input.goal }";
 const text = "${ $context.draft.text }";
 const boundaries = "Use only the employee's addressed message as the source. If it asks for something from a file, another message or another source that was not supplied, say you cannot read that source and ask for the necessary information. Never claim to have read it.";
@@ -23,7 +24,7 @@ export const addressedGoalPlan: FlowPlan = {
   starter: { kind: "event", event: organizationGoalAddressed },
   steps: [
     { kind: "step", name: "draft", function: aiSteps.write.id, input: { instructions, material } },
-    { kind: "step", name: "announcement", function: announcementStep, input: { conversation: "", text } },
+    { kind: "step", name: "announcement", function: announcementReviewStep, input: { conversation: "", text } },
   ],
 };
 export function startsOnGoal(definition: FlowDocument) {
@@ -41,7 +42,7 @@ function goalSpace(definition: FlowDocument) {
   if (typeof guidance !== "string" || !guidance.startsWith(boundaries) || typeof conversation !== "string" || !conversation.trim() || isExpression(conversation)) return;
   const allowed = [
     { draft: { call: step(aiSteps.write.id), with: { instructions: guidance, material }, export: exportAs("draft") } },
-    { announcement: { call: step(announcementStep), with: { conversation, text }, export: exportAs("announcement") } },
+    { announcement: { call: step(announcementReviewStep), with: { conversation, text }, export: exportAs("announcement") } },
   ];
   if (isDeepStrictEqual(definition.do, allowed) &&
       isDeepStrictEqual(definition.schedule, { on: { one: { with: { type: organizationGoalAddressed } } } })) return conversation;

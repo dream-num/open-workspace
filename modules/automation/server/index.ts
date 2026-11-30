@@ -38,7 +38,8 @@ import { MODELS } from "@open-workspace/server-core/models";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
-import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { taskOwners } from "./task-owners.ts";
+import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { MENTION_TASK_RECORD, TASK_CREDENTIALS } from "@open-workspace/server-core/task-credentials";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -239,7 +240,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -318,6 +319,9 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
     const chatStarter = chatMessageStarter(registry, services.find(MEMBERSHIPS));
+    const owners = taskOwners(repository, services.find(MEMBERSHIPS), services.find(SERVICE_ACCOUNTS));
+    services.provide(FLOW_TASK_REVIEWERS, owners);
+    services.find(REQUESTS)?.registerManagers(owners.managers);
     const runner = startRunner({
       goals,
       acceptsChat: chatStarter.accepts,
@@ -328,7 +332,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       ended: (run) => schedules.ended(run),
     });
     // Durable runs (F3): waits for a time, an event or a decision end and wake their runs; organization flows run as service accounts.
-    const durable = startDurable({ authorizeGoal: goals.authorize, repository, tasks, events, runner, notifications, localize: services.find(LOCALIZATION)?.resolve, announcements: () => services.find(CHAT_ANNOUNCEMENTS), serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
+    const durable = startDurable({ owners, authorizeGoal: goals.authorize, repository, tasks, events, runner, notifications, localize: services.find(LOCALIZATION)?.resolve, announcements: () => services.find(CHAT_ANNOUNCEMENTS), serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
     Object.assign(steps, durable.steps);
     // Flows that start on a table read it through the office module's capabilities, as whom they run as (F4).
     const tables = startTables({ repository, registry, events, runner, blocked: settings.blocked, now, limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }) });
@@ -338,7 +342,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay,
     });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
     // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
     services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));

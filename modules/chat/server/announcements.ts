@@ -61,11 +61,11 @@ export function organizationAnnouncements(options: {
     await authorization.check(context, { workspace: context.workspace, type, id: conversation }, "edit");
     const account = await accounts?.of(context.actor.id);
     const space = await repository.conversation(context.workspace, conversation);
-    if (!account?.active || account.workspace !== context.workspace || !account.scopes?.includes("write") || !account.responsible || space?.kind !== "space" || space.deletedAt || !space.room || space.encrypted) throw unavailable();
+    if (!account?.active || account.workspace !== context.workspace || !account.scopes?.includes("write") || space?.kind !== "space" || space.deletedAt || !space.room || space.encrypted) throw unavailable();
     const members = (await repository.activeMemberIds(context.workspace, conversation)).sort();
-    const roles = await memberships.roles(context.workspace, [...new Set([...members, account.responsible])]);
-    if (!members.length || [...members, account.responsible].some(id => !roles.has(id) || roles.get(id) === "guest")) throw unavailable();
-    return { conversation, name: space.name, members, responsible: account.responsible, service: account.name };
+    const roles = await memberships.roles(context.workspace, members);
+    if (!members.length || members.some(id => !roles.has(id) || roles.get(id) === "guest")) throw unavailable();
+    return { conversation, name: space.name, members, service: account.name };
   };
   const port: ChatAnnouncements = { available: options.available, destination, async goal(context, receipt) {
     const audience = await destination(context, receipt.conversation);
@@ -86,17 +86,17 @@ export function organizationAnnouncements(options: {
     const verify = async () => {
       await authorizeSource?.();
       const current = await destination(context, approved.conversation);
-      if (current.responsible !== approved.responsible || current.service !== approved.service || current.name !== approved.name ||
+      if (current.service !== approved.service || current.name !== approved.name ||
           current.members.length !== approved.members.length || current.members.some((id, n) => id !== approved.members[n])) {
-        throw new WorkspaceError("conflict", "The approved space, audience or responsible person changed.");
+        throw new WorkspaceError("conflict", "The approved space, audience or service identity changed.");
       }
     };
     await verify();
     const space = await repository.conversation(context.workspace, approved.conversation);
     if (!space?.room) throw unavailable();
-    const id = "announcement-" + createHash("sha256").update(decision).digest("hex");
+    const id = "announcement-" + createHash("sha256").update(decision.id).digest("hex");
     const message = { id, text, everyone: false, files: [], mentions: [], audience: approved.members,
-      app: { connector: context.actor.id, name: approved.service, organizationAgent: true as const, requester: approved.responsible, task: context.taskId } };
+      app: { connector: context.actor.id, name: approved.service, organizationAgent: true as const, requester: decision.by, task: context.taskId } };
     const sent = await options.provider.send(context.workspace, space.room, context.actor.id, message, id, verify);
     if (sent.message.id !== id || sent.message.app?.connector !== context.actor.id || sent.message.text !== text) throw new WorkspaceError("conflict", "An announcement already used this decision.");
     await options.chat.projectSent(context, space, sent);

@@ -1,3 +1,5 @@
+import type { TaskOwners } from "./task-owners.ts";
+import { announcementReviewStep } from "@open-workspace/automation-contracts/durable";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
@@ -47,6 +49,7 @@ export interface Settings {
 }
 
 export interface DocumentOptions {
+  owners?: TaskOwners;
   goals?: Pick<AddressedGoals, "publishable">;
   repository: AutomationRepository;
   documents?: Documents;
@@ -150,7 +153,7 @@ export function documentCapabilities(options: DocumentOptions) {
     return {
       id: flow.id, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: flow.enabled, definition, draftRevision: current.revision,
       ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(flow.enabledBy ? { enabledBy: shownActor(flow.enabledBy) } : {}),
-      ...(flow.enabledBy?.kind === "service" && flow.service ? { service: { id: flow.enabledBy.id, name: flow.enabledBy.name, by: flow.service.by, at: flow.service.at } } : {}),
+      ...(flow.enabledBy?.kind === "service" && flow.service ? { service: { id: flow.enabledBy.id, name: flow.enabledBy.name, by: flow.service.by, at: flow.service.at, taskOwnerVersion: flow.service.taskOwnerVersion ?? 0, ...(flow.service.taskOwner && { taskOwner: flow.service.taskOwner }) } } : {}),
       ...(flow.paused ? { paused: flow.paused } : {}), ...(flow.failing ? { failing: flow.failing } : {}),
       canEdit, shared: flow.owner.id !== context.actor.id,
       ...(last ? { lastRun: { id: last.id, state: last.state, at: last.at } } : {}),
@@ -207,12 +210,17 @@ export function documentCapabilities(options: DocumentOptions) {
     return { actor, asked: { ...rest, role: "guest", actor: { id: account.id, name: account.name, kind: "service" } }, service: { by: { id: context.actor.id, name: context.actor.name }, at: Date.now() } };
   }
 
-  async function turnOn(id: string, revision: number, context: ExecutionContext, serviceAccount?: string): Promise<FlowView> {
+  async function turnOn(id: string, revision: number, context: ExecutionContext, serviceAccount?: string, taskOwner?: string | null): Promise<FlowView> {
     if (context.channel === "mcp" || context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
     const personal = needsPersonalActivation(definition);
     if (personal && serviceAccount) throw new WorkspaceError("invalid_input", "A personal event flow must run as the person turning it on.");
+    const review = [...walk(readFlow(definition))].some(node => node.kind === "call" && node.function.split(":")[0] === announcementReviewStep);
+    if (review || taskOwner !== undefined) {
+      if (!serviceAccount || !options.owners) throw new WorkspaceError("invalid_input", "An organization task requires a service account.");
+      await options.owners.appointable(context, taskOwner ?? null);
+    }
     const runAs = await principal(context, serviceAccount);
     const addressed = startsOnGoal(definition);
     if (addressed) {
@@ -235,8 +243,19 @@ export function documentCapabilities(options: DocumentOptions) {
       enabledBy: runAs.actor, ...(runAs.service ? { service: runAs.service } : {}), ...(starterEvent ? { starterEvent } : {}), ...(schedule ? { schedule } : {}),
     };
     await repository.atomically(async (store) => {
+      const active = await store.documentFlow(flow.workspace, id, "update");
+      const prior = active?.enabledBy?.id === serviceAccount ? active?.service : undefined;
+      if (on.service && (review || taskOwner !== undefined || prior?.reviewActivation)) {
+        const owner = taskOwner === undefined ? prior?.taskOwner : taskOwner;
+        if (active?.enabled && active.activeRevision === revision && prior?.reviewActivation) {
+          if (taskOwner !== undefined && (prior.taskOwner ?? null) !== taskOwner)
+            throw new WorkspaceError("conflict", "This revision is already active. Change its task owner using the current assignment version.");
+          on = active;
+          return;
+        }
+        on.service = { ...on.service, ...(owner && { taskOwner: owner }), taskOwnerVersion: (prior?.taskOwnerVersion ?? 0) + 1, reviewActivation: randomUUID() };
+      }
       if (personal || addressed) {
-        const active = await store.documentFlow(flow.workspace, id);
         if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {
           on = active;
           return;
@@ -256,6 +275,27 @@ export function documentCapabilities(options: DocumentOptions) {
     // What the revision before waited for is let go: its occurrence belongs to a rule that is no longer on.
     await options.schedules?.release(flow);
     return view(context, on, file);
+  }
+
+  async function setTaskOwner(id: string, serviceAccount: string, taskOwner: string | null, expectedVersion: number, context: ExecutionContext) {
+    if (!options.owners) throw new WorkspaceError("unavailable", "Organization task appointments are unavailable.");
+    await options.owners.appointable(context, taskOwner);
+    const { file } = await editable(context, id);
+    const updated = await repository.atomically(async store => {
+      const flow = await store.documentFlow(context.workspace, id, "update");
+      if (!flow?.enabled || !flow.service || flow.enabledBy?.kind !== "service" || flow.enabledBy.id !== serviceAccount)
+        throw new WorkspaceError("conflict", "The active service flow changed. Open it again before appointing a reviewer.");
+      const previous = flow.service.taskOwnerVersion ?? 0;
+      if (expectedVersion !== previous) throw new WorkspaceError("conflict", "Another administrator changed this assignment. Open it again.");
+      if (flow.service.reviewActivation && (flow.service.taskOwner ?? null) === taskOwner) return flow;
+      const { taskOwner: _previous, ...service } = flow.service;
+      const version = previous + 1;
+      const updated = { ...flow, service: { ...service, ...(taskOwner && { taskOwner }), taskOwnerVersion: version, reviewActivation: service.reviewActivation ?? randomUUID() } };
+      await store.putDocumentFlow(updated);
+      await events.publish(context, flowEvents.taskOwnerChanged.type, { id, version }, { subject: id });
+      return updated;
+    });
+    return view(context, updated, file);
   }
 
   async function turnOff(id: string, context: ExecutionContext, paused?: DocumentFlow["paused"]): Promise<DocumentFlow> {
@@ -410,7 +450,7 @@ export function documentCapabilities(options: DocumentOptions) {
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators see every flow in Admin.");
   };
 
-  return { visible, editable, view, verify, create, update, turnOn, turnOff, runView, readableRun, functions, documentFlows, documentRuns, run, adminList, administering, draft, at, summary };
+  return { visible, editable, view, verify, create, update, turnOn, setTaskOwner, turnOff, runView, readableRun, functions, documentFlows, documentRuns, run, adminList, administering, draft, at, summary };
 }
 
 export type DocumentFlows = ReturnType<typeof documentCapabilities>;
@@ -452,13 +492,18 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       const definition = await flows.at(context, flow, revision);
       return { id, revision, findings: (await flows.verify(context, definition, id)).findings };
     }),
-    capability<{ id: string; revision: number; serviceAccount?: string }>({
+    capability<{ id: string; revision: number; serviceAccount?: string; taskOwner?: string | null }>({
       ...command, id: ops.turnOn.id, idempotent: true, input: ops.turnOn.input, output: ops.turnOn.output,
       acts: [{ act: "enable", resource: "automation.flow", target: "id" }],
       channels: ["http", "cli"],
       leftOut: { ...base.leftOut, mcp: "Turning a flow on is a person's decision (FLW-042): an agent drafts and verifies a flow over MCP, and the person turns it on in Flows or from the command line." },
       description: "Turns a flow on at a revision once its checks pass, so that it runs as the caller from then on: its starter's events start runs of that revision until another is turned on. An administrator may give serviceAccount to make it an organization's flow, which runs as that service account of the organization and is checked as it. Refused, with the first failed check, when a check fails; the flow then stays as it was.",
-    }, ({ id, revision, serviceAccount }, context) => flows.turnOn(id, revision, context, serviceAccount)),
+    }, ({ id, revision, serviceAccount, taskOwner }, context) => flows.turnOn(id, revision, context, serviceAccount, taskOwner)),
+    capability<{ id: string; serviceAccount: string; taskOwner: string | null; expectedVersion: number }>({
+      ...command, id: ops.taskOwnerSet.id, idempotent: false, input: ops.taskOwnerSet.input, output: ops.taskOwnerSet.output,
+      acts: [{ act: "edit", resource: "automation.flow", target: "id" }],
+      description: "As a current organization administrator, appoint the active member who alone reviews this service flow's organization actions. Give null for current organization administrators to decide. Give the assignment version shown by the flow.",
+    }, ({ id, serviceAccount, taskOwner, expectedVersion }, context) => flows.setTaskOwner(id, serviceAccount, taskOwner, expectedVersion, context)),
     capability<{ id: string }>({
       ...command, id: ops.turnOff.id, idempotent: true, input: ops.turnOff.input, output: ops.turnOff.output,
       acts: [{ act: "disable", resource: "automation.flow", target: "id" }],

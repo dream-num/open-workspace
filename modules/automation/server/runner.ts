@@ -15,7 +15,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { requestPage, type RequestRef } from "@open-workspace/core/request";
-import { askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { askFirst, askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { filled, stepInput } from "./engine.ts";
@@ -38,6 +38,9 @@ import { parseFunction } from "./verify.ts";
  * A failed step says what failed, why and what fixes it (`hint`, AGF-019). A flow whose live runs keep failing tells
  * its owner once, with `automation.flow.failing`, and is paused after the organization's limit (FLW-032).
  */
+
+const organizationActions = new Set(["mail.message.send", "mail.message.reply", "mail.message.forward", "mail.draft.send",
+  "calendar.event.create", "calendar.event.update", "calendar.event.delete", "calendar.event.respond", "calendar.event.import"]);
 
 export const EXECUTE = "automation.run.execute";
 /** Ends a step's wait when its time comes: a `wait` is over, a `listen` or a decision gives up (F3). Defined in durable.ts. */
@@ -203,7 +206,9 @@ export function startRunner(options: RunnerOptions) {
     // An organization's run is the service account's work, whoever of its administrators started or resumed it.
     const as = run.actor.kind === "service" ? taskContext(run) : requester;
     const task = await tasks.enqueue(EXECUTE, { run: run.id }, as, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", ...(like ? { like } : {}) });
-    const queued = { ...run, task: task.id, state: "queued" as const };
+    const activation = run.mode === "live" && run.actor.kind === "service" && !run.task
+      ? (await store.documentFlow(run.workspace, run.flow))?.service?.reviewActivation : undefined;
+    const queued = { ...run, ...(activation && { reviewActivation: activation }), task: task.id, state: "queued" as const };
     await store.putDocumentRun(queued);
     await events.publish(runContext(run), flowEvents.queued.type, eventOf(queued), { subject: run.id });
     return { run: queued, task };
@@ -338,6 +343,10 @@ export function startRunner(options: RunnerOptions) {
       if (kept.state === "done" || kept.state === "cancelled" || kept.state === "suppressed") return { state: kept.state };
       if (kept.mode === "live") {
         const flow = await repository.documentFlow(kept.workspace, kept.flow);
+        if ((kept.reviewActivation || (kept.actor.kind === "service" && flow?.service?.reviewActivation)) &&
+            (!flow?.enabled || flow.activeRevision !== kept.revision || flow.enabledBy?.id !== kept.actor.id || flow.service?.reviewActivation !== kept.reviewActivation)) {
+          return { state: (await end(kept, "cancelled", { code: "forbidden", message: "This organization task activation has changed. Start a new run." })).state };
+        }
         if (!flow) return { state: (await end(kept, "cancelled", { code: "not_found", message: "The flow was deleted before the run ended." })).state };
       }
       const revision = await repository.revision(kept.workspace, kept.flow, kept.revision);
@@ -370,7 +379,7 @@ export function startRunner(options: RunnerOptions) {
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
       const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
-      const flowStep = { file: run.flow, ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
+      const flowStep = { file: run.flow, ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
@@ -717,7 +726,9 @@ export function startRunner(options: RunnerOptions) {
             }
             output = result.output;
           } else {
-            output = await registry.execute(parsed.id, input, { ...once, ...(preview ? { preview: true as const } : {}) });
+            const consequential = run.reviewActivation && organizationActions.has(parsed.id);
+            const authorized = consequential ? askFirst(once, "A human reviewer must approve this organization task.") : once;
+            output = await registry.execute(parsed.id, input, { ...authorized, ...(preview ? { preview: true as const } : {}) });
           }
           await record({ ...base, state: "done", attempt, startedAt: started, durationMs: now() - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });
           exported(task, output, variables);

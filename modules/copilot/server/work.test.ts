@@ -271,7 +271,7 @@ test("a burst of events on one source is taken in one wake, and nobody's agent w
   const prompts: string[] = [];
   world_.script = task => { prompts.push(task.prompt); return []; };
   await world_.work.wake({ person: "ada", reason: "event" }, wakeOf(ada));
-  assert.equal(prompts.filter(prompt => prompt.includes("minutes.summary.get") && prompt.includes("summary-1")).length, 1);
+  assert.ok(prompts.every(prompt => !prompt.includes("summary-1")), "delivering existing minutes makes no further model call for their content");
   const read = () => world_.work.conversation.read(ada);
   assert.deepEqual((await read()).notices.flatMap(notice => notice.minutes ?? []), [{ recording: "recording-1", points: ["Use the northern entrance."] }]);
   allowed = false;

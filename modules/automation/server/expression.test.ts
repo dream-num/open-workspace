@@ -73,3 +73,10 @@ test("a value is pieces of text and chips for the editor, and back again unchang
   assert.equal(piecesOf("${ $context.extract.amount * 2 }"), undefined);
   assert.equal(valueOf([chip]), "${ $context.extract.amount }");
 });
+
+test("fromdateiso8601 compares UTC slot instants to the approval time", () => {
+  assert.equal(run("fromdateiso8601", "1970-01-01T00:00:01Z"), 1);
+  assert.equal(run("fromdateiso8601", "1970-01-01T00:00:01.500Z"), 1.5);
+  assert.throws(() => run("fromdateiso8601", "2027-02-29T09:00:00Z"), ExpressionError);
+  assert.throws(() => run("fromdateiso8601", "2027-02-01T09:00:00"), ExpressionError);
+});

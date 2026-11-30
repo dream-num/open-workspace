@@ -1,4 +1,4 @@
-import { evaluate, isExpression, expressionBody, parse, references, type Node, type Reference } from "./expression.ts";
+import { evaluate, isExpression, expressionBody, parse, pathOf, type Node, type Reference } from "./expression.ts";
 import { declaredOutput } from "./ai.ts";
 import type { FlowDocument, FlowTask, FlowTasks } from "./index.ts";
 
@@ -401,6 +401,7 @@ export function starterVariables(document: FlowDocument, eventData?: Record<stri
     for (const [field, schema] of Object.entries((data.properties ?? {}) as Record<string, Record<string, unknown>>)) {
       found.push({ reference: { variable: "workflow", path: ["input", 0, "data", field] }, label: `Starter › ${field}`, schema });
     }
+    found.push({ reference: { variable: "workflow", path: ["input", 0, "actorid"] }, label: "Starter › actor", schema: { type: "string" } });
     found.push({ reference: { variable: "workflow", path: ["input", 0, "subject"] }, label: "Starter › subject", schema: { type: "string" } });
     return found;
   }
@@ -499,9 +500,8 @@ export function schemaOfValue(value: unknown, variables: Variable[]): Record<str
   if (!isExpression(value)) return undefined;
   let node: Node;
   try { node = parse(expressionBody(value)); } catch { return undefined; }
-  const refs = references(node);
-  if (refs.length !== 1 || node.type === "binary" || node.type === "call") return undefined;
-  return variables.find((variable) => samePath(variable.reference, refs[0]))?.schema;
+  const reference = pathOf(node);
+  return reference && variables.find((variable) => samePath(variable.reference, reference))?.schema;
 }
 
 /** Whether a reference is to something that may be read where it is: a variable, or a field below one. */

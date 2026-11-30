@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flowDslVersion, type FlowDocument } from "@open-workspace/automation-contracts";
 import {
-  addPath, checkIfTask, exportAs, insertTask, isAvailable, loopTask, moveTask, readFlow, removePath, removeTask, slotOf, taskAt, variablesAt, walk,
+  addPath, checkIfTask, exportAs, insertTask, isAvailable, loopTask, moveTask, readFlow, removePath, removeTask, schemaOfValue, slotOf, taskAt, variablesAt, walk,
   type FunctionShape,
 } from "@open-workspace/automation-contracts/tree";
 
@@ -79,5 +79,7 @@ test("what a step inside a path or a loop gives stays inside: after it, its vari
   const after = variablesAt(flow, slotOf("/do/1/addRow"), shape);
   assert.equal(isAvailable({ variable: "context", path: ["extract", "amount"] }, after), false);
   assert.equal(isAvailable({ variable: "workflow", path: ["input", 0, "data", "subject"] }, after), true);
+  assert.ok(isAvailable({ variable: "workflow", path: ["input", 0, "actorid"] }, after));
+  assert.equal(schemaOfValue("${ $context.extract | tostring }", after), undefined);
   assert.ok(chips(flow, "/do/1/addRow").includes("Starter › subject"));
 });

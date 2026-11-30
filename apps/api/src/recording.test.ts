@@ -160,7 +160,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an organi
   await device.publish("microphone");
   const capture = (await ok("recording.recording.start", { call }, who.bob)).recording.id;
   const input = { call, recording: capture };
-  const row = await eventually(() => repository.get("default", capture), r => !!r?.tracks.some(track => track.state === "receiving"), "the announced recording receives audio");
+  const row = await eventually(() => repository.get("default", capture), r => r?.state === "recording" && r.tracks.some(track => track.state === "receiving"), "the active recording receives audio");
   const citation = row!.tracks[0].id + ":0";
   const item = { kind: "topic", text: "Product review", segments: [citation], due: null };
   const configured = await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },

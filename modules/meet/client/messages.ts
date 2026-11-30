@@ -271,6 +271,7 @@ export default {
   "meet.people.audioStopped": "Microphone turned off by a host",
   "meet.people.remove": "Remove {name} from the call",
   "meet.chat.note": "Messages can only be seen by people in the call, and are kept with the call.",
+  "meet.chat.openWorkspace": "Open workspace Chat",
   "meet.chat.placeholder": "Send a message",
   "meet.chat.send": "Send",
   "meet.info.joining": "Joining info",

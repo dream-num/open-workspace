@@ -94,7 +94,7 @@ const origin = "http://127.0.0.1:" + port;
 const config = readConfig({
   WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: "sqlite",
   WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
-  WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,chat,automation,models,copilot,mentionfixture",
+  WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,chat,rtc,meet,automation,models,copilot,mentionfixture",
   WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
   WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + matrixPort, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
 });

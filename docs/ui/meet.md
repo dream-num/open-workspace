@@ -65,6 +65,8 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | Backgrounds and effects | A live preview 334×188, radius 16px; tabs Backgrounds, Filters and Appearance; sections in boxes on `#333537`, radius 16px, of 68×68 thumbnails: seasonal ones, blur and personal (including "Generate a background" with Gemini and one's own picture), professional rooms and more |
 | Settings | A light dialog 800×650, radius 8px: "Settings" 400 22px/28px; tabs on the left 248×48 (the chosen one `#1967d2` on `#e8f0fe`, radius 0 36px 36px 0): Audio (microphone with a level meter, Studio sound, Push to talk, speaker with Test, Adaptive audio, Call control), Video (enhancements, backgrounds, camera, send and receive resolution), General (automatic picture-in-picture, desktop notifications, leave empty calls, raise hand with the palm, share content from a camera), Captions (live captions and their language, translated captions, their font, size and colours), Speech translation (the language to hear, languages never to translate, Translate my voice), Meeting records (record, take notes and transcribe automatically; the default spoken language for notes, Ask Gemini and transcripts), Reactions |
 
+In OWS desktop Chrome at 1440 × 900, **In-call messages** measured 360 × 772 px. Its **Open workspace Chat** link has a 40 px target beneath the call-only notice. Choosing a shared space and addressing its organization agent happens in the new Chat tab. The meeting and its draft stay open.
+
 ### Gemini in the call
 
 | Part | Google Meet |

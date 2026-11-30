@@ -27,6 +27,8 @@ The same rule applies to a goal addressed to the organization agent in a shared 
 3. Select **Open your private agent chat** to read the answer or decide a request. A connected Calendar or mailbox and the employee's usual permissions are required for actions in those apps. When an action asks for confirmation, check the participants or recipients and the proposed change before approving.
 4. Select **Stop my agent listening** to keep talking in Meet. Muting the meeting microphone or leaving the call also ends listening. People can each enable their own assistant. Speech from other participants' remote audio tracks does not go into your agent conversation.
 
+To give an **organization agent** a task, open **In-call messages → Open workspace Chat**. Meet stays open in its tab. Choose the shared space, type `@` and select the **Organization’s agent** offered there. Check the space name and your instruction, then send. Only the message you compose in the space is shared. The assigned task owner or, when no one is assigned, an organization administrator reviews the proposed announcement before publication.
+
 ## Find the result after the meeting
 
 When private minutes finish and the organizer's proactive agent is enabled, the agent delivers a notice to its private Chat during working hours. Open the notice to see current decisions and actions and follow **Open recording, transcript and minutes** back to the source. Current access is checked again. The private Chat fetches the existing minutes without another summarization call.

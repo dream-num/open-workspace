@@ -37,15 +37,20 @@ test("Matrix returns the committed draft on retry and authenticates picks and ap
   context.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
     const response = await fetch(...args);
     if (!response.url.includes("/sync?")) return response;
-    type Event = { event_id: string; content: { [RECORD]: { id: string; app?: ProviderMessage["app"] } } };
+    type Event = { event_id: string; content: Record<string, unknown> & { [RECORD]?: { id: string; app?: ProviderMessage["app"] } } };
     const sync = await response.json() as { rooms: { join: Record<string, { timeline: { events: Event[] } }> } };
     const events = sync.rooms.join[room].timeline.events;
     const source = events.find(event => event.event_id === first.eventId)!;
     const copied = structuredClone(source);
     copied.event_id = "$copy";
+    assert.ok(copied.content[RECORD]);
     copied.content[RECORD].id = "copied-message";
     copied.content[RECORD].app = state.app;
-    events.push(copied);
+    const legacy = { ...source, event_id: "$legacy", content: {
+      msgtype: "m.text", body: "> <@ada:chat.test> Earlier message\n> Second line\n\nNew reply",
+      "m.relates_to": { "m.in_reply_to": { event_id: first.eventId } },
+    } };
+    events.push(copied, legacy);
     return Response.json(sync);
   });
   const recovered = (await provider.sync("acme", next, 0)).events;
@@ -54,6 +59,9 @@ test("Matrix returns the committed draft on retry and authenticates picks and ap
   const edit = recovered.find(event => event.eventId === edited.eventId);
   assert.ok(edit?.type === "edit");
   assert.equal(edit.message.app?.state, "running");
+  const legacy = recovered.find(event => event.eventId === "$legacy");
+  assert.ok(legacy?.type === "message");
+  assert.deepEqual([legacy.message.quote, legacy.message.text], [first.eventId, "New reply"]);
   const copy = recovered.find(event => event.eventId === "$copy");
   assert.ok(copy?.type === "message");
   assert.equal(copy.message.picked, undefined);

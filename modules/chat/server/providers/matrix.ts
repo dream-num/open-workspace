@@ -293,7 +293,17 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const message = messageOf(target ?? event.event_id, content, relates?.rel_type === "m.thread" ? relates.event_id : undefined);
     if (!message) return undefined;
     const quoted = relates?.["m.in_reply_to"]?.event_id;
-    if ((!relates?.rel_type || relates.rel_type === "m.thread") && !relates?.is_falling_back && typeof quoted === "string") message.quote = quoted;
+    if ((!relates?.rel_type || relates.rel_type === "m.thread") && typeof quoted === "string") {
+      if (!relates?.is_falling_back) message.quote = quoted;
+      // Older Matrix clients copied the original into a >-prefixed fallback. Only our authorized preview may show it.
+      if (!content[RECORD] && message.text.startsWith("> ")) {
+        const lines = message.text.split("\n");
+        let start = 0;
+        while (lines[start]?.startsWith("> ")) start++;
+        if (lines[start] === "") start++;
+        message.text = lines.slice(start).join("\n");
+      }
+    }
     const record = content[RECORD] as { app?: ProviderMessage["app"]; pickProof?: unknown; audience?: unknown; audienceProof?: unknown } | undefined;
     // An audience narrows who is given the message from then on, so it is taken only as the workspace signed it.
     if (!target && Array.isArray(record?.audience) && typeof record.audienceProof === "string" && record.audience.every((user) => typeof user === "string")) {

@@ -67,18 +67,20 @@ test("the employee opens their weekly report and edits a mail reply before revie
     expect(asked.state).toBe("waiting");
     expect((await call("mail.message.search", { mailbox: mine, folder: "sent", subject: "Schedule decision" })).total).toBe(0);
     // An older request can omit input that exceeded the request store's display limit.
-    await page.route("**/capabilities/workspace.request.get", async route => {
+    const readRequest = "**/capabilities/workspace.request.get";
+    await page.route(readRequest, async route => {
       const response = await route.fetch();
       const old = await response.json();
       delete old.input;
       await route.fulfill({ response, json: old });
-    }, { times: 1 });
+    });
     await review.click();
     await expect(page).toHaveURL(/#\/requests\//);
     const approval = page.getByRole("main");
     await expect(approval.getByRole("link", { name: /shorten this reply/ })).toHaveAttribute("href", "#/chat/agent");
     await expect(approval.getByRole("button", { name: new RegExp(sender) })).toBeDisabled();
     await expect(approval.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
+    await page.unroute(readRequest);
     await page.reload();
     await expect(approval.getByRole("heading", { name: "Reply to be sent" })).toBeVisible();
     await expect(approval.getByText(answer, { exact: true })).toBeVisible();

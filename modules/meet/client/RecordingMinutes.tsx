@@ -23,12 +23,23 @@ export function RecordingTime({ segment, recording, play }: {
   }}>{Math.floor(at / 60).toLocaleString(locale)}:{second}</button>;
 }
 
+function reviewPassages(minutes: MeetingSummary, transcript: Transcript) {
+  const byId = new Map(transcript.segments.map(segment => [segment.segmentId, segment]));
+  const cited = minutes.structuredResult.map(item => item.evidence.flatMap(cite => {
+    const segment = byId.get(cite.segmentId);
+    return segment && cite.transcriptRevision === transcript.revision && segment.startMs === cite.startMs && segment.endMs === cite.endMs
+      ? [segment] : [];
+  }));
+  const covered = new Set(cited.flat());
+  return { cited, uncited: transcript.segments.filter(segment => segment.text.trim() && !covered.has(segment)) };
+}
+
 export function RecordingMinutes({ transcript, recording, play }: {
   transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void;
 }) {
   const t = useT(), mounted = useRef(false);
   const [available, setAvailable] = useState(false), [id, setId] = useState<string>();
-  const [nativeEditor, setNativeEditor] = useState(false);
+  const [nativeEditor, setNativeEditor] = useState(false), [showUncited, setShowUncited] = useState(false);
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
   const [draft, setDraft] = useState<{ item: number; revision: number; text: string; assigneeId?: string | null; dueDate?: string | null }>();
   const read = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", id);
@@ -79,7 +90,10 @@ export function RecordingMinutes({ transcript, recording, play }: {
     finally { if (mounted.current) setPending(false); }
   }
   if (!available) return null;
-  const minutes = read.result;
+  const found = read.result;
+  const minutes = found?.transcriptRef.workspace === transcript.recordingRef.workspace && found.transcriptRef.id === transcript.id &&
+    found.sourceRevision === transcript.revision ? found : undefined;
+  const passages = minutes?.state === "ready" ? reviewPassages(minutes, transcript) : undefined;
   return <section aria-label={t("meet.minutes.title")} className="mr-transcript">
     <h2>{t("meet.minutes.title")}</h2>
     {!id && <><p>{t("meet.minutes.destination")}</p>
@@ -110,12 +124,17 @@ export function RecordingMinutes({ transcript, recording, play }: {
             <button type="button" disabled={pending || !draft.text.trim() || draft.revision !== minutes.revision} onClick={() => void save()}>{t("meet.minutes.save")}</button>
             <button type="button" disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</button>
           </div> : <button type="button" disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>{t("meet.minutes.edit")}</button>)}
-          {item.evidence.map(cite => {
-            const segment = transcript.segments.find(entry => entry.segmentId === cite.segmentId);
-            if (!segment || cite.transcriptRevision !== transcript.revision || segment.startMs !== cite.startMs || segment.endMs !== cite.endMs) return null;
-            return <RecordingTime key={cite.segmentId} segment={segment} recording={recording} play={play}/>;
-          })}
+          {passages?.cited[index].map(segment =>
+            <RecordingTime key={segment.segmentId} segment={segment} recording={recording} play={play}/>)}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
+      {!!passages?.uncited.length && <details onToggle={event => setShowUncited(event.currentTarget.open)}>
+        <summary>{t("meet.minutes.uncited", { count: passages.uncited.length })}</summary>
+        {showUncited && <ol>{passages.uncited.map(segment => <li key={segment.segmentId}>
+          <RecordingTime segment={segment} recording={recording} play={play}/>{" "}
+          <span>{t("meet.transcript.endpoint", { endpoint: segment.speaker.endpointId ?? segment.sourceTrack })}</span>
+          <p lang={segment.language}>{segment.text}</p>
+        </li>)}</ol>}
+      </details>}
       {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}
       {nativeEditor && minutes.you?.createDocument && <button type="button" disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</button>}
       {minutes.you?.export && <button type="button" disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</button>}

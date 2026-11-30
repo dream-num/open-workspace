@@ -161,7 +161,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
 
   if (!status || !storage) return <main className="ch"><>{bar}</><p className="ch-wait" role="status">{t("chat.loading")}</p></main>;
 
-  const direct = (conversations ?? []).filter((view) => view.kind !== "space");
+  const self = conversations?.find((view) => view.kind === "self");
+  const direct = (conversations ?? []).filter((view) => view.kind !== "space" && view.kind !== "self");
   const spaces = (conversations ?? []).filter((view) => view.kind === "space");
   const people = [...new Map((conversations ?? []).flatMap((view) => view.people).map((person) => [person.id, person])).values()] as ChatPerson[];
   const navLink = (href: string, label: string, icon: React.ReactNode, active: boolean) =>
@@ -195,8 +196,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
         {navLink("#/chat/starred", t("chat.starred"), <Star size={20}/>, place.view === "starred")}
         <h2>{t("chat.directMessages")}</h2>
+        {self && conversationLink(self)}
         {agentLink}
-        {direct.length ? direct.map(conversationLink) : !agentLink && <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
+        {direct.map(conversationLink)}
+        {!self && !agentLink && direct.length === 0 && <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
         <h2>{t("chat.spaces")}</h2>
         {spaces.length ? spaces.map(conversationLink) : <p className="ch-nav-empty">{t("chat.noSpaces")}</p>}
         <h2>{t("chat.apps")}</h2>

@@ -24,7 +24,8 @@ import { CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
-import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { PASSAGE_SOURCES, SHARED_FILE_ANSWERS } from "@open-workspace/server-core/knowledge";
+import { spaceAgentHome, spaceQuestions } from "./space-questions.ts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MODELS } from "@open-workspace/server-core/models";
@@ -33,7 +34,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { chatPosts } from "./app-posts.ts";
 import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
-import { chatCapabilities } from "./capabilities.ts";
+import { chatAvailability, chatCapabilities } from "./capabilities.ts";
 import { chatPassages } from "./knowledge.ts";
 import { chatRecipients } from "./recipients.ts";
 import { startConsumer } from "./consumer.ts";
@@ -57,7 +58,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -93,6 +94,7 @@ export const chat: ServerModule = {
     // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
     const rtc = services.find(CALLS);
     const service = createChat({
+      serviceAccounts: services.find(SERVICE_ACCOUNTS),
       registry: services.find(CAPABILITIES),
       organizationGoals: (workspace, conversation) => services.find(ORGANIZATION_GOALS)?.offers(workspace, conversation) ?? Promise.resolve([]),
       get connectors() { return services.find(MENTION_TASKS) ? services.find(MENTIONABLE) : undefined; },
@@ -220,7 +222,9 @@ export const chat: ServerModule = {
       retention.unref();
     }
     return {
-      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability],
+      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
+        { ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS)), availability: chatAvailability(settings) } as Capability,
+        { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) }],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

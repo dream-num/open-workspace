@@ -118,10 +118,10 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (!Number.isFinite(value.score) || typeof value.id !== "string" || typeof value.model !== "string") throw bad();
     return value;
   }
-  async function search(input: KnowledgeSearchInput, context: ExecutionContext): Promise<KnowledgeSearchPage> {
+  async function search(input: KnowledgeSearchInput, context: ExecutionContext, resources?: readonly ResourceRef[], authorize?: () => Promise<void>): Promise<KnowledgeSearchPage> {
     if (input.place && input.place.workspace !== context.workspace) throw new WorkspaceError("invalid_input", "The search place must belong to this organization.");
     const words = indexWords(input.query, context.localization?.uiLocale ?? "und");
-    if (!words.length) return { passages: [] };
+    if (!words.length || resources?.length === 0) return { passages: [] };
     const limit = input.limit ?? 20;
     const queryKey = keyOf([context.workspace, context.actor.kind, context.actor.id, context.delegation?.grant, input.query, words,
       input.module, input.type, input.place && identityOf(input.place), ...(input.entity === undefined ? [] : [input.entity])]);
@@ -131,13 +131,13 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       if (!entityVisible) throw new WorkspaceError("not_found", "This entity is unavailable.");
       await entityVisible(input.entity, context);
     }
-    const [vector] = await passageVectors(models, [input.query], context);
+    const [vector] = await passageVectors(models, [input.query], context, undefined, authorize);
     const model = keyOf([vector?.connection, vector?.model, vector?.values.length]);
     if (position && position.model !== model) throw new WorkspaceError("invalid_input", "The semantic search model has changed since this page.");
     let after: CandidateCursor | undefined = position;
     const kept: IndexCandidate[] = [];
     for (;;) {
-      const batch = await store.search({ workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity, after, limit: 100 });
+      const batch = await store.search({ workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity, resources, after, limit: 100 });
       const allowed = await visible(context, batch.map(c => c.passage));
       for (const hit of batch) {
         if (!allowed.has(hit.passage.id)) continue;

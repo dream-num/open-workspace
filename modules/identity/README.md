@@ -16,6 +16,8 @@ AP6 lets a connector exchange a one-use mention reference for its author's task 
 
 ## Owns
 
+An administrator can set the organization agent's face, writing style and optional home space through the existing versioned `identity.serviceaccount.update`. The name is the service account's display name. Clearing `agentProfile` restores its id-based appearance. Chat checks space membership and the service account's workflow grants when offering the home entry.
+
 - Users, outside identities bound by issuer and subject, sessions, sign-in attempts
 - Chat targets: the webhooks and app conversations messages may go to, who may send to each and its last test; a webhook's address and secrets only as references into the sealed secrets
 - Sign-in providers behind `SignInProvider`

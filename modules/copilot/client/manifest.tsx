@@ -1,5 +1,6 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
+import { AgentFaceView } from "./face";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Assistant, BookOpen } from "@open-workspace/client-core/ui/icons";
 import { AgentLauncherMark } from "./agent-mark";
@@ -17,6 +18,7 @@ export const copilot: AppManifest = {
   color: "#0b57d0",
   icon: Assistant,
   Page: lazy(() => import("./Page")),
+  AgentFace: AgentFaceView,
   memberWelcome: lazy(() => import("./MemberIntroduction")),
   header: lazy(() => import("./AgentCallHeader")),
   sidePanel: { label: "Ask Copilot", icon: Assistant, Panel: lazy(() => import("./Panel")) },

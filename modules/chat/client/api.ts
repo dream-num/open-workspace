@@ -2,6 +2,7 @@ import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
+import type { KnowledgeAnswer } from "@open-workspace/core/knowledge";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
@@ -25,6 +26,8 @@ export interface Draft { quote?: string; text: string; mentions?: Mention[]; eve
 const capability = (id: string) => id;
 
 export const chatApi = {
+  askAboutFiles: (conversation: string, address: string, question: string) =>
+    callCapability<KnowledgeAnswer>("chat.agent.ask", { conversation, address, question }),
   previewForward: (input: ForwardInput) => callCapability<ForwardPreview>("chat.forward.preview", input),
   forward: (input: ForwardSend) => callCapability<ForwardReceipt>("chat.message.forward", input),
   /** Whether a translator is offered, and the person's automatic translation (A5; CAT-46). Absent where translation is not installed. */

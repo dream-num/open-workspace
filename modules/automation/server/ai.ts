@@ -9,6 +9,8 @@ import {
 import { isExpression } from "@open-workspace/automation-contracts/expression";
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { agentPersonas } from "@open-workspace/core/agent-face";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability, CallFinding, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
@@ -100,6 +102,7 @@ function transport(schema: unknown): JsonSchema {
 }
 
 export interface AiOptions {
+  serviceAccounts?: ServiceAccounts;
   authorizeGoal?(context: ExecutionContext): Promise<void>;
   /** Absent when the server has no models module: the steps are listed, and say that they cannot run. */
   models?: ModelService;
@@ -141,9 +144,11 @@ export function startAi(options: AiOptions) {
     if (!models) throw new WorkspaceError("not_configured", "AI steps need the models module, which this server has not loaded.");
     const authorize = sourceAuthorization(context, options.authorizeGoal);
     const rules = authorize ? RULES + "\nFor this addressed Chat goal, only the text in the employee's message is available. You cannot open attachments or links. When the needed source is missing, ask the employee to paste the relevant text they may share. Never suggest attaching a file, sending a link, or granting access as a way for you to read it." : RULES;
+    const account = context.actor.kind === "service" && context.flowStep ? await options.serviceAccounts?.of(context.actor.id) : undefined;
+    const persona = account?.active && account.workspace === context.workspace && account.agentProfile?.persona;
     const result = await models.generate({
       use, priority: "batch", authorize, output: transport(declared), ...(signal ? { signal } : {}),
-      messages: [{ role: "system", content: rules }, { role: "user", content: `<instruction>\n${instruction}\n</instruction>${materialBlock(material)}` }],
+      messages: [{ role: "system", content: persona ? rules + "\nWriting style: " + agentPersonas[persona] : rules }, { role: "user", content: `<instruction>\n${instruction}\n</instruction>${materialBlock(material)}` }],
     }, context);
     let value: unknown = result.output;
     if (value === undefined) {

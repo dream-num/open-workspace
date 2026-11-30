@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
+import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import type { BrandSource } from "./brand";
@@ -140,6 +141,10 @@ export interface AppManifest {
     maxSeconds: number;
     onSend(clip: { audio: string; mediaType: string }, id: string): Promise<void>;
   }>;
+  /** Draws a supplied agent identity with the workspace's avatar engine. */
+  AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState }>;
+  /** An entry the app offers on the company home to the current member. */
+  companyHome?: ComponentType;
   /** A separate address for people outside the workspace. The page receives only its route and calls public APIs itself. */
   publicPage?: { path: string; Page: ComponentType<{ route: string }> };
   /**

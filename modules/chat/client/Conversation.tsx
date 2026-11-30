@@ -16,9 +16,10 @@ import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
 import { dayBreaks, dayIn } from "./days";
-import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
+import { AddPeopleDialog, ConfirmDialog, Dialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
+import { SpaceQuestion } from "./SpaceQuestion";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
 
@@ -148,8 +149,8 @@ function shownTranslations(conversation: string, locale: string, refused: (reaso
   };
 }
 
-export function Conversation({ storage, id, thread, message, me, catalog, translation, onLeft, onChanged }: {
-  storage: ChatStorage; id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer; onLeft(): void; onChanged(): void;
+export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, onLeft, onChanged }: {
+  storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer; onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -165,6 +166,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space">();
   const [side, setSide] = useState<"threads" | "files">();
+  const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
   const [calling, setCalling] = useState(false);
   const [translationRefused, setTranslationRefused] = useState("");
@@ -565,6 +567,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
             {view.muted ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t("chat.mute")}</strong></span></button>
         </Popover>
         <Popover className="ch-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
+          {view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={agent} size={20}/></span>{t("chat.spaceQuestion", { name: agent.name })}</button>)}
           <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
           {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
           {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
@@ -616,6 +619,11 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
       {side && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
     </div>
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
+    {view.mentionableOrganizationAgents?.filter(agent => agent.id === ask).map(agent =>
+      <SpaceQuestion key={agent.id} conversation={id} agent={agent} files={catalog} close={() => askRoute()}/>)}
+    {ask && !view.mentionableOrganizationAgents?.some(agent => agent.id === ask) && <Dialog title={t("chat.spaceQuestion.unavailable")} onClose={() => askRoute()}>
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={() => askRoute()}>{t("chat.close")}</button></div>
+    </Dialog>}
     {dialog === "members" && <MembersDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
     {dialog === "settings" && <SpaceSettingsDialog conversation={view} onForwardRules={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}

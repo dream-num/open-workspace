@@ -17,6 +17,7 @@ export const chat: AppManifest = {
   description: "Direct messages, group conversations and spaces.",
   Page: lazy(() => import("./Chat")),
   voiceRecorder: lazy(() => import("./VoiceRecorder")),
+  companyHome: lazy(() => import("./CompanyAgents")),
   title: (route, _files, t) => {
     const view = route.split("?")[0].split("/")[2];
     return view === "agent" ? t("chat.privateAgent") : view === "mentions" ? t("chat.mentions") : view === "starred" ? t("chat.starred") : view === "search" ? t("chat.searchResults")

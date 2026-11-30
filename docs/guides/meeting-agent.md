@@ -29,6 +29,12 @@ The same rule applies to a goal addressed to the organization agent in a shared 
 
 To give an **organization agent** a task, open **In-call messages → Open workspace Chat**. Meet stays open in its tab. Choose the shared space, type `@` and select the **Organization’s agent** offered there. Check the space name and your instruction, then send. Only the message you compose in the space is shared. The assigned task owner or, when no one is assigned, an organization administrator reviews the proposed announcement before publication.
 
+## Ask the organization agent about shared files
+
+In **Admin → Workspace Agent → Organization agents**, select the service account to give it a name, face and writing style. Selecting a Chat space adds a link on the company home for employees who can ask that agent in its approved space. Select **No company home link** to remove the entry. The space's mention picker, the question dialog and announcements from the account show its chosen face.
+
+To ask a question in the shared space, open **More options → Ask [agent name] about shared files**. The answer is private to you and links to the source files with quoted passages. Share a Drive file in that space and grant its service account read access before asking. The current members must also be able to open it. Removing a share takes effect on the next question and on an answer still being prepared.
+
 ## Find the result after the meeting
 
 To let a task owner follow a meeting action back to the original words, open the finished minutes and select **Share meeting evidence**. Choose the employee, check their name and select **Share with**. This shares the whole recording, transcript and minutes. The task owner can then choose **Open where it came from** in Tasks and play the cited passage. To withdraw the direct viewer grants, return to the same control, choose the employee and select **Remove viewer access**.

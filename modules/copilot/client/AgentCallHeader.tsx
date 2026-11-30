@@ -10,7 +10,12 @@ const ActiveCall = lazy(() => import("./AgentCall"));
 const changed = ["copilot.agent.conversation.changed"];
 
 // Navigation can remount the header. Only the tab where the person accepted may reopen its microphone.
-let consent: { scope: string; invitation: string } | undefined;
+export interface CallDevice {
+  muted: boolean;
+  greeted: boolean;
+}
+let consent: { scope: string; invitation: string; device: CallDevice } | undefined;
+const acceptedHere = (scope: string, invitation: string) => ({ scope, invitation, device: { muted: false, greeted: false } });
 
 function incomingTone() {
   if (!window.AudioContext) return;
@@ -49,7 +54,10 @@ function ScopedHeader({ scope }: { scope: string }) {
         setCall(data.invitation);
       }
     } catch {
-      if (token === version.current) setCall(undefined);
+      if (token === version.current) {
+        if (consent?.scope === scope) consent = undefined;
+        setCall(undefined);
+      }
     }
   }, [scope]);
   useEffect(() => {
@@ -74,14 +82,14 @@ function ScopedHeader({ scope }: { scope: string }) {
     try {
       const answer = await callCapability<AgentCallInvitation>("copilot.agent.call.respond", { id: call.id, decision });
       version.current++;
-      if (decision === "accept" && answer.state === "accepted") { consent = { scope, invitation: answer.id }; setPaused(false); }
+      if (decision === "accept" && answer.state === "accepted") { consent = acceptedHere(scope, answer.id); setPaused(false); }
       setCall(answer);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
       void refresh();
     } finally { setBusy(false); }
   };
-  const active = !paused && consent?.scope === scope && consent.invitation === call.id;
+  const device = !paused && consent?.scope === scope && consent.invitation === call.id ? consent.device : undefined;
   return <aside className="cp-call" role={ringing ? "alertdialog" : "region"} aria-label={t("copilot.call.title")}>
     <strong>{t(ringing ? "copilot.call.incoming" : "copilot.call.title")}</strong>
     {ringing ? <>
@@ -89,9 +97,9 @@ function ScopedHeader({ scope }: { scope: string }) {
       <button type="button" disabled={busy} onClick={() => void respond("accept")}>{t("copilot.call.accept")}</button>
       <button type="button" disabled={busy} onClick={() => void respond("decline")}>{t("copilot.call.decline")}</button>
     </> : <>
-      {active
-        ? <Suspense fallback={null}><ActiveCall key={call.id} id={call.id} session={call.session}/></Suspense>
-        : <button type="button" disabled={busy} onClick={() => { consent = { scope, invitation: call.id }; setPaused(false); setCall({ ...call }); }}>{t("copilot.call.resume")}</button>}
+      {device
+        ? <Suspense fallback={null}><ActiveCall key={call.id} id={call.id} session={call.session} device={device}/></Suspense>
+        : <button type="button" disabled={busy} onClick={() => { consent = acceptedHere(scope, call.id); setPaused(false); setCall({ ...call }); }}>{t("copilot.call.resume")}</button>}
       <a href="#/chat/agent">{t("copilot.call.chat")}</a>
       <button type="button" disabled={busy} onClick={() => void respond("end")}>{t("copilot.call.end")}</button>
     </>}

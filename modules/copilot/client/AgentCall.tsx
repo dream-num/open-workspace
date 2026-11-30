@@ -4,10 +4,11 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { deviceRecognizers, listen, type ListeningSession } from "@open-workspace/client-core/voice";
 import { COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import type { VoiceState } from "@open-workspace/core/voice";
+import type { CallDevice } from "./AgentCallHeader";
 import { usePrivateThread } from "./private-thread";
 import { followCallAnswers, read, readCallOpening, stopReading, useReading } from "./speech";
 
-type CallProps = { id: string; session: string };
+type CallProps = { id: string; session: string; device: CallDevice };
 
 /** Two tabs accepting the same invitation share its server state but must not both send microphone audio. */
 export default function AgentCall(props: CallProps) {
@@ -28,13 +29,17 @@ export default function AgentCall(props: CallProps) {
   return held ? <LiveCall {...props}/> : null;
 }
 
-function LiveCall({ id, session }: CallProps) {
+function LiveCall({ id, session, device }: CallProps) {
   const t = useT();
   const translate = useRef(t); translate.current = t;
   const { store, ready, error, load } = usePrivateThread(session);
   const conversation = store.useConversation(), playback = useReading();
   const owner = useRef(Symbol("agent call"));
-  const [muted, setMuted] = useState(false), [phase, setPhase] = useState("starting");
+  const [muted, showMuted] = useState(device.muted), [phase, setPhase] = useState("starting");
+  function setMuted(value: boolean) {
+    device.muted = value;
+    showMuted(value);
+  }
   const [heard, setHeard] = useState(""), [draft, setDraft] = useState("");
   const [problem, setProblem] = useState("");
   const mic = useRef<ListeningSession | undefined>(undefined);
@@ -46,11 +51,14 @@ function LiveCall({ id, session }: CallProps) {
   useEffect(() => {
     if (!ready) return;
     const off = followCallAnswers(store.voiceOwner);
-    void readCallOpening(id, greeting.current, owner.current);
+    if (!device.greeted) {
+      device.greeted = true;
+      void readCallOpening(id, greeting.current, owner.current);
+    }
     function leave() { mic.current?.cancel(); stopReading(); }
     window.addEventListener("pagehide", leave);
     return () => { off(); leave(); window.removeEventListener("pagehide", leave); };
-  }, [ready, store, id]);
+  }, [ready, store, id, device]);
 
   useEffect(() => {
     if (!ready) return;

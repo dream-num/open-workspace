@@ -169,6 +169,12 @@ if __name__ == "__main__":
     elif action=="wait": wait_for(rest[0], int(rest[1]))
     elif action=="report": assert report() == "0", "physical recovery exercise failed"
     elif action=="clean":
+        service=state/"sshd.pid"
+        if mac and service.exists() and service.read_text().strip().isdigit():
+            pid=int(service.read_text().strip())
+            info=subprocess.run(["ps","-p",str(pid),"-o","args="],capture_output=True,text=True)
+            if "sshd" in info.stdout and str(state/"sshd-config") in info.stdout:
+                os.kill(pid,signal.SIGTERM)
         proc=state/"director-pid"
         if proc.exists():
             pid=int(proc.read_text())

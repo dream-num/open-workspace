@@ -43,8 +43,19 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
     await page.getByLabel("Address of its API").fill(stub.url);
     await page.getByLabel("API key, if it needs one").fill(STUB_KEY);
     await page.getByRole("button", { name: "Connect" }).click();
+    // The real model choice is saved, but its response may reach the page after the person opens their agent.
+    const saved = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    await page.route("**/capabilities/models.setup.main", async route => {
+      const response = await route.fetch();
+      saved.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
     await page.getByRole("button", { name: "Confirm the main model" }).click();
-    await chooseAgent();
+    try {
+      await saved.promise;
+      await chooseAgent();
+    } finally { release.resolve(); }
     const greet = page.getByRole("button", { name: "Introduce yourself" });
     await expect(greet).toHaveCount(0);
     await page.getByRole("button", { name: "Turn on Copilot for this organization" }).click();

@@ -60,12 +60,19 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
   }
   const enabled = phase !== "off";
   const action = t(enabled ? "meet.agent.stop" : "meet.agent.start");
+  let status = t("meet.agent.starting");
+  if (waiting) status = t("meet.agent.awaiting", { name });
+  else if (phase === "transcribing") status = t("workspace.voice.transcribing");
+  else if (name && phase === "listening") status = t("meet.agent.listening", { name });
+  let hint = t("meet.agent.disclosure");
+  if (!track) hint = t("meet.agent.micNeeded");
+  else if (enabled) hint = action;
   return <div className="mc-agent">
     <button type="button" className={`mc-button${enabled ? " on" : ""}`} aria-label={action} aria-pressed={enabled}
-      title={track ? action : t("meet.agent.micNeeded")} disabled={!track} onClick={() => enabled ? stop() : void start()}><Assistant size={22}/></button>
+      aria-description={t("meet.agent.disclosure")}
+      title={hint} disabled={!track} onClick={() => enabled ? stop() : void start()}><Assistant size={22}/></button>
     {(enabled || problem || submitted) && <div className="mc-agent-status">
-      {enabled && <span role="status">{waiting ? t("meet.agent.awaiting", { name }) : phase === "transcribing" ? t("workspace.voice.transcribing") :
-        name && phase === "listening" ? t("meet.agent.listening", { name }) : t("meet.agent.starting")}</span>}
+      {enabled && <span role="status">{status}</span>}
       {problem && <span role="alert">{problem}</span>}
       {submitted && <a href="#/chat/agent" target="_blank" rel="noopener noreferrer">{t("meet.agent.privateReply")}</a>}
     </div>}

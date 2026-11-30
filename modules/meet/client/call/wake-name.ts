@@ -47,6 +47,7 @@ export function listenForWakeName(deps: WakeDependencies) {
     followUntil = 0;
   }
   function stop() {
+    if (!open) return;
     open = false;
     ++serial;
     clearFollow();

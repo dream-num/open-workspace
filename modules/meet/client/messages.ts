@@ -1,6 +1,7 @@
 // Meet's messages in English, their source (ICU MessageFormat).
 export default {
   "meet.agent.awaiting": "{name} heard you. What would you like to do?",
+  "meet.agent.disclosure": "While listening is on, your workspace speech provider transcribes your meeting microphone. Only requests addressed to your agent go into your private agent chat.",
   "meet.agent.start": "Let my agent listen to my microphone",
   "meet.agent.stop": "Stop my agent listening",
   "meet.agent.micNeeded": "Turn on your meeting microphone to ask your agent.",

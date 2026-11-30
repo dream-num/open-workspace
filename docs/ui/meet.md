@@ -91,6 +91,12 @@ Nothing here was measured anew. R3 takes the values recorded above, and was not 
 
 Still apart from Google Meet in the call: the side panels are light where Google Meet's are dark (`#1e1f20`, 358px, radius 20px), the bar has no time and code at the top left of the page, and the panels' buttons at the bottom right are text.
 
+### Personal agent on the meeting microphone
+
+On 2026-11-30 desktop Chrome at 1440×900 CSS pixels showed the employee's listening control between the microphone and camera groups. The enabled button measured 56×48, 16px above the viewport bottom, with a 12px radius, background `#a8c7fa` and icon `#062e6f`. The listening notice measured 340×50 with the name Robin in English, 12px above the button, on `#3c4043` with `#e8eaed` text and an 8px radius.
+
+Google Meet's **Ask Gemini** field and its **Only you** notice are recorded above. The workspace control names the private recipient and the employee's microphone. Before enabling it, its tooltip and accessible description explain that the workspace speech provider transcribes the microphone while enabled and only requests addressed to the agent enter the private chat. While the employee is speaking, the indicator stays visible above the control. The private chat opens in a separate tab so the meeting stays on screen.
+
 ## Microphone noise cancellation
 
 [Google Meet's audio guide](https://support.google.com/meet/answer/9919960) puts noise cancellation in Audio settings before or during a meeting. It lists the Business Plus default as on. The workspace initially requests noise suppression and shows the actual device setting as soon as a microphone opens. With a microphone off, changing the choice requests no capture. Screen-share audio has a separate track.

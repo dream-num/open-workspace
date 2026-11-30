@@ -1,6 +1,7 @@
 // Meet's messages in Simplified Chinese.
 export default {
   "meet.agent.awaiting": "{name}听到了。请说出您的请求。",
+  "meet.agent.disclosure": "开启聆听后，工作区语音服务会转写您的会议麦克风音频。只有呼叫助手时提出的请求才会进入您与助手的私聊。",
   "meet.agent.start": "让我的助手聆听我的麦克风",
   "meet.agent.stop": "停止助手聆听",
   "meet.agent.micNeeded": "请先打开会议麦克风，然后呼叫您的助手。",

@@ -231,6 +231,6 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     runsSince: (flowId, since) => (runsSince.get(flowId, since) as { n: number }).n,
     runs: (workspace, { flow: flowId, limit }) => (database.prepare(`SELECT * FROM automation_runs WHERE workspace_id = ? ${flowId ? "AND flow_id = ?" : ""} ORDER BY at DESC, id DESC LIMIT ?`)
       .all(...(flowId ? [workspace, flowId, limit] : [workspace, limit])) as RunRow[]).map(runRow),
-  }, { readJoins: ["documentFlow"] });
+  }, { readJoins: ["documentFlow", "documentRun"] });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

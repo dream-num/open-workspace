@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 
 test("My agents shows the person's two same-named agents with their own faces and workspace controls", async ({ page }, info) => {
-  const server = await freshServer(`${WITH_AI},identity`);
+  const server = await freshServer(WITH_AI);
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
@@ -22,6 +22,7 @@ test("My agents shows the person's two same-named agents with their own faces an
     expect((await switchTo(secondOrg.id)).ok()).toBe(true);
     const second = await configure("bunny", "#9334e6");
     expect(first.id).not.toBe(second.id);
+    await page.goto("about:blank");
     await page.goto(server.origin + "/#/agents");
     const card = (agent: string, organization: string) =>
       page.getByRole("region", { name: `${agent} Your Workspace Agent · In ${organization}`, exact: true });

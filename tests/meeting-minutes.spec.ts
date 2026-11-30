@@ -57,6 +57,7 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await page.keyboard.press("Enter");
     await expect(uncited.getByRole("listitem")).toHaveCount(1);
     await expect(uncited.getByText(commitment, { exact: true })).toHaveAttribute("lang", "en");
+    await expect(uncited.getByText("Confirmed speaker")).toHaveCount(0);
     const seek = page.evaluate(() => new Promise<number>(resolve => document.addEventListener("seeking",
       event => resolve((event.target as HTMLMediaElement).currentTime), { once: true, capture: true })));
     await uncited.getByRole("button", { name: "0:01", exact: true }).click();
@@ -159,5 +160,22 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await panel.getByRole("button", { name: "0:01", exact: true }).click();
     await expect.poll(() => page.getByLabel("Play the recording").evaluate((e: HTMLMediaElement) => e.currentTime)).toBeGreaterThanOrEqual(0.009);
     await test.info().attach("proofread-original-and-cited-minutes", { body: await page.screenshot(), contentType: "image/png" });
+    await transcript.getByRole("button", { name: "Next revision" }).click();
+    await transcript.getByRole("listitem").filter({ hasText: commitment }).getByRole("button", { name: "Correct passage" }).click();
+    await transcript.getByRole("combobox", { name: "Choose speaker" }).fill(principal.user.name);
+    await transcript.getByRole("option").filter({ hasText: principal.user.name }).click();
+    await transcript.getByRole("button", { name: "Save changes" }).click();
+    const attributed = transcript.getByRole("listitem").filter({ hasText: commitment });
+    await expect(attributed.getByText("Confirmed speaker")).toContainText(principal.user.name);
+    expect((await page.request.post(fixture + "script", { data: { model: "gpt-4.1", responses: [{ text: JSON.stringify({
+      items: [{ kind: "topic", text: "Attendance report", segments: ["mic-1:0"], due: null }],
+    }) }] } })).ok()).toBeTruthy();
+    await generate.click();
+    await uncited.locator("summary").click();
+    await expect(uncited.getByText(commitment, { exact: true })).toBeVisible();
+    await expect(uncited.getByText("Confirmed speaker")).toContainText(principal.user.name);
+    await expect(uncited.getByText("Microphone room-mic")).toBeVisible();
+    expect(await generations()).toBe(3);
+    await test.info().attach("confirmed-uncited-speaker", { body: await panel.screenshot(), contentType: "image/png" });
   } finally { await db.close(); await stub.close(); await server.stop(); }
 });

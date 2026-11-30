@@ -133,6 +133,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
           <RecordingTime segment={segment} recording={recording} play={play}/>{" "}
           <span>{t("meet.transcript.endpoint", { endpoint: segment.speaker.endpointId ?? segment.sourceTrack })}</span>
           <p lang={segment.language}>{segment.text}</p>
+          {segment.speaker.confirmedUserId && <p>{t("meet.transcript.confirmedSpeaker")} <PersonName id={segment.speaker.confirmedUserId}/></p>}
         </li>)}</ol>}
       </details>}
       {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}

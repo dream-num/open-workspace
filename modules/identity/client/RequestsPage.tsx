@@ -108,19 +108,29 @@ function One({ id }: { id: string }) {
   useLiveEvents([...requestEvents.map(event => event.type), "automation.flow.taskownerchanged"], event => {
     if (event.subject === id || event.type === "automation.flow.taskownerchanged") refresh();
   }, refresh);
+  const waitingForOwner = request?.mayDecide && request.state === "waiting" && request.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
   useEffect(() => {
     const visible = () => { if (document.visibilityState === "visible") refresh(); };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", visible);
-    return () => { window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", visible); };
-  }, [refresh]);
+    // Reassignment may also revoke access to the event that announces the change.
+    const timer = waitingForOwner && !busy ? window.setInterval(visible, 4000) : undefined;
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", visible);
+      window.clearInterval(timer);
+    };
+  }, [busy, refresh, waitingForOwner]);
 
   useEffect(() => {
     let live = true;
-    setRequest(undefined);
-    setError(undefined);
-    callCapability<WorkspaceRequest>(ops.get.id, { id }).then((found) => { if (live) setRequest(found); },
-      (cause: unknown) => { if (live) setError(cause instanceof CapabilityRefusal && cause.code === "not_found" ? "missing" : "loadFailed"); });
+    callCapability<WorkspaceRequest>(ops.get.id, { id }).then((found) => {
+      if (live) { setRequest(found); setError(previous => previous === "loadFailed" || previous === "missing" ? undefined : previous); }
+    }, (cause: unknown) => {
+      if (!live) return;
+      setRequest(undefined);
+      setError(cause instanceof CapabilityRefusal && cause.code === "not_found" ? "missing" : "loadFailed");
+    });
     return () => { live = false; };
   }, [id, revision]);
 

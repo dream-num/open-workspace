@@ -1,3 +1,4 @@
+import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -55,6 +56,8 @@ export function stepInput(input: unknown, event: EventEnvelope | undefined, scop
 export const matches = (flow: Flow, event: EventEnvelope) => Object.entries(flow.starter.where ?? {})
   .every(([field, value]) => (event.data as Record<string, unknown> | undefined)?.[field] === value);
 
+const specializedStarter = (type: string) => type === organizationGoalAddressed || personalMentionEvent(type);
+
 export function startEngine(options: { repository: AutomationRepository; events: Events; tasks: Tasks; registry: CapabilityRegistry; blocked(workspace: string): Promise<readonly string[]>; migrated?(event: EventEnvelope): Promise<void>; now?: () => number }) {
   const { repository, events, tasks, registry } = options;
   const now = options.now ?? Date.now;
@@ -67,7 +70,7 @@ export function startEngine(options: { repository: AutomationRepository; events:
       const flow = await repository.flow(context.workspace, input.flow);
       if (!flow?.enabled) return { skipped: "The flow was switched off or deleted before it ran." };
       const event = await events.get(input.event);
-      if (!event || personalMentionEvent(event.type)) return { skipped: "The event is no longer kept." };
+      if (!event || specializedStarter(event.type)) return { skipped: "The event is no longer kept." };
       const outputs: unknown[] = [];
       for (const [index, step] of flow.steps.entries()) {
         const blocked = await options.blocked(context.workspace);
@@ -83,11 +86,11 @@ export function startEngine(options: { repository: AutomationRepository; events:
   events.subscribe({
     name: "automation.flows", types: ["*"],
     // Only an event some flow starts on is handed to the engine.
-    wants: async (event) => !personalMentionEvent(event.type) && (await repository.starting(event.workspace, event.type)).some((flow) => matches(flow, event)),
+    wants: async (event) => !specializedStarter(event.type) && (await repository.starting(event.workspace, event.type)).some((flow) => matches(flow, event)),
     async handle(event) {
       // A delivery queued before upgrade still names this subscriber. The document run's (flow, event) key
       // handles a redelivery from either subscription, including runs already recorded by W7.
-      if (personalMentionEvent(event.type)) return;
+      if (specializedStarter(event.type)) return;
       await options.migrated?.(event);
       for (const flow of await repository.starting(event.workspace, event.type)) {
         if (!matches(flow, event)) continue;
@@ -110,7 +113,7 @@ export function startEngine(options: { repository: AutomationRepository; events:
 
   /** Checks a flow against the registry before it is kept: its starter is a declared event, its steps capabilities automation may call. */
   function checked(flow: Flow) {
-    if (personalMentionEvent(flow.starter.event)) throw new WorkspaceError("invalid_input", "Choose a linked app conversation in a document Flow.");
+    if (specializedStarter(flow.starter.event)) throw new WorkspaceError("invalid_input", "Choose the appropriate Chat starter in a document Flow.");
     if (!events.definitions().some((definition) => definition.type === flow.starter.event)) {
       throw new WorkspaceError("invalid_input", `${flow.starter.event} is not an event of this workspace. workspace.module.list names the events each module publishes.`);
     }

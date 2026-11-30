@@ -1,3 +1,5 @@
+import { announcementStep, sourceAuthorization } from "./addressed-goals.ts";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { createHash } from "node:crypto";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { formatMessage, loadMessageRuntime } from "@open-workspace/intl/messages";
@@ -8,10 +10,9 @@ import { notificationTexts } from "./notification-texts.ts";
 import type { RunWait } from "./repository.ts";
 import type { EngineStep, EngineStepInput, EngineStepResult } from "./runner.ts";
 
-export const announcementStep = "automation.announcement.review";
 type Ask = (step: EngineStepInput, binding?: string) => Promise<EngineStepResult>;
 
-export function reviewedAnnouncement(port: () => ChatAnnouncements | undefined, ask: Ask, waiting: (run: string, step: string) => Promise<RunWait | undefined>, localize?: LocalizationResolver) {
+export function reviewedAnnouncement(port: () => ChatAnnouncements | undefined, ask: Ask, waiting: (run: string, step: string) => Promise<RunWait | undefined>, localize?: LocalizationResolver, authorizeGoal?: (context: ExecutionContext) => Promise<void>) {
   const capability: Capability = {
     definition: { id: announcementStep, version: 1, module: "automation", kind: "command", effect: "write", execution: "inline", idempotent: true, openWorld: false,
       requires: { scopes: ["write"] }, channels: ["automation"],
@@ -44,7 +45,7 @@ export function reviewedAnnouncement(port: () => ChatAnnouncements | undefined, 
     if (decision.announcement !== binding || decision.settledBy?.id !== audience.responsible || decision.settledBy.agent)
       throw new WorkspaceError("conflict", "The approved announcement, responsible person or audience changed. Start a new review.");
     step.signal.throwIfAborted();
-    const id = await service.publish(step.context, audience, text, decision.id);
+    const id = await service.publish(step.context, audience, text, decision.id, sourceAuthorization(step.context, authorizeGoal));
     return { output: { approved: true, message: id } };
   };
   return { capability, engine };

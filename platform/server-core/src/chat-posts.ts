@@ -1,4 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import type { AnswerKept, ChatTaskState } from "@open-workspace/core/mention-task";
 import { token } from "./module.ts";
 
@@ -41,6 +42,12 @@ export interface AnnouncementDestination { conversation: string; name: string; m
 export interface ChatAnnouncements {
   available(workspace: string): Promise<boolean>;
   destination(context: ExecutionContext, conversation: string): Promise<AnnouncementDestination>;
-  publish(context: ExecutionContext, destination: AnnouncementDestination, text: string, decision: string): Promise<string>;
+  /** Read only the addressed message, checking current membership, signed selection and live service access. */
+  goal(context: ExecutionContext, receipt: OrganizationGoalReceipt): Promise<string | undefined>;
+  publish(context: ExecutionContext, destination: AnnouncementDestination, text: string, decision: string, authorizeSource?: () => Promise<void>): Promise<string>;
 }
 export const CHAT_ANNOUNCEMENTS = token<ChatAnnouncements>("workspace.chat-announcements", "publish a reviewed service account announcement in an explicitly authorized space", "on-use");
+
+/** Only current, unambiguous service flow revisions for this space are offered in the Chat picker. */
+export const ORGANIZATION_GOALS = token<{ offers(workspace: string, conversation: string): Promise<{ id: string; name: string }[]> }>(
+  "workspace.organization-goals", "find the organization's approved goal recipients in one Chat space", "on-use");

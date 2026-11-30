@@ -62,7 +62,7 @@ const mobile = (user: string) => as(user, { delegation: { client: "app", name: "
 const plain = (text: string | undefined) => (text ?? "").replace(/[\u202f\u00a0]/g, " ").replace(/\b0(\d:)/g, "$1");
 const reader = (uiLocale: string, timeZone: string): LocalizationContext => deriveContext({ uiLocale, formatLocale: uiLocale, timeZone }).context;
 
-async function setUp(options: { credentials?: boolean } = {}) {
+async function setUp(options: { credentials?: boolean; beforeLocalization?(): Promise<void> } = {}) {
   const clock = { now: Date.UTC(2026, 10, 23, 12, 0, 0) };
   const now = () => clock.now;
   const repository = memoryNotifications();
@@ -92,7 +92,7 @@ async function setUp(options: { credentials?: boolean } = {}) {
   const providers = [createApns(), createFcm(), createHuawei(), createHonor(), createXiaomi(), createOppo(), createVivo()];
   const service = createNotifications({
     repository, tasks, renderer, configuration, providers, events, memberships, identity: () => identity, endpoints: () => standIn.setup.endpoints, now,
-    localization: { resolve: async ({ user }) => settings.get(user ?? "") ?? reader("en-US", "UTC"), defaultLanguage: async () => ({ key: "localization.uiLocale", source: "default" }) },
+    localization: { resolve: async ({ user }) => { await options.beforeLocalization?.(); return settings.get(user ?? "") ?? reader("en-US", "UTC"); }, defaultLanguage: async () => ({ key: "localization.uiLocale", source: "default" }) },
   });
   service.catalog("notifications", { "en-US": english, "zh-CN": chinese });
   service.catalog("calendar", {
@@ -113,6 +113,26 @@ const mention = (user: string, more: { id?: string; module?: string; comment?: s
   actorid: "ada", actorkind: "person", requestid: "r1", correlationid: "r1",
   data: { mention: { kind: "person", id: user, resource: { workspace: "default", type: "drive.file", id: "f1" }, anchor: { kind: "comment", id: more.comment ?? "c1" } }, author: { id: "ada", kind: "person" }, readable: more.readable ?? true },
 });
+
+test("a delivery during rendering appears in the next inbox snapshot", async (t) => {
+  let deliver: (() => Promise<void>) | undefined;
+  const { service, close } = await setUp({ beforeLocalization: async () => {
+    const release = deliver;
+    deliver = undefined;
+    await release?.();
+  } });
+  t.after(close);
+  const add = (key: string) => service.notify(as("ada"), { recipients: ["bob"], app: "calendar", category: "invitation", key,
+    title: { id: "calendar.invitation.title", params: { organizer: "Ada", title: key } } });
+  await add("first");
+  await add("second");
+  deliver = async () => { await add("third"); };
+  const prior = await service.list(as("bob"), { limit: 2 });
+  assert.deepEqual([prior.notifications.length, prior.unread, prior.next], [2, 2, undefined]);
+  const current = await service.list(as("bob"), { limit: 2 });
+  assert.deepEqual([current.notifications.length, current.unread, typeof current.next], [2, 3, "string"]);
+});
+
 const iphone = { service: "apns" as const, token: "apns-token-of-bobs-iphone", voipToken: "pushkit-token-of-bobs-iphone", appId: "org.example.workspace", name: "Bob's iPhone" };
 const pixel = { service: "fcm" as const, token: "fcm-token-of-bobs-pixel", appId: "org.example.workspace", name: "Bob's Pixel" };
 

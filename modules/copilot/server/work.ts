@@ -882,7 +882,7 @@ export function createWork(options: WorkOptions) {
             const agent = await store.agent(context.workspace, context.actor.id);
             const work = await store.work(context.workspace, context.actor.id);
             if (!agent || work?.conversationClearedAt !== undefined && discoveredAt <= work.conversationClearedAt) return;
-            await conversation.deliver(store, context, agent.id, { id, at: now(), kind: "work", due }, "work");
+            await conversation.deliver(store, context, agent, { id, at: now(), kind: "work", due }, "work");
           });
         },
       });

@@ -100,6 +100,8 @@ export interface StoredNotice {
   id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean; sourceRun?: string;
   minutes?: { summary: string; recording: string };
   due?: DueTodo;
+  report?: string;
+  followup?: import("./mail-followups.ts").Followup;
 }
 
 export interface StoredWork {

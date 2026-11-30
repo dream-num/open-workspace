@@ -37,6 +37,10 @@ const invitation: JsonSchema = { type: "object", required: ["id", "session", "st
 const notice: JsonSchema = { type: "object", required: ["id", "kind", "at", "title"], properties: {
   todo: { type: "object", required: ["id", "title"], properties: { id: { type: "string" }, title: { type: "string" } } },
   id: { type: "string" }, kind: { enum: ["proposal", "work"] }, at: { type: "integer" }, title: { type: "string" },
+  report: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
+  followup: { type: "object", required: ["mailbox", "message", "item", "subject", "excerpt", "recipients"], properties: {
+    mailbox: { type: "string" }, message: { type: "string" }, item: { type: "string" }, subject: { type: "string" }, excerpt: { type: "string" }, recipients: { type: "array", items: { type: "string" } }, reply: { type: "string" },
+  } },
   minutes: { type: "object", required: ["recording", "points"], properties: { recording: { type: "string" }, points: { type: "array", items: { type: "string" } } } }, request: { type: "string" },
 } };
 

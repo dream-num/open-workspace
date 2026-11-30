@@ -11,6 +11,8 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import { notificationTexts } from "./notification-texts.ts";
+import { currentFollowup } from "./mail-followups.ts";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { dayOf } from "./hours.ts";
 import type { CopilotRepository, StoredNotice, StoredWork } from "./repository.ts";
 import type { ITimeService } from "@open-workspace/intl/time";
@@ -41,6 +43,7 @@ export async function updatePersonalWork(store: CopilotRepository, work: StoredW
 export function createConversation(options: {
   repository: CopilotRepository; registry: Pick<CapabilityRegistry, "execute">; events?: Events; tasks?: Tasks; notifications?: Notifications;
   models: Pick<ModelService, "speak">; now(): number; time: ITimeService;
+  documents?: Pick<Documents, "metadata">;
   active(context: ExecutionContext, work: StoredWork): Promise<boolean>;
   contextFor(workspace: string, person: string): ExecutionContext;
   waiting?(id: string): Promise<boolean>;
@@ -81,7 +84,16 @@ export function createConversation(options: {
         if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled", "unavailable", "conflict"].includes(error.code)) throw error;
       }
     }
+    const report = entry.report && await options.documents?.metadata?.(callerOf(context), entry.report);
+    const followup = entry.followup;
+    const mail = followup && await currentFollowup(registry, context, followup).catch(error => {
+      if (!isWorkspaceError(error) || !["unavailable", "not_configured"].includes(error.code)) throw error;
+      return undefined;
+    });
     return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title,
+      ...(report && { report: { id: report.id, name: report.name } }),
+      ...(followup && mail && { followup: { ...followup, subject: mail.message.subject,
+        recipients: mail.recipients, reply: mail.recipients.length ? followup.reply : undefined } }),
       ...(minutes && { minutes }), ...(todo && { todo }), ...(entry.request ? { request: entry.request } : {}) };
   }
 

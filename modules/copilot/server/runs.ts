@@ -85,6 +85,12 @@ function mentionsMail(prompt: string): boolean {
   return /\b(?:e-?mails?|mail|mailbox(?:es)?|inbox(?:es)?)\b|\u90ae[\u4ef6\u7bb1]|\u6536\u4ef6\u7bb1/iu.test(prompt)
     || (/\b(?:send|forward|reply)\b|\u53d1|\u56de\u590d/iu.test(prompt) && /[^\s@]+@[^\s@.]+\.[\w-]+/u.test(prompt));
 }
+function mentionsCalendar(prompt: string): boolean {
+  if (/\bcalendars?\b|\u65e5\u5386|\u65e5\u66c6|\u884c\u4e8b\u66c6/iu.test(prompt)) return true;
+  const meeting = /\b(?:meetings?|events?|appointments?|reviews?|calls?|check-ins?|syncs?)\b|\u4f1a\u8bae|\u958b\u6703|\u5f00\u4f1a|\u6703\u8b70|\u4f1a\u9762/iu;
+  const scheduling = /\b(?:schedule|reschedule|book|arrange|invite|set\s+up)\b|\u5b89\u6392|\u9080\u8bf7|\u9080\u8acb|\u7ea6|\u7d04/iu;
+  return meeting.test(prompt) && scheduling.test(prompt);
+}
 /** How much of a tool's answer the model reads, in characters. */
 const TOOL_TEXT = 16_000;
 /** How many earlier turns of the conversation a run is given. */
@@ -415,6 +421,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const documentKinds = officeKindsInSpeech.filter(([, match]) => match.test(live.record.prompt)).map(([kind]) => kind);
     // A person may answer a Mail draft with just "send it" in the next turn.
     const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
+    const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
@@ -429,6 +436,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (crowded && documentKinds.length && entry.module === "office" &&
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
       if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
+      if (crowded && calendarPriority && /^(?:calendar\.(?:event\.(?:create|get|list|update)|freebusy\.query|scheduling\.suggest)|organization\.people\.search)$/.test(entry.id)) return calendarPriority;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.

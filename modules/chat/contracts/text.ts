@@ -49,7 +49,7 @@ function inline(text: string, offset: number, mentions: Mention[], everyone: boo
   for (const mention of mentions) {
     const start = mention.start - offset;
     const end = start + mention.length;
-    if (start >= 0 && end <= text.length) pieces.push({ start, end, node: { type: "mention", ref: mention.ref, text: text.slice(start, end) } });
+    if (start >= 0 && end > start && end <= text.length) pieces.push({ start, end, node: { type: "mention", ref: mention.ref, text: text.slice(start, end) } });
   }
   if (everyone) {
     for (let at = text.indexOf(EVERYONE); at >= 0; at = text.indexOf(EVERYONE, at + EVERYONE.length)) {
@@ -61,37 +61,49 @@ function inline(text: string, offset: number, mentions: Mention[], everyone: boo
     pieces.push({ start, end: start + found[0].length, node: { type: "link", href: found[0], text: found[0] } });
   }
   pieces.sort((left, right) => left.start - right.start);
-  const kept: Piece[] = [];
-  for (const piece of pieces) if (!kept.length || piece.start >= kept[kept.length - 1].end) kept.push(piece);
-  const out: Inline[] = [];
-  let at = 0;
-  for (const piece of kept) {
-    if (piece.start > at) out.push(...marked(text.slice(at, piece.start)));
-    out.push(piece.node);
-    at = piece.end;
+  const kept = new Map<number, Piece>();
+  let end = 0;
+  for (const piece of pieces) {
+    if (piece.start < end) continue;
+    kept.set(piece.start, piece);
+    end = piece.end;
   }
-  if (at < text.length) out.push(...marked(text.slice(at)));
-  return out;
+  return marked(text, kept, 0, text.length);
 }
 
 /** Applies the marks to plain text: code first, whose content is literal, then the others, which may nest. */
-function marked(text: string): Inline[] {
+function marked(text: string, pieces: Map<number, { end: number; node: Inline }>, start: number, end: number): Inline[] {
   const out: Inline[] = [];
   let plain = "";
   const flush = () => { if (plain) out.push({ type: "text", text: plain }); plain = ""; };
-  for (let at = 0; at < text.length;) {
+  for (let at = start; at < end;) {
+    const piece = pieces.get(at);
+    if (piece) {
+      flush();
+      if (piece.node.type === "link" && piece.end > end) {
+        const href = text.slice(at, end);
+        out.push({ type: "link", href, text: href });
+      } else out.push(piece.node);
+      at = piece.end;
+      continue;
+    }
     const char = text[at];
     // A mark opens at a word's start and closes at a word's end, as in Google Chat: "2*3*4" stays as it is.
-    const opens = (char === "`" || char in marks) && (at === 0 || /[\s([{"']/.test(text[at - 1])) && at + 1 < text.length && !/\s/.test(text[at + 1]);
+    const opens = (char === "`" || char in marks) && (at === start || /[\s([{"']/.test(text[at - 1])) && at + 1 < end && !/\s/.test(text[at + 1]);
     if (opens) {
       let close = at + 1;
-      for (; close < text.length; close++) {
-        if (text[close] === char && !/\s/.test(text[close - 1]) && (close + 1 === text.length || /[\s.,;:!?)\]}"']/.test(text[close + 1]))) break;
+      for (; close < end; close++) {
+        const inside = pieces.get(close);
+        if (inside && char !== "`") {
+          close = Math.min(inside.end, end) - 1;
+          // A URL can itself contain marks. Only its last character can close the enclosing span.
+          if (inside.node.type !== "link") continue;
+        }
+        if (text[close] === char && !/\s/.test(text[close - 1]) && (close + 1 === end || /[\s.,;:!?)\]}"']/.test(text[close + 1]))) break;
       }
-      if (close < text.length && close > at + 1) {
+      if (close < end && close > at + 1) {
         flush();
-        const inside = text.slice(at + 1, close);
-        out.push(char === "`" ? { type: "code", text: inside } : { type: marks[char], children: marked(inside) });
+        out.push(char === "`" ? { type: "code", text: text.slice(at + 1, close) } : { type: marks[char], children: marked(text, pieces, at + 1, close) });
         at = close + 1;
         continue;
       }

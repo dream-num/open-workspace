@@ -1,6 +1,10 @@
 import type { MeetingWords } from "./meeting-words.ts";
 
 export const chineseMeetingWords: MeetingWords = {
+  reportLink: "粘贴员工已验收并共享给组织智能体的报告链接。",
+  reportSender: "分配给组织智能体的内网发件地址。",
+  reportRecipient: "要接收报告的人的邮箱地址。",
+  reportSubject: "收件人将看到的邮件主题。",
   brief: "会前简报", source: "日历", followup: "会议跟进",
   saveAgenda: "将这份私人议程保存到你的云端硬盘吗？", longAgenda: "你可以在此流程的议程步骤中查看完整草稿。批准后，草稿将保存到你的私人云端硬盘。",
   reserve: "为这些会议行动项预留以下私人日历时段吗？", longActions: "你可以在此流程的会议纪要步骤中查看该日期的全部行动项。",

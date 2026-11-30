@@ -1,0 +1,80 @@
+import { expect, test, type Page } from "@playwright/test";
+import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
+import { firstDayInbox } from "./support/first-day-inbox.ts";
+
+test("an employee shares a report with the named organization agent and reviews its exact recipient before delivery", async ({ page, browser }, info) => {
+  test.setTimeout(180_000);
+  const mail = await firstDayInbox();
+  const site = await freshServer(CORE + ",files,drive,office,automation,mail,notifications", "embedded").catch(async error => { await mail.stop(); throw error; });
+  const bob = await browser.newPage();
+  const session = async (who: Page) => (await (await who.request.get(site.origin + "/workspace-api/session")).json()).principal;
+  async function call(who: Page, id: string, data: object = {}) {
+    const res = await who.request.post(site.origin + "/workspace-api/capabilities/" + id, { data, headers: { origin: site.origin } });
+    expect(res.ok(), id + ": " + await res.text()).toBe(true);
+    return res.json();
+  }
+  try {
+    await page.goto(site.link);
+    await makeAdministrator(page);
+    await expect.poll(async () => (await session(page))?.workspace?.id).toBe("default");
+    const { link } = await call(page, "organization.invitation.create", { email: "bob@example.test", role: "member", link: true });
+    await bob.goto(link);
+    await bob.getByLabel("Your name").fill("Bob");
+    const password = bob.getByRole("button", { name: "Use a password instead" });
+    if (await password.isVisible()) await password.click();
+    await bob.getByLabel("Create a password").fill("bronze birch violet river");
+    await bob.getByLabel("Confirm", { exact: true }).fill("bronze birch violet river");
+    await bob.getByRole("button", { name: "Create account" }).click();
+    await expect.poll(async () => (await session(bob))?.workspace?.id).toBe("default");
+    const user = (await session(bob)).user.id;
+    const { account } = await call(page, "identity.serviceaccount.create", { name: "Operations", responsible: user, purpose: "Send approved reports" });
+    const sender = "alice@openworkspace.test", recipient = "bob@openworkspace.test", subject = "Weekly report for review";
+    for (const [key, value] of [["mode", "test"], ["url", mail.url], ["secret", mail.secret]]) {
+      await call(page, "admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 });
+    }
+    await call(page, "mail.admin.binding.set", { user, address: recipient, bound: true });
+    await call(page, "mail.admin.binding.set", { serviceAccount: account.id, address: sender, bound: true });
+    const report = await call(bob, "office.document.create", { kind: "smartdoc", name: "Bob's reviewed report", text: "The checked number is 47." });
+    const title = "Review delivery of a meeting report";
+    await page.goto(site.origin + "/#/flows");
+    await page.getByRole("button", { name: "Use the template " + title }).click();
+    await expect(page).toHaveURL(/#\/flows\/f\//);
+    const id = page.url().split("/").at(-1)!;
+    const toggle = page.getByRole("switch").first();
+    await expect(toggle).toBeEnabled();
+    await toggle.click();
+    const activation = page.getByRole("dialog");
+    await activation.getByRole("combobox").first().selectOption(account.id);
+    await activation.getByRole("combobox").last().fill("Bob");
+    await activation.getByRole("option", { name: /Bob/ }).click();
+    await activation.getByRole("button", { name: /Turn on|Enable/ }).click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await call(page, "drive.access.grant", { id, subject: { kind: "user", id: user }, role: "viewer" });
+
+    await bob.goto(site.origin + "/#/flows/mine");
+    await expect(bob.getByRole("button", { name: "Run " + title, exact: true })).toHaveCount(0);
+    await bob.getByRole("button", { name: "Share a report with Operations" }).click();
+    const share = bob.getByRole("dialog");
+    await share.getByLabel("Report to share").selectOption(report.id);
+    await share.getByRole("button", { name: "Give viewer access" }).click();
+    await expect(share.getByRole("status")).toHaveText("Operations can now read the selected report.");
+    await share.getByRole("button", { name: "Done" }).click();
+    await page.goto(site.origin + "/#/flows/mine");
+    await page.getByRole("button", { name: "Run " + title, exact: true }).click();
+    const form = page.getByRole("form", { name: "Run " + title });
+    for (const [field, value] of [["report", site.origin + "/d/" + report.id], ["sender", sender], ["recipient", recipient], ["subject", subject]]) {
+      await form.getByLabel(field + " *").fill(value);
+    }
+    await form.getByRole("button", { name: "Run", exact: true }).click();
+    const approval = async () => (await call(bob, "workspace.request.list", { role: "decider" })).find((entry: { capability: string }) => entry.capability === "mail.message.send");
+    await expect.poll(approval).toBeTruthy();
+    await bob.goto(site.origin + (await approval()).link);
+    await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
+    await info.attach("report-delivery-review", { body: await bob.screenshot(), contentType: "image/png" });
+    await bob.getByRole("button", { name: /Confirm|Approve|Allow/ }).click();
+    const delivered = async () => (await call(bob, "mail.message.search", { mailbox: recipient, folder: "inbox", subject })).messages;
+    await expect.poll(async () => (await delivered()).length).toBe(1);
+    const thread = await call(bob, "mail.thread.get", { mailbox: recipient, message: (await delivered())[0].id });
+    expect(thread.messages[0].text.trim()).toBe("The checked number is 47.");
+  } finally { await bob.close(); await site.stop(); await mail.stop(); }
+});

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
 import {
-  checkIfTask, exportAs, insertTask, listenTask, loopTask, tryTask, waitTask, moveTask, readFlow, removeTask, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
+  checkIfTask, exportAs, insertTask, listenTask, loopTask, tryTask, waitTask, moveTask, readFlow, removeTask, requiresOrganizationReview, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
 } from "@open-workspace/automation-contracts/tree";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
@@ -14,7 +14,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Sparkles, Trash2, X, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
-import { api, finished, reviewsAnnouncement, useLoaded, usePolling } from "./api";
+import { api, finished, useLoaded, usePolling } from "./api";
 import { appOfModule, Chart, STARTER, stepName, stepTitle } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
 import { OrganizationApprovals } from "./OrganizationApprovals";
@@ -114,7 +114,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const nodes = readFlow(definition);
   const all = [...walk(nodes)];
   const node = all.find((each) => each.pointer === selected);
-  const announcement = reviewsAnnouncement(definition);
+  const organizationReview = requiresOrganizationReview(definition);
   const errors = (findings ?? []).filter((finding) => finding.severity === "error");
 
   const insert = (slot: Slot, made: { name: string; task: Parameters<typeof insertTask>[4] }[]) => {
@@ -155,7 +155,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const canRun = status === "saved" && verified === generation.current && errors.length === 0;
   const turn = async () => {
     if (!flow.enabled && !canRun) return;
-    if (!flow.enabled && (announcement || flow.service)) { if (administrator) setApprovals(true); return; }
+    if (!flow.enabled && (organizationReview || flow.service)) { if (administrator) setApprovals(true); return; }
     const edit = generation.current;
     const at = revision.current;
     setProblem("");
@@ -192,9 +192,9 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
       <button type="button" className={`fl-tab ${side === "checks" ? "on" : ""}`} onClick={() => setSide("checks")}><CircleAlert size={18}/>{t("flows.editor.checks")}</button>
       <button type="button" className={`fl-tab ${side === "versions" ? "on" : ""}`} onClick={() => setSide("versions")}><History size={18}/>{t("flows.editor.versions")}</button>
       <button type="button" className={`fl-tab ${side === "test" ? "on" : ""}`} disabled={!editable} onClick={() => setSide("test")}><FlaskConical size={18}/>{t("flows.editor.test")}</button>
-      {administrator && editable && (flow.enabled ? flow.service : !announcement && !needsPersonalActivation(definition)) &&
+      {administrator && editable && (flow.enabled ? flow.service : !organizationReview && !needsPersonalActivation(definition)) &&
         <button type="button" className="fl-tab" disabled={!flow.enabled && !canRun} onClick={() => setApprovals(true)}><ShieldCheck size={18}/>{t(flow.enabled ? "flows.orgApprovals.title" : "flows.orgApprovals.organization")}</button>}
-      <button type="button" role="switch" aria-checked={flow.enabled} className={`fl-switch ${flow.enabled ? "on" : ""}`} disabled={!editable || ((announcement || flow.service) && !administrator) || (!flow.enabled && !canRun)} onClick={turn}>
+      <button type="button" role="switch" aria-checked={flow.enabled} className={`fl-switch ${flow.enabled ? "on" : ""}`} disabled={!editable || ((organizationReview || flow.service) && !administrator) || (!flow.enabled && !canRun)} onClick={turn}>
         <span aria-hidden/>{flow.enabled ? t("flows.editor.on") : t("flows.editor.off")}</button>
       {editable && <button type="button" className="fl-icon-button" aria-label={t("flows.editor.trash")} title={t("flows.editor.trash")}
         onClick={() => api.remove(id).then(() => { location.hash = "#/flows/mine"; }, (error: unknown) => setProblem(errorText(error)))}><Trash2 size={20}/></button>}

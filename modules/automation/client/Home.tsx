@@ -3,13 +3,15 @@ import { administers } from "@open-workspace/core/organization";
 import { useId, useMemo, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
 import type { FlowTemplate } from "@open-workspace/automation-contracts/ai";
+import { requiresOrganizationReview } from "@open-workspace/automation-contracts/tree";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, CirclePause, Play, Plus, Sparkles, Users, X } from "@open-workspace/client-core/ui/icons";
-import { api, reviewsAnnouncement, useLoaded } from "./api";
+import { api, useLoaded } from "./api";
 import { isTimed, scheduleLine } from "./Chart";
+import { ShareReport } from "./ShareReport";
 
 /*
  * Discover, My flows and Activity (FLW-001), after Workspace Studio's pages: start a new flow; one's own flows and those shared, on or off, with their last runs; and the runs, newest first,
@@ -132,13 +134,14 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
   const administrator = principal?.kind === "person" && !principal.via && administers(principal.workspace?.role);
   const [problem, setProblem] = useState("");
   const [running, setRunning] = useState<FlowView>();
+  const [sharing, setSharing] = useState<FlowView>();
   const { creating, create } = useCreateFlow(setProblem);
   const list = flows.value ?? [];
   const failing = list.filter((flow) => flow.failing || flow.paused);
   const toggle = async (flow: FlowView) => {
     setProblem("");
     try {
-      if (!flow.enabled && (flow.service || reviewsAnnouncement(flow.definition))) { window.location.hash = `/flows/f/${encodeURIComponent(flow.id)}`; return; }
+      if (!flow.enabled && (flow.service || requiresOrganizationReview(flow.definition))) { window.location.hash = `/flows/f/${encodeURIComponent(flow.id)}`; return; }
       if (flow.enabled) await api.turnOff(flow.id); else await api.turnOn(flow.id, flow.draftRevision);
       await flows.reload();
     } catch (error) { setProblem(errorText(error)); }
@@ -167,14 +170,16 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
             {!compact && <td>{starterLine(flow, t)}</td>}
             {!compact && <td>{flow.lastRun ? <a href={`#/flows/r/${flow.lastRun.id}`} className={`fl-badge ${flow.lastRun.state}`}>{t(`flows.state.${flow.lastRun.state}`)} · {formatWhen(flow.lastRun.at, locale)}</a> : "—"}</td>}
             <td className="fl-row-actions">
-              {manual && flow.enabled && flow.enabledBy?.id === me && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={18}/></button>}
+              {flow.enabled && flow.service && flow.definition.document.metadata?.meetingReportDelivery === true && <button type="button" className="fl-text-button" onClick={() => setSharing(flow)}>{t("flows.report.share", { name: flow.service.name })}</button>}
+              {manual && flow.enabled && (flow.service ? administrator : flow.enabledBy?.id === me) && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={18}/></button>}
               <button type="button" role="switch" aria-checked={flow.enabled} aria-label={t("flows.mine.toggle", { name: flow.name })} className={`fl-switch small ${flow.enabled ? "on" : ""}`}
-                disabled={!flow.canEdit || (!administrator && Boolean(flow.service || reviewsAnnouncement(flow.definition)))} onClick={() => toggle(flow)}><span aria-hidden/></button>
+                disabled={!flow.canEdit || (!administrator && Boolean(flow.service || requiresOrganizationReview(flow.definition)))} onClick={() => toggle(flow)}><span aria-hidden/></button>
             </td>
           </tr>;
         })}</tbody>
       </table>}
     {running && <RunValues flow={running} onClose={() => setRunning(undefined)}/>}
+    {sharing?.service && <ShareReport flow={sharing} service={sharing.service} onClose={() => setSharing(undefined)}/>}
   </section>;
 }
 

@@ -210,7 +210,10 @@ export function startDrafts(options: DraftOptions) {
       const { plan: original, ...shown } = template;
       const plan = context.localization?.uiLocale === "zh-CN" ? chineseMeetingPlans.get(template.id) ?? original : original;
       const built = buildPlan(plan, catalog, context.workspace);
-      if (built.definition) return { ...shown, definition: built.definition };
+      if (built.definition) {
+        if (template.id === "meeting-report-delivery") built.definition.document.metadata = { ...built.definition.document.metadata, meetingReportDelivery: true };
+        return { ...shown, definition: built.definition };
+      }
       const missing = [...new Set(walkPlan(plan.steps).flatMap((step) => step.kind === "step" && !catalog.functions.has(step.function) ? [all.get(step.function)?.availability.reason ?? `${step.function} is not installed or not offered to flows here.`] : []))];
       if (plan.starter.kind === "event" && !catalog.events.has(plan.starter.event)) missing.push(`The event ${plan.starter.event} is not published here.`);
       return { ...shown, missing: missing.length ? missing : built.problems };

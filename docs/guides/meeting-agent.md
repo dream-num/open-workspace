@@ -38,3 +38,19 @@ When private minutes finish and the organizer's proactive agent is enabled, the 
 In the transcript, select a passage's time to hear the original audio. Speaker evidence comes from the recorded microphone tracks and corrections recorded by an editor. A shared microphone can leave a speaker uncertain. Keep unknown owners and deadlines open until confirmed. In the minutes reader, expand **Uncited transcript passages** to review other spoken passages and select their times to listen. **Create private Doc** opens the cited output as an editable Smart Doc.
 
 For a decision tracker, presentation or diagram, ask for the desired file and audience. An agent can create a Sheet with owners and dates, a slide deck with source notes, or a Board with linked decisions and actions. Ask it to include transcript times and link the saved file. The employee's Drive permissions govern delivery and later access.
+
+## Decide what happens to a meeting commitment
+
+Suppose Bob promises a report by Friday. With the meeting action Flow enabled, Bob gets one proposal in Tasks. He can check the cited words, change the title, pass it to a colleague or dismiss it. An action with no named owner goes to the organizer for a decision. Bob can confirm the report and reserve Thursday afternoon to work on it. Friday remains the deadline.
+
+Bob can ask his personal agent to prepare a draft from the confirmed task. He opens the editable document from the task, checks the figures and can edit the document or return it with specific feedback. Once satisfied, he accepts the result and marks the task complete.
+
+In **Flows › Discover**, an administrator chooses **Review delivery of a meeting report**, enables it with the organization agent and a reviewer, and shares the flow with Bob as a viewer. In **My flows**, Bob chooses **Share a report with** the named agent, selects his finished document and grants viewer access. The administrator can now select **Run**, paste the report link and enter the internal sender, recipient and subject. The reviewer checks the proposed email before sending. If the reviewer changes before delivery, the new reviewer receives a fresh request. An assignment left open goes to the current organization administrators.
+
+| When you ask your secretary for help | A decision you can keep for yourself |
+| --- | --- |
+| Before a meeting | Choose when to prepare a brief, which shared material to use and whether to send the brief to attendees. |
+| When time is short | Decide which commitment takes priority, whether to move a private work block and whether other attendees should receive an invitation. |
+| When a report cites a meeting | Choose who may see the finished report and whether anyone also needs the recording, transcript and minutes. |
+| When a decision creates more work | Ask for the next action, proposed owner and deadline. Confirm those details before assigning it to another person. |
+| When someone owes a reply | Review the latest message and choose whether to wait, send a private reminder or contact another person. |

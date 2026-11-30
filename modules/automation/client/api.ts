@@ -1,6 +1,4 @@
 import { flowOperations } from "@open-workspace/automation-contracts";
-import { announcementReviewStep } from "@open-workspace/automation-contracts/durable";
-import { readFlow, walk } from "@open-workspace/automation-contracts/tree";
 import { ownMentionCapabilities, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -28,10 +26,6 @@ export interface EventPage { events: { id: string; time: string; subject?: strin
 
 interface ChatParticipant { id: string; name: string }
 interface ChatRoom { kind: string; id: string; name: string; people: ChatParticipant[]; memberCount: number; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
-
-export const reviewsAnnouncement = (definition: FlowDocument) => [...walk(readFlow(definition))].some(
-  node => node.kind === "call" && node.function.split(":")[0] === announcementReviewStep,
-);
 
 export const api = {
   mentionSources: () => callCapability<OwnMentionSource[]>(ownMentionCapabilities.list.id),

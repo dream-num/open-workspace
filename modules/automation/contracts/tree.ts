@@ -1,6 +1,7 @@
 import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import { evaluate, isExpression, expressionBody, parse, pathOf, type Node, type Reference } from "./expression.ts";
 import { declaredOutput } from "./ai.ts";
+import { announcementReviewStep } from "./durable.ts";
 import type { FlowDocument, FlowTask, FlowTasks } from "./index.ts";
 
 /*
@@ -140,6 +141,13 @@ export function* walk(nodes: FlowNode[]): Generator<FlowNode> {
     if (node.kind === "try") { yield* walk(node.body); yield* walk(node.recovery); }
     if (node.kind === "branch") for (const path of node.paths) yield* walk(path.steps);
   }
+}
+
+/** Saved organization templates and existing announcement steps run under an appointed service account. */
+export function requiresOrganizationReview(document: FlowDocument) {
+  return document.document.metadata?.meetingReportDelivery === true || [...walk(readFlow(document))].some(
+    node => node.kind === "call" && node.function.split(":")[0] === announcementReviewStep,
+  );
 }
 
 /** How many cards a flow has: what its limits on steps count. */

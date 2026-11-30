@@ -95,6 +95,21 @@ function templates(copy: MeetingWords): Template[] {
         ),
       ] },
     },
+    {
+      id: "meeting-report-delivery", category: "organization", name: "Review delivery of a meeting report",
+      description: "Choose a shared report, the organization’s sending address and one recipient. The appointed reviewer sees the proposed email before it is sent.",
+      steps: ["Choose the report and recipient", "Read the report as the organization agent", "Ask the current reviewer before sending"],
+      plan: { name: "Review delivery of a meeting report", starter: { kind: "manual", values: [
+        { name: "report", type: "string", description: copy.reportLink, required: true },
+        { name: "sender", type: "string", description: copy.reportSender, required: true },
+        { name: "recipient", type: "string", description: copy.reportRecipient, required: true },
+        { name: "subject", type: "string", description: copy.reportSubject, required: true },
+      ] }, steps: [
+        step("report", "office.doc.read", { id: jq('$workflow.input.report | split("?") | first | split("/") | last') }),
+        step("send", "mail.message.send", { mailbox: jq("$workflow.input.sender"), to: jq("[$workflow.input.recipient]"),
+          subject: jq("$workflow.input.subject"), text: jq("$context.report") }),
+      ] },
+    },
   ];
 }
 

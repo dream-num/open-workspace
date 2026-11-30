@@ -14,6 +14,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 The weekly space announcement template runs as an organization's service account. The organization's selected model drafts the announcement from the goal entered in the Write step's material. The employee appointed by an administrator reviews the exact proposed text and destination in Flows activity. Current organization administrators take over when that assignment is vacant. The step rechecks the grant and the approved audience before posting as the organization’s agent. See the [Chat administrator runbook](../chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements).
 
+**Review delivery of a meeting report** is a manual organization flow. Share the flow with report authors so they can grant its named service account viewer access to a chosen document. In My flows, an administrator can run it with the report link, the service's dedicated sending address, a recipient and a subject. Mail binds the proposed message to the designated employee's approval. [Meeting report walkthrough](../../docs/guides/meeting-agent.md#decide-what-happens-to-a-meeting-commitment)
+
 A second Discover template receives a goal when an employee selects the organization's agent in its configured Chat space. It binds the signed message to one enabled flow revision and writes from those words. The named employee must approve the proposed response. [Setup and use](../chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements). [SQLite and PostgreSQL coverage](../../apps/api/src/organization-goals.test.ts).
 
 ## Owns

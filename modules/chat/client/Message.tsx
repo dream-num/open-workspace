@@ -273,7 +273,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);
-  return <article className={`ch-message ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
+  return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
     tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
@@ -283,17 +283,19 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
       </div>}
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
-        {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
-        {message.forwarded && <p className="ch-forward-origin">
-          {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,
-            time: displayDate(message.forwarded.sentAt, locale, { dateStyle: "medium", timeStyle: "short" }) })}
-          {message.forwarded.source && <> <a href={`#${chatRoute(message.forwarded.source)}`}>{t("chat.forward.original")}</a></>}
-        </p>}
-        {message.voice && !app ? <VoiceMessage message={message}/>
-          : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
-          : app ? message.text && <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
-          : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
-          : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
+        <div className={!app && !message.voice && !message.unavailable && (message.text || message.quote) ? "ch-bubble" : undefined}>
+          {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
+          {message.forwarded && <p className="ch-forward-origin">
+            {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,
+              time: displayDate(message.forwarded.sentAt, locale, { dateStyle: "medium", timeStyle: "short" }) })}
+            {message.forwarded.source && <> <a href={`#${chatRoute(message.forwarded.source)}`}>{t("chat.forward.original")}</a></>}
+          </p>}
+          {message.voice && !app ? <VoiceMessage message={message}/>
+            : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
+            : app ? message.text && <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
+            : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
+            : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
+        </div>
         {translation && readable && <TranslationToggle from={translation.from} original={original} onToggle={() => setOriginal(!original)}/>}
         {asking && !translation && <div className="ch-translation">
           {asking === "loading" ? <p role="status">{t("chat.translating")}</p> : <p role="alert">{asking.error}</p>}

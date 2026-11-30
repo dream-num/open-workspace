@@ -135,6 +135,14 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-body { min-width: 0; }
 .ch-head { display: flex; align-items: baseline; gap: 8px; }
 .ch-name { font-weight: var(--ow-font-weight-medium); }
+.ch-message.own { grid-template-columns: minmax(0, 1fr); }
+.ch-message.own > .ch-gutter { display: none; }
+.ch-message.own > .ch-body { justify-self: end; max-width: 100%; }
+.ch-message.own .ch-head, .ch-message.own .ch-reactions { justify-content: flex-end; }
+.ch-bubble { width: fit-content; max-width: 100%; padding: 8px 12px; border-radius: var(--ow-radius-20); border-end-start-radius: var(--ow-radius-4); background: var(--ow-color-surface-tonal); }
+.ch-message.own .ch-bubble { margin-inline-start: auto; border-radius: var(--ow-radius-20); border-end-end-radius: var(--ow-radius-4); background: var(--ow-color-primary-container); }
+.ch-message:not(.own) .ch-actions { inset-inline: min(64px, 5%) auto; }
+.ch-message:not(.own) .ch-actions .ch-emoji { inset-inline: 0 auto; }
 .ch-head time { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-text { overflow-wrap: anywhere; }
 .ch-text p { white-space: pre-wrap; }

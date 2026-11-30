@@ -38,7 +38,7 @@ These behaviors come from the published help. Search layout, focus treatment and
 
 In a signed-in Google Chat test space on macOS, opening **Formatting options** focused Bold. The toolbar measured 385 × 44 CSS pixels. It offered bold, italic, underline, text color, strikethrough, bulleted and numbered lists, block quote, link, inline code and code block. In OWS, opening Formatting shows the supported controls and a rendered draft preview. The editable field keeps its Markdown markers. Underline and text color are still differences.
 
-The three quick reactions in OWS use 28px buttons. Clicking a pressed reaction removes it. In a space, **Reply** below a message opens the side thread even before its first reply. **More options → Quote in reply** keeps the reply in the current composer. The excerpt follows the original's current text and permissions. Google documents keeping the original quote when its source changes. [Google Chat replies](https://support.google.com/chat/answer/7654374?hl=en)
+OWS places a person’s own text bubble at the trailing edge and an incoming bubble beside its sender. Both use 8 × 12px padding and 20px corners, with a 4px corner toward the sender. The three quick reactions in OWS use 28px buttons. Clicking a pressed reaction removes it. In a space, **Reply** below a message opens the side thread even before its first reply. **More options → Quote in reply** keeps the reply in the current composer. The excerpt follows the original's current text and permissions. Google documents keeping the original quote when its source changes. [Google Chat replies](https://support.google.com/chat/answer/7654374?hl=en)
 
 ## A space and its threads, measured on 2026-11-23
 

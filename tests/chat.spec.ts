@@ -149,6 +149,11 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await expect(message(timeline(grace), "Ship on Friday?")).toBeVisible();
   const root = message(timeline(grace), "Ship on Friday?");
   const otherRoot = message(timeline(ada), "Ship on Friday?");
+  const ownBubble = otherRoot.locator(".ch-bubble");
+  const receivedBubble = root.locator(".ch-bubble");
+  await expect(ownBubble).toHaveCSS("border-end-end-radius", "4px");
+  await expect(receivedBubble).toHaveCSS("border-end-start-radius", "4px");
+  expect((await ownBubble.boundingBox())!.x).toBeGreaterThan((await receivedBubble.boundingBox())!.x);
   await root.focus();
   const like = root.getByRole("button", { name: "React with 👍" });
   await like.press("Enter");

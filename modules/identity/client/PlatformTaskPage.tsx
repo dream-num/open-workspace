@@ -1,12 +1,18 @@
 import { useEffect, useState } from "react";
-import { homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
+import { sessionScope, useSession } from "@open-workspace/client-core/account";
+import { appById, homeApp, turnedOff, type AppManifest, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
-import { useT } from "@open-workspace/client-core/i18n";
+import { translateParts, useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { platformTaskCapabilities as ops, type PlatformTaskView } from "@open-workspace/core/chat-platform-runs";
 
-function Task({ id }: { id: string }) {
+const faces = {
+  queued: "thinking", running: "working", waiting: "waiting", retrying: "waiting", waiting_for_input: "waiting",
+  cancelling: "working", done: "done", failed: "blocked", cancelled: "idle",
+} as const;
+
+function Task({ id, agent }: { id?: string; agent?: AppManifest }) {
   const t = useT();
   const [task, setTask] = useState<PlatformTaskView>();
   // The approval answered here: the task shows its question until the run, woken, goes on.
@@ -20,6 +26,7 @@ function Task({ id }: { id: string }) {
   const asking = task?.state === "waiting_for_input" && task.ask !== undefined && task.ask !== answered;
 
   useEffect(() => {
+    if (id === undefined) return;
     if (!id) { setError("missing"); return; }
     if (busy || ended) return;
     let active = true;
@@ -59,9 +66,14 @@ function Task({ id }: { id: string }) {
     } finally { setBusy(false); }
   }
 
+  const Identity = agent?.Identity, Mark = agent?.Mark;
+  const title = t("identity.platformTask.title");
   return <main className="sign-in"><div className="sign-in-card consent consent-grants">
     <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
-    <div><h1>{t("identity.platformTask.title")}</h1>
+    <div><h1>{task && Identity ? <Identity>{who => who ? <>
+      {Mark && <span aria-hidden="true"><Mark size={36} state={faces[task.state]}/> </span>}
+      {translateParts("identity.platformTask.namedTitle", { name: <UserText key="name">{who.name}</UserText> })}
+    </> : title}</Identity> : title}</h1>
       {task && <><h2>{t("identity.platformTask.mention")}</h2><p><UserText>{task.mention}</UserText></p>
         <dl className="consent-organization">{(["platform", "installation", "conversation"] as const).map(key =>
           <div key={key}><dt>{t(`identity.platformTask.${key}`)}</dt><dd><UserText>{task[key]}</UserText></dd></div>)}</dl></>}
@@ -88,8 +100,11 @@ function Task({ id }: { id: string }) {
 }
 
 export default function PlatformTaskPage({ route }: AppPageProps) {
+  const who = useSession();
+  const app = appById("agent");
   const segment = /^\/platform-task\/([^/]+)$/.exec(route)?.[1] ?? "";
   let id: string;
   try { id = decodeURIComponent(segment); } catch { id = ""; }
-  return <Task key={route} id={id}/>;
+  return <Task key={`${sessionScope(who) ?? ""}:${route}`} id={who === undefined ? undefined : id}
+    agent={app && who?.principal && !turnedOff(app, who.servicesOff) ? app : undefined}/>;
 }

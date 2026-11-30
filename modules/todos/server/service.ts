@@ -11,7 +11,6 @@ import {
   type ITimeService,
 } from "@open-workspace/intl/time";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
-import type { MeetingTodos } from "@open-workspace/server-core/call-permissions";
 import type { BusySource } from "@open-workspace/server-core/busy";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SharedPlaces } from "@open-workspace/server-core/directory";
@@ -69,7 +68,7 @@ const listLevelOf = (role: Role | undefined): ListAccess | undefined =>
 
 export interface TodoService {
   capabilities: Capability[];
-  meetingTodos: MeetingTodos;
+  meetingTodos: ReturnType<typeof meetingTodos>;
   /** The open planned blocks that make people busy, for the calendar's free and busy. */
   busy: BusySource;
   /** The people a person shares a to-do with, for the directory. */

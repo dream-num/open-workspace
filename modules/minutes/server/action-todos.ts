@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { MeetingSummary, SummaryItem, TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import type { PeopleSearchResult } from "@open-workspace/core/people";
 import type { MeetingActionProposal } from "@open-workspace/server-core/call-permissions";
+import type { MeetingSummaryRecord } from "./repository.ts";
 
 export type QuotedName = { phrase: string; segmentId: string };
 
@@ -22,16 +23,48 @@ export async function suggestedOwner(quote: QuotedName, cited: TranscriptSegment
   return { name, segmentId: quote.segmentId, ...(!matches.more && exact.length === 1 && { user: exact[0].id }) };
 }
 
-export function actionProposals(summary: MeetingSummary): MeetingActionProposal[] {
-  const occurrences = new Map<string, number>();
-  return summary.structuredResult.flatMap((point, item) => {
+function actions(items: SummaryItem[]) {
+  const positions = new Map<string, number>();
+  return items.flatMap((point, item) => {
     if (point.kind !== "action" || !point.evidence.length) return [];
-    // Passage IDs are retained when the transcript is proofread; other points can move between drafts.
     const evidence = JSON.stringify(point.evidence.map(cite => cite.segmentId).sort());
-    const occurrence = occurrences.get(evidence) ?? 0;
-    occurrences.set(evidence, occurrence + 1);
-    const id = "minutes-" + createHash("sha256").update(JSON.stringify([summary.transcriptRef.id, evidence, occurrence])).digest("hex");
-    return [{ id, item, at: point.evidence[0].startMs, title: point.text, owner: point.assigneeId ?? point.suggestedOwner?.user,
-      due: point.dueDate ?? (point.dueCleared ? undefined : point.suggestedDue?.date) }];
+    const occurrence = positions.get(evidence) ?? 0;
+    positions.set(evidence, occurrence + 1);
+    return [{ point, item, evidence, slot: point.actionSlot ?? occurrence }];
+  });
+}
+
+/** Exact earlier labels survive reordering. Remaining active slots follow edits; left-out slots stay reserved. */
+export function anchorActions(items: SummaryItem[], previous?: Pick<MeetingSummaryRecord, "actionHistory" | "structuredResult">) {
+  const prior = actions(previous?.structuredResult ?? []);
+  const history = [...(previous?.actionHistory ?? [])];
+  const remember = (evidence: string, title: string, slot: number) => {
+    if (!history.some(old => old.evidence === evidence && old.title === title && old.slot === slot)) history.push({ evidence, title, slot });
+  };
+  for (const { evidence, point, slot } of prior) remember(evidence, point.text, slot);
+  const entries = actions(items);
+  for (const evidence of new Set(entries.map(entry => entry.evidence))) {
+    const group = entries.filter(entry => entry.evidence === evidence);
+    const known = history.filter(old => old.evidence === evidence);
+    const used = new Set<number>();
+    for (const { point } of group) {
+      const same = known.find(old => old.title === point.text && !used.has(old.slot));
+      if (same) { point.actionSlot = same.slot; used.add(same.slot); }
+    }
+    const available = prior.filter(old => old.evidence === evidence && !used.has(old.slot)).map(old => old.slot);
+    let next = known.reduce((max, old) => Math.max(max, old.slot + 1), 0);
+    for (const { point } of group) {
+      point.actionSlot ??= available.shift() ?? next++;
+      remember(evidence, point.text, point.actionSlot);
+    }
+  }
+  return history;
+}
+
+export function actionProposals(summary: MeetingSummary): MeetingActionProposal[] {
+  return actions(summary.structuredResult).map(({ item, point, evidence, slot }) => {
+    const id = "minutes-" + createHash("sha256").update(JSON.stringify([summary.transcriptRef.id, evidence, slot])).digest("hex");
+    return { id, item, at: point.evidence[0].startMs, title: point.text, owner: point.assigneeId ?? point.suggestedOwner?.user,
+      due: point.dueDate ?? (point.dueCleared ? undefined : point.suggestedDue?.date) };
   });
 }

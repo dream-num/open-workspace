@@ -11,7 +11,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
 import { meetingDay, suggestedDeadline } from "./deadline.ts";
-import { suggestedOwner, type QuotedName } from "./action-todos.ts";
+import { anchorActions, suggestedOwner, type QuotedName } from "./action-todos.ts";
 import { summaryMarkdown } from "./markdown.ts";
 import type { MeetingSummaryRecord, MeetingSummaryRepository } from "./repository.ts";
 
@@ -178,6 +178,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     const { transcript, clock } = await authorize();
     const day = meetingDay(clock, time), locale = context.localization?.formatLocale ?? "en-US";
     let items: SummaryItem[] = [];
+    let actionHistory: MeetingSummaryRecord["actionHistory"];
     if (transcript.segments.length) {
       const search = await ownerSearch?.(context);
       const answer = await models.generate({ use, authorize: async () => { await authorize(); }, priority: "batch", signal, output: minutesOutput(transcript.segments, !!search), messages: [
@@ -190,6 +191,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       const draft = answer.output as Draft;
       items = cite(draft, transcript, day, locale);
       if (search) {
+        actionHistory = anchorActions(items, await store.previousSource(context.workspace, row.owner, resource.id, sourceRevision));
         const found = new Map<string, PeopleSearchResult>();
         const segments = new Map(transcript.segments.map(segment => [segment.segmentId, segment]));
         for (const [index, point] of items.entries()) {
@@ -204,7 +206,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       }
     }
     await authorize();
-    const next = { ...row, revision: row.revision + 1, structuredResult: items, state: "ready" as const };
+    const next = { ...row, revision: row.revision + 1, structuredResult: items, ...(actionHistory && { actionHistory }), state: "ready" as const };
     await store.atomically(async repository => {
       signal.throwIfAborted();
       if (!await repository.put(next, row.revision)) throw changed();

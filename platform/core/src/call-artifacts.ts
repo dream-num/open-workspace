@@ -77,6 +77,8 @@ export interface Transcript {
 }
 /** A summary item cites the exact source revision and time span of the supporting speech. */
 export interface SummaryItem {
+  /** Stable occurrence among actions citing the same passages, including after proofreading. */
+  actionSlot?: number;
   kind: "topic" | "decision" | "disagreement" | "action";
   text: string;
   assigneeId?: string;
@@ -162,6 +164,7 @@ export const summarySchema = object({
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
     suggestedOwner: object({ name: id, segmentId: id, user: id }, ["name", "segmentId"]), dueCleared: { type: "boolean" }, todo: id,
+    actionSlot: { type: "integer", minimum: 0 },
     suggestedDue: object({ phrase: { type: "string", minLength: 1, maxLength: 160 }, segmentId: id, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["phrase", "segmentId"]),
     edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },

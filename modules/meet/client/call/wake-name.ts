@@ -1,11 +1,12 @@
-/** Only a direct address at the start of a final utterance wakes the employee's agent. */
+/** A direct address can start a new clause in a final utterance. */
 export function addressedTask(name: string, utterance: string): string | undefined {
   const words = utterance.trim().normalize("NFC");
   const literalName = name.trim().normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!literalName) return undefined;
-  const address = new RegExp("^(?:(?:hey|hi|okay|ok)[\\s,]+)?" + literalName, "iu").exec(words);
+  const clause = "(?:^|[,;.!?\\u3001\\u3002\\uff0c\\uff01\\uff1f\\uff1b]\\s*)";
+  const address = new RegExp(clause + "(?:(?:hey|hi|okay|ok)[\\s,]+)?" + literalName, "iu").exec(words);
   if (!address) return undefined;
-  const rest = words.slice(address[0].length);
+  const rest = words.slice(address.index + address[0].length);
   if (!rest) return "";
   const separator = /^[\s,:;.!?\u3001\u3002\uff0c\uff01\uff1f\uff1a\uff1b]+/u.exec(rest);
   if (separator) return rest.slice(separator[0].length).trim();

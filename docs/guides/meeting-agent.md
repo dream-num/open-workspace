@@ -9,7 +9,7 @@ For a transcript and cited minutes, configure the recording and speech services,
 ## Give the agent a task during the meeting
 
 1. Join Meet as an employee, enable your microphone, and select **Let my agent listen to my microphone**. The listening indicator shows your agent's name. While it is on, the workspace speech provider transcribes speech from that microphone.
-2. Start with the name, then say the request. For example, “Mochi, schedule a private budget review for me on Thursday from 10 to 10:30.” You can also say the name and start the instruction within ten seconds.
+2. Address your agent at the start of an utterance or after a pause between clauses, then say the request. For example, “Mochi, schedule a private budget review for me on Thursday from 10 to 10:30.” You can also say the name and start the instruction within ten seconds.
 3. Select **Open your private agent chat** to read the answer or decide a request. A connected Calendar or mailbox and the employee's usual permissions are required for actions in those apps. When an action asks for confirmation, check the participants or recipients and the proposed change before approving.
 4. Select **Stop my agent listening** to keep talking in Meet. Muting the meeting microphone or leaving the call also ends listening. People can each enable their own assistant. Speech from other participants' remote audio tracks does not go into your agent conversation.
 

@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addressedTask, listenForWakeName, type WakeDependencies } from "./wake-name.ts";
 
-test("an exact initial wake name introduces a task in the final utterance", () => {
+test("addressing an exact name starts a private task in the final utterance", () => {
   assert.equal(addressedTask("Robin", "Hey Robin, add my follow-up."), "add my follow-up.");
   assert.equal(addressedTask("Robin", "ROBIN: How is my calendar?"), "How is my calendar?");
+  assert.equal(addressedTask("Robin", "That was the decision. Robin, prepare a deck."), "prepare a deck.");
+  assert.equal(addressedTask("小宇", "那就这样，小宇，帮我安排明天的复盘。"), "帮我安排明天的复盘。");
+  assert.equal(addressedTask("小宇", "那是小宇昨天发的文件。"), undefined);
   assert.equal(addressedTask("Robin", "Robinson replied"), undefined);
   assert.equal(addressedTask("Hart", "Hart's slides are ready"), undefined);
   assert.equal(addressedTask("Robin", "I said Robin, change my calendar"), undefined);

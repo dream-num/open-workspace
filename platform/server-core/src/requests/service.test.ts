@@ -229,7 +229,8 @@ test("governed service actions follow the current human assignment through appro
   assert.equal(notified.at(-1)?.request.id, next.id);
   assert.equal((await refusal(requests.decide(person("next"), next.id, "approve"))).code, "not_found");
   assert.deepEqual((await requests.list(person("root", "admin"), { role: "decider" })).map(request => request.id), [next.id]);
-  await Promise.all([requests.decide(person("root", "admin"), next.id, "approve"), requests.decide(person("rae", "admin"), next.id, "approve")]);
+  const decisions = await Promise.allSettled(["root", "rae"].map(id => requests.decide(person(id, "admin"), next.id, "approve")));
+  assert.equal(decisions.filter(result => result.status === "fulfilled").length, 1);
   assert.deepEqual((await Promise.all([requests.used(next.id), requests.used(next.id)])).sort(), [false, true]);
   enabled = false;
   assert.equal((await refusal(ask(worker))).code, "forbidden");

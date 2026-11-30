@@ -595,9 +595,9 @@ export function createRequests(options: RequestsOptions): Requests {
         return after;
       });
       if (!ended) {
-        // Someone decided it in the same moment: it answers as it stands, and the other way is told so.
+        // Only the same person repeating the same decision receives their earlier success.
         const now = (await repository.get(id))!;
-        if (now.state !== wanted) throw new WorkspaceError("conflict", `This request is ${now.state} already.`, { retryable: false });
+        if (now.state !== wanted || now.decidedBy?.id !== context.actor.id) throw new WorkspaceError("conflict", `This request is ${now.state} already.`, { retryable: false });
         return viewOf(now, keys, context);
       }
       await wake(ended);

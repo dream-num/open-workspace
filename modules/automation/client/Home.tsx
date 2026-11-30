@@ -1,3 +1,5 @@
+import { useSession } from "@open-workspace/client-core/account";
+import { administers } from "@open-workspace/core/organization";
 import { useId, useMemo, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
 import type { FlowTemplate } from "@open-workspace/automation-contracts/ai";
@@ -6,7 +8,7 @@ import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, CirclePause, Play, Plus, Sparkles, Users, X } from "@open-workspace/client-core/ui/icons";
-import { api, useLoaded } from "./api";
+import { api, reviewsAnnouncement, useLoaded } from "./api";
 import { isTimed, scheduleLine } from "./Chart";
 
 /*
@@ -126,6 +128,8 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
   const t = useT();
   const locale = useLocale();
   const flows = useLoaded(() => api.flows(), []);
+  const principal = useSession()?.principal;
+  const administrator = principal?.kind === "person" && !principal.via && administers(principal.workspace?.role);
   const [problem, setProblem] = useState("");
   const [running, setRunning] = useState<FlowView>();
   const { creating, create } = useCreateFlow(setProblem);
@@ -134,6 +138,7 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
   const toggle = async (flow: FlowView) => {
     setProblem("");
     try {
+      if (!flow.enabled && (flow.service || reviewsAnnouncement(flow.definition))) { window.location.hash = `/flows/f/${encodeURIComponent(flow.id)}`; return; }
       if (flow.enabled) await api.turnOff(flow.id); else await api.turnOn(flow.id, flow.draftRevision);
       await flows.reload();
     } catch (error) { setProblem(errorText(error)); }
@@ -164,7 +169,7 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
             <td className="fl-row-actions">
               {manual && flow.enabled && flow.enabledBy?.id === me && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={18}/></button>}
               <button type="button" role="switch" aria-checked={flow.enabled} aria-label={t("flows.mine.toggle", { name: flow.name })} className={`fl-switch small ${flow.enabled ? "on" : ""}`}
-                disabled={!flow.canEdit} onClick={() => toggle(flow)}><span aria-hidden/></button>
+                disabled={!flow.canEdit || (!administrator && Boolean(flow.service || reviewsAnnouncement(flow.definition)))} onClick={() => toggle(flow)}><span aria-hidden/></button>
             </td>
           </tr>;
         })}</tbody>

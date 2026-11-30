@@ -6,7 +6,7 @@ import type { ModalProps, PopoverProps } from "./overlays";
 import { sessionScope, useSession } from "./account";
 import { useAdministeredGroups } from "./group-administration";
 import { administers } from "@open-workspace/core/organization";
-import { appFor, appName, apps, turnedOff, type AppManifest } from "./apps";
+import { appFor, appIdentityName, appName, apps, turnedOff, type AppManifest } from "./apps";
 import { useBrand, type BrandLink } from "./brand";
 import { useT } from "./i18n";
 import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
@@ -41,7 +41,8 @@ export const appPath = (app: AppManifest) => app.home ? "#/" : `#/${app.id}`;
 
 export function AppDisplayName({ app }: { app: AppManifest }) {
   const Identity = app.Identity;
-  return Identity ? <Identity>{identity => identity?.name ?? appName(app)}</Identity> : appName(app);
+  if (!Identity) return appName(app);
+  return <Identity>{identity => identity ? appIdentityName(app, identity) : appName(app)}</Identity>;
 }
 
 /**

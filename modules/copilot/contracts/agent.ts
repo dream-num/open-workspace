@@ -7,6 +7,8 @@
  * and an eyes' color. Its first face is picked from its id, so agents start different without anyone choosing.
  */
 
+export const agentProfileChanged = "copilot.agent.changed";
+
 /** The workspace's set of shapes (decision 0061): the package's seven, then the gallery's sixteen. */
 export const agentShapes = [
   "controller", "barbell", "mug", "lightbulb", "chat-bubble", "sprout", "watering-can",

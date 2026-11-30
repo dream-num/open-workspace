@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { session, sessionScope, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import type { AgentChange, AgentView, RunView } from "@open-workspace/copilot-contracts";
+import { agentProfileChanged, type AgentChange, type AgentView, type RunView } from "@open-workspace/copilot-contracts";
 import type { FaceState } from "./face";
 
 /*
@@ -44,7 +44,7 @@ export function useAgent() {
   const key = sessionScope(useSession());
   const snapshot = useSyncExternalStore(subscribe, read);
   useEffect(() => { void loadAgent(); }, [key]);
-  useLiveEvents(key ? ["copilot.agent.changed"] : [], refresh, refresh);
+  useLiveEvents(key ? [agentProfileChanged] : [], refresh, refresh);
   return key && key === scope ? snapshot : empty;
 }
 

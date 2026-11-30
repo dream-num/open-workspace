@@ -151,7 +151,8 @@ test("private agent conversation changes reach only the employee, including when
   const ownerChannel = await client(context, url, employee);
   const adminChannel = await client(context, url, administrator);
   const change = "copilot.agent.conversation.changed";
-  for (const channel of [ownerChannel, adminChannel]) channel.say({ type: "subscribe", types: [change] });
+  const profile = "copilot.agent.changed";
+  for (const channel of [ownerChannel, adminChannel]) channel.say({ type: "subscribe", types: [change, profile] });
   const grace = (await capability("copilot.agent.get", {}, employee)).body.id;
   const ada = (await capability("copilot.agent.get", {}, administrator)).body.id;
   const configure = (who: Headers) => capability("copilot.agent.call.configure", { enabled: true, onProposal: true, expectedVersion: 0 }, who);
@@ -161,4 +162,12 @@ test("private agent conversation changes reach only the employee, including when
   await adminChannel.until(() => adminChannel.events().some(event => event.type === change));
   assert.deepEqual(ownerChannel.events().map(event => [event.subject, event.data]), [[grace, { agent: grace }]]);
   assert.deepEqual(adminChannel.events().map(event => [event.subject, event.data]), [[ada, { agent: ada }]]);
+  const before = await capability("copilot.agent.get", {}, employee);
+  assert.equal((await capability("copilot.agent.update", { name: "Mochi", expectedVersion: before.body.version }, employee)).status, 200);
+  await ownerChannel.until(() => ownerChannel.events().some(event => event.type === profile));
+  const other = await capability("copilot.agent.get", {}, administrator);
+  assert.equal((await capability("copilot.agent.update", { name: "Lumen", expectedVersion: other.body.version }, administrator)).status, 200);
+  await adminChannel.until(() => adminChannel.events().some(event => event.type === profile));
+  assert.deepEqual(ownerChannel.events().filter(event => event.type === profile).map(event => event.subject), [grace]);
+  assert.deepEqual(adminChannel.events().filter(event => event.type === profile).map(event => event.subject), [ada]);
 });

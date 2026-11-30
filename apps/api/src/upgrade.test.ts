@@ -70,9 +70,10 @@ const fixture: ServerModule = {
         definition: definition("upgradefixture.work.start", "Queues a task that counts that it ran, for the tests of upgrades. Answers the task's id."),
         run: async (input, context) => ({ task: (await tasks.enqueue("upgradefixture.work.run", input, context, { idempotencyKey: `work-${(input as { n: number }).n}` })).id }),
       }, {
-        definition: definition("upgradefixture.work.hold", "Holds this process for a tenth of a second, one call at a time, as a machine at its capacity would, for the tests of scale."),
+        definition: definition("upgradefixture.work.hold", "Holds this process for one call at a time, as a machine at its capacity would, for the tests of scale."),
         run: (input) => {
-          const turn = busy.then(() => wait(100));
+          // Keep the simulated API work slower than the shared test database even on a busy runner.
+          const turn = busy.then(() => wait(300));
           busy = turn;
           return turn.then(() => ({ n: (input as { n: number }).n }));
         },
@@ -443,22 +444,25 @@ test("postgres: CL-09: api machines go from two to four under load: throughput r
     const until = Date.now() + ms;
     const statuses: number[] = [];
     let n = 0;
+    let answered = 0;
     await Promise.all(Array.from({ length: 12 }, async () => {
       while (Date.now() < until) {
         const answer = await ask(gateway.port, "POST", "/workspace-api/capabilities/upgradefixture.work.hold", olga, { n: n++ });
         statuses.push(answer.status);
+        if (Date.now() <= until && answer.status === 200) answered++;
       }
     }));
-    return { answered: statuses.filter((status) => status === 200).length, statuses };
+    return { answered, statuses };
   };
-  const two = await load(3_000);
+  const two = await load(4_500);
   machines.push(await machine(["api"], "api-3"), await machine(["api"], "api-4"));
   assert.equal(machines.length, 3);
   await gateway.gateway.reload();
   assert.equal(gateway.gateway.current().api.length, 4);
-  const four = await load(3_000);
-  t.diagnostic(`answered in 3 s: ${two.answered} with two api machines, ${four.answered} with four`);
+  const four = await load(4_500);
+  t.diagnostic(`answered in 4.5 s: ${two.answered} with two api machines, ${four.answered} with four`);
   assert.deepEqual([...new Set([...two.statuses, ...four.statuses])], [200], "every call was answered, as someone signed in");
+  assert.ok(two.answered > 0, "two machines answered requests during the measurement");
   assert.ok(four.answered >= two.answered * 1.5, `throughput rises: ${two.answered} with two, ${four.answered} with four`);
   const session = await ask(gateway.port, "GET", "/workspace-api/session", olga);
   assert.equal(session.body.principal?.user?.id, "olga", "still signed in");

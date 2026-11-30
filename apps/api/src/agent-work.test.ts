@@ -356,11 +356,17 @@ copilotScenario("a scheduled private agent message refers to the current calenda
   type AgentConversation = { session: string; notices: { title: string }[]; invitation?: { id: string; state: string } };
   const read = () => ok<AgentConversation>("copilot.agent.conversation.get", {}, employee);
   const before = await read();
+  const profile = await ok<{ name: string; version: number }>("copilot.agent.get", {}, employee);
+  const thread = () => ok<{ title: string }>("copilot.session.read", { id: before.session }, employee);
+  assert.equal((await thread()).title, profile.name);
   const made = await ok<{ id: string }>("calendar.event.create", { title: "Budget review Thursday",
     time: { kind: "zoned", start: "2027-06-10T09:00", end: "2027-06-10T10:00", timeZone: "UTC" } }, employee);
   await ok("copilot.agent.call.configure", { enabled: true, onProposal: false, at: Date.now() + 600, calendarEvent: made.id, expectedVersion: 0 }, employee);
   const offered = await server.until(read, value => value.invitation?.state === "ringing", "the callback named by its employee");
   assert.equal(offered.session, before.session);
+  assert.equal((await thread()).title, profile.name);
+  await ok("copilot.agent.update", { name: "Lumen", expectedVersion: profile.version }, employee);
+  assert.equal((await thread()).title, "Lumen");
   assert.ok(offered.notices[0].title.includes("Budget review Thursday"));
   const inbox = async (who: Headers) => (await ok<{ notifications: { title: string; body?: string; link?: string; resource?: unknown }[] }>("notifications.notification.list", { app: "copilot" }, who)).notifications;
   const delivered = await inbox(employee);
@@ -374,6 +380,7 @@ copilotScenario("a scheduled private agent message refers to the current calenda
   await script([{ text: "I can help reschedule that." }]);
   const started = await ok<{ id: string }>("copilot.run.start", { session: offered.session, prompt: "Can we move it to eleven?" }, employee);
   await server.until(() => ok<{ run: { state: string } }>("copilot.run.read", { id: started.id }, employee), result => result.run.state === "done", "a real private turn");
+  assert.equal((await thread()).title, "Lumen");
   const sent = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: { content: unknown }[] }[];
   assert.ok(sent.some(request => JSON.stringify(request.messages ?? []).includes(made.id)));
   assert.equal((await server.capability("copilot.run.read", { id: started.id }, ada)).status, 404);

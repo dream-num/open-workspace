@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AnswerKept, ChatTaskState } from "@open-workspace/core/mention-task";
 import { token } from "./module.ts";
 
@@ -34,3 +35,12 @@ export interface ChatPosts {
 
 /** Declare optional and find when posting. If Chat is absent, the task fails with that reason. */
 export const CHAT_POSTS = token<ChatPosts>("workspace.chat-posts", "post as an admitted app in a Chat thread", "on-use");
+
+/** Internal handoff from the durable human review step. Chat checks the same recipient snapshot just before sending. */
+export interface AnnouncementDestination { conversation: string; name: string; members: string[]; responsible: string; service: string }
+export interface ChatAnnouncements {
+  available(workspace: string): Promise<boolean>;
+  destination(context: ExecutionContext, conversation: string): Promise<AnnouncementDestination>;
+  publish(context: ExecutionContext, destination: AnnouncementDestination, text: string, decision: string): Promise<string>;
+}
+export const CHAT_ANNOUNCEMENTS = token<ChatAnnouncements>("workspace.chat-announcements", "publish a reviewed service account announcement in an explicitly authorized space", "on-use");

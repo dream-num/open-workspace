@@ -83,7 +83,7 @@ const languageOf = (tag: string | undefined) => tag?.split("-")[0].toLowerCase()
 function passageEvidence(part: Record<string, unknown>, model: string): PassageEvidence | undefined {
   const reported = part.marks;
   const marks = Array.isArray(reported) ? transcriptMarks.filter(mark => reported.includes(mark)) : [];
-  // The SDK validates the numeric-id Whisper verbose segment separately from diarized segments.
+  // Numeric segments may report Whisper scores. Diarized segments with string IDs do not use those fields.
   const whisper: NonNullable<PassageEvidence["whisper"]> = {};
   if (typeof part.id === "number") {
     if (typeof part.avg_logprob === "number" && Number.isFinite(part.avg_logprob) && part.avg_logprob <= 0) whisper.avg_logprob = part.avg_logprob;
@@ -94,19 +94,21 @@ function passageEvidence(part: Record<string, unknown>, model: string): PassageE
 }
 
 /** Attach provider metadata only to its exact SDK passage. Anonymous voice numbers are local to this microphone. */
-function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>, model: string) {
+function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>, model: string, original?: Record<string, unknown>[]) {
   const response = answer.responses.at(-1);
   const body = response && "body" in response ? response.body : undefined;
-  const native = body && typeof body === "object" && "segments" in body && Array.isArray(body.segments) ? body.segments : [];
-  const voices = new Map<string, number>();
+  const native = original ?? (body && typeof body === "object" && "segments" in body && Array.isArray(body.segments) ? body.segments : []);
+  const voices = new Map<string | number, number>();
   return answer.segments.map((part, i) => {
     const { startSecond: start, endSecond: end, text } = part;
     const raw = native[i];
     if (raw?.start !== start || raw?.end !== end || raw?.text !== text) return { start, end, text };
     const language = typeof raw.language === "string" ? canonicalize(raw.language) : undefined;
-    const label = typeof raw.speaker === "string" ? raw.speaker.trim() : "";
+    const reported = raw.speaker ?? (original ? raw.speaker_label : undefined);
+    const label = typeof reported === "string" ? reported.trim() : reported;
     let speaker: number | undefined;
-    if (label && label.length <= 256 && label.toLowerCase() !== "unknown") {
+    if ((typeof label === "string" && label.length > 0 && label.length <= 256 && label.toLowerCase() !== "unknown")
+        || (typeof label === "number" && Number.isSafeInteger(label) && label >= 0)) {
       speaker = voices.get(label) ?? voices.size + 1;
       voices.set(label, speaker);
     }
@@ -115,9 +117,30 @@ function recordingSegments(answer: Awaited<ReturnType<typeof transcribe>>, model
   });
 }
 
+// OpenRouter can return timed segments with no Whisper scores or speaker. The OpenAI SDK
+// accepts those bounds in its diarized segment shape. An empty speaker stays unassigned.
+async function openRouterRecording(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, keep: (segments: Record<string, unknown>[]) => void): Promise<Response> {
+  const response = await fetch(input, init);
+  if (!response.ok) return response;
+  const body = await response.json();
+  if (body && typeof body === "object" && "segments" in body && Array.isArray(body.segments)) {
+    keep(body.segments);
+    body.segments = body.segments.map((part: Record<string, unknown>) => {
+      if (!part || typeof part.id !== "number" || "type" in part) return part;
+      if (["seek", "tokens", "temperature", "avg_logprob", "compression_ratio", "no_speech_prob"].every(key => key in part)) return part;
+      const speaker = typeof part.speaker === "number" && Number.isSafeInteger(part.speaker) && part.speaker >= 0 ? String(part.speaker) : part.speaker ?? "";
+      return { ...part, type: "transcript.text.segment", id: String(part.id), speaker };
+    });
+  }
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  return Response.json(body, { status: response.status, headers });
+}
+
 export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
   const speaks = endpoint.family === "openai" || endpoint.family === "openai-compatible";
-  const model = (id: string) => createOpenAI({ baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "" }).transcription(id);
+  const model = (id: string, send?: typeof fetch) => createOpenAI({ baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "", fetch: send }).transcription(id);
   const refuse = () => new ProviderFailure("refused", "This kind of connection offers no speech recognition the workspace can call: use an OpenAI or OpenAI-compatible one.");
 
   const engine: SpeechEngine = {
@@ -127,14 +150,18 @@ export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
     async transcribe(request) {
       if (!speaks) throw refuse();
       const language = languageOf(request.language);
-      const options = { ...(language ? { language } : {}), ...(request.hints?.length ? { prompt: request.hints.join(", ") } : {}) };
+      const openRouter = "file" in request && endpoint.preset === "openrouter";
+      const options = { ...(language ? { language } : {}), ...(request.hints?.length ? { prompt: request.hints.join(", ") } : {}),
+        ...(openRouter && { responseFormat: "verbose_json" as const }) };
+      let original: Record<string, unknown>[] | undefined;
+      const send: typeof fetch | undefined = openRouter ? (url, init) => openRouterRecording(url, init, segments => { original = segments; }) : undefined;
       try {
         const answer = await transcribe({
-          model: model(request.model), audio: "pcm" in request ? wavOf(request.pcm, ENGINE_RATE) : request.file, maxRetries: 0, abortSignal: request.signal,
+          model: model(request.model, send), audio: "pcm" in request ? wavOf(request.pcm, ENGINE_RATE) : request.file, maxRetries: 0, abortSignal: request.signal,
           ...("file" in request ? { timestampGranularities: ["segment" as const] } : {}),
           ...(Object.keys(options).length ? { providerOptions: { openai: options } } : {}),
         });
-        const segments = "file" in request ? recordingSegments(answer, request.model) : [];
+        const segments = "file" in request ? recordingSegments(answer, request.model, original) : [];
         return { text: answer.text, ...(segments.length ? { segments } : {}), ...(answer.language ? { language: answer.language } : {}), ...(answer.durationInSeconds !== undefined ? { seconds: answer.durationInSeconds } : {}) };
       } catch (error) {
         throw failureOf(error, request.signal);

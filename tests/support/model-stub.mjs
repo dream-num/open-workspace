@@ -102,9 +102,9 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         const form = await new Response(request, { headers: { "content-type": request.headers["content-type"] } }).formData();
         const file = form.get("file");
         const model = form.get("model");
-        if (!file || typeof file === "string" || model !== "whisper-1") return json(response, 400, {});
+        if (!file || typeof file === "string" || !["whisper-1", "google/gemini-3.5-transcribe"].includes(model)) return json(response, 400, {});
         const digest = createHash("sha256").update(new Uint8Array(await file.arrayBuffer())).digest("hex");
-        requests.push({ path: url.pathname, at: Date.now(), keyed, model, digest, file: file.name, granularity: form.getAll("timestamp_granularities[]") });
+        requests.push({ path: url.pathname, at: Date.now(), keyed, model, digest, file: file.name, responseFormat: form.get("response_format"), granularity: form.getAll("timestamp_granularities[]") });
         const scripted = scripts.get(model)?.shift();
         await onTranscription?.(digest);
         if (scripted?.delayMs) await new Promise(resolve => setTimeout(resolve, scripted.delayMs));

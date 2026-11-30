@@ -19,6 +19,7 @@ import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
+import { SpaceQuestion } from "./SpaceQuestion";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
 
@@ -165,6 +166,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space">();
   const [side, setSide] = useState<"threads" | "files">();
+  const [asking, setAsking] = useState<string>();
   const [error, setError] = useState("");
   const [calling, setCalling] = useState(false);
   const [translationRefused, setTranslationRefused] = useState("");
@@ -565,6 +567,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
             {view.muted ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t("chat.mute")}</strong></span></button>
         </Popover>
         <Popover className="ch-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
+          {view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => setAsking(agent.id)}>{t("chat.spaceQuestion", { name: agent.name })}</button>)}
           <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
           {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
           {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
@@ -616,6 +619,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
       {side && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
     </div>
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
+    {view.mentionableOrganizationAgents?.filter(agent => agent.id === asking).map(agent =>
+      <SpaceQuestion key={agent.id} conversation={id} agent={agent} files={catalog} close={() => setAsking(undefined)}/>)}
     {dialog === "members" && <MembersDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
     {dialog === "settings" && <SpaceSettingsDialog conversation={view} onForwardRules={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}

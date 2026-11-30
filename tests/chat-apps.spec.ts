@@ -404,6 +404,27 @@ test("WAT-28: a member addresses the organization's agent in its approved space 
     const result = entries.getByRole("article").filter({ hasText: announcement });
     await expect(result).toContainText("Organization’s agent");
     await expect(result).toHaveCount(1);
+
+    const citation = "Sundial reports are due on Friday.";
+    const document = await call<{ id: string }>(admin, "office.document.create", { kind: "doc", name: "Reporting agreement", text: citation });
+    await call(admin, "drive.access.grant", { id: document.id, subject: { kind: "user", id: account.id }, role: "viewer" });
+    await call(admin, "chat.file.grant", { conversation: room.id, files: [document.id], to: "conversation", role: "viewer" });
+    await call(admin, "chat.message.send", { conversation: room.id, files: [document.id], text: "Our reporting agreement" });
+    await expect.poll(async () => (await call<{ passages: unknown[] }>(admin, "knowledge.search", { query: "Sundial", module: "drive" })).passages.length).toBeGreaterThan(0);
+    await command({ sharedAnswer: "Friday." });
+    await shared.getByRole("button", { name: "More options", exact: true }).first().click();
+    await shared.getByRole("button", { name: "Ask Atlas about shared files" }).click();
+    const question = shared.getByRole("dialog", { name: "Ask Atlas about shared files" });
+    await question.getByRole("textbox", { name: "Your question" }).fill("When are Sundial reports due?");
+    await question.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(question.getByText("Friday.", { exact: true })).toBeVisible();
+    await expect(question.getByText(citation, { exact: true })).toBeVisible();
+    await expect(question.getByRole("link")).toHaveAttribute("href", "#/file/" + document.id);
+    await test.info().attach("shared-space-answer", { body: await question.screenshot(), contentType: "image/png" });
+    await call(admin, "drive.access.revoke", { id: document.id, subject: { kind: "user", id: account.id } });
+    await question.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(question.getByText("I couldn’t find an answer in the shared files I can read.")).toBeVisible();
+    await expect(question.getByRole("link")).toHaveCount(0);
   } finally {
     await Promise.all([admin.close(), reviewer.close()]);
   }

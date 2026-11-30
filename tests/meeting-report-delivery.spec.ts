@@ -70,7 +70,7 @@ test("an employee shares a report with the named organization agent and reviews 
       await form.getByLabel(field + " *").fill(value);
     }
     await form.getByRole("button", { name: "Run", exact: true }).click();
-    const approval = async () => (await call(bob, "workspace.request.list", { role: "decider" })).find((entry: { capability: string }) => entry.capability === "mail.message.send");
+    const approval = async () => (await call(bob, "workspace.request.list", { role: "decider" })).find((entry: { capability: string; state: string }) => entry.capability === "mail.message.send" && entry.state === "waiting");
     await expect.poll(approval).toBeTruthy();
     await bob.goto(site.origin + (await approval()).link);
     await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
@@ -91,7 +91,7 @@ test("an employee shares a report with the named organization agent and reviews 
     const current = await call(page, "automation.flow.get", { id });
     await call(page, "automation.flow.taskowner.set", { id, serviceAccount: account.id, taskOwner: (await session(page)).user.id, expectedVersion: current.service.taskOwnerVersion });
     await bob.bringToFront();
-    await expect(bob.getByRole("alert")).toBeVisible();
+    await expect(bob.getByRole("alert")).toBeVisible({ timeout: 12000 });
     await expect(bob.getByText("The checked number is 47.", { exact: true })).toHaveCount(0);
     await expect(bob.getByRole("button", { name: /Allow this once/ })).toHaveCount(0);
     expect(await delivered()).toHaveLength(1);

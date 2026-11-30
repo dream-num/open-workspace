@@ -71,7 +71,10 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect.poll(approval).toBeTruthy();
     await bob.goto(site.origin + (await approval()).link);
     await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
-    await info.attach("report-delivery-review", { body: await bob.screenshot(), contentType: "image/png" });
+    await expect(bob.getByText(sender, { exact: true })).toBeVisible();
+    await expect(bob.getByText(subject, { exact: true })).toBeVisible();
+    await expect(bob.getByText("The checked number is 47.", { exact: true })).toBeVisible();
+    await info.attach("report-delivery-review", { body: await bob.screenshot({ fullPage: true }), contentType: "image/png" });
     await bob.getByRole("button", { name: /Confirm|Approve|Allow/ }).click();
     const delivered = async () => (await call(bob, "mail.message.search", { mailbox: recipient, folder: "inbox", subject })).messages;
     await expect.poll(async () => (await delivered()).length).toBe(1);

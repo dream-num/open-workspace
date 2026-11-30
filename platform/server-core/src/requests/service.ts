@@ -483,8 +483,9 @@ export function createRequests(options: RequestsOptions): Requests {
       const first = act.targets[0];
       const shown = act.resolved?.shown ?? shownOf(act.input);
       const readable = kind === "confirmation" && JSON.stringify(act.input).length <= REQUEST_INPUT_MAX;
+      const reviewCall = !readable && run ? context.idempotencyKey : undefined;
       return service.ask(context, {
-        kind, key, route, fingerprint, ...(run ? { payload: { organizationReviewRun: run, ...(policyException && { policyException }) } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
+        kind, key, route, fingerprint, ...(run ? { payload: { organizationReviewRun: run, ...(reviewCall && { reviewCall }), ...(policyException && { policyException }) } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
         ...(message?.trim() ? { message: message.trim().slice(0, 1000) } : {}), ...(readable ? { input: act.input } : {}),
         ...(first ? { resource: { type: first.type, id: first.id } } : {}), ...(Object.keys(shown).length ? { shown } : {}),
       });
@@ -561,7 +562,15 @@ export function createRequests(options: RequestsOptions): Requests {
 
     async get(context, id) {
       const { request, keys } = await visible(context, id);
-      return viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
+      const view = viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
+      const run = reviewRun(request);
+      if (view.mayDecide && run && !view.input && view.capability) {
+        const data = request.payload;
+        const callKey = data && typeof data === "object" && "reviewCall" in data && typeof data.reviewCall === "string" ? data.reviewCall : undefined;
+        const input = await options.taskReviewers?.()?.inputForReview?.(run, id, view.capability, callKey);
+        if (input) view.input = input;
+      }
+      return view;
     },
     async list(context, input) {
       const keys = await keysOf(context);

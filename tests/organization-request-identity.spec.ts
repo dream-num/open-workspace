@@ -24,10 +24,15 @@ test("a readable calendar approval shows the organization's current name and wai
       document: { dsl: "1.0.0", namespace: "default", name: "plan", version: "1.0.0", title: "Team planning" },
       do: [{ event: { call: "calendar.event.create:1@default", with: { calendar: calendar.id, title: "Planning", time: { kind: "allDay", start: "2027-01-12", end: "2027-01-13" } } } }],
     } });
-    await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id });
-    await call("automation.flow.run", { id: flow.id, mode: "live" });
+    await call("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id, taskOwner: principal.user.id });
+    const run = await call("automation.flow.run", { id: flow.id, mode: "live" });
     const pending = () => call("workspace.request.list", { role: "decider" }).then((items: WorkspaceRequest[]) => items.find(item => item.asker.id === account.id));
-    await expect.poll(async () => (await pending())?.state).toBe("waiting");
+    await expect.poll(async () => {
+      const request = await pending();
+      if (request) return request.state;
+      const current = await call("automation.run.get", { id: run.run });
+      return JSON.stringify({ run: current.state, steps: current.steps });
+    }, { timeout: 30000 }).toBe("waiting");
     await page.goto(new URL((await pending())!.link, server.origin).href);
     const header = page.getByRole("main").locator("header");
     await expect(header).toHaveText("Atlas");

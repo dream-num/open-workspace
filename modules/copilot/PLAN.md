@@ -217,6 +217,8 @@ For an outside app reading or changing its person's existing agent, Copilot look
 
 The two Sheets reading shortcuts limit the configured model to the active tab or selected A1 range. Workbook inventory and write tools stay outside these calls.
 
+The [weekly report and mail routines](server/secretary.ts) run at the times their owner sets in Flows, within Calendar working hours. A weekly report is a private, editable Doc. A mail follow-up keeps a quotation from the latest delivered message, proposes a pending task, and opens the native thread. Employees edit a reply before asking for an exact-recipient approval. The [two-database scenario](../../apps/api/src/secretary-routines.test.ts) covers concurrent schedules, declined tasks, an already answered email and a single delivery. The [desktop scenario](../../tests/agent-secretary.spec.ts) covers the source, report, draft and approval links.
+
 - [x] Summarize the unread timeline and followed thread replies of one selected Chat Home conversation. Chat supplies the reader's unread subset to the existing bounded summary flow.
 
 - [x] Read one selected Chat timeline and its accessible native Docs and Smart Docs attachments for a combined summary, preserving read markers. The API tests change access and remove an attached message while the model is responding.

@@ -122,7 +122,8 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         ...(url.pathname === "/v1/audio/speech" ? { input: body.input, voice: body.voice, format: body.response_format } : {}) });
       if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
       const queue = scripts.get(body.model);
-      const index = queue?.findIndex(item => item.input === undefined || JSON.stringify(item.input) === JSON.stringify(body.input));
+      const index = queue?.findIndex(item => (item.input === undefined || JSON.stringify(item.input) === JSON.stringify(body.input))
+        && (item.prompt === undefined || body.messages?.some(message => message.role === "user" && textOf(message.content) === item.prompt)));
       const scripted = index !== undefined && index >= 0 ? queue.splice(index, 1)[0] : undefined;
       if (scripted?.status === 429) {
         return json(response, 429, { error: { message: "Rate limit reached for the stub.", type: "rate_limit_exceeded" } },

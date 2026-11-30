@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import type { FlowDecision, FlowDiscover, FlowDocument, FlowRunView } from "@open-workspace/automation-server/flows";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer, bearer, turnOnWithDefaults } from "./testing.ts";
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employee addresses one signed message to the organization agent for review", async t => {
+  const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
+  const key = "internal-announcement-test-key";
+  const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat", serverName: "chat.test" });
+  const port = await matrix.listen(0);
+  t.after(() => matrix.close());
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,chat,notifications,automation,models,copilot",
+    WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
+  const admin = await site.person("ada", "owner"), reviewer = await site.person("bob", "member"), colleague = await site.person("carol", "member");
+  const ok = async (id: string, input: object, who = admin) => {
+    const out = await site.capability(id, input, who);
+    assert.equal(out.status, 200, id + ": " + JSON.stringify(out.body));
+    return out.body;
+  };
+  const { account, credential } = await ok("identity.serviceaccount.create", { name: "Atlas", responsible: "bob", purpose: "Post reviewed announcements" });
+  const room = await ok("chat.conversation.create", { kind: "space", name: "All hands", people: ["bob", "carol"] });
+  const other = await ok("chat.conversation.create", { kind: "space", name: "Other space", people: ["bob", "carol"] });
+  const grant = { account: account.id, conversation: room.id, enabled: true };
+  assert.equal((await site.capability("chat.announcement.publisher", grant, colleague)).status, 403);
+  await ok("chat.announcement.publisher", grant);
+  const signedIn = await site.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret });
+  assert.equal(signedIn.status, 200);
+  const service = bearer(signedIn.body.access_token);
+  const personal = await ok("drive.folder.create", { name: "Private colleague folder" }, colleague);
+  for (const [id, args] of [
+    ["drive.file.read", { id: personal.id }],
+    ["chat.message.list", { conversation: room.id }],
+    ["chat.message.send", { conversation: room.id, text: "Direct publication is unavailable" }],
+  ] as const) assert.ok([403, 404].includes((await site.capability(id, args, service)).status), id);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const hold = Promise.withResolvers<void>(), arrived = Promise.withResolvers<void>();
+  const occupied = "Keep this synthetic writer slot busy.";
+  const withdrawn = "This queued goal must never reach the provider.";
+  const model = await startModelStub({ async onChat(prompt: string) {
+    if (prompt.includes(occupied)) { arrived.resolve(); await hold.promise; }
+  } });
+  t.after(() => model.close());
+  await site.database.accounts.addAdministrator("ada@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("ada@example.com", "ada");
+  const connection = await ok("models.connection.create", { preset: "openai-compatible", name: "Organization writer", limits: { concurrency: 1, timeoutMs: 20_000 }, address: model.url, key: model.key });
+  assert.equal((await ok("models.connection.test", { id: connection.id })).ok, true);
+  await ok("models.default.set", { kind: "chat", model: { connection: connection.id, model: "gpt-4.1" } });
+  assert.deepEqual(await turnOnWithDefaults((id, args) => site.capability(id, args, admin), ["automation.aiSteps"]), ["automation.aiSteps"]);
+  const { templates }: FlowDiscover = await ok("automation.template.list", {});
+  const template = templates.find(template => template.id === "addressed-announcement")?.definition;
+  assert.ok(template);
+  function definition(space: string) {
+    const def: FlowDocument = structuredClone(template!);
+    const review = def.do[1].announcement;
+    assert.ok("call" in review);
+    review.with = { ...review.with, conversation: space };
+    return def;
+  }
+  const create = async (def: FlowDocument) => ok("automation.flow.create", { definition: def });
+  const enabled = async (id: string, revision: number) => ok("automation.flow.turnon", { id, revision, serviceAccount: account.id });
+  const unrelated = "The other person privately wrote cobalt-13894.";
+  await ok("chat.message.send", { conversation: room.id, text: unrelated });
+  const malformed = definition(room.id);
+  malformed.do.push(structuredClone(malformed.do[0]));
+  const general = await create(malformed);
+  assert.notEqual((await site.capability("automation.flow.turnon", { id: general.id, revision: general.draftRevision, serviceAccount: account.id }, admin)).status, 200);
+  const flow = await create(definition(room.id));
+  assert.notEqual((await site.capability("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, admin)).status, 200);
+  await enabled(flow.id, flow.draftRevision);
+  const offers = async (conversation = room.id) => (await ok("chat.conversation.get", { conversation }, colleague)).mentionableOrganizationAgents as { id: string; name: string }[];
+  const [agent] = await offers();
+  assert.equal(agent?.name, "Atlas");
+  assert.notEqual(agent.id, account.id);
+  assert.deepEqual(await offers(other.id), []);
+  const goal = "Please summarize the private project brief in Drive.";
+  const draft = "I can only read your addressed message. Please paste the information you want summarized.";
+  const script = await fetch(model.url.replace(/\/v1\/?$/, "") + "/stub/script", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "gpt-4.1", responses: Array.from({ length: 6 }, () => ({ text: JSON.stringify({ text: draft }) })) }) });
+  assert.ok(script.ok);
+  const selected = (id: string, conversation = room.id, address = agent.id) => ({ id, conversation, text: "@Atlas " + goal, mentions: [
+    { ref: { kind: "organizationAgent", id: address, resource: { workspace: "default", type: "chat.conversation", id: conversation } }, start: 0, length: 6 },
+  ] });
+  const manual = { id: flow.id, mode: "live", input: { goal } };
+  for (const who of [colleague, admin]) assert.notEqual((await site.capability("automation.flow.run", manual, who)).status, 200);
+  const mcp = (await site.mcp("tools/call", { name: "automation_flow_run", arguments: manual }, admin)).body;
+  assert.ok(mcp.error || mcp.result.isError);
+  await ok("chat.message.send", { conversation: room.id, text: "@Atlas This is ordinary text." }, colleague);
+  assert.notEqual((await site.capability("chat.message.send", selected("wrong-space", other.id), colleague)).status, 200);
+  const program = await site.app("Carol's assistant", colleague, "read write");
+  const delegated = await site.capability("chat.message.send", selected("delegated-goal"), program.headers);
+  if (await site.confirm(delegated.body, colleague)) assert.notEqual((await site.capability("chat.message.send", selected("delegated-goal"), program.headers)).status, 200);
+  else assert.notEqual(delegated.status, 200);
+  const runs = async (): Promise<FlowRunView[]> => ok("automation.run.list", { flow: flow.id, format: "document" });
+  const messages = async () => (await ok("chat.message.list", { conversation: room.id }, colleague)).messages.filter((m: { sender: { organizationAgent?: boolean } }) => m.sender.organizationAgent);
+  async function review() {
+    const end = Date.now() + 20_000;
+    do {
+      const list: FlowDecision[] = await ok("automation.decision.list", {}, reviewer);
+      const next = list.find(entry => entry.flow === flow.id && entry.state === "pending");
+      if (next) return next;
+      const failed = (await runs()).find(run => run.state === "failed");
+      if (failed) assert.fail(JSON.stringify(await ok("automation.run.get", { id: failed.id })));
+      await wait(50);
+    } while (Date.now() < end);
+    assert.fail("The addressed goal did not reach the responsible reviewer.");
+  }
+  async function ended(id: string) {
+    const until = Date.now() + 20_000;
+    do {
+      const run: FlowRunView = await ok("automation.run.get", { id });
+      if (["done", "failed", "cancelled"].includes(run.state)) return run;
+      await wait(50);
+    } while (Date.now() < until);
+    assert.fail("The addressed goal did not finish.");
+  }
+  const original = selected("employee-goal-1");
+  await ok("chat.message.send", original, colleague);
+  await ok("chat.message.send", original, colleague);
+  const decision = await review();
+  assert.equal(decision.requirePerson, true);
+  assert.deepEqual(decision.approvers.map(person => person.id), ["bob"]);
+  assert.ok(decision.message.endsWith(draft));
+  assert.deepEqual(await messages(), []);
+  assert.notEqual((await site.capability("automation.decision.answer", { id: decision.id, approved: true }, colleague)).status, 200);
+  await ok("automation.decision.answer", { id: decision.id, approved: true }, reviewer);
+  assert.equal((await ended(decision.run)).state, "done");
+  assert.deepEqual((await messages()).map((m: { text: string; sender: { id: string } }) => [m.sender.id, m.text]), [[account.id, draft]]);
+  assert.equal((await runs()).length, 1);
+  const requests = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string; tools: string[]; messages: { content: string }[] }[];
+  const writing = requests.filter(r => r.path === "/v1/chat/completions" && r.messages.some(m => m.content.includes(goal)));
+  assert.equal(writing.length, 1);
+  assert.deepEqual(writing[0].tools, []);
+  const prompt = writing[0].messages.map(m => m.content).join("\n");
+  assert.ok(prompt.includes("cannot read that source"));
+  assert.ok(!prompt.includes(unrelated) && !prompt.includes(personal.id) && !prompt.includes(room.id));
+  const second = selected("employee-goal-2");
+  await ok("chat.message.send", second, colleague);
+  const pending = await review();
+  await ok("chat.message.edit", { conversation: room.id, message: second.id, text: "The employee withdrew that goal." }, colleague);
+  await ok("automation.decision.answer", { id: pending.id, approved: true }, reviewer);
+  assert.equal((await ended(pending.run)).state, "failed");
+  assert.equal((await messages()).length, 1);
+  const history = await site.capability("automation.run.get", { id: decision.run }, service);
+  assert.equal(history.status, 200);
+  assert.ok(!JSON.stringify(history.body).includes(goal) && !JSON.stringify(history.body).includes(draft), "the service token cannot read the private goal through run history");
+
+  const before = new Set((await runs()).map(run => run.id));
+  await ok("chat.message.send", { ...selected("slot-holder"), text: "@Atlas " + occupied }, colleague);
+  try {
+    await arrived.promise;
+    await ok("chat.message.send", { ...selected("withdrawn"), text: "@Atlas " + withdrawn }, colleague);
+    const until = Date.now() + 10_000;
+    const waiting = () => site.database.work.tasks.list({ workspace: "default", queue: "models." + connection.id, states: ["queued"], limit: 5 });
+    while (!(await waiting()).length && Date.now() < until) await wait(25);
+    assert.ok((await waiting()).length, "the second model work is already in the occupied provider queue");
+    await ok("chat.message.edit", { conversation: room.id, message: "withdrawn", text: "The employee withdrew this before the provider call." }, colleague);
+  } finally { hold.resolve(); }
+  const recent = (await runs()).filter(run => !before.has(run.id));
+  assert.equal(recent.length, 2);
+  const active = await reviewForNew();
+  async function reviewForNew() {
+    const until = Date.now() + 10_000;
+    while (Date.now() < until) {
+      const list: FlowDecision[] = await ok("automation.decision.list", {}, reviewer);
+      const review = list.find(d => recent.some(run => run.id === d.run) && d.state === "pending");
+      if (review) return review;
+      await wait(40);
+    }
+    assert.fail("The worker occupying the slot did not finish.");
+  }
+  await ok("automation.decision.answer", { id: active.id, approved: false }, reviewer);
+  for (const run of recent) assert.equal((await ended(run.id)).state, run.id === active.run ? "done" : "failed");
+  const afterQueue = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json();
+  assert.ok(!JSON.stringify(afterQueue).includes(withdrawn), "the provider never received the withdrawn goal");
+
+  const duplicate = await create(definition(room.id));
+  await enabled(duplicate.id, duplicate.draftRevision);
+  assert.deepEqual(await offers(), [], "ambiguous same-service bindings are unavailable");
+  await ok("automation.flow.turnoff", { id: duplicate.id });
+  const otherService = (await ok("identity.serviceaccount.create", { name: "ATLAS", responsible: "ada", purpose: "Review other goals" })).account;
+  await ok("chat.announcement.publisher", { ...grant, account: otherService.id });
+  await ok("automation.flow.turnon", { id: duplicate.id, revision: duplicate.draftRevision, serviceAccount: otherService.id });
+  assert.deepEqual(await offers(), [], "two differently owned services with visually equivalent names cannot be confused");
+  await ok("automation.flow.turnoff", { id: duplicate.id });
+  await ok("automation.flow.turnoff", { id: flow.id });
+  await enabled(flow.id, flow.draftRevision);
+  const [next] = await offers();
+  assert.notEqual(next.id, agent.id, "a fresh activation cannot spend an older address");
+  assert.notEqual((await site.capability("chat.message.send", selected("stale-address"), colleague)).status, 200);
+  await ok("chat.announcement.publisher", { ...grant, enabled: false });
+  assert.deepEqual(await offers(), []);
+});

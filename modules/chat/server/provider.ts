@@ -28,6 +28,8 @@ export interface ProviderMessage {
   meeting?: MeetingCard;
   /** The provider's event of the thread's root, for a reply. */
   root?: string;
+  /** The original event explicitly quoted by this reply, independently of the thread root. */
+  quote?: string;
   /** A voice message: its recording in the provider's media store, and what a player draws of it (VOI-033). */
   voice?: ProviderVoice;
 }

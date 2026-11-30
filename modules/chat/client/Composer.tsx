@@ -1,5 +1,5 @@
-import { CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
-import { EVERYONE, MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
+import { quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
+import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -9,12 +9,16 @@ import { capability, provideSurface } from "@open-workspace/client-core/surface"
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
 import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
+import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
-import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
+import { formatSelection } from "./formatting";
+import { MessageText } from "./Text";
 import type { ChatStorage, MicrophoneSends } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
@@ -38,13 +42,15 @@ const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 interface Attached { id: string; name: string; uploading?: boolean }
 interface MentionOption extends ChatPerson { kind: "person" | "connector" | "everyone"; detail?: string; disabled?: boolean }
 
-export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
+export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
   workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
-  editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
+  quotePick?: { message: ChatMessage }; editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   label: string; placeholder: string;
 }) {
   const t = useT();
   const [composing, setComposing] = useState(() => readDraft(drafts.get(conversation.id, thread)));
+  const [quoteId, setQuoteId] = useState(() => drafts.get(conversation.id, thread)?.quote);
+  const [quotePreview, setQuotePreview] = useState<MessageQuote>();
   const [edited, setEdited] = useState<{ id: string; draft: ComposerDraft }>();
   const writing = editing ? edited?.id === editing.id ? edited.draft : editMessage(editing) : composing;
   const { text, picked } = writing;
@@ -75,6 +81,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     return () => { live = false; };
   }, [checksModel]);
   const pickerId = useId();
+  const toolbarId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const currentDraft = useRef(composing);
@@ -114,7 +121,21 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     setMention(undefined);
     if (editing) field.current?.focus();
   }, [editing?.id]);
-  useEffect(() => { drafts.set(conversation.id, thread, composing); }, [drafts, composing, conversation.id, thread]);
+  useEffect(() => {
+    if (!quotePick) return;
+    setQuoteId(quotePick.message.id);
+    setQuotePreview(quoteOf(quotePick.message));
+    field.current?.focus();
+  }, [quotePick]);
+  useEffect(() => {
+    if (!quoteId) return;
+    let here = true;
+    void chatApi.message(conversation.id, quoteId).then(source => {
+      if (here) setQuotePreview(quoteOf(source));
+    }, () => { if (here) setQuotePreview({ state: "unavailable" }); });
+    return () => { here = false; };
+  }, [conversation.id, quoteId]);
+  useEffect(() => { drafts.set(conversation.id, thread, { ...composing, ...(quoteId && { quote: quoteId }) }); }, [drafts, composing, conversation.id, thread, quoteId]);
   // The field grows with what is written, up to a third of the window.
   useEffect(() => {
     const element = field.current;
@@ -173,12 +194,21 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     });
   }
 
-  function wrap(mark: string) {
+  const selectionAfterFormat = useRef<{ start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const range = selectionAfterFormat.current;
+    if (!range || !field.current) return;
+    selectionAfterFormat.current = undefined;
+    field.current.focus();
+    field.current.setSelectionRange(range.start, range.end, range.direction);
+  }, [text]);
+  function wrap(mark: InlineMark) {
     const element = field.current!;
-    const { selectionStart: start, selectionEnd: end } = element;
-    write(replaceText(replaceText(writing, end, end, mark), start, start, mark));
+    const result = formatSelection(writing, element.selectionStart, element.selectionEnd, mark);
+    if (!result) return;
+    selectionAfterFormat.current = { start: result.start, end: result.end, direction: element.selectionDirection };
+    write(result.draft);
     setMention(undefined);
-    requestAnimationFrame(() => { element.focus(); element.setSelectionRange(start + mark.length, end + mark.length); });
   }
   function listify(ordered: boolean) {
     const element = field.current!;
@@ -238,7 +268,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     return {
       text: text.trim() ? text : "", mentions, ...(everyone ? { everyone: true } : {}),
       ...(attached.length ? { files: attached.filter((entry) => !entry.uploading).map((entry) => entry.id) } : {}),
-      ...(meeting ? { meeting } : {}), ...(thread ? { thread } : {}),
+      ...(meeting ? { meeting } : {}), ...(thread ? { thread } : {}), ...(!editing && quoteId && { quote: quoteId }),
     };
   }
   const empty = !text.trim() && !attached.length && !meeting;
@@ -296,6 +326,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     drafts.clear(conversation.id, thread);
     try {
       await onSend(draft);
+      setQuoteId(current => current === draft.quote ? undefined : current);
     } catch (failure) {
       if (failure instanceof CapabilityRefusal) {
         // Refused for a reason the sender can act on: the text comes back to the field.
@@ -312,6 +343,17 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // While the microphone listens, Enter and Escape end the listening and are the voice input's: it has taken the key already.
     if (isComposing(event) || event.defaultPrevented) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+      const key = event.key.toLowerCase();
+      if (key === "b" || key === "i") {
+        event.preventDefault();
+        if (!event.repeat) {
+          setFormatting(true);
+          wrap(key === "b" ? "*" : "_");
+        }
+        return;
+      }
+    }
     if (mention && options.length) {
       const count = options.length;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -342,7 +384,12 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     {voiceMessages && <small>{voiceMessages}</small>}
   </label>;
 
+  const preview = formatting && text.trim() ? draftOf() : undefined;
   return <div className={`ch-composer ${editing ? "editing" : ""}`}>
+    {!editing && quoteId && <div className="ch-draft-quote">
+      {quotePreview && <Quote quote={quotePreview} conversation={conversation.id} me={me}/>}
+      <button type="button" aria-label={t("chat.quote.cancel")} onClick={() => { setQuoteId(undefined); setQuotePreview(undefined); field.current?.focus(); }}><X size={16}/></button>
+    </div>}
     {editing && <div className="ch-editing">{t("chat.editingMessage")}<button type="button" onClick={onCancelEdit}>{t("chat.cancel")}</button></div>}
     {mention && options.length > 0 && <div className="ch-mentions" role="listbox" id={pickerId} aria-label={t("chat.mentionSomeone")}>
       {options.map((option, index) => {
@@ -360,9 +407,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       })}
     </div>}
     <div className="ch-field">
-      {formatting && <div className="ch-format" role="toolbar" aria-label={t("chat.formatting")}>
-        <button type="button" aria-label={t("chat.bold")} title={t("chat.bold")} onClick={() => wrap("*")}><Bold size={18}/></button>
-        <button type="button" aria-label={t("chat.italic")} title={t("chat.italic")} onClick={() => wrap("_")}><Italic size={18}/></button>
+      {formatting && <div id={toolbarId} className="ch-format" role="toolbar" aria-label={t("chat.formatting")}>
+        <button type="button" aria-label={t("chat.bold")} aria-keyshortcuts="Control+B Meta+B" title={`${t("chat.bold")} (${shortcutText("Mod+B")})`} onClick={() => wrap("*")}><Bold size={18}/></button>
+        <button type="button" aria-label={t("chat.italic")} aria-keyshortcuts="Control+I Meta+I" title={`${t("chat.italic")} (${shortcutText("Mod+I")})`} onClick={() => wrap("_")}><Italic size={18}/></button>
         <button type="button" aria-label={t("chat.strikethrough")} title={t("chat.strikethrough")} onClick={() => wrap("~")}><Strikethrough size={18}/></button>
         <button type="button" aria-label={t("chat.code")} title={t("chat.code")} onClick={() => wrap("`")}><Code size={18}/></button>
         <button type="button" aria-label={t("chat.bulletedList")} title={t("chat.bulletedList")} onClick={() => listify(false)}><List size={18}/></button>
@@ -383,6 +430,10 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           suggest(value, selectionStart);
         }} onKeyDown={keyDown} onPaste={pasted}
         onSelect={(event) => suggest(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)}/>
+      {preview && <section className="ch-format-preview" aria-label={t("chat.formatPreview")}>
+        <small>{t("chat.formatPreview")}</small>
+        <MessageText text={preview.text} mentions={preview.mentions ?? []} everyone={preview.everyone ?? false} people={new Map(people.map((person) => [person.id, person]))} me={me}/>
+      </section>}
       <div className="ch-tools" data-empty={empty}>
         <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
           <button type="button" onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
@@ -390,7 +441,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
             onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
         </Popover>
-        <button type="button" className={formatting ? "on" : ""} aria-pressed={formatting} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={20}/></button>
+        <button type="button" className={`ch-format-toggle${formatting ? " on" : ""}`} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={20}/><span>{t("chat.format")}</span></button>
         <span className="ch-emoji-holder">
           <button type="button" aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={20}/></button>
           {emoji && <EmojiPicker onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
@@ -399,7 +450,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         <button type="button" aria-label={t("chat.addFromDrive")} title={t("chat.addFromDrive")} onClick={() => setPicking(true)}><HardDrive size={20}/></button>
         {!editing && <Suspense fallback={null}>
           {records
-            ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={onVoice}>{choice}</VoiceRecorder>
+            ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => { await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) }); setQuoteId(current => current === quoteId ? undefined : current); }}>{choice}</VoiceRecorder>
             : <VoiceInput key={typedSends} use={CHAT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})} {...(conversation.encrypted ? { encrypted: true } : {})}>{choice}</VoiceInput>}
         </Suspense>}
         <span className="ch-grow"/>

@@ -51,6 +51,39 @@ test("AT-20: without a message server Chat says it is not set up, and the files 
   await expect(page.getByRole("navigation", { name: "Drive" })).toBeVisible();
 });
 
+test("CHAT-014: quote in reply stays in the selected timeline and follows edits and removal", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Quotes ${Date.now()}`, people: [ids.grace] });
+  const original = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "First agenda" });
+  await openConversation(grace, room.id);
+  const source = timeline(grace).locator(`[id="message-${original.id}"]`);
+  async function quote(row: Locator) {
+    await row.hover();
+    await row.getByRole("button", { name: "More options" }).click();
+    await row.getByRole("button", { name: "Quote in reply" }).click();
+  }
+  await quote(source);
+  await grace.reload();
+  await expect(grace.getByRole("button", { name: "Remove quote" })).toBeVisible();
+  await expect(grace.locator(".ch-draft-quote")).toContainText("First agenda");
+  await send(grace, "Noted for tomorrow.");
+  const reply = message(timeline(grace), "Noted for tomorrow.");
+  await expect(reply.getByRole("link", { name: /First agenda/ })).toHaveAttribute("href", new RegExp(original.id + "$"));
+  await expect(thread(grace)).toHaveCount(0);
+  await call(ada, "chat.message.edit", { conversation: room.id, message: original.id, text: "Updated agenda" });
+  await expect(reply.getByRole("link", { name: /Updated agenda/ })).toBeVisible();
+  await source.hover();
+  await source.getByRole("button", { name: "Reply in thread" }).click();
+  const pane = thread(grace);
+  await send(grace, "Inside this thread", "Reply in thread");
+  await quote(message(pane, "Inside this thread"));
+  await send(grace, "Only in the thread", "Reply in thread");
+  await expect(message(pane, "Only in the thread").getByRole("link", { name: /Inside this thread/ })).toBeVisible();
+  await expect(timeline(grace).getByText("Only in the thread", { exact: true })).toHaveCount(0);
+  await call(ada, "chat.message.remove", { conversation: room.id, message: original.id });
+  await expect(reply.getByText("Quoted message unavailable")).toBeVisible();
+});
+
 test("GAT-24: confirming an input-method candidate keeps the Chat draft until the next Enter", async () => {
   const [, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Composition ${Date.now()}`, people: [ids.grace] });
@@ -114,8 +147,21 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   // Grace sees it live, opens the thread beside the timeline and answers; each sees the other's replies in order.
   await openConversation(grace, room);
   await expect(message(timeline(grace), "Ship on Friday?")).toBeVisible();
-  await message(timeline(grace), "Ship on Friday?").hover();
-  await message(timeline(grace), "Ship on Friday?").getByRole("button", { name: "Reply in thread" }).click();
+  const root = message(timeline(grace), "Ship on Friday?");
+  const otherRoot = message(timeline(ada), "Ship on Friday?");
+  const ownBubble = otherRoot.locator(".ch-bubble");
+  const receivedBubble = root.locator(".ch-bubble");
+  await expect(ownBubble).toHaveCSS("border-end-end-radius", "4px");
+  await expect(receivedBubble).toHaveCSS("border-end-start-radius", "4px");
+  expect((await ownBubble.boundingBox())!.x).toBeGreaterThan((await receivedBubble.boundingBox())!.x);
+  await root.focus();
+  const like = root.getByRole("button", { name: "React with 👍" });
+  await like.press("Enter");
+  await expect(otherRoot.getByRole("button", { name: "👍 1" })).toBeVisible();
+  await expect(like).toHaveAttribute("aria-pressed", "true");
+  await like.press("Space");
+  await expect(otherRoot.getByRole("button", { name: "👍 1" })).toHaveCount(0);
+  await root.getByRole("link", { name: "Reply", exact: true }).press("Enter");
   await expect(thread(grace)).toBeVisible();
   await send(grace, "Yes, after the review", "Reply in thread");
   await expect(message(timeline(ada), "Ship on Friday?").getByRole("link", { name: /1 reply/ })).toBeVisible();
@@ -721,6 +767,71 @@ test("Chat's capabilities answer over HTTP and to MCP clients, and its events re
   expect((await tool(grace, "chat_unread_get", {})).conversations).toBeGreaterThanOrEqual(0);
 });
 
+test("CHAT-010: keyboard formatting previews the selected words, edits a message and carries into a thread reply", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Formatting ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  const preview = ada.getByRole("region", { name: "Message preview" });
+  await box.fill("请检查明天的清单");
+  await box.press("ControlOrMeta+a");
+  await box.press("ArrowLeft");
+  await box.press("ArrowRight");
+  await box.press("Shift+ArrowRight");
+  await box.press("Shift+ArrowRight");
+  await box.press("ControlOrMeta+b");
+  await expect(preview.locator("strong")).toHaveText("检查");
+  await box.press("Enter");
+  await openConversation(grace, room.id);
+  await expect(message(timeline(grace), "请检查明天的清单").locator("strong")).toHaveText("检查");
+
+  await box.fill("Reviewing");
+  await box.press("ControlOrMeta+a");
+  await box.press("ArrowLeft");
+  for (let key = 0; key < 6; key++) await box.press("Shift+ArrowRight");
+  await ada.getByRole("toolbar", { name: "Formatting options" }).getByRole("button", { name: "Bold", exact: true }).click();
+  await expect(preview.locator("strong")).toHaveText("Review");
+  await box.press("Enter");
+  await expect(message(timeline(grace), "Reviewing").locator("strong")).toHaveText("Review");
+
+  await box.fill("Review soon");
+  for (let key = 0; key < 4; key++) await box.press("Shift+ArrowLeft");
+  await box.press("ControlOrMeta+b");
+  await expect(preview.locator("strong")).toHaveText("soon");
+  const bold = ada.getByRole("toolbar", { name: "Formatting options" }).getByRole("button", { name: "Bold", exact: true });
+  await expect(bold).toHaveAttribute("aria-keyshortcuts", "Control+B Meta+B");
+  await bold.click();
+  await expect(box).toHaveValue("Review soon");
+  await expect(box).toBeFocused();
+  await expect(preview.locator("strong")).toHaveCount(0);
+  await box.press("ControlOrMeta+i");
+  await expect(preview.locator("em")).toHaveText("soon");
+  await box.press("Enter");
+
+  await openConversation(grace, room.id);
+  await expect(message(timeline(grace), "Review soon").locator("em")).toHaveText("soon");
+  const sent = message(timeline(ada), "Review soon");
+  await sent.hover();
+  await sent.getByRole("button", { name: "Edit", exact: true }).click();
+  await box.press("ControlOrMeta+a");
+  await box.press("Backspace");
+  await ada.keyboard.insertText("Review today");
+  for (let key = 0; key < 5; key++) await box.press("Shift+ArrowLeft");
+  await box.press("ControlOrMeta+b");
+  await box.press("Enter");
+  const edited = message(timeline(grace), "Review today");
+  await expect(edited.locator("strong")).toHaveText("today");
+  await edited.hover();
+  await edited.getByRole("button", { name: "Reply in thread" }).click();
+  const reply = thread(grace).getByRole("textbox", { name: "Reply in thread", exact: true });
+  await reply.fill("Needs review");
+  await reply.press("ControlOrMeta+a");
+  await reply.press("ControlOrMeta+i");
+  await expect(thread(grace).getByRole("region", { name: "Message preview" }).locator("em")).toHaveText("Needs review");
+  await reply.press("Enter");
+  await expect(message(thread(grace), "Needs review").locator("em")).toHaveText("Needs review");
+});
+
 test("CHAT-011: only mentions chosen in the composer survive drafting, formatting, copying text and editing", async () => {
   const [hedy, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `References ${Date.now()}`, people: [ids.grace, ids.hedy] });
@@ -785,7 +896,7 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   await select(last, last + name.length);
   await ada.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ada.url()).origin });
   await ada.evaluate((value) => navigator.clipboard.writeText(value), name);
-  await box.press("Control+v");
+  await box.press("ControlOrMeta+v");
   await expect(box).toHaveValue(marked);
   await select(first + 1, first + 1 + name.length);
   await box.press("Backspace");
@@ -816,7 +927,7 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   await box.press("End");
   await box.press("x");
   await expect(box).toHaveValue(name + "x");
-  await box.press("Control+z");
+  await box.press("ControlOrMeta+z");
   await expect(box).toHaveValue(name);
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
   const expected = [{ ref: personRef(ids.grace, room.id), start: 0, length: 13 }];
@@ -829,9 +940,9 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   await mine.getByRole("button", { name: "Edit", exact: true }).click();
   await box.press("End");
   await box.press("y");
-  await box.press("Control+z");
+  await box.press("ControlOrMeta+z");
   await expect(box).toHaveValue(name);
-  await box.press("Control+Shift+z");
+  await box.press("ControlOrMeta+Shift+z");
   await expect(box).toHaveValue(name + "y");
   await ada.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(stored).toMatchObject({ text: name + "y", mentions: expected });

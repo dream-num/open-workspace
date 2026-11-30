@@ -118,6 +118,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-conversation-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .ch-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ch-timeline { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 16px; }
+.ch-timeline.thread { padding-top: 24px; }
 .ch-older { display: block; margin: 8px auto; padding: 6px 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); }
 .ch-day, .ch-unread-line { display: flex; align-items: center; gap: 12px; margin: 16px 24px 8px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
 .ch-day::before, .ch-day::after, .ch-unread-line::before, .ch-unread-line::after { content: ""; flex: 1; border-top: 1px solid var(--ow-color-divider-subtle); }
@@ -135,6 +136,14 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-body { min-width: 0; }
 .ch-head { display: flex; align-items: baseline; gap: 8px; }
 .ch-name { font-weight: var(--ow-font-weight-medium); }
+.ch-message.own { grid-template-columns: minmax(0, 1fr); }
+.ch-message.own > .ch-gutter { display: none; }
+.ch-message.own > .ch-body { justify-self: end; max-width: 100%; }
+.ch-message.own .ch-head, .ch-message.own .ch-reactions { justify-content: flex-end; }
+.ch-bubble { width: fit-content; max-width: 100%; padding: 8px 12px; border-radius: var(--ow-radius-20); border-end-start-radius: var(--ow-radius-4); background: var(--ow-color-surface-tonal); }
+.ch-message.own .ch-bubble { margin-inline-start: auto; border-radius: var(--ow-radius-20); border-end-end-radius: var(--ow-radius-4); background: var(--ow-color-primary-container); }
+.ch-message:not(.own) .ch-actions { inset-inline: min(76px, 12%) auto; }
+.ch-message:not(.own) .ch-actions .ch-emoji { inset-inline: 0 auto; }
 .ch-head time { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-text { overflow-wrap: anywhere; }
 .ch-text p { white-space: pre-wrap; }
@@ -163,14 +172,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-state { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-state.failed { color: var(--ow-color-error); }
 .ch-state button { padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); text-decoration: underline; }
-.ch-actions { position: absolute; top: -12px; right: 24px; display: none; align-items: center; gap: 2px; padding: 2px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.ch-actions { position: absolute; top: -22px; inset-inline-end: 12px; display: none; max-width: calc(100% - 16px); flex-wrap: wrap; align-items: center; padding: 0 4px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
 .ch-message:hover .ch-actions, .ch-message:focus-within .ch-actions { display: flex; }
-.ch-actions > button { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-actions > button { display: grid; place-items: center; width: 28px; height: var(--ow-control-height-28); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-actions > button[aria-pressed="true"] { background: var(--ow-color-primary-container); }
 .ch-actions > button:hover { background: var(--ow-color-state-hover); }
 .ch-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .ch-reactions button { display: inline-flex; align-items: center; gap: 4px; height: var(--ow-control-height-24); padding: 0 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
 .ch-reactions button.mine { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
 .ch-thread-summary { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 4px 8px 4px 4px; border-radius: var(--ow-radius-16); color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.ch-first-reply { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .ch-thread-summary:hover { background: var(--ow-color-primary-hover); }
 .ch-repliers { display: inline-flex; }
 .ch-repliers > * + * { margin-left: -6px; }
@@ -212,6 +223,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-format { border-bottom: 1px solid var(--ow-color-divider-subtle); }
 .ch-format button, .ch-tools > button, .ch-emoji-holder > button { display: grid; place-items: center; width: 36px; height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
 .ch-format button:hover, .ch-tools > button:hover:not(:disabled), .ch-tools > button.on { background: var(--ow-color-state-hover-variant); }
+.ch-field { container-type: inline-size; }
+.ch-tools > .ch-format-toggle { display: inline-flex; justify-content: center; }
+.ch-format-toggle span { display: none; }
+@container (min-width: 420px) {
+  .ch-tools > .ch-format-toggle { gap: 4px; width: auto; padding-inline: 8px; border-radius: var(--ow-radius-12); }
+  .ch-format-toggle span { display: inline; }
+}
+.ch-format-preview { margin: 0 12px 4px; padding: 6px 8px; max-height: 18vh; overflow: auto; border-inline-start: 2px solid var(--ow-color-outline); }
+.ch-format-preview small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-format-preview .ch-text p { margin: 0; }
 .ch-grow { flex: 1; }
 .ch-tools .ch-send { color: var(--ow-color-primary); }
 /* The microphone (V3, docs/ui/chat.md "Voice messages"): the shared voice input, or the recorder of voice messages, laid out as
@@ -312,7 +333,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-unavailable a { color: var(--ow-color-primary); }
 
 /* Forward previews preserve the message and protected links at phone widths. */
-.ch-actions > .ch-forward-options .popover-trigger { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-actions > .ch-forward-options .popover-trigger { display: grid; place-items: center; width: 28px; height: var(--ow-control-height-28); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
 .ch-forward-options .popover-items { min-width: 183px; border-radius: var(--ow-radius-16); padding-block: 8px; }
 .ch-forward-options .popover-items button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--ow-control-height-32); padding: 6px 12px; }
 .ch-forward-icon { transform: scaleX(-1); }
@@ -426,3 +447,11 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-dialog.ch-find { min-height: min(520px, calc(100vh - 32px)); }
 .ch-find .pp-popup { position: static; width: 100%; max-width: none; max-height: 392px; margin-top: 4px; box-shadow: none; }
 .ch-find .dialog-actions { margin-top: auto; }
+
+.ch-quote { position: relative; margin: 2px; padding: 10px 10px 10px 30px; border-radius: 18px 18px 8px 8px; background: var(--ow-color-surface); font-size: var(--ow-font-size-14); line-height: 20px; overflow-wrap: anywhere; }
+.ch-quote::before { content: "“"; position: absolute; inset-inline-start: 10px; color: var(--ow-color-primary); font-size: 22px; }
+.ch-quote a { color: inherit; text-decoration: none; }
+.ch-quote a:hover { text-decoration: underline; }
+.ch-quote b, .ch-quote span { display: block; }
+.ch-draft-quote { display: flex; align-items: flex-start; }
+.ch-draft-quote .ch-quote { flex: 1; }

@@ -22,6 +22,7 @@ import { accountsServer, type Headers } from "./testing.ts";
 interface ConversationView { id: string; encrypted?: boolean; voiceMessageSeconds: number; may: { voiceMessage: { allowed: boolean } } }
 interface ChatMessage {
   id: string; text: string; thread?: string; edited?: number; sender: { id: string }; replies?: { replies: number };
+  quote?: { state: string; message?: string; text?: string; kind?: string };
   voice?: { seconds: number; mediaType: string; size: number; waveform: number[]; transcript: string };
 }
 
@@ -200,12 +201,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await ok<{ results: ChatMessage[] }>("chat.message.search", { query: "slides" }, mei)).results, []);
 
     // It is replied to in a thread, by text and by a voice message an MCP client sends.
-    await ok("chat.message.send", { conversation: space.id, thread: sent.id, text: "I will bring the projector" }, ada);
+    const typedReply = await ok<ChatMessage>("chat.message.send", { conversation: space.id, thread: sent.id, quote: sent.id, text: "I will bring the projector" }, ada);
+    assert.deepEqual([typedReply.quote?.message, typedReply.quote?.kind, typedReply.quote?.text], [sent.id, "voice", "The launch slides are ready for Thursday."]);
     await hears("Bring the adapter as well.");
-    const reply = await tool("chat_voice_send", { conversation: space.id, thread: sent.id, audio: wav(1).toString("base64"), mediaType: "audio/wav" }, bob);
+    const reply = await tool("chat_voice_send", { conversation: space.id, thread: sent.id, quote: typedReply.id, audio: wav(1).toString("base64"), mediaType: "audio/wav" }, bob);
     assert.equal(reply.isError, false, reply.text);
     const thread = await ok<{ messages: ChatMessage[]; root?: ChatMessage }>("chat.message.list", { conversation: space.id, thread: sent.id }, grace);
     assert.deepEqual([thread.root?.id, thread.root?.replies?.replies], [sent.id, 2]);
+    assert.deepEqual([thread.messages[1].quote?.message, thread.messages[1].quote?.text], [typedReply.id, "I will bring the projector"]);
     assert.deepEqual(thread.messages.map((message) => [message.sender.id, Boolean(message.voice)]), [["ada", false], ["bob", true]]);
     for (const end = Date.now() + 30_000; ;) {
       const { results } = await ok<{ results: ChatMessage[] }>("chat.message.search", { query: "adapter" }, grace);

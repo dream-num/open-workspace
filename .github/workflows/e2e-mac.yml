@@ -1,64 +1,106 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
+name: Private two-host recovery exercise
 
 on:
   workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
 
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
+permissions:
+  actions: read
+  contents: read
 
 jobs:
-  e2e:
-    name: On-demand Mac browser tests
+  mac:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-n0-two-host-recovery' }}
     runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+    timeout-minutes: 58
     steps:
+      - name: Confirm the Mac and allocate an isolated state directory
+        shell: bash
+        run: |
+          set -eu
+          test "$RUNNER_NAME" = leon_mac
+          test "$(uname -sm)" = 'Darwin arm64'
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/n0-pair.XXXXXX")
+          echo "N0_STATE=$state" >> "$GITHUB_ENV"
+          echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
+          node-version: '24'
       - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - run: node scripts/modules.mjs
+      - name: Prepare an ephemeral SSH identity and private member addresses
+        id: offer
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
-        uses: actions/upload-artifact@v4
+          python3 .private-qualification/pair.py mac
+          echo "file=$N0_STATE/mac-offer.json" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          name: n0-mac-offer
+          path: ${{ steps.offer.outputs.file }}
+          retention-days: 1
+      - name: Receive the port allowlist and public key from the Windows host
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .private-qualification/pair.py receive n0-linux-ports linux-public.json
+      - name: Serve the second joined API and worker until the reviewer completes the workflow
+        run: python3 .private-qualification/pair.py serve
+      - name: Destroy this exercise's temporary identity, ports and API state
+        if: always() && env.N0_STATE != ''
+        run: python3 .private-qualification/pair.py clean
+
+  linux:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-n0-two-host-recovery' }}
+    runs-on: [self-hosted, Linux, X64, ow-linux, ow-meet-win-univer]
+    timeout-minutes: 58
+    steps:
+      - name: Confirm the Windows Linux runner and allocate temporary service state
+        shell: bash
+        run: |
+          set -eu
+          test "$RUNNER_NAME" = win-univer
+          test "$(uname -sm)" = 'Linux x86_64'
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/n0-pair.XXXXXX")
+          echo "N0_STATE=$state" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - run: node scripts/modules.mjs
+      - name: Retrieve the private offer from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .private-qualification/pair.py receive n0-mac-offer mac-offer.json
+      - name: Prepare the isolated PostgreSQL, Stalwart, gateway and first API
+        id: peer
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .private-qualification/pair.py linux
+          python3 .private-qualification/overlay.py
+          setsid bash .private-qualification/director.sh "$N0_STATE" </dev/null > "$N0_STATE/director.log" 2>&1 &
+          echo $! > "$N0_STATE/director-pid"
+          python3 .private-qualification/pair.py wait linux-public.json 200 || { python3 .private-qualification/pair.py report; exit 1; }
+          echo "file=$N0_STATE/linux-public.json" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n0-linux-ports
+          path: ${{ steps.peer.outputs.file }}
+          retention-days: 1
+      - name: Verify failover and one native mailbox delivery after two approval attempts
+        shell: bash
+        run: |
+          python3 .private-qualification/pair.py wait director-status 375 || true
+          python3 .private-qualification/pair.py report
+      - name: Destroy this exercise's ephemeral material and owned services
+        if: always() && env.N0_STATE != ''
+        run: python3 .private-qualification/pair.py clean

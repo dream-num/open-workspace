@@ -185,7 +185,7 @@ export interface RunsOptions {
    * The request service (AP3): where a call the rules ask first about waits for its person's decision. Without it
    * such a call is refused, as the pipeline refuses it.
    */
-  requests?: Pick<Requests, "standing"> & Partial<Pick<Requests, "plan">> & {
+  requests?: Pick<Requests, "standing"> & Partial<Pick<Requests, "plan" | "get">> & {
     decide(context: ExecutionContext, id: string, decision: "approve" | "decline"): Promise<unknown>;
     cancel(context: ExecutionContext, id: string): Promise<unknown>;
   };
@@ -326,7 +326,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   const view = (record: StoredRun, live?: Live): RunView => {
     const ask = live && [...live.asks.values()][0]?.ask;
-    const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, ...shown } = record;
+    const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, steps, ...rest } = record;
+    const shown = { ...rest, steps: steps.map(({ pendingRequest: _request, ...step }) => step) };
     return { ...structuredClone(shown), ...(voiceBlob ? { voiceMessage: true } : {}), ...(context && !("mentionRead" in context) ? { context: structuredClone(context) } : {}), ...(ask ? { ask } : {}) };
   };
   const answerOf = (live: Live) => [...live.texts.values()].filter(Boolean).join("\n\n");
@@ -372,6 +373,29 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     if (record.session.startsWith("mention-")) await requireMentionAccess(run, context, active);
     if (record.session.startsWith("own-") && !inPersonOnly(context)) throw new WorkspaceError("not_found", "There is no such run of yours.");
     return { record: live?.record ?? record, stored: record, ...(live ? { live } : {}) };
+  }
+
+  async function readView(record: StoredRun, live: Live | undefined, context: ExecutionContext): Promise<RunView> {
+    const result = view(record, live);
+    const requests = options.requests;
+    if (record.state !== "waiting" || !requests?.get || !inPersonOnly(context) || context.taskId || context.flowStep) return result;
+    // A stored request ID alone says neither that this employee may decide it nor that it is still waiting.
+    delete result.ask;
+    for (const step of record.steps) {
+      if (step.outcome !== "waiting" || !step.pendingRequest) continue;
+      try {
+        const request = await requests.get(context, step.pendingRequest);
+        if (!request.mayDecide || request.state !== "waiting") continue;
+        result.ask = live?.asks.get(request.id)?.ask ?? {
+          id: request.id, call: step.call, capability: step.capability, effect: step.effect,
+          question: request.message || request.description || step.title, link: request.link,
+        };
+        break;
+      } catch (error) {
+        if (!isWorkspaceError(error) || !["not_found", "forbidden"].includes(error.code)) throw error;
+      }
+    }
+    return result;
   }
 
   /**
@@ -671,6 +695,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(tool.shown === undefined || (live.bounded && tool.capability === "mail.draft.save") ? {} : { input: tool.shown }),
       question: tool.question ?? `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
     };
+    const recorded = live.record.steps.find(entry => entry.call === call);
+    const step: StoredRun["steps"][number] = recorded ?? { call, capability: tool.capability, effect: tool.effect, title: firstSentence(tool.description),
+      target: namesTarget(live.record.target, tool.shown), outcome: "waiting", at: now() };
+    if (!recorded) live.record.steps.push(step);
     return new Promise((resolve) => {
       let settled = false;
       let timer: NodeJS.Timeout | undefined;
@@ -681,8 +709,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         waiters.get(ref.id)?.delete(look);
         if (!waiters.get(ref.id)?.size) waiters.delete(ref.id);
         live.asks.delete(question.id);
-        const step = live.record.steps.find((entry) => entry.call === call);
-        if (step) step.outcome = "running";
+        delete step.pendingRequest;
+        step.outcome = "running";
         emit(live, { type: "answered", ask: question.id, allowed: state === "approved" });
         if (!live.asks.size && !live.stopping) setState(live, "running");
         void save(live);
@@ -706,11 +734,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       live.asks.set(question.id, { ask: question, settle: (allow: boolean) => settle(allow ? "approved" : undefined) });
       if (!waiters.has(ref.id)) waiters.set(ref.id, new Set());
       waiters.get(ref.id)!.add(look);
-      const step = live.record.steps.find((entry) => entry.call === call);
-      if (step) step.outcome = "waiting";
+      step.outcome = "waiting";
+      step.pendingRequest = ref.id;
       setState(live, "waiting");
-      emit(live, { type: "ask", ask: question });
-      void save(live);
+      void save(live).then(() => { if (!settled) emit(live, { type: "ask", ask: question }); });
       signal?.addEventListener("abort", () => settle(undefined), { once: true });
       timer = setTimeout(poll, DECISION_POLL_MS);
       timer.unref?.();
@@ -938,7 +965,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     record.answer = result.answer || answerOf(live);
     record.endedAt = now();
     if (result.error) record.error = result.error;
-    for (const step of record.steps) if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });
+    for (const step of record.steps) {
+      delete step.pendingRequest;
+      if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });
+    }
     await repository.atomically(async (store) => {
       const existing = await store.run(record.workspace, record.id);
       if (!sameTurn(record, existing)) return;
@@ -1235,7 +1265,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
     async read(run: string, context: ExecutionContext) {
       const { record, live } = await own(run, context);
-      return view(record, live);
+      return readView(record, live, context);
     },
 
     async events(run: string, after: number, context: ExecutionContext) {
@@ -1273,11 +1303,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
      */
     async answer(run: string, askId: string, allow: boolean, context: ExecutionContext) {
       const { record, live } = await own(run, context, true);
-      const waiting = live?.asks.get(askId);
-      if (!live || !waiting || !options.requests) throw new WorkspaceError("conflict", "That question is no longer waiting for an answer.");
+      const waiting = record.state === "waiting" && record.steps.some(step => step.outcome === "waiting" && step.pendingRequest === askId);
+      if (!waiting || !options.requests) throw new WorkspaceError("conflict", "That question is no longer waiting for an answer.");
       await options.requests.decide(context, askId, allow ? "approve" : "decline");
       for (const look of waiters.get(askId) ?? []) look();
-      return view(record, live);
+      return readView(record, live, context);
     },
 
     async steer(run: string, text: string, context: ExecutionContext, input?: PromptInput) {
@@ -1362,10 +1392,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (!stored.length) throw new WorkspaceError("not_found", "There is no such mention task.");
         for (const run of stored) await requireMentionAccess(run.id, context);
       }
-      const turns = stored.map((run) => {
+      const turns = await Promise.all(stored.map(run => {
         const live = lives.get(runKey(run.workspace, run.id));
-        return view(live?.record ?? run, live);
-      });
+        return readView(live?.record ?? run, live, context);
+      }));
       return { id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: turns.length, turns };
     },
 
@@ -1499,6 +1529,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         await repository.atomically(async (store) => {
           const current = await store.run(run.workspace, run.id);
           if (!current || current.session !== run.session || current.user !== run.user || endedStates.includes(current.state)) return;
+          for (const step of current.steps) delete step.pendingRequest;
           await store.putRun({ ...current, state, endedAt: task.endedAt ?? now(), ...(task.error && { error: task.error.message }) });
           ended++;
         });

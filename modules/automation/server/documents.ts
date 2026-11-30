@@ -217,8 +217,8 @@ export function documentCapabilities(options: DocumentOptions) {
     const personal = needsPersonalActivation(definition);
     if (personal && serviceAccount) throw new WorkspaceError("invalid_input", "A personal event flow must run as the person turning it on.");
     const review = [...walk(readFlow(definition))].some(node => node.kind === "call" && node.function.split(":")[0] === announcementReviewStep);
-    if (review || taskOwner !== undefined) {
-      if (!serviceAccount || !options.owners) throw new WorkspaceError("invalid_input", "An organization task requires a service account.");
+    if (review || taskOwner !== undefined || flow.service?.reviewActivation) {
+      if (!serviceAccount || !options.owners) throw new WorkspaceError("forbidden", "An organization task must stay under an administrator-appointed service account.");
       await options.owners.appointable(context, taskOwner ?? null);
     }
     const runAs = await principal(context, serviceAccount);
@@ -244,8 +244,10 @@ export function documentCapabilities(options: DocumentOptions) {
     };
     await repository.atomically(async (store) => {
       const active = await store.documentFlow(flow.workspace, id, "update");
+      if (active?.service?.reviewActivation !== flow.service?.reviewActivation || active?.service?.taskOwnerVersion !== flow.service?.taskOwnerVersion)
+        throw new WorkspaceError("conflict", "The task assignment changed while this flow was being enabled. Read it again.");
       const prior = active?.enabledBy?.id === serviceAccount ? active?.service : undefined;
-      if (on.service && (review || taskOwner !== undefined || prior?.reviewActivation)) {
+      if (on.service && (review || taskOwner !== undefined || active?.service?.reviewActivation)) {
         const owner = taskOwner === undefined ? prior?.taskOwner : taskOwner;
         if (active?.enabled && active.activeRevision === revision && prior?.reviewActivation) {
           if (taskOwner !== undefined && (prior.taskOwner ?? null) !== taskOwner)
@@ -301,9 +303,12 @@ export function documentCapabilities(options: DocumentOptions) {
   async function turnOff(id: string, context: ExecutionContext, paused?: DocumentFlow["paused"]): Promise<DocumentFlow> {
     const flow = await repository.documentFlow(context.workspace, id);
     if (!flow) throw new WorkspaceError("not_found", "There is no such flow, or it is not shared with you.");
-    const off: DocumentFlow = { ...flow, enabled: false, ...(paused ? { paused } : {}) };
+    let off: DocumentFlow = flow;
     await options.schedules?.release(flow);
     await repository.atomically(async (store) => {
+      const current = await store.documentFlow(flow.workspace, id, "update");
+      if (!current) throw new WorkspaceError("not_found", "The flow no longer exists.");
+      off = { ...current, enabled: false, ...(paused ? { paused } : {}) };
       await store.putDocumentFlow(off);
       await store.removeTableWatch(flow.workspace, id);
       await options.judgments?.disarm(store, flow.workspace, id);

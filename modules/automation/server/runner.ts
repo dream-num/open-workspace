@@ -206,9 +206,7 @@ export function startRunner(options: RunnerOptions) {
     // An organization's run is the service account's work, whoever of its administrators started or resumed it.
     const as = run.actor.kind === "service" ? taskContext(run) : requester;
     const task = await tasks.enqueue(EXECUTE, { run: run.id }, as, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", ...(like ? { like } : {}) });
-    const activation = run.mode === "live" && run.actor.kind === "service" && !run.task
-      ? (await store.documentFlow(run.workspace, run.flow))?.service?.reviewActivation : undefined;
-    const queued = { ...run, ...(activation && { reviewActivation: activation }), task: task.id, state: "queued" as const };
+    const queued = { ...run, task: task.id, state: "queued" as const };
     await store.putDocumentRun(queued);
     await events.publish(runContext(run), flowEvents.queued.type, eventOf(queued), { subject: run.id });
     return { run: queued, task };
@@ -243,6 +241,8 @@ export function startRunner(options: RunnerOptions) {
 
   async function start(run: DocumentRun, requester: ExecutionContext) {
     return repository.atomically(async (store) => {
+      if (run.mode === "live" && run.actor.kind === "service")
+        run = { ...run, reviewActivation: (await store.documentFlow(run.workspace, run.flow, "share"))?.service?.reviewActivation };
       if (!await store.addDocumentRun(run)) throw new WorkspaceError("conflict", "That run was started already.");
       return queueIn(store, run, `${run.id}:start`, requester);
     });
@@ -846,7 +846,7 @@ export function startRunner(options: RunnerOptions) {
         : ruleFlow ? event.id : randomUUID();
       const run: DocumentRun = {
         id: runId, flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
-        ...(personal && { personalActivation: flow.personalActivation }),
+        ...(personal && { personalActivation: flow.personalActivation }), ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }),
         correlationId: event.correlationid, actor: flow.enabledBy, input: addressed ? { goal: addressed.goal } : [event],
       };
       await repository.atomically(async (store) => {
@@ -881,7 +881,7 @@ export function startRunner(options: RunnerOptions) {
     const at = now();
     const run: DocumentRun = {
       id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: `schedule:${planned.name ?? planned.occurrence}`,
-      correlationId: randomUUID(), actor: flow.enabledBy, input: { schedule: { occurrence: planned.occurrence, at: planned.at, timeZone: planned.timeZone } },
+      correlationId: randomUUID(), actor: flow.enabledBy, ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }), input: { schedule: { occurrence: planned.occurrence, at: planned.at, timeZone: planned.timeZone } },
     };
     let reason: string | undefined = suppress;
     if (!reason && await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
@@ -898,6 +898,7 @@ export function startRunner(options: RunnerOptions) {
    * reason; a run whose event the flow has a run for already is not added again. Used by the table starter (F4).
    */
   async function begin(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, looped: boolean, runsPerDay: number) {
+    if (flow.service?.reviewActivation) run = { ...run, reviewActivation: flow.service.reviewActivation };
     let reason: "loop" | "limit" | "day" | undefined = looped ? "loop" : undefined;
     if (!reason && await store.documentRunsSince(flow.id, run.at - 60_000) >= PER_MINUTE) reason = "limit";
     else if (!reason && await store.documentRunsSince(flow.id, run.at - DAY) >= runsPerDay) reason = "day";

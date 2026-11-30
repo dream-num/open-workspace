@@ -122,6 +122,17 @@ export function startDurable(options: DurableOptions) {
     return wait.announcement ? (await currentReview(wait))?.approvers.map(id => ({ id })) ?? [] : wait.approvers ?? [];
   }
 
+  async function* decisionWaits(workspace: string, state: RunWait["state"], flow?: string) {
+    let before: { at: number; id: string } | undefined;
+    for (;;) {
+      const batch = await repository.waits(workspace, { kind: "decision", state, flow, before, limit: 100 });
+      yield* batch;
+      if (batch.length < 100) return;
+      const last = batch[batch.length - 1];
+      before = { at: last.createdAt, id: last.id };
+    }
+  }
+
   async function affected(event: EventEnvelope) {
     if (event.type === "automation.flow.taskownerchanged") return event.subject ? [event.subject] : [];
     const member = event.data as { userId?: string; role?: WorkspaceRole };
@@ -134,20 +145,13 @@ export function startDurable(options: DurableOptions) {
     async handle(event) {
       for (const flow of await affected(event)) {
         await options.requests?.refreshManagers(event.workspace, "automation.taskowner", flow);
-        let before: { at: number; id: string } | undefined;
-        for (;;) {
-          const batch = await repository.waits(event.workspace, { kind: "decision", state: "pending", flow, before, limit: 100 });
-          for (const wait of batch) {
-            if (!wait.announcement || !wait.actor || wait.until <= now()) continue;
-            const review = await currentReview(wait);
-            if (!review?.approvers.length) continue;
-            const context = runner.runContext({ workspace: wait.workspace, actor: wait.actor, correlationId: event.correlationid }, event.id);
-            await options.notifications?.notify(context, { recipients: review.approvers, includeActor: true, app: "automation", category: "decision",
-              key: "automation.decision:" + wait.id, title: { id: "automation.notify.announcement" }, link: "/#/flows/activity" });
-          }
-          if (batch.length < 100) break;
-          const last = batch[batch.length - 1];
-          before = { at: last.createdAt, id: last.id };
+        for await (const wait of decisionWaits(event.workspace, "pending", flow)) {
+          if (!wait.announcement || !wait.actor || wait.until <= now()) continue;
+          const review = await currentReview(wait);
+          if (!review?.approvers.length) continue;
+          const context = runner.runContext({ workspace: wait.workspace, actor: wait.actor, correlationId: event.correlationid }, event.id);
+          await options.notifications?.notify(context, { recipients: review.approvers, includeActor: true, app: "automation", category: "decision",
+            key: "automation.decision:" + wait.id, title: { id: "automation.notify.announcement" }, link: "/#/flows/activity" });
         }
       }
     },
@@ -233,7 +237,7 @@ export function startDurable(options: DurableOptions) {
     }, async ({ state = "pending", limit = 50 }, context) => {
       const found: FlowDecision[] = [];
       const stored = state === "pending" ? "pending" : state === "approved" || state === "declined" ? "received" : state;
-      for (const wait of await repository.waits(context.workspace, { kind: "decision", state: stored, limit: 500 })) {
+      for await (const wait of decisionWaits(context.workspace, stored)) {
         if (wait.announcement && (context.actor.kind !== "person" || agentCall(context))) continue;
         if (!(await approversOf(wait)).some(entry => entry.id === context.actor.id) || !await live(wait)) continue;
         const decision = await shown(wait);

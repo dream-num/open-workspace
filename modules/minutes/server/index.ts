@@ -168,13 +168,11 @@ export const minutes: ServerModule = {
         return [];
       },
       async run({ summary, expectedRevision, user, shared }, ctx) {
-        return services.get(MEETING_SUMMARIES).editAtomically(async store => {
-          const row = await store.get(ctx.workspace, summary);
-          if (!row || !permissions.shareEvidence) throw new WorkspaceError("not_found", "These minutes are unavailable.");
-          if (row.state !== "ready" || row.revision !== expectedRevision) throw new WorkspaceError("conflict", "Open the current finished minutes before changing access.");
-          await permissions.shareEvidence(ctx, summary, { user, shared });
-          return { summary };
-        });
+        const row = await services.get(MEETING_SUMMARIES).get(ctx.workspace, summary);
+        if (!row || !permissions.shareEvidence) throw new WorkspaceError("not_found", "These minutes are unavailable.");
+        if (row.state !== "ready" || row.revision !== expectedRevision) throw new WorkspaceError("conflict", "Open the current finished minutes before changing access.");
+        await permissions.shareEvidence(ctx, summary, { user, shared, expectedRevision });
+        return { summary };
       },
     };
     const get: Capability<{ summary: string }> = {

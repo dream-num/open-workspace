@@ -89,6 +89,16 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     }
   }
   const callRef = (workspace: string, id: string) => ({ workspace, type: "rtc.call", id });
+  async function evidence(context: ExecutionContext, summary: string) {
+    if (context.actor.kind !== "person" || context.actor.agent || context.delegation) throw denied();
+    const notes = await placement({ workspace: context.workspace, type: minutes, id: summary });
+    await allowed(context, notes, "minutes.share");
+    if (notes.source.type !== transcript) throw hidden();
+    const text = await placement(notes.source);
+    if (text.source.type !== recording) throw hidden();
+    const audio = await placement(text.source);
+    return { revision: notes.revision, sources: [audio.file ? fileRef(context.workspace, audio.file) : audio.resource, text.resource, notes.resource] };
+  }
   return {
     registerJobs(service, source) {
       const actor = "service:" + service;
@@ -127,25 +137,23 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
       });
     },
     async shareEvidence(context, summary, change) {
-      if (context.actor.kind !== "person" || context.actor.agent || context.delegation) throw denied();
-      const notes = await placement({ workspace: context.workspace, type: minutes, id: summary });
-      await allowed(context, notes, "minutes.share");
-      if (notes.source.type !== transcript) throw hidden();
-      const text = await placement(notes.source);
-      if (text.source.type !== recording) throw hidden();
-      const audio = await placement(text.source);
-      if (!change) return;
-      const { user, shared } = change;
-      if (shared && !(await memberships.of(user)).some(member => member.id === context.workspace && member.role !== "guest"))
-        throw new WorkspaceError("invalid_input", "Choose a current employee of this organization.");
-      const subject = { kind: "user" as const, id: user };
-      for (const resource of [audio.file ? fileRef(context.workspace, audio.file) : audio.resource, text.resource, notes.resource]) {
-        const access = await auth.access(context, resource);
-        if (access.owner === user) continue;
-        const direct = access.grants.find(grant => !grant.inherited && grant.subject.kind === "user" && grant.subject.id === user);
-        if (shared && !direct) await auth.grant(context, resource, subject, "viewer");
-        if (!shared && direct?.role === "viewer") await auth.revoke(context, resource, subject);
-      }
+      if (!change) { await evidence(context, summary); return; }
+      if (!auth.withGrantChanges) throw new WorkspaceError("not_configured", "Sharing meeting evidence requires transactional access management.");
+      await auth.withGrantChanges(async () => {
+        const { revision, sources } = await evidence(context, summary);
+        if (revision !== change.expectedRevision) throw new WorkspaceError("conflict", "Open the current minutes before changing access.");
+        const { user, shared } = change;
+        if (shared && !(await memberships.of(user)).some(member => member.id === context.workspace && member.role !== "guest"))
+          throw new WorkspaceError("invalid_input", "Choose a current employee of this organization.");
+        const subject = { kind: "user" as const, id: user };
+        for (const resource of sources) {
+          const access = await auth.access(context, resource);
+          if (access.owner === user) continue;
+          const direct = access.grants.find(grant => !grant.inherited && grant.subject.kind === "user" && grant.subject.id === user);
+          if (shared && !direct) await auth.grant(context, resource, subject, "viewer");
+          if (!shared && direct?.role === "viewer") await auth.revoke(context, resource, subject);
+        }
+      });
     },
     async job(context, resource, action) {
       const operation: Operation = {};

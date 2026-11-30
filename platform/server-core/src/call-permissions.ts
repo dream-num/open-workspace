@@ -78,7 +78,7 @@ export interface ArtifactPermissions {
   record(context: ExecutionContext, call: string, action: "recording.start" | "recording.stop"): Promise<void>;
   artifact(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;
   /** Check the whole minutes source chain, then optionally grant or withdraw direct viewer access for one employee. */
-  shareEvidence?(context: ExecutionContext, summary: string, change?: { user: string; shared: boolean }): Promise<void>;
+  shareEvidence?(context: ExecutionContext, summary: string, change?: { user: string; shared: boolean; expectedRevision: number }): Promise<void>;
   /** Workers receive this narrow grant with the durable task; the region decision is made for the current operation. */
   job(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;
 }

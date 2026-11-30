@@ -1,4 +1,6 @@
 import { needsPersonalActivation, personalMentionEvent } from "@open-workspace/automation-contracts/chat";
+import type { ChatAnnouncements } from "@open-workspace/server-core/chat-posts";
+import { reviewedAnnouncement, announcementStep } from "./announcement.ts";
 import { randomUUID } from "node:crypto";
 import { decisionOperations, decisionSteps, durableEvents, type FlowDecision } from "@open-workspace/automation-contracts/durable";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
@@ -7,6 +9,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { LocalizationResolver } from "@open-workspace/server-core/localization";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -35,9 +38,11 @@ export interface DurableOptions {
   tasks: Tasks;
   events: Events;
   runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext">;
+  announcements?: () => ChatAnnouncements | undefined;
   serviceAccounts?: ServiceAccounts;
-  /** The longest a run waits, in days (`automation.waitDays`). */
   notifications?: Notifications;
+  localize?: LocalizationResolver;
+  /** The longest a run waits, in days (`automation.waitDays`). */
   waitDays(workspace: string): Promise<number>;
   now(): number;
 }
@@ -115,7 +120,7 @@ export function startDurable(options: DurableOptions) {
   const live = async (wait: RunWait) => wait.state !== "pending" || (await repository.documentRun(wait.workspace, wait.run))?.state === "waiting";
 
   /** The step "Ask for approval": asks once, waits, and answers what was decided (FLW-013). */
-  const ask: EngineStep = async ({ run, key, input, context, definition }): Promise<EngineStepResult> => {
+  const ask = async ({ run, key, input, context, definition }: Parameters<EngineStep>[0], announcement?: string): Promise<EngineStepResult> => {
     const { message, approvers, requirePerson, timeoutSeconds } = input as { message: string; approvers?: string[]; requirePerson?: boolean; timeoutSeconds?: number };
     let wait = await repository.waitOf(run.id, key);
     if (!wait) {
@@ -123,15 +128,16 @@ export function startDurable(options: DurableOptions) {
       const asked = approvers?.length ? approvers.map((id) => id === run.actor.id ? { id, name: run.actor.name } : { id }) : [{ id: run.actor.id, name: run.actor.name }];
       const made: RunWait = {
         id: randomUUID(), workspace: run.workspace, run: run.id, flow: run.flow, step: key, kind: "decision", state: "pending", createdAt: now(),
-        until: now() + Math.min(timeoutSeconds ? timeoutSeconds * 1000 : limit, limit), approvers: asked, message, actor: run.actor, ...(requirePerson && { requirePerson: true }),
+        until: now() + Math.min(timeoutSeconds ? timeoutSeconds * 1000 : limit, limit), approvers: asked, message, actor: run.actor, ...(announcement && { announcement }), ...(requirePerson && { requirePerson: true }),
       };
       await repository.atomically(async (store) => {
         if (!await store.addWait(made)) return;
         await tasks.enqueue(WAIT_EXPIRE, { run: run.id, step: key }, runner.taskContext(run, run.id), { idempotencyKey: `${run.id}:${key}:wait`, runAfter: made.until, priority: "batch" });
         await events.publish(context, durableEvents.decisionRequested.type, { id: made.id, run: run.id, flow: run.flow, approvers: asked.map((entry) => entry.id), ...(requirePerson && { requirePerson: true }), until: made.until }, { subject: made.id });
-        if (needsPersonalActivation(definition) && asked.length === 1 && asked[0].id === run.actor.id) {
-          await options.notifications?.notify(context, { recipients: [run.actor.id], includeActor: true, app: "automation", category: "decision",
-            key: "automation.decision:" + made.id, title: { id: "automation.notify.review" }, link: "/#/flows/activity" });
+        const personal = needsPersonalActivation(definition) && asked[0].id === run.actor.id;
+        if (asked.length === 1 && (announcement || personal)) {
+          await options.notifications?.notify(context, { recipients: [asked[0].id], includeActor: true, app: "automation", category: "decision",
+            key: "automation.decision:" + made.id, title: { id: announcement ? "automation.notify.announcement" : "automation.notify.review" }, link: "/#/flows/activity" });
         }
       });
       wait = (await repository.waitOf(run.id, key))!;
@@ -215,5 +221,6 @@ export function startDurable(options: DurableOptions) {
     return undefined;
   }
 
-  return { capabilities, steps: { [decisionSteps.ask.id]: ask } as Readonly<Record<string, EngineStep>>, standing };
+  const announcement = reviewedAnnouncement(() => options.announcements?.(), ask, (run, step) => repository.waitOf(run, step), options.localize);
+  return { capabilities: [...capabilities, announcement.capability], steps: { [decisionSteps.ask.id]: ask, [announcementStep]: announcement.engine } as Readonly<Record<string, EngineStep>>, standing };
 }

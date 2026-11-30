@@ -297,6 +297,21 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
     },
   },
   {
+    id: "reviewed-announcement", category: "organization", name: "Review a weekly space announcement",
+    description: "Give the organization’s agent a goal and choose an internal Chat space. On schedule, it drafts the announcement for its responsible employee to review before posting.",
+    steps: ["Start on the weekly schedule", "Draft an announcement from your goal", "Ask the responsible employee before posting to the space"],
+    plan: {
+      name: "Review a weekly space announcement", starter: { kind: "schedule", cron: "0 9 * * 1" },
+      steps: [
+        { kind: "step", name: "draft", function: aiSteps.write.id, input: {
+          instructions: "Draft a concise internal Chat announcement that meets the goal in the material. Use only the facts supplied. Address the space members directly and return only the proposed announcement.",
+          material: "Remind the team to bring one question to its weekly briefing.",
+        } },
+        { kind: "step", name: "announcement", function: "automation.announcement.review", input: { conversation: "", text: "${ $context.draft.text }" } },
+      ],
+    },
+  },
+  {
     id: "meeting-minutes", category: "ai", name: "Draft minutes when my meeting transcript is ready",
     description: "Use the organization's selected model to draft private minutes from each new transcript you requested, with citations to that revision.",
     steps: ["Your meeting transcript is ready", "Draft private minutes from its finished revision"],

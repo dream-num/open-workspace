@@ -49,7 +49,7 @@ function call(port: number, path: string, options: { method?: string; body?: str
   });
 }
 
-async function gatewayFor(t: TestContext, routes: () => Routes) {
+async function gatewayFor(t: TestContext, routes: () => Routes | Promise<Routes>) {
   const gateway = await startGateway({ routes: async () => routes(), reloadMs: 60_000, passOverMs: 60_000 });
   const port = await gateway.listen(0);
   t.after(() => gateway.close(1000));
@@ -174,6 +174,26 @@ test("CL-12 with the bus: the gateway reads the roster again as soon as it is to
   assert.equal(a.seen.length, before);
   await gateway.close(0);
   assert.equal(stopped, true, "a gateway that closes stops following the roster");
+});
+
+test("a reload requested during a roster read waits for the newly joined API", async (t) => {
+  const member = await backend(t, "joining");
+  const empty: Routes = { api: [], collab: [] };
+  let read = async () => empty;
+  const { gateway, port } = await gatewayFor(t, () => read());
+
+  let release!: () => void;
+  read = () => new Promise(resolve => { release = () => resolve(empty); });
+  const previous = gateway.reload();
+  read = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    return { api: [member.endpoint], collab: [] };
+  };
+  const joined = gateway.reload().then(() => gateway.current().api);
+  release();
+  await previous;
+  assert.deepEqual(await joined, [member.endpoint]);
+  assert.equal((await call(port, "/workspace-api/session")).body.name, "joining");
 });
 
 test("a WebSocket is upgraded at the process its path routes to and joined through", async (t) => {

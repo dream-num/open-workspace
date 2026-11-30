@@ -14,6 +14,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 The weekly space announcement template runs as an organization's service account. The organization's selected model drafts the announcement from the goal entered in the Write step's material. Its responsible employee reviews the exact proposed text and destination in Flows activity. The step rechecks the grant and the approved audience before posting as the organization’s agent. See the [Chat administrator runbook](../chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements).
 
+A second Discover template receives a goal when an employee selects the organization's agent in its configured Chat space. It binds the signed message to one enabled flow revision and writes from those words. The named employee must approve the proposed response. [Setup and use](../chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements). [SQLite and PostgreSQL coverage](../../apps/api/src/organization-goals.test.ts).
+
 ## Owns
 
 - The flow definition and its schema; flows as a resource type

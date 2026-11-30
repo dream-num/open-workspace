@@ -212,6 +212,17 @@ test("a person receives private agent messages and continues the same Chat conve
   const kept = await api("copilot.session.read", { id: session });
   expect(kept.turns.slice(-2).map((turn: { prompt: string; context?: { resources: unknown[] } }) => [turn.prompt, turn.context?.resources ?? []]))
     .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
+
+  await page.goto("/#/drive");
+  await script([{ text: "The intake review is ready." }]);
+  await api("copilot.agent.wake", { task: "Review the intake plan and tell me when you finish." });
+  await page.getByRole("button", { name: /^Notifications/ }).click();
+  const message = page.getByRole("link", { name: /Your agent has finished work for you/ }).first();
+  await expect(message).toHaveAttribute("href", "/#/chat/agent", { timeout: 15_000 });
+  await message.click();
+  await expect(page).toHaveURL(/#\/chat\/agent$/);
+  await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
+  await expect(thread.getByRole("article", { name: "Message from your agent" }).filter({ hasText: "Your agent has finished work for you." }).first()).toBeVisible();
 });
 
 test("a sent agent voice note can be replayed after reload and followed up in text", async ({ page, request, baseURL }, info) => {

@@ -7,6 +7,7 @@ import { agentCall } from "@open-workspace/server-core/agents";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import { notificationTexts } from "./notification-texts.ts";
 import { dayOf } from "./hours.ts";
@@ -26,7 +27,7 @@ export function requirePrivateChat(context: ExecutionContext, session = personal
 }
 
 export function createConversation(options: {
-  repository: CopilotRepository; registry: Pick<CapabilityRegistry, "execute">; events?: Events; tasks?: Tasks;
+  repository: CopilotRepository; registry: Pick<CapabilityRegistry, "execute">; events?: Events; tasks?: Tasks; notifications?: Notifications;
   models: Pick<ModelService, "speak">; now(): number;
   active(context: ExecutionContext, work: StoredWork): Promise<boolean>;
   contextFor(workspace: string, person: string): ExecutionContext;
@@ -53,10 +54,14 @@ export function createConversation(options: {
     }
   }
 
+  function messageId(entry: StoredNotice) {
+    return "copilot.notify.conversation." + (entry.kind === "proposal" ? "proposal" : entry.scheduled ? "callback" : "work");
+  }
+
   async function present(context: ExecutionContext, entry: StoredNotice): Promise<AgentNotice> {
     const event = entry.calendarEvent ? await calendar(context, entry.calendarEvent) : undefined;
     const texts = notificationTexts[context.localization?.uiLocale ?? "en-US"] ?? notificationTexts["en-US"];
-    const title = texts["copilot.notify.conversation." + (entry.kind === "proposal" ? "proposal" : entry.scheduled ? "callback" : "work")];
+    const title = texts[messageId(entry)];
     return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title, ...(entry.request ? { request: entry.request } : {}) };
   }
 
@@ -86,6 +91,11 @@ export function createConversation(options: {
     if (settings.enabled && (trigger === "time" || trigger === "proposal" && settings.onProposal) && until > now() && (open?.state !== "ringing" || open.expiresAt <= now()) && open?.state !== "accepted") {
       await save(store, work, { invitation: { id: entry.id, session, state: "ringing", createdAt: entry.at, expiresAt: until } });
     }
+    // Requests already notify their decider. Only the private thread resolves any calendar title or work details.
+    if (!entry.request) await options.notifications?.notify(context, {
+      app: "copilot", category: "message", recipients: [context.actor.id], includeActor: true,
+      key: `copilot.private:${context.actor.id}:${entry.id}`, title: { id: messageId(entry) }, link: "/#/chat/agent",
+    });
     await changed(context, agent);
   }
 

@@ -197,7 +197,7 @@ export function createWork(options: WorkOptions) {
   const now = options.now ?? Date.now;
   const routines = new Map<string, Routine>();
   const conversation = createConversation({
-    repository, registry, models, events, tasks, now, contextFor: (workspace, person) => personContext(workspace, person),
+    repository, registry, models, events, tasks, notifications, now, contextFor: (workspace, person) => personContext(workspace, person),
     active: async (context, work) => !await idleBecause(context, work),
     waiting: async id => (await options.requests?.standing(id))?.state === "waiting",
     ensureAgent: async context => {

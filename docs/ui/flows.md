@@ -203,7 +203,7 @@ Built with F3 on 2026-11-24: what a run waits for, the decisions waiting for the
 | A wait's length | A number and a unit (minutes, hours, days) side by side, as the condition's fields are, with the length in words under them | The step panel's fields above |
 | The starter | "Every 15 minutes" or "1 hour after the last run ends", with the zone, where a cron starter shows its rule | The schedule starter as built for G4 |
 
-What differs from Studio and why: Studio waits are steps of its own catalog; here they are the Open Workflow tasks `wait`, `listen` and `try` (decision 0036), so a failure path is drawn as a frame around the steps it guards. There is no control on the page to turn a flow on as a service account yet; programs and the command line do it.
+What differs from Studio and why: Studio waits are steps of its own catalog; here they are the Open Workflow tasks `wait`, `listen` and `try` (decision 0036), so a failure path is drawn as a frame around the steps it guards. An administrator with edit access can choose **Run for organization** on a draft or turn on an announcement flow to choose its service account and task owner. An active service flow opens **Organization approvals** to change who reviews its tasks. Clearing the task owner sends reviews to current organization administrators. The service credential stays with its existing custodian. In desktop Chrome at 1440 × 900 CSS px, the organization approvals dialog with an appointed employee measured 608 × 422 px, and its service account field was 56 px tall. The Flows browser test captures this dialog alongside the Chat approval.
 
 
 ## Tables and agents

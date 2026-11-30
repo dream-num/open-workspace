@@ -244,7 +244,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 }
 
 test("WAT-28: a member addresses the organization's agent in its approved space and a person reviews the result", async ({ browser, page }) => {
-  const admin = await browser.newPage(), reviewer = await browser.newPage();
+  const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } }), reviewer = await browser.newPage();
   try {
     for (const [tab, person] of [[admin, "owner"], [reviewer, "ada"], [page, "grace"]] as const) {
       await tab.context().addCookies([{ name: "ow_session", value: sessions[person], url: origin, httpOnly: true }]);
@@ -253,7 +253,7 @@ test("WAT-28: a member addresses the organization's agent in its approved space 
     await command({ draftAnnouncement: announcement });
     const room = await call<ConversationView>(admin, "chat.conversation.create", { kind: "space", name: "Product briefing", people: ["ada", "grace"] });
     const other = await call<ConversationView>(admin, "chat.conversation.create", { kind: "space", name: "Other room", people: ["grace"] });
-    const { account } = await call<{ account: { id: string } }>(admin, "identity.serviceaccount.create", { name: "Atlas", purpose: "Review briefing goals", responsible: "ada" });
+    const { account } = await call<{ account: { id: string } }>(admin, "identity.serviceaccount.create", { name: "Atlas", purpose: "Review briefing goals", responsible: "owner" });
     await call(admin, "chat.announcement.publisher", { account: account.id, conversation: room.id, enabled: true });
     const catalog = await call<FlowDiscover>(admin, "automation.template.list", {});
     const definition = catalog.templates.find(t => t.id === "addressed-announcement")?.definition;
@@ -261,7 +261,66 @@ test("WAT-28: a member addresses the organization's agent in its approved space 
     if (!definition || !publication || !("call" in publication)) throw Error("The addressed announcement template must include the publication step.");
     publication.with = { ...publication.with, conversation: room.id };
     const flow = await call<{ id: string; draftRevision: number }>(admin, "automation.flow.create", { definition });
-    await call(admin, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id });
+    await command("reviewGuests");
+    await call(admin, "drive.access.grant", { id: flow.id, subject: { kind: "user", id: "grace" }, role: "editor" });
+    const editor = origin + "/#/flows/f/" + flow.id;
+    await page.goto(editor);
+    await expect(page.getByRole("switch")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Organization approvals" })).toHaveCount(0);
+
+    await admin.goto(editor);
+    await admin.getByRole("switch").click();
+    const settings = admin.getByRole("dialog", { name: "Organization approvals" });
+    await settings.getByRole("combobox", { name: "Run as service account" }).selectOption(account.id);
+    await expect(settings.getByText("Organization administrators", { exact: true })).toBeVisible();
+    const employee = settings.getByRole("combobox", { name: "Choose an employee" });
+    await employee.fill("Grace");
+    await settings.getByRole("option", { name: /Grace Hopper/ }).click();
+    const activated = admin.waitForResponse(api("automation.flow.turnon"));
+    await settings.getByRole("button", { name: "Turn on flow" }).click();
+    const activation = await activated;
+    expect(activation.ok(), await activation.text()).toBe(true);
+    await expect(settings).toHaveCount(0);
+    const approvals = admin.getByRole("button", { name: "Organization approvals" });
+    await approvals.click();
+    await expect(settings.getByText("Grace Hopper", { exact: true })).toBeVisible();
+    await settings.getByRole("button", { name: "Use organization administrators" }).click();
+    await settings.getByRole("button", { name: "Save assignment" }).click();
+    await expect(settings).toHaveCount(0);
+    await approvals.click();
+    await expect(settings.getByText("Organization administrators", { exact: true })).toBeVisible();
+    const guestSearch = admin.waitForResponse(response => response.url() === api("organization.people.search") && response.request().postDataJSON()?.query === "Guest");
+    await employee.fill("Guest");
+    expect((await guestSearch).ok()).toBe(true);
+    await expect(settings.getByText("No one found", { exact: true })).toBeVisible();
+    await employee.fill("Ada");
+    await settings.getByRole("option", { name: /Ada Lovelace/ }).click();
+    const dimensions = await settings.evaluate(dialog => {
+      const box = dialog.getBoundingClientRect(), select = dialog.querySelector("select")!.getBoundingClientRect();
+      return { viewport: [window.innerWidth, window.innerHeight], width: box.width, height: box.height, accountFieldHeight: select.height };
+    });
+    await test.info().attach("organization-approval-dimensions", { body: JSON.stringify(dimensions), contentType: "application/json" });
+    await test.info().attach("organization-task-owner", { body: await settings.screenshot(), contentType: "image/png" });
+    await settings.getByRole("button", { name: "Save assignment" }).click();
+    await expect(settings).toHaveCount(0);
+    await admin.reload();
+    await admin.getByRole("button", { name: "Organization approvals" }).click();
+    await expect(settings.getByText("Ada Lovelace", { exact: true })).toBeVisible();
+    const assignment = async () => (await call<{ service: { taskOwnerVersion: number } }>(admin, "automation.flow.get", { id: flow.id })).service.taskOwnerVersion;
+    await call(admin, "automation.flow.taskowner.set", { id: flow.id, serviceAccount: account.id, taskOwner: "grace", expectedVersion: await assignment() });
+    await settings.getByRole("button", { name: "Use organization administrators" }).click();
+    await settings.getByRole("button", { name: "Save assignment" }).click();
+    await expect(settings.getByRole("alert")).toBeVisible();
+    await settings.getByRole("button", { name: "Reload current assignment" }).click();
+    await expect(settings).toHaveCount(0);
+    await approvals.click();
+    await expect(settings.getByText("Grace Hopper", { exact: true })).toBeVisible();
+    await employee.fill("Ada");
+    await settings.getByRole("option", { name: /Ada Lovelace/ }).click();
+    await settings.getByRole("button", { name: "Save assignment" }).click();
+    await expect(settings).toHaveCount(0);
+    const denied = await page.request.post(api("automation.flow.taskowner.set"), { data: { id: flow.id, serviceAccount: account.id, taskOwner: "grace", expectedVersion: await assignment() }, headers: { origin } });
+    expect(denied.status()).toBe(403);
 
     const view = await call<ConversationView>(page, "chat.conversation.get", { conversation: room.id });
     const address = view.mentionableOrganizationAgents?.find(agent => agent.name === "Atlas")?.id;

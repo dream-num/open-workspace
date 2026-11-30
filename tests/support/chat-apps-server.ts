@@ -19,6 +19,7 @@ import { startModelStub } from "./model-stub.mjs";
 const sessions: Record<string, string> = {};
 const releaseQueue = Promise.withResolvers<void>();
 let tasks!: Tasks;
+let addReviewGuests: () => Promise<void>;
 const poll = "https://poll.example/a2a";
 const fixture: ServerModule = {
   manifest: {
@@ -39,6 +40,14 @@ const fixture: ServerModule = {
         await accounts.claimAdministrator(email, id);
       }
     }
+    addReviewGuests = async () => {
+      const people = services.get(ORGANIZATION_REPOSITORY);
+      for (let i = 0; i < 32; i++) {
+        const id = "guest-" + i;
+        await accounts.putUser({ id, name: "Guest " + i, email: id + "@example.test" }, now, true);
+        await people.putMember("default", id, "guest", "active", "test", now);
+      }
+    };
     await services.get(AUTOMATION_REPOSITORY).putConnector({
       id: "poll", workspace: "default", kind: "agent", name: "Poll", review: "allowed", enabled: true, timeoutMs: 120_000,
       address: poll, signIn: { kind: "none" }, audience: { everyone: false, people: ["ada"], groups: [], places: ["chat"] },
@@ -143,6 +152,9 @@ process.on("message", async (command: { externalActions: "allowed" | "forbidden"
       process.send!({ ok: true });
     } else if (command === "releaseQueue") {
       releaseQueue.resolve();
+      process.send!({ ok: true });
+    } else if (command === "reviewGuests") {
+      await addReviewGuests();
       process.send!({ ok: true });
     } else if (command === "modelPrompts") {
       const requests = await (await fetch("http://127.0.0.1:" + model.port + "/stub/requests")).json() as { path: string; messages: { role: string; content: string }[] }[];

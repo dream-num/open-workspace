@@ -67,8 +67,24 @@ export function organizationAnnouncements(options: {
     if (!members.length || [...members, account.responsible].some(id => !roles.has(id) || roles.get(id) === "guest")) throw unavailable();
     return { conversation, name: space.name, members, responsible: account.responsible, service: account.name };
   };
-  const port: ChatAnnouncements = { available: options.available, destination, async publish(context, approved: AnnouncementDestination, text, decision) {
+  const port: ChatAnnouncements = { available: options.available, destination, async goal(context, receipt) {
+    const audience = await destination(context, receipt.conversation);
+    if (!audience.members.includes(receipt.author) || !(await accounts?.of(context.actor.id))?.scopes?.includes("read")) return;
+    const space = await repository.conversation(context.workspace, receipt.conversation);
+    const source = await repository.message(context.workspace, receipt.message);
+    if (!space?.room || !source || source.conversation !== space.id || source.sender !== receipt.author || source.app || source.removedAt || source.editEvent) return;
+    const original = (await options.provider.read(context.workspace, space.room, [source.eventId])).get(source.eventId);
+    if (original?.type !== "message" || original.room !== space.room || original.sender !== receipt.author) return;
+    const message = original.message;
+    if (!message.picked || message.app || message.voice || message.id !== source.id) return;
+    const mentions = message.mentions.filter(({ ref }) => ref.kind === "organizationAgent");
+    const match = mentions[0];
+    if (mentions.length !== 1 || match.ref.id !== receipt.address || match.ref.resource.workspace !== context.workspace ||
+      match.ref.resource.type !== "chat.conversation" || match.ref.resource.id !== space.id || match.ref.anchor?.kind !== "message" || match.ref.anchor.id !== source.id) return;
+    return (message.text.slice(0, match.start) + message.text.slice(match.start + match.length)).trim() || undefined;
+  }, async publish(context, approved: AnnouncementDestination, text, decision, authorizeSource) {
     const verify = async () => {
+      await authorizeSource?.();
       const current = await destination(context, approved.conversation);
       if (current.responsible !== approved.responsible || current.service !== approved.service || current.name !== approved.name ||
           current.members.length !== approved.members.length || current.members.some((id, n) => id !== approved.members[n])) {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CONVERSATION } from "@open-workspace/chat-contracts";
-import { mentionKey } from "@open-workspace/core/mention";
+import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
 import { mentionedPeople, type ProviderEvent } from "./provider.ts";
@@ -137,6 +137,12 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         const key = mentionKey(ref);
         if (seen.has(key)) continue;
         seen.add(key);
+        if (ref.kind === "organizationAgent") {
+          if (!conversation.encrypted && conversation.kind === "space") {
+            await publish(organizationGoalAddressed, { conversation: conversation.id, message: message.id, author: sender, address: ref.id }, conversation.id);
+          }
+          continue;
+        }
         await publish("chat.mention.created", { mention: ref, author: { kind: "person", id: sender }, readable: ref.kind === "person" && roles.has(ref.id) }, conversation.id);
       }
     }

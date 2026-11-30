@@ -1,3 +1,5 @@
+import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
+import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatStarter, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
@@ -151,6 +153,7 @@ export interface RunnerOptions {
   blocked(workspace: string): Promise<readonly string[]>;
   limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
   /** Recheck the selected Chat and its message as the account that enabled the flow. */
+  goals?: Pick<AddressedGoals, "read">;
   acceptsChat?(context: ExecutionContext, definition: FlowDocument, event: EventEnvelope): Promise<boolean>;
   /** The steps the engine runs itself, by their capability's id. */
   steps?: Readonly<Record<string, EngineStep>>;
@@ -359,12 +362,13 @@ export function startRunner(options: RunnerOptions) {
       const definition = revision.definition;
       /** The same, under a name a step's capability definition does not hide. */
       const flowDocument = definition;
+      const goalEvent = startsOnGoal(definition) && run.event ? await events.get(run.event) : undefined;
       const legacy = await repository.flow(run.workspace, run.flow);
       const inherited = legacy?.createdAt === run.revision && await repository.isFileBacked(run.workspace, run.flow);
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
       // A manual or sample input may resemble an event. Only the actual recorded event carries source authority.
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
-      const trigger = run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined;
+      const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
       const flowStep = { file: run.flow, ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
@@ -410,6 +414,13 @@ export function startRunner(options: RunnerOptions) {
         let jumps = 0;
         while (index < list.length) {
           if (signal.aborted) throw new WorkspaceError("unavailable", "The run was asked to stop.");
+          if (startsOnGoal(definition)) {
+            const source = run.input as { goal: string } | undefined;
+            const receipt = goalEvent?.data as OrganizationGoalReceipt | undefined;
+            if (!source?.goal || !receipt || goalEvent?.type !== organizationGoalAddressed || goalEvent.workspace !== run.workspace ||
+                await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
+              throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
+          }
           if (personalEvent) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
@@ -803,6 +814,15 @@ export function startRunner(options: RunnerOptions) {
         if (!await options.acceptsChat?.(reader, revision.definition, event)) continue;
         if (flow.enabledBy.kind === "service" && await options.standing?.(flow.workspace, flow.enabledBy)) continue;
       }
+      let addressed: { goal: string; receipt: OrganizationGoalReceipt } | undefined;
+      if (event.type === organizationGoalAddressed) {
+        const receipt = event.data as OrganizationGoalReceipt;
+        if (!receipt || event.module !== "chat" || event.actorkind !== "person" || event.actorid !== receipt.author || event.subject !== receipt.conversation) continue;
+        const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
+        const goal = await options.goals?.read(reader, flow.id, flow.activeRevision, receipt);
+        if (!goal) continue;
+        addressed = { goal, receipt };
+      }
       const limits = await options.limits(flow.workspace);
       const at = now();
       // These private starters describe a specific business occurrence. Republished envelopes can have a
@@ -810,13 +830,13 @@ export function startRunner(options: RunnerOptions) {
       const data = event.data as { event?: string; summary?: string; revision?: number };
       const occurrence = personal && (event.type === "calendar.event.created" && data.event ? [data.event]
         : event.type === "minutes.summary.ready" && data.summary && Number.isSafeInteger(data.revision) ? [data.summary, data.revision] : undefined);
-      const runId = occurrence
+      const runId = addressed ? goalRunId(flow.workspace, flow.id, flow.enabledBy.id, addressed.receipt) : occurrence
         ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, flow.enabledBy.id, event.type, ...occurrence])).digest("hex")
         : ruleFlow ? event.id : randomUUID();
       const run: DocumentRun = {
         id: runId, flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
         ...(personal && { personalActivation: flow.personalActivation }),
-        correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
+        correlationId: event.correlationid, actor: flow.enabledBy, input: addressed ? { goal: addressed.goal } : [event],
       };
       await repository.atomically(async (store) => {
         const active = await store.documentFlow(flow.workspace, flow.id, "share");

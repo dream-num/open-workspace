@@ -40,7 +40,7 @@ const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 
 interface Attached { id: string; name: string; uploading?: boolean }
-interface MentionOption extends ChatPerson { kind: "person" | "connector" | "everyone"; detail?: string; disabled?: boolean }
+interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "everyone"; detail?: string; disabled?: boolean }
 
 export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
   workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
@@ -155,6 +155,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     if (conversation.may.mentionEveryone.allowed && "all".startsWith(query)) {
       options.push({ kind: "everyone", id: "all", name: t("chat.everyone") });
     }
+    for (const agent of conversation.mentionableOrganizationAgents ?? []) {
+      if (agent.name.toLowerCase().includes(query)) options.push({ ...agent, kind: "organizationAgent", detail: t("chat.organizationAgent") });
+    }
     for (const app of conversation.mentionableConnectors) {
       if (!app.name.toLowerCase().includes(query)) continue;
       const disabled = app.kind === "mcp" && model !== "ready";
@@ -163,6 +166,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       options.push({ kind: "connector", id: app.id, name: app.name, detail, disabled });
     }
   }
+  const firstApp = options.findIndex(option => option.kind === "organizationAgent" || option.kind === "connector");
   const active = Math.min(mention?.index ?? 0, options.length - 1);
   useEffect(() => {
     if (active >= 0) document.getElementById(`${pickerId}-${active}`)?.scrollIntoView({ block: "nearest" });
@@ -393,10 +397,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     {editing && <div className="ch-editing">{t("chat.editingMessage")}<button type="button" onClick={onCancelEdit}>{t("chat.cancel")}</button></div>}
     {mention && options.length > 0 && <div className="ch-mentions" role="listbox" id={pickerId} aria-label={t("chat.mentionSomeone")}>
       {options.map((option, index) => {
-        const app = option.kind === "connector";
-        const heading = index === 0 || (app && options[index - 1].kind !== "connector");
+        const heading = index === firstApp ? "chat.mentionApps" : index === 0 ? "chat.people" : undefined;
         return <Fragment key={`${option.kind}:${option.id}`}>
-          {heading && <div className="ch-mention-heading" role="presentation">{app ? t("chat.mentionApps") : t("chat.people")}</div>}
+          {heading && <div className="ch-mention-heading" role="presentation">{t(heading)}</div>}
           <div id={`${pickerId}-${index}`} role="option" aria-selected={index === active && !option.disabled} aria-disabled={option.disabled || undefined} title={option.disabled ? option.detail : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option)}>
             {option.kind === "everyone" ? <span className="ch-avatar" aria-hidden>@</span> : <Avatar person={option}/>}

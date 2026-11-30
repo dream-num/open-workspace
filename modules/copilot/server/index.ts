@@ -231,7 +231,7 @@ export const copilot: ServerModule = {
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
-    const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, memberships, documents: services.find(DOCUMENTS), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
+    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, documents: services.find(DOCUMENTS), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
     // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
     services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.

@@ -1,3 +1,4 @@
+import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
 import { randomUUID } from "node:crypto";
 import { toolName, type Availability, type CatalogEntry, type Channel, type JsonSchema } from "@open-workspace/core/capability";
 import { CALLS, OPERATIONS, outsideSource, outsideTools, requireMentionConnector, type OutsideTool } from "./connections.ts";
@@ -184,7 +185,7 @@ export interface RunsOptions {
   /** The person's Workspace Agent, which the run is, and its rules. Without them a call that leaves or cannot be undone is asked. */
   agents?: Pick<Agents, "acting" | "remembered" | "ensure" | "prepare">;
   /** The agent's work on its own: its stop, its proposals and its activity (WA2). */
-  work?: Pick<Work, "halted" | "propose" | "record">;
+  work?: Pick<Work, "halted" | "propose" | "record"> & Partial<Pick<Work, "conversation">>;
   /** The provider of runs of the agent on its own, whose model calls are held to the agent's budget. */
   backgroundProvider?: AgentProvider;
   /** The person's skills, chosen for each run of a conversation (WA6). */
@@ -334,6 +335,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const live = lives.get(runKey(context.workspace, run));
     const record = await repository.run(context.workspace, run);
     if (!record || record.workspace !== context.workspace || record.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such run of yours.");
+    if (record.session.startsWith(privateChatPrefix)) requirePrivateChat(context, record.session);
     if (record.session.startsWith("mention-")) await requireMentionAccess(run, context, active);
     if (record.session.startsWith("own-") && !inPersonOnly(context)) throw new WorkspaceError("not_found", "There is no such run of yours.");
     return { record: live?.record ?? record, stored: record, ...(live ? { live } : {}) };
@@ -945,6 +947,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       // A retry can find the same task without mixing it with an ordinary conversation.
       if (input.session && /^(mention|own)-/.test(input.session)) throw new WorkspaceError("invalid_input", "This conversation is reserved for a task.");
       const sessionId = mention ? taskSession(mention) : input.session ?? randomUUID();
+      const privateChat = sessionId.startsWith(privateChatPrefix);
+      if (privateChat) {
+        requirePrivateChat(context, sessionId);
+        if (input.context || mention) throw new WorkspaceError("invalid_input", "This private conversation does not accept another surface or task.");
+      }
       const setup = setupContext(input.context?.providerId);
       const identity = setup === IDENTITY_CONTEXT;
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
@@ -1017,7 +1024,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (turns.length && setup !== setupContext(firstContext && "providerId" in firstContext ? firstContext.providerId : undefined))
           throw new WorkspaceError("conflict", "Start a separate conversation for setup help.");
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
-        const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
+        const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: privateChat ? "Workspace Agent" : prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
         await store.putSession({ ...session, updatedAt: at });
         await store.putRun(record);
         await events?.publish(context, "copilot.run.started", {
@@ -1060,6 +1067,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
+          privateChat ? await options.work?.conversation?.context(context) : "",
           identity && agent ? introduceIdentity(agent.stored, earlier.length) : "",
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
@@ -1247,6 +1255,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         for (const session of found) {
           if (checked.has(session.id) || isWorkSession(session.id) || (session.id.startsWith("own-") && !inPersonOnly(context))) continue;
           checked.add(session.id);
+          if (session.id.startsWith(privateChatPrefix)) continue;
           const turns = await repository.runs(context.workspace, session.id, context.actor.id);
           if (session.id.startsWith("mention-")) {
             if (!turns.length) continue;
@@ -1261,7 +1270,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     },
 
     async session(id: string, context: ExecutionContext): Promise<SessionView> {
+      if (id.startsWith(privateChatPrefix)) requirePrivateChat(context, id);
       const session = await repository.session(context.workspace, id);
+      if (!session && id === personalAgentSession(context.actor.id)) return { id, title: "Workspace Agent", createdAt: 0, updatedAt: 0, runs: 0, turns: [] };
       if (!session || session.user !== context.actor.id || (id.startsWith("own-") && !inPersonOnly(context))) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
       const stored = await repository.runs(context.workspace, id, context.actor.id);
       if (id.startsWith("mention-")) {
@@ -1277,7 +1288,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
     async removeSession(id: string, context: ExecutionContext) {
       if (id.startsWith("mention-") || id.startsWith("own-")) throw new WorkspaceError("forbidden", "A task keeps its run for replay.");
+      if (id.startsWith(privateChatPrefix)) requirePrivateChat(context, id);
       const removed = await repository.atomically(async (store) => {
+        if (id === personalAgentSession(context.actor.id)) await options.work?.conversation?.clear(store, context);
         const turns = await store.runs(context.workspace, id, context.actor.id);
         if (!await store.removeSession(context.workspace, id, context.actor.id)) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
         await events?.publish(context, "copilot.session.removed", { session: id }, { subject: id });

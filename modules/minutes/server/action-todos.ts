@@ -18,9 +18,14 @@ export async function suggestedOwner(quote: QuotedName, cited: TranscriptSegment
   const after = /\p{Script=Latin}$/u.test(name) ? `(?!${latin})` : "";
   if (!new RegExp(before + escaped + after, "u").test(passage.text)) return;
   const matches = await find(name);
-  const same = (value: string) => value.normalize("NFKC").toLowerCase() === name.normalize("NFKC").toLowerCase();
-  const exact = matches.results.filter(person => person.kind === "person" && !person.guest && (same(person.name) || (person.email && same(person.email))));
-  return { name, segmentId: quote.segmentId, ...(!matches.more && exact.length === 1 && { user: exact[0].id }) };
+  const normalize = (value: string) => value.trim().normalize("NFKC").toLowerCase();
+  const label = normalize(name);
+  const exact = matches.results.filter(person => {
+    if (person.kind !== "person") return false;
+    const full = normalize(person.name);
+    return full === label || full.split(/\s+/u)[0] === label || (person.email && normalize(person.email) === label);
+  });
+  return { name, segmentId: quote.segmentId, ...(!matches.more && exact.length === 1 && !exact[0].guest && { user: exact[0].id }) };
 }
 
 function actions(items: SummaryItem[]) {

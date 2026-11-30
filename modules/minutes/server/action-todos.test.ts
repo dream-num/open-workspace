@@ -10,6 +10,8 @@ test("only a unique employee matching the cited name can receive an action", asy
   const employee: DirectoryEntry = { id: "staff-1", name: "bob", kind: "person" };
   const resolve = (results: DirectoryEntry[], more = false) => suggestedOwner({ phrase: "Bob", segmentId: "mic:1" }, [segment], async () => ({ results, more }));
   assert.equal((await resolve([employee]))?.user, employee.id);
+  assert.equal((await resolve([{ ...employee, name: "Bob Chen" }]))?.user, employee.id);
+  assert.equal((await resolve([employee, { ...employee, id: "guest-2", name: "Bob Lake", guest: true }]))?.user, undefined);
   assert.equal((await resolve([{ ...employee, guest: true }]))?.user, undefined);
   assert.equal((await resolve([employee, { ...employee, id: "staff-2" }]))?.user, undefined);
   assert.equal((await resolve([employee], true))?.user, undefined);

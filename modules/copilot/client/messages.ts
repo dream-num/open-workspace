@@ -83,6 +83,7 @@ export default {
   "copilot.setup.agent.waiting": "Choose a main model to talk to your agent.",
   "copilot.setup.agent.skipChanges": "Skip changes",
   "copilot.setup.agent.keep": "Keep this identity and continue",
+  "copilot.app.agent.name": "Agent",
   "copilot.sources": "Sources",
   "copilot.sources.count": "Sources ({count})",
   "copilot.sources.find": "Find documents in Drive",

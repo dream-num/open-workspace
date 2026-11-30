@@ -23,6 +23,7 @@ export interface StoredRun {
   prompt: string;
   /** `voice` when the person said the prompt (VOI-020); a typed prompt has none. */
   input?: "voice";
+  voiceBlob?: string;
   answer: string;
   target?: RunTarget;
   /** Task-only source receipts share the stored context JSON with ordinary runs' editor context. Absence means unknown. */

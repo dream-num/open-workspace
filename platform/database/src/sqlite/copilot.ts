@@ -14,7 +14,7 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
   const session = sql("SELECT * FROM copilot_sessions WHERE workspace_id = ? AND id = ?");
   const sessions = sql("SELECT * FROM copilot_sessions WHERE workspace_id = ? AND user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?");
   const removeSession = sql("DELETE FROM copilot_sessions WHERE workspace_id = ? AND id = ? AND user_id = ?");
-  const putRun = sql(`INSERT INTO copilot_runs (${runColumns}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  const putRun = sql(`INSERT INTO copilot_runs (${runColumns}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     FROM copilot_sessions WHERE workspace_id = ? AND id = ? AND user_id = ?
     ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, prompt = excluded.prompt, answer = excluded.answer, target = excluded.target,
       context = excluded.context, profile_version = excluded.profile_version, provider = excluded.provider, use_id = excluded.use_id, started_at = excluded.started_at,

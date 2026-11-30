@@ -27,7 +27,7 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
       return Boolean(result.rowCount);
     },
     async putRun(on, entry) {
-      const result = await on.query(`INSERT INTO copilot_runs (${runColumns}) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
+      const result = await on.query(`INSERT INTO copilot_runs (${runColumns}) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
         FROM copilot_sessions WHERE workspace_id = $1 AND id = $3 AND user_id = $4
         ON CONFLICT (workspace_id, id) DO UPDATE SET state = excluded.state, prompt = excluded.prompt, answer = excluded.answer, target = excluded.target,
           context = excluded.context, profile_version = excluded.profile_version, provider = excluded.provider, use_id = excluded.use_id, started_at = excluded.started_at,

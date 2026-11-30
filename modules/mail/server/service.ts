@@ -25,7 +25,9 @@ import { gmailReasons } from "./providers/gmail.ts";
 import { imapReasons } from "./providers/imap.ts";
 import { microsoftReasons } from "./providers/microsoft.ts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { holdToConfirmed, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { FlowTaskReviewers, OrganizationTaskReview, ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { confirmedActOf, holdToConfirmed, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
 import type { ImapFeatures, MailBindingRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
@@ -95,12 +97,13 @@ const REMOTE_PICTURES = 50;
 const REMOTE_TOTAL = 20 * 1024 * 1024;
 /** How many sends of an Admin search ask the mail server again for deliveries still under way. */
 const REFRESHED = 20;
+type SenderAuthority = { grant: string; review: OrganizationTaskReview };
 /**
  * What a send sends, as its confirmation shows and binds it (AGP-031): every recipient, the files with a version each,
  * and, bound without being shown, the sender, the headers each recipient is in, the subject and a digest of the text.
  * Made from the message itself, so that the confirmation and the send compare one and the same thing.
  */
-export function confirmedSend(from: string, message: Omit<OutgoingMessage, "send" | "messageId" | "from">): ConfirmedAct {
+export function confirmedSend(from: string, message: Omit<OutgoingMessage, "send" | "messageId" | "from">, senderGrant?: SenderAuthority): ConfirmedAct {
   const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
   const attachments = (message.attachments ?? []).map((file) => "bytes" in file
     ? { id: digest(file.bytes).slice(0, 32), name: file.name, version: `sha256:${digest(file.bytes)}` }
@@ -108,7 +111,7 @@ export function confirmedSend(from: string, message: Omit<OutgoingMessage, "send
   const to = message.to, cc = message.cc ?? [], bcc = message.bcc ?? [];
   return {
     shown: { recipients: [...new Set([...to, ...cc, ...bcc])], ...(attachments.length ? { attachments } : {}) },
-    bound: { from, to, cc, bcc, subject: message.subject, text: digest(message.text), inReplyTo: message.inReplyTo ?? null },
+    bound: { from, ...(senderGrant && { senderGrant }), to, cc, bcc, subject: message.subject, text: digest(message.text), inReplyTo: message.inReplyTo ?? null },
   };
 }
 
@@ -141,6 +144,9 @@ export function createMail(deps: {
   /** E3: the providers of the mailboxes people connect themselves, and those connections. */
   providers?: Partial<Record<Exclude<MailProviderKind, "stalwart">, MailProvider>>;
   accounts?: MailAccounts;
+  serviceAccounts?: ServiceAccounts;
+  memberships?: Pick<Memberships, "of" | "withTransactionReads">;
+  reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
   events?: Events;
   audit?: AuditRepository;
@@ -240,6 +246,7 @@ export function createMail(deps: {
    * Alice first (MAIL-011); then those an administrator bound to them, oldest first.
    */
   async function personal(context: ExecutionContext): Promise<Mailbox[]> {
+    if (context.actor.kind === "service") return [];
     const mode = await settings.mode(context.workspace);
     const found: Mailbox[] = [];
     const own = await regionalFor(context, "stalwart");
@@ -251,7 +258,7 @@ export function createMail(deps: {
       }
     };
     if (mode === "test" && isAdministrator(context)) {
-      const retained = new Set((await repository.bindings(context.workspace)).filter(row => row.retained).map(row => row.address));
+      const retained = new Set((await repository.bindings(context.workspace)).filter(row => row.retained || row.kind === "organization-sender").map(row => row.address));
       for (const { address, name } of await testMailboxes(await provider.client(context.workspace))) if (!retained.has(address)) add(address, name);
     }
     if (mode !== "off") for (const binding of bindings) {
@@ -267,7 +274,7 @@ export function createMail(deps: {
     // E3: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
     // waits to be reconnected is listed with its state, so that the menu can say so (MAT-06).
     for (const binding of bindings) {
-      if (binding.provider === "stalwart" || found.some((mailbox) => mailbox.address === binding.address)) continue;
+      if (binding.provider === "stalwart" || binding.kind === "organization-sender" || found.some((mailbox) => mailbox.address === binding.address)) continue;
       const kind = binding.kind ?? "personal";
       found.push({
         address: binding.address, name: binding.name || binding.address, provider: binding.provider, kind,
@@ -282,6 +289,7 @@ export function createMail(deps: {
 
   /** The mailboxes the caller may use (MAIL-022): their own first, then the shared ones they may read. */
   async function mailboxes(context: ExecutionContext): Promise<Mailbox[]> {
+    if (context.actor.kind === "service") return [];
     const own = await personal(context);
     const shared: Mailbox[] = [];
     for (const member of await repository.memberships(context.workspace, context.actor.id)) {
@@ -313,6 +321,7 @@ export function createMail(deps: {
    * the provider reaches it. A mailbox they may not use is refused the same way whether it exists or not.
    */
   async function use(context: ExecutionContext, address: string, need: "read" | "sendAs" | "modify" = "read"): Promise<{ mailbox: Mailbox; access: MailboxAccess }> {
+    if (context.actor.kind === "service") throw new WorkspaceError("forbidden", "An organization sending address does not grant mailbox access.");
     const wanted = address.trim().toLowerCase();
     const own = await personal(context);
     const mine = own.find((mailbox) => mailbox.address === wanted);
@@ -379,10 +388,10 @@ export function createMail(deps: {
    * submitted. The same id again answers the first outcome; after a timeout, the provider is asked for the message by
    * its Message-ID before anything is submitted again. The same id for another message is refused.
    */
-  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: { mailbox: Mailbox; access: MailboxAccess }, input: SendInput, message: Omit<OutgoingMessage, "send" | "messageId" | "from">) {
+  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Omit<OutgoingMessage, "send" | "messageId" | "from">) {
     // A send its person confirmed sends what they approved or nothing (AGP-031, issue #479): the message compared is the
     // one handed to the mail server below, so a draft or a message read again after the approval cannot add anyone.
-    holdToConfirmed(context, confirmedSend(target.mailbox.address, message));
+    holdToConfirmed(context, confirmedSend(target.mailbox.address, message, target.senderGrant));
     const id = input.send?.trim() || randomUUID();
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) throw new WorkspaceError("invalid_input", "A send's id is 1 to 128 letters, digits, dots, colons, hyphens or underscores.");
     if (!message.to.length && !message.cc?.length && !message.bcc?.length) throw new WorkspaceError("invalid_input", "Name at least one recipient.");
@@ -405,7 +414,12 @@ export function createMail(deps: {
     try {
       // A copy of what is sent is kept at the provider: its region must be one the organization's policy allows (GLB-054).
       await deps.regions?.check(context, target.mailbox.provider);
-      outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...message, send: id, messageId: record.messageId, from }, { retry: Boolean(kept) });
+      // Mail may have lost its grant while the message or its attachments were being prepared.
+      const authorize = context.actor.kind === "service" ? async () => {
+        const current = await newSender(context, input);
+        holdToConfirmed(context, confirmedSend(from, message, current.senderGrant));
+      } : undefined;
+      outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...message, send: id, messageId: record.messageId, from }, { retry: Boolean(kept), authorize });
     } catch (error) {
       // Not answered in time, the message may have gone: the send stays, and trying it again looks for it first.
       if (error instanceof WorkspaceError && error.code === "unavailable") {
@@ -480,7 +494,22 @@ export function createMail(deps: {
    * work it out here, so that what a person approves is what goes (AGP-031).
    */
   type Composed = Omit<OutgoingMessage, "send" | "messageId" | "from">;
-  type Target = { mailbox: Mailbox; access: MailboxAccess };
+  type Target = { mailbox: Mailbox; access: MailboxAccess; senderGrant?: SenderAuthority };
+  async function newSender(context: ExecutionContext, input: SendInput): Promise<Target> {
+    if (context.actor.kind !== "service") return use(context, input.mailbox, "sendAs");
+    const run = context.flowStep?.organizationReviewRun;
+    const address = input.mailbox.trim().toLowerCase();
+    const review = run && context.channel === "automation" ? await deps.reviewers?.()?.forRun(context.workspace, run, context.actor.id) : undefined;
+    if (!review?.approvers.length || input.draft || input.messages?.length)
+      throw new WorkspaceError("forbidden", "Only a reviewed organization workflow may compose new mail from its own assigned address.");
+    await configured(context);
+    const bindings = await repository.bindings(context.workspace, context.actor.id);
+    const grant = bindings.find(row => row.provider === "stalwart" && row.kind === "organization-sender" && row.state === "active" && row.address === address)?.senderGrant;
+    if (!grant)
+      throw new WorkspaceError("forbidden", "This service account has no sending grant for that mailbox.");
+    return { mailbox: { address, name: address, provider: "stalwart", kind: "personal", rights: { read: false, sendAs: true, manage: false } }, access: { address }, senderGrant: { grant, review } };
+  }
+
   async function composedNew(context: ExecutionContext, target: Target, input: SendInput): Promise<Composed> {
     return {
       to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "",
@@ -806,8 +835,12 @@ export function createMail(deps: {
       overview.accounts = accounts.length;
       if (current.mode === "test") overview.testMailboxes = await testMailboxes(client);
       const bindings = (await repository.bindings(context.workspace)).filter((binding) => binding.provider === "stalwart");
-      const names = await namesOf(context.workspace, bindings.map((binding) => binding.user));
-      overview.bindings = bindings.map((binding) => ({ user: binding.user, name: names.get(binding.user) ?? binding.user, address: binding.address, ...(binding.retained && { retained: true as const }) }));
+      const senders = bindings.filter(row => row.kind === "organization-sender");
+      const personal = bindings.filter(row => row.kind !== "organization-sender");
+      const names = await namesOf(context.workspace, personal.map(binding => binding.user));
+      const services = senders.length ? await deps.serviceAccounts?.people(context.workspace, [...new Set(senders.map(row => row.user))]) ?? [] : [];
+      overview.serviceSenders = senders.map(row => ({ serviceAccount: row.user, name: services.find(person => person.id === row.user)?.name ?? row.user, address: row.address }));
+      overview.bindings = personal.map((binding) => ({ user: binding.user, name: names.get(binding.user) ?? binding.user, address: binding.address, ...(binding.retained && { retained: true as const }) }));
       return overview;
     },
 
@@ -971,7 +1004,8 @@ export function createMail(deps: {
     },
 
     async send(context: ExecutionContext, input: SendInput): Promise<SendOutcome> {
-      const target = await use(context, input.mailbox, "sendAs");
+      if (context.actor.kind === "service" && !confirmedActOf(context)) throw new WorkspaceError("forbidden", "A current human approval is required to send organization mail.");
+      const target = await newSender(context, input);
       // A message written in a draft that went already answers its first outcome: its draft is gone by now.
       const again = input.draft ? await sentAlready(context, input.send) : undefined;
       if (again) return again;
@@ -1001,12 +1035,12 @@ export function createMail(deps: {
      * files, as the capability's confirmation shows and binds them (AGP-031). A draft is read as it is at this moment.
      */
     async outgoing(context: ExecutionContext, capability: "mail.message.send" | "mail.message.reply" | "mail.message.forward" | "mail.draft.send", input: Record<string, unknown>) {
-      const target = await use(context, String(input.mailbox), "sendAs");
+      const target: Target = capability === "mail.message.send" ? await newSender(context, input as unknown as SendInput) : await use(context, String(input.mailbox), "sendAs");
       const message = capability === "mail.message.send" ? await composedNew(context, target, input as unknown as SendInput)
         : capability === "mail.message.reply" ? await composedReply(context, target, input as unknown as ReplyInput)
           : capability === "mail.message.forward" ? await composedForward(context, target, input as unknown as ForwardInput)
             : (await composedDraft(context, target, String(input.draft))).message;
-      return { from: target.mailbox.address, message };
+      return { from: target.mailbox.address, message, senderGrant: target.senderGrant };
     },
 
     // --- E2: drafts kept at the provider (MAIL-023) ---------------------------------------------------------------
@@ -1310,6 +1344,7 @@ export function createMail(deps: {
       await repository.atomically(async store => {
         const rows = await store.bindings(context.workspace);
         if (input.bound) {
+          if (rows.some(row => row.address === address && row.kind === "organization-sender")) throw new WorkspaceError("conflict", "Remove the organization sending grant before assigning this mailbox to a person.");
           if (rows.some(row => row.retained && (row.address === address || (row.via === address && row.user !== input.user)))) {
             throw new WorkspaceError("conflict", "This address is part of a retained mailbox grant.");
           }
@@ -1317,12 +1352,48 @@ export function createMail(deps: {
             throw new WorkspaceError("conflict", `${input.user} connected ${address} at another provider themselves.`);
           }
           await store.putBinding({ workspace: context.workspace, user: input.user, address, provider: "stalwart", state: "active", createdAt: now() });
-        } else if (!rows.some(row => row.user === input.user && row.address === address && row.provider === "stalwart") || !await store.removeBinding(context.workspace, input.user, address)) {
+        } else if (!rows.some(row => row.user === input.user && row.address === address && row.provider === "stalwart" && row.kind !== "organization-sender") || !await store.removeBinding(context.workspace, input.user, address)) {
           throw new WorkspaceError("not_found", `${input.user} does not have ${address}.`);
         }
         await deps.events?.publish(context, "mail.binding.changed", { user: input.user, address, bound: input.bound }, { subject: address });
       });
       return { user: input.user, address, bound: input.bound };
+    },
+
+    async bindSender(context: ExecutionContext, input: { serviceAccount: string; address: string; bound: boolean }) {
+      if (context.actor.kind !== "person" || context.actor.agent || context.delegation || context.taskId || context.flowStep || !administers(context.role))
+        throw new WorkspaceError("forbidden", "A signed-in organization administrator must assign or revoke a sending address.");
+      const address = input.address.trim().toLowerCase();
+      async function writableAccount() {
+        const account = await deps.serviceAccounts?.of(input.serviceAccount);
+        if (!account?.active || account.workspace !== context.workspace || !account.scopes?.includes("write"))
+          throw new WorkspaceError("invalid_input", "Choose an active service account of this organization with permission to write.");
+      }
+      if (input.bound) {
+        await writableAccount();
+        await configured(context);
+        if (!await provider.hasMailbox(context.workspace, address)) throw new WorkspaceError("not_found", "Choose an existing dedicated account on the organization's mail server.");
+      }
+      await repository.atomically(async store => {
+        const checkCurrent = async () => {
+          const membership = (await deps.memberships?.of(context.actor.id))?.find(org => org.id === context.workspace);
+          if (!membership || !administers(membership.role)) throw new WorkspaceError("forbidden", "A current organization administrator must assign or revoke a sending address.");
+          if (input.bound) await writableAccount();
+        };
+        if (deps.memberships?.withTransactionReads) await deps.memberships.withTransactionReads(checkCurrent);
+        else await checkCurrent();
+        const rows = await store.bindings(context.workspace);
+        const own = rows.some(row => row.address === address && row.kind === "organization-sender" && row.user === input.serviceAccount);
+        if (!input.bound && !own) throw new WorkspaceError("not_found", "This service account has no such sending address.");
+        if (input.bound && own) return;
+        if (input.bound) {
+          if (rows.some(row => row.address === address || row.via === address) || await store.sharedMailbox(context.workspace, address))
+            throw new WorkspaceError("conflict", "Choose a dedicated mailbox that has no personal, shared or service account binding.");
+          await store.putBinding({ workspace: context.workspace, user: input.serviceAccount, address, kind: "organization-sender", senderGrant: randomUUID(), provider: "stalwart", state: "active", createdAt: now() });
+        } else await store.removeBinding(context.workspace, input.serviceAccount, address);
+        await deps.events?.publish(context, "mail.sender.changed", { ...input, address }, { subject: address });
+      });
+      return { ...input, address };
     },
 
     async testConnection(context: ExecutionContext): Promise<MailConnectionTest> {

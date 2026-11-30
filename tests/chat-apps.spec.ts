@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import type { FlowDiscover } from "../modules/automation/contracts/ai.ts";
 import type { ChatMessage, ConversationView } from "../modules/chat/contracts/index.ts";
 import { mentionTaskCapabilities } from "../platform/core/src/mention.ts";
 
@@ -241,3 +242,169 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     } finally { await grace.close(); }
   });
 }
+
+test("WAT-28: a member addresses the organization's agent in its approved space and a person reviews the result", async ({ browser, page }) => {
+  const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } }), reviewer = await browser.newPage();
+  try {
+    for (const [tab, person] of [[admin, "owner"], [reviewer, "ada"], [page, "grace"]] as const) {
+      await tab.context().addCookies([{ name: "ow_session", value: sessions[person], url: origin, httpOnly: true }]);
+    }
+    const announcement = "The product briefing starts at nine in Room B.";
+    await command({ draftAnnouncement: announcement });
+    const room = await call<ConversationView>(admin, "chat.conversation.create", { kind: "space", name: "Product briefing", people: ["ada", "grace"] });
+    const other = await call<ConversationView>(admin, "chat.conversation.create", { kind: "space", name: "Other room", people: ["grace"] });
+    const { account } = await call<{ account: { id: string } }>(admin, "identity.serviceaccount.create", { name: "Atlas", purpose: "Review briefing goals", responsible: "owner" });
+    await call(admin, "chat.announcement.publisher", { account: account.id, conversation: room.id, enabled: true });
+    const catalog = await call<FlowDiscover>(admin, "automation.template.list", {});
+    const definition = catalog.templates.find(t => t.id === "addressed-announcement")?.definition;
+    const publication = definition?.do[1]?.announcement;
+    if (!definition || !publication || !("call" in publication)) throw Error("The addressed announcement template must include the publication step.");
+    publication.with = { ...publication.with, conversation: room.id };
+    const flow = await call<{ id: string; draftRevision: number }>(admin, "automation.flow.create", { definition });
+    await command("reviewGuests");
+    await call(admin, "drive.access.grant", { id: flow.id, subject: { kind: "user", id: "grace" }, role: "editor" });
+    const editor = origin + "/#/flows/f/" + flow.id;
+    await page.goto(editor);
+    await expect(page.getByRole("switch")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Organization approvals" })).toHaveCount(0);
+
+    await admin.goto(editor);
+    await admin.getByRole("switch").click();
+    const settings = admin.getByRole("dialog", { name: "Organization approvals" });
+    await settings.getByRole("combobox", { name: "Run as service account" }).selectOption(account.id);
+    await expect(settings.getByText("Organization administrators", { exact: true })).toBeVisible();
+    const employee = settings.getByRole("combobox", { name: "Choose an employee" });
+    await employee.fill("Grace");
+    await settings.getByRole("option", { name: /Grace Hopper/ }).click();
+    const activated = admin.waitForResponse(api("automation.flow.turnon"));
+    await settings.getByRole("button", { name: "Turn on flow" }).click();
+    const activation = await activated;
+    expect(activation.ok(), await activation.text()).toBe(true);
+    await expect(settings).toHaveCount(0);
+    const approvals = admin.getByRole("button", { name: "Organization approvals" });
+    await approvals.click();
+    await expect(settings.getByText("Grace Hopper", { exact: true })).toBeVisible();
+    await settings.getByRole("button", { name: "Use organization administrators" }).click();
+    await settings.getByRole("button", { name: "Save assignment" }).click();
+    await expect(settings).toHaveCount(0);
+    await approvals.click();
+    await expect(settings.getByText("Organization administrators", { exact: true })).toBeVisible();
+    const guestSearch = admin.waitForResponse(response => response.url() === api("organization.people.search") && response.request().postDataJSON()?.query === "Guest");
+    await employee.fill("Guest");
+    expect((await guestSearch).ok()).toBe(true);
+    await expect(settings.getByText("No one found", { exact: true })).toBeVisible();
+    await employee.fill("Ada");
+    await settings.getByRole("option", { name: /Ada Lovelace/ }).click();
+    const dimensions = await settings.evaluate(dialog => {
+      const box = dialog.getBoundingClientRect(), select = dialog.querySelector("select")!.getBoundingClientRect();
+      return { viewport: [window.innerWidth, window.innerHeight], width: box.width, height: box.height, accountFieldHeight: select.height };
+    });
+    await test.info().attach("organization-approval-dimensions", { body: JSON.stringify(dimensions), contentType: "application/json" });
+    await test.info().attach("organization-task-owner", { body: await settings.screenshot(), contentType: "image/png" });
+    await settings.getByRole("button", { name: "Save assignment" }).click();
+    await expect(settings).toHaveCount(0);
+    await admin.reload();
+    await admin.getByRole("button", { name: "Organization approvals" }).click();
+    await expect(settings.getByText("Ada Lovelace", { exact: true })).toBeVisible();
+    const assignment = async () => (await call<{ service: { taskOwnerVersion: number } }>(admin, "automation.flow.get", { id: flow.id })).service.taskOwnerVersion;
+    await call(admin, "automation.flow.taskowner.set", { id: flow.id, serviceAccount: account.id, taskOwner: "grace", expectedVersion: await assignment() });
+    await settings.getByRole("button", { name: "Use organization administrators" }).click();
+    await settings.getByRole("button", { name: "Save assignment" }).click();
+    await expect(settings.getByRole("alert")).toBeVisible();
+    await settings.getByRole("button", { name: "Reload current assignment" }).click();
+    await expect(settings).toHaveCount(0);
+    await approvals.click();
+    await expect(settings.getByText("Grace Hopper", { exact: true })).toBeVisible();
+    await employee.fill("Ada");
+    await settings.getByRole("option", { name: /Ada Lovelace/ }).click();
+    await settings.getByRole("button", { name: "Save assignment" }).click();
+    await expect(settings).toHaveCount(0);
+    const denied = await page.request.post(api("automation.flow.taskowner.set"), { data: { id: flow.id, serviceAccount: account.id, taskOwner: "grace", expectedVersion: await assignment() }, headers: { origin } });
+    expect(denied.status()).toBe(403);
+
+    const view = await call<ConversationView>(page, "chat.conversation.get", { conversation: room.id });
+    const address = view.mentionableOrganizationAgents?.find(agent => agent.name === "Atlas")?.id;
+    expect(address).toBeTruthy();
+    const { meeting } = await call<{ meeting: { code: string } }>(page, "meet.meeting.create", {});
+    await page.goto(origin + "/#/meet/" + meeting.code);
+    await page.getByRole("button", { name: "Join now" }).click();
+    await page.getByRole("button", { name: "In-call messages" }).click();
+    const panel = page.getByRole("complementary", { name: "In-call messages" });
+    const inCall = panel.getByRole("textbox", { name: "Send a message" });
+    const aside = "The blue binder belongs with the meeting notes.";
+    await inCall.fill(aside);
+    await inCall.press("Enter");
+    await expect(panel.getByText(aside, { exact: true })).toBeVisible();
+    const privateDraft = "Check the meeting note before sharing.";
+    await inCall.fill(privateDraft);
+    const openChat = panel.getByRole("link", { name: "Open workspace Chat" });
+    await expect(openChat).toHaveAttribute("href", "#/chat");
+    await expect(openChat).toHaveCSS("height", "40px");
+    await test.info().attach("meet-open-workspace-chat", { body: await panel.screenshot(), contentType: "image/png" });
+    const popup = page.waitForEvent("popup");
+    await openChat.click();
+    const shared = await popup;
+    const field = shared.getByRole("textbox", { name: "Message", exact: true });
+    const picker = shared.getByRole("listbox", { name: "Mention someone" });
+    const option = picker.getByRole("option", { name: "Atlas Organization’s agent" });
+    const spaces = shared.getByRole("navigation", { name: "Chat", exact: true });
+    await spaces.getByRole("link", { name: other.name, exact: true }).click();
+    await field.fill("@Atl");
+    await expect(field).toHaveValue("@Atl");
+    await expect(option).toHaveCount(0);
+    await test.info().attach("space-without-organization-agent", { body: await shared.locator(".ch-composer").screenshot(), contentType: "image/png" });
+    await spaces.getByRole("link", { name: room.name, exact: true }).click();
+    await expect(shared.getByRole("heading", { name: room.name, exact: true })).toBeVisible();
+    await expect(field).toHaveValue("");
+
+    const literal = "@Atlas this is an ordinary message";
+    await field.fill(literal);
+    const stored = shared.waitForResponse(api("chat.message.send"));
+    await field.press("Enter");
+    expect((await (await stored).json() as ChatMessage).mentions).toEqual([]);
+    await field.fill("@Atl");
+    await expect(option).toBeVisible();
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await expect(option).toHaveCSS("height", "44px");
+    await expect(option.locator(".ch-avatar")).toHaveCSS("width", "32px");
+    await test.info().attach("organization-agent-picker", { body: await picker.screenshot(), contentType: "image/png" });
+    await field.press("Enter");
+    await expect(field).toHaveValue("@Atlas ");
+    await field.press("End");
+    const goal = "Tell the team about the nine o'clock briefing in Room B.";
+    await field.pressSequentially(goal);
+    await shared.reload();
+    await expect(field).toHaveValue("@Atlas " + goal);
+    await expect(shared.getByRole("log", { name: "Messages" })).not.toContainText(goal);
+    const beforeSend = await command("modelPrompts") as { prompts: string[] };
+    expect(beforeSend.prompts.some(text => text.includes(goal))).toBe(false);
+    const submitted = shared.waitForResponse(api("chat.message.send"));
+    await field.press("Enter");
+    const reply = await submitted;
+    expect(reply.ok()).toBe(true);
+    const sent: ChatMessage = await reply.json();
+    expect(sent.conversation).toBe(room.id);
+    expect(sent.text).toBe("@Atlas " + goal);
+    expect(sent.mentions).toMatchObject([{ start: 0, length: 6, ref: {
+      kind: "organizationAgent", id: address, resource: { workspace: "default", type: "chat.conversation", id: room.id },
+      anchor: { kind: "message", id: sent.id },
+    } }]);
+    const entries = shared.getByRole("log", { name: "Messages" });
+    await expect(entries.getByText("@Atlas", { exact: true })).toBeVisible();
+    await expect(entries.getByText(announcement, { exact: true })).toHaveCount(0);
+
+    await reviewer.goto(origin + "/#/flows/activity");
+    const decision = reviewer.getByRole("region", { name: "Waiting for your approval" }).getByRole("listitem").filter({ hasText: announcement });
+    await expect(decision).toContainText(room.name);
+    const { prompts } = await command("modelPrompts") as { prompts: string[] };
+    expect(prompts.filter(text => text.includes(goal))).toHaveLength(1);
+    for (const text of [literal, aside, privateDraft]) expect(prompts.join("\n")).not.toContain(text);
+    await expect(inCall).toHaveValue(privateDraft);
+    await decision.getByRole("button", { name: "Approve" }).click();
+    const result = entries.getByRole("article").filter({ hasText: announcement });
+    await expect(result).toContainText("Organization’s agent");
+    await expect(result).toHaveCount(1);
+  } finally {
+    await Promise.all([admin.close(), reviewer.close()]);
+  }
+});

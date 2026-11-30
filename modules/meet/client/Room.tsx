@@ -177,8 +177,10 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
   const state = media.state;
   const assistant = appById("copilot");
-  const mayAsk = kind === "meeting" && self && self.role !== "guest" && self.user.id === account?.principal?.user.id
-    && assistant && !turnedOff(assistant, account.servicesOff) && endpointId;
+  const chat = appById("chat");
+  const isMeetingMember = kind === "meeting" && self && self.role !== "guest" && self.user.id === account?.principal?.user.id;
+  const mayOpenChat = Boolean(isMeetingMember && account.principal?.workspace?.role !== "guest" && chat && !turnedOff(chat, account.servicesOff));
+  const mayAsk = isMeetingMember && assistant && !turnedOff(assistant, account.servicesOff) && endpointId;
   const agentMic = state?.phase === "live" && own.microphone === "on" && !own.suspended.includes("microphone")
     && !self?.stopped.audio && may("media.publishAudio") && self?.endpoints.some(e => e.id === endpointId && e.state === "connected")
     ? own.tracks.microphone : undefined;
@@ -257,7 +259,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     {panel && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
       <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
       {panel === "people" && <People snapshot={snapshot} host={host} may={may}/>}
-      {panel === "chat" && <Chat call={snapshot.call.id}/>}
+      {panel === "chat" && <Chat call={snapshot.call.id} workspaceChat={mayOpenChat}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
       {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting}/>}
       {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh} organizer={meeting?.you === "host"} requested={notesRequested} onRequest={setNotesRequested}/>}
@@ -623,7 +625,7 @@ function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean
 
 interface Message { id: string; author: { id: string; name: string }; text: string; at: number }
 
-function Chat({ call }: { call: string }) {
+function Chat({ call, workspaceChat }: { call: string; workspaceChat: boolean }) {
   const t = useT();
   const locale = useLocale();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -642,6 +644,7 @@ function Chat({ call }: { call: string }) {
   const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
   return <div className="mm">
     <p className="mm-note">{t("meet.chat.note")}</p>
+    {workspaceChat && <a className="mm-workspace" href="#/chat" target="_blank" rel="noopener noreferrer">{t("meet.chat.openWorkspace")}</a>}
     <ol className="mm-list">{messages.map((message) => <li key={message.id}><strong>{message.author.name}</strong><time>{time.format(message.at)}</time><p>{message.text}</p></li>)}<div ref={end}/></ol>
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
     <form className="mm-send" onSubmit={send}>

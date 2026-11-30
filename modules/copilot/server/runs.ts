@@ -81,6 +81,16 @@ const officeKindsInSpeech: [string, RegExp][] = [
   ["slide", /\b(?:presentations?|slides?|decks?|powerpoint|pptx?)\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f/iu],
   ["board", /\b(?:whiteboards?|boards?|diagrams?)\b|[\u753b\u767d]\u677f|\u5173\u7cfb\u56fe/iu],
 ];
+function mentionsMail(prompt: string): boolean {
+  return /\b(?:e-?mails?|mail|mailbox(?:es)?|inbox(?:es)?)\b|\u90ae[\u4ef6\u7bb1]|\u6536\u4ef6\u7bb1/iu.test(prompt)
+    || (/\b(?:send|forward|reply)\b|\u53d1|\u56de\u590d/iu.test(prompt) && /[^\s@]+@[^\s@.]+\.[\w-]+/u.test(prompt));
+}
+function mentionsCalendar(prompt: string): boolean {
+  if (/\bcalendars?\b|\u65e5\u5386|\u65e5\u66c6|\u884c\u4e8b\u66c6/iu.test(prompt)) return true;
+  const meeting = /\b(?:meetings?|events?|appointments?|calls?|check-ins?|syncs?|time\s+with)\b|[\u7ea6\u7d04]\u4e00?[\u4e2a\u500b\u573a\u5834][\u4f1a\u6703]|\u4f1a\u8bae|\u958b\u6703|\u5f00\u4f1a|\u6703\u8b70|\u4f1a\u9762/iu;
+  const scheduling = /\b(?:schedule|reschedule|book|arrange|invite|set\s+up)\b|\u5b89\u6392|\u9080\u8bf7|\u9080\u8acb|\u7ea6|\u7d04/iu;
+  return meeting.test(prompt) && scheduling.test(prompt);
+}
 /** How much of a tool's answer the model reads, in characters. */
 const TOOL_TEXT = 16_000;
 /** How many earlier turns of the conversation a run is given. */
@@ -175,7 +185,7 @@ export interface RunsOptions {
    * The request service (AP3): where a call the rules ask first about waits for its person's decision. Without it
    * such a call is refused, as the pipeline refuses it.
    */
-  requests?: Pick<Requests, "standing"> & Partial<Pick<Requests, "plan">> & {
+  requests?: Pick<Requests, "standing"> & Partial<Pick<Requests, "plan" | "get">> & {
     decide(context: ExecutionContext, id: string, decision: "approve" | "decline"): Promise<unknown>;
     cancel(context: ExecutionContext, id: string): Promise<unknown>;
   };
@@ -316,7 +326,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   const view = (record: StoredRun, live?: Live): RunView => {
     const ask = live && [...live.asks.values()][0]?.ask;
-    const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, ...shown } = record;
+    const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, steps, ...rest } = record;
+    const shown = { ...rest, steps: steps.map(({ pendingRequest: _request, ...step }) => step) };
     return { ...structuredClone(shown), ...(voiceBlob ? { voiceMessage: true } : {}), ...(context && !("mentionRead" in context) ? { context: structuredClone(context) } : {}), ...(ask ? { ask } : {}) };
   };
   const answerOf = (live: Live) => [...live.texts.values()].filter(Boolean).join("\n\n");
@@ -364,6 +375,29 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return { record: live?.record ?? record, stored: record, ...(live ? { live } : {}) };
   }
 
+  async function readView(record: StoredRun, live: Live | undefined, context: ExecutionContext): Promise<RunView> {
+    const result = view(record, live);
+    const requests = options.requests;
+    if (record.state !== "waiting" || !requests?.get || !inPersonOnly(context) || context.taskId || context.flowStep) return result;
+    // A stored request ID alone says neither that this employee may decide it nor that it is still waiting.
+    delete result.ask;
+    for (const step of record.steps) {
+      if (step.outcome !== "waiting" || !step.pendingRequest) continue;
+      try {
+        const request = await requests.get(context, step.pendingRequest);
+        if (!request.mayDecide || request.state !== "waiting") continue;
+        result.ask = live?.asks.get(request.id)?.ask ?? {
+          id: request.id, call: step.call, capability: step.capability, effect: step.effect,
+          question: request.message || request.description || step.title, link: request.link,
+        };
+        break;
+      } catch (error) {
+        if (!isWorkspaceError(error) || !["not_found", "forbidden"].includes(error.code)) throw error;
+      }
+    }
+    return result;
+  }
+
   /**
    * The context a call of the run is made in: the person's, through the agents' way in, so that what is kept from
    * agents is kept from Copilot, and tied to the run so the audit log tells its calls apart (COP-10). The actor is the
@@ -399,7 +433,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
-  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true): Promise<AgentTool[]> {
+  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true, previousPrompt = ""): Promise<AgentTool[]> {
     const catalog = await registry.catalog(acting(live));
     const connector = live.mention?.connector !== undefined ? live.mention : undefined;
     const offered = offerable(catalog, live, keep);
@@ -409,6 +443,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const stems = (text: string) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((word) => word.slice(0, 5)));
     const asked = stems(live.record.prompt);
     const documentKinds = officeKindsInSpeech.filter(([, match]) => match.test(live.record.prompt)).map(([kind]) => kind);
+    // A person may answer a Mail draft with just "send it" in the next turn.
+    const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
+    const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
@@ -422,6 +459,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
       if (crowded && documentKinds.length && entry.module === "office" &&
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
+      if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
+      if (crowded && calendarPriority && /^(?:calendar\.(?:event\.(?:create|get|list|update)|freebusy\.query|scheduling\.suggest)|organization\.people\.search)$/.test(entry.id)) return calendarPriority;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
@@ -527,7 +566,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       takeTurns(item => item.entry.module);
     }
     ranked.sort((left, right) => left.priority - right.priority);
-    const own = ranked.slice(0, room).map(({ entry }) => tool(entry));
+    const selected = ranked.slice(0, room);
+    // Arranging a review with a colleague implies creating an event. Keep every existing choice when it already fits.
+    const review = /\b(?:schedule|book|arrange|set\s+up)\b[^.!?]*\breview\s+with\b/iu;
+    if (crowded && selected.length && (review.test(live.record.prompt) || review.test(previousPrompt)) &&
+        !selected.some(({ entry }) => entry.id === "calendar.event.create")) {
+      const create = ranked.find(({ entry }) => entry.id === "calendar.event.create");
+      if (create && selected[selected.length - 1].priority >= 2) selected[selected.length - 1] = create;
+    }
+    const own = selected.map(({ entry }) => tool(entry));
     return [...own, ...outside.slice(0, MAX_TOOLS).map((each) => tool(each.entry, each))];
   }
 
@@ -648,6 +695,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(tool.shown === undefined || (live.bounded && tool.capability === "mail.draft.save") ? {} : { input: tool.shown }),
       question: tool.question ?? `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
     };
+    const recorded = live.record.steps.find(entry => entry.call === call);
+    const step: StoredRun["steps"][number] = recorded ?? { call, capability: tool.capability, effect: tool.effect, title: firstSentence(tool.description),
+      target: namesTarget(live.record.target, tool.shown), outcome: "waiting", at: now() };
+    if (!recorded) live.record.steps.push(step);
     return new Promise((resolve) => {
       let settled = false;
       let timer: NodeJS.Timeout | undefined;
@@ -658,8 +709,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         waiters.get(ref.id)?.delete(look);
         if (!waiters.get(ref.id)?.size) waiters.delete(ref.id);
         live.asks.delete(question.id);
-        const step = live.record.steps.find((entry) => entry.call === call);
-        if (step) step.outcome = "running";
+        delete step.pendingRequest;
+        step.outcome = "running";
         emit(live, { type: "answered", ask: question.id, allowed: state === "approved" });
         if (!live.asks.size && !live.stopping) setState(live, "running");
         void save(live);
@@ -683,11 +734,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       live.asks.set(question.id, { ask: question, settle: (allow: boolean) => settle(allow ? "approved" : undefined) });
       if (!waiters.has(ref.id)) waiters.set(ref.id, new Set());
       waiters.get(ref.id)!.add(look);
-      const step = live.record.steps.find((entry) => entry.call === call);
-      if (step) step.outcome = "waiting";
+      step.outcome = "waiting";
+      step.pendingRequest = ref.id;
       setState(live, "waiting");
-      emit(live, { type: "ask", ask: question });
-      void save(live);
+      void save(live).then(() => { if (!settled) emit(live, { type: "ask", ask: question }); });
       signal?.addEventListener("abort", () => settle(undefined), { once: true });
       timer = setTimeout(poll, DECISION_POLL_MS);
       timer.unref?.();
@@ -915,7 +965,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     record.answer = result.answer || answerOf(live);
     record.endedAt = now();
     if (result.error) record.error = result.error;
-    for (const step of record.steps) if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });
+    for (const step of record.steps) {
+      delete step.pendingRequest;
+      if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });
+    }
     await repository.atomically(async (store) => {
       const existing = await store.run(record.workspace, record.id);
       if (!sameTurn(record, existing)) return;
@@ -1114,7 +1167,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.setup = await readSetupSettings(registry, acting(live));
           resolved.viewState = { settings: live.setup };
         }
-        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows);
+        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
         if (!bounded && !setup && !mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
@@ -1212,7 +1265,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
     async read(run: string, context: ExecutionContext) {
       const { record, live } = await own(run, context);
-      return view(record, live);
+      return readView(record, live, context);
     },
 
     async events(run: string, after: number, context: ExecutionContext) {
@@ -1250,11 +1303,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
      */
     async answer(run: string, askId: string, allow: boolean, context: ExecutionContext) {
       const { record, live } = await own(run, context, true);
-      const waiting = live?.asks.get(askId);
-      if (!live || !waiting || !options.requests) throw new WorkspaceError("conflict", "That question is no longer waiting for an answer.");
+      const waiting = record.state === "waiting" && record.steps.some(step => step.outcome === "waiting" && step.pendingRequest === askId);
+      if (!waiting || !options.requests) throw new WorkspaceError("conflict", "That question is no longer waiting for an answer.");
       await options.requests.decide(context, askId, allow ? "approve" : "decline");
       for (const look of waiters.get(askId) ?? []) look();
-      return view(record, live);
+      return readView(record, live, context);
     },
 
     async steer(run: string, text: string, context: ExecutionContext, input?: PromptInput) {
@@ -1339,10 +1392,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (!stored.length) throw new WorkspaceError("not_found", "There is no such mention task.");
         for (const run of stored) await requireMentionAccess(run.id, context);
       }
-      const turns = stored.map((run) => {
+      const turns = await Promise.all(stored.map(run => {
         const live = lives.get(runKey(run.workspace, run.id));
-        return view(live?.record ?? run, live);
-      });
+        return readView(live?.record ?? run, live, context);
+      }));
       return { id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: turns.length, turns };
     },
 
@@ -1476,6 +1529,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         await repository.atomically(async (store) => {
           const current = await store.run(run.workspace, run.id);
           if (!current || current.session !== run.session || current.user !== run.user || endedStates.includes(current.state)) return;
+          for (const step of current.steps) delete step.pendingRequest;
           await store.putRun({ ...current, state, endedAt: task.endedAt ?? now(), ...(task.error && { error: task.error.message }) });
           ended++;
         });

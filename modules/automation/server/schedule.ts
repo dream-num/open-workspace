@@ -223,18 +223,21 @@ export function startSchedules(options: ScheduleOptions) {
     const rules = again.at ? undefined : await rulesOf(schedule.calendar, context);
     const next = again.at ? { occurrence: again.occurrence, at: again.at } : nextRun(schedule as ArmedSchedule & { cron: string }, schedule.next.occurrence, rules);
     const moved = next?.occurrence !== schedule.next.occurrence || next.at !== schedule.next.at;
-    await repository.atomically(async (store) => {
+    const rescheduled = await repository.atomically(async (store) => {
+      const current = await store.documentFlow(flow.workspace, flow.id, "update");
+      if (!current?.enabled || current.schedule?.task !== schedule.task || current.schedule?.armedAt !== schedule.armedAt) return false;
       const { next: _next, task: _task, ...rest } = schedule;
-      await wait(store, { ...flow, schedule: { ...rest, tzdb: time.databaseVersion(), ...(next ? { next } : {}), ...(!moved && schedule.task ? { task: schedule.task } : {}) } });
+      await wait(store, { ...current, schedule: { ...rest, tzdb: time.databaseVersion(), ...(next ? { next } : {}), ...(!moved && schedule.task ? { task: schedule.task } : {}) } });
       if (moved) {
         await events.publish(context, flowEvents.rescheduled.type, {
           id: flow.id, revision: schedule.revision, occurrence: schedule.next!.occurrence, was: schedule.next!.at,
           ...(next?.occurrence === schedule.next!.occurrence ? { now: next.at } : {}), tzdb: { was: schedule.tzdb, now: time.databaseVersion() },
         }, { subject: flow.id });
       }
+      return moved;
     });
-    if (moved) await release(flow);
-    return moved;
+    if (rescheduled) await release(flow);
+    return rescheduled;
   }
   /** Whether one release of the time zone database is older than another: they are named by year and letter, 2026a before 2026b before 2027a. */
   const older = (one: string, other: string) => /^\d{4}[a-z]+$/.test(one) && /^\d{4}[a-z]+$/.test(other) && (one.slice(0, 4) < other.slice(0, 4) || (one.slice(0, 4) === other.slice(0, 4) && (one.length < other.length || (one.length === other.length && one < other))));
@@ -278,7 +281,7 @@ export function startSchedules(options: ScheduleOptions) {
       }
       const runsPerDay = await options.runsPerDay(context.workspace);
       return repository.atomically(async (store) => {
-        const latest = await store.documentFlow(context.workspace, input.flow);
+        const latest = await store.documentFlow(context.workspace, input.flow, "update");
         if (!waiting(latest)) return { skipped: "The flow no longer waits for this occurrence." };
         // A schedule by a length of time names its runs by their instants: its wall-clock times may come twice.
         const outcome = await runner.scheduled(store, latest, { occurrence: input.occurrence, at: input.at, timeZone: schedule.timeZone, ...(schedule.cron === undefined ? { name: input.at } : {}) }, runsPerDay, expired && schedule.expired === "cancel" ? "expired" : undefined);
@@ -316,7 +319,7 @@ export function startSchedules(options: ScheduleOptions) {
         if (!flow.enabledBy || !schedule.next) continue;
         // Only a plan made with older data is worked out again: a server with older data than the plan's leaves it as it is.
         if (older(schedule.tzdb, time.databaseVersion()) && await replan(flow)) { report.rescheduled++; continue; }
-        await revive(await repository.atomically(async (store) => wait(store, (await store.documentFlow(flow.workspace, flow.id)) ?? flow)));
+        await revive(await repository.atomically(async (store) => wait(store, (await store.documentFlow(flow.workspace, flow.id, "update")) ?? flow)));
       } catch (problem) {
         report.problems.push({ flow: flow.id, message: problem instanceof Error ? problem.message : String(problem) });
       }
@@ -350,7 +353,7 @@ export function startSchedules(options: ScheduleOptions) {
   async function ended(run: DocumentRun) {
     if (!run.event?.startsWith("schedule:")) return;
     await repository.atomically(async (store) => {
-      const flow = await store.documentFlow(run.workspace, run.flow);
+      const flow = await store.documentFlow(run.workspace, run.flow, "update");
       const schedule = flow?.schedule;
       if (!flow?.enabled || !schedule || schedule.after === undefined || schedule.next || schedule.revision !== run.revision || run.at < schedule.armedAt) return;
       const at = addDuration(time, run.endedAt ?? epochMilliseconds(time.now()), intervalOf(schedule)!, schedule.timeZone, schedule.dst);

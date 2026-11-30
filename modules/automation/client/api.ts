@@ -1,3 +1,6 @@
+import { flowOperations } from "@open-workspace/automation-contracts";
+import { announcementReviewStep } from "@open-workspace/automation-contracts/durable";
+import { readFlow, walk } from "@open-workspace/automation-contracts/tree";
 import { ownMentionCapabilities, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -25,6 +28,10 @@ export interface EventPage { events: { id: string; time: string; subject?: strin
 
 interface ChatParticipant { id: string; name: string }
 interface ChatRoom { kind: string; id: string; name: string; people: ChatParticipant[]; memberCount: number; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
+
+export const reviewsAnnouncement = (definition: FlowDocument) => [...walk(readFlow(definition))].some(
+  node => node.kind === "call" && node.function.split(":")[0] === announcementReviewStep,
+);
 
 export const api = {
   mentionSources: () => callCapability<OwnMentionSource[]>(ownMentionCapabilities.list.id),
@@ -54,7 +61,8 @@ export const api = {
   create: (definition: FlowDocument, name?: string) => callCapability<FlowView>("automation.flow.create", { definition, ...(name ? { name } : {}) }),
   save: (id: string, expectedRevision: number, definition: FlowDocument) => callCapability<FlowView>("automation.flow.update", { id, expectedRevision, definition }),
   verify: (id: string, revision: number) => callCapability<{ findings: FlowFinding[] }>("automation.flow.verify", { id, revision }),
-  turnOn: (id: string, revision: number) => callCapability<FlowView>("automation.flow.turnon", { id, revision }),
+  turnOn: (id: string, revision: number, organization?: { serviceAccount: string; taskOwner: string | null }) => callCapability<FlowView>(flowOperations.turnOn.id, { id, revision, ...organization }),
+  taskOwner: (id: string, serviceAccount: string, taskOwner: string | null, expectedVersion: number) => callCapability<FlowView>(flowOperations.taskOwnerSet.id, { id, serviceAccount, taskOwner, expectedVersion }),
   turnOff: (id: string) => callCapability<FlowView>("automation.flow.turnoff", { id }),
   remove: (id: string) => callCapability<{ deleted: string }>("automation.flow.delete", { id }),
   rename: (id: string, name: string) => callCapability<unknown>("drive.file.update", { id, name }),

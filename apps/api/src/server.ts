@@ -94,6 +94,7 @@ import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { LOCALIZATION, productLocalization, type LocalizationResolver } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
@@ -325,6 +326,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
         if (!principal?.via || principal.workspace?.id !== task.workspace) throw new WorkspaceError("forbidden", "The access of the app that asked for it was taken back.");
         return { ...context, role: principal.workspace.role, scopes: task.scopes.filter((scope) => principal.scopes.includes(scope)), delegation: principal.via };
       }
+      if (task.actor.kind === "service" && hasAccounts) {
+        // Organization flows enqueue model work as the service account itself, without a person's membership or an app grant.
+        const account = await started?.find(SERVICE_ACCOUNTS)?.of(task.actor.id);
+        if (!account?.active || account.workspace !== task.workspace || !task.scopes.every(scope => scope !== "admin" && account.scopes?.includes(scope))) {
+          throw new WorkspaceError("forbidden", "The service account can no longer do the queued work in this organization.");
+        }
+        return { ...context, role: "guest" };
+      }
       const memberships = started?.find(MEMBERSHIPS);
       if (task.actor.kind === "system" || !memberships) return context;
       const there = (await memberships.of(task.actor.id)).find((workspace) => workspace.id === task.workspace);
@@ -366,6 +375,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Requests and their decisions (AP3): one service for confirmations, access, grants and exceptions. Its deciders
   // are told by the notifications module, which listens to it; the administrators are read from the directory.
   requests = createRequests({
+    taskReviewers: () => started?.find(FLOW_TASK_REVIEWERS),
     repository: database.work.requests, events, tasks, log: (error) => log.error("A request's people could not be told.", errorFields(error)),
     lifeMs: async (workspace) => (await configuration.value<number>(REQUEST_LIFE_SETTING, { organization: workspace }) ?? REQUEST_LIFE_DAYS) * DAY_MS,
     async administrators(workspace) {

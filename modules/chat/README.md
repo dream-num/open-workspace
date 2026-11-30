@@ -14,6 +14,10 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 The desktop conversation contributes a permission-checked timeline to the assistant. Its summary and draft actions read the open conversation or thread on request. A suggested reply is inserted into the current member's unsent composer only after they select it. [Two-person browser qualification](../../tests/chat-assistant.spec.ts).
 
+An organization administrator who manages a space can [authorize a service account to publish reviewed announcements](skills/admin-chat/SKILL.md#approve-an-organizations-announcements). The service account receives publication rights only for that space. Members see its name and the organization agent badge.
+
+In an internal space with an enabled organization goal flow, members can select the service account in the mention picker and submit a goal. Only the addressed message goes to that flow. The service's responsible employee reviews the proposed response before it appears in Chat. [Administrator setup](skills/admin-chat/SKILL.md#approve-an-organizations-announcements).
+
 ## Owns
 
 - Conversations as resources of the workspace, with messages, members and rooms behind a provider

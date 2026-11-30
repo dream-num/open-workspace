@@ -16,7 +16,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import { confirmedActOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
-import { displayMentions, draftMentions, offersApps, personWriting, referenceNames } from "./mentions.ts";
+import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -47,6 +47,7 @@ export interface ChatDeps {
   registry?: CapabilityRegistry;
   /** Available only when a task handler is installed. */
   connectors?: Mentionable;
+  organizationGoals?(workspace: string, conversation: string): Promise<{ id: string; name: string }[]>;
   /** Whether calls are installed, so that a conversation says whether one can be started from it. */
   calls?: boolean;
   /** Whether calls can be started for the context's organization now (the calls port's `available`): turned off, they are refused with the reason. */
@@ -125,7 +126,7 @@ export function createChat(deps: ChatDeps) {
   const personOf = (people: Map<string, ChatPerson>, id: string): ChatPerson => people.get(id) ?? { id, name: id };
 
   function authorOf(people: Map<string, ChatPerson>, message: StoredMessage): ChatAuthor {
-    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.organizationAgent && { organizationAgent: true }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
   }
 
   /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
@@ -530,7 +531,7 @@ export function createChat(deps: ChatDeps) {
     if (!text.trim() && !files.length && !draft.meeting) throw new WorkspaceError("invalid_input", "A message needs text, a file or a meeting.");
     if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
     if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
-    const mentions = await draftMentions(context, conversation, id, text, draft.mentions ?? [], deps.registry, deps.connectors);
+    const mentions = await draftMentions(context, conversation, id, text, draft.mentions ?? [], deps.registry, deps.connectors, () => deps.organizationGoals?.(context.workspace, conversation.id) ?? Promise.resolve([]));
     if (draft.everyone) must((await permissions(context, conversation, member)).mentionEveryone);
     // A file goes into a message only from someone who may open it; reading the message gives nobody access (CHAT-040).
     for (const file of files) {
@@ -667,6 +668,7 @@ export function createChat(deps: ChatDeps) {
       const { conversation, member } = await within(context, id);
       const view = (await conversationViews(context, [{ conversation, member }]))[0];
       if (deps.connectors && offersApps(context, conversation)) view.mentionableConnectors = await deps.connectors.list(context.workspace, context.actor.id, "chat");
+      if (deps.organizationGoals && offersGoals(context, conversation)) view.mentionableOrganizationAgents = await deps.organizationGoals(context.workspace, id);
       return view;
     },
 
@@ -1102,6 +1104,7 @@ export function createChat(deps: ChatDeps) {
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
+      if (id.startsWith("announcement-")) throw new WorkspaceError("invalid_input", "That message id is reserved for reviewed organization announcements.");
       if (id.startsWith("bridge-")) throw new WorkspaceError("invalid_input", "That message id is reserved for incoming private channels.");
       if (id.startsWith("rule-flow-") && (!context.flowStep || !authorize)) throw new WorkspaceError("invalid_input", "That message id is reserved for a customized forwarding rule.");
       if (id.startsWith("fwd-") && !forwardedAudience) throw new WorkspaceError("invalid_input", "That message id is reserved for forwarding.");

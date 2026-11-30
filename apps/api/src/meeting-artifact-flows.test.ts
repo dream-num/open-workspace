@@ -152,10 +152,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": personal 
   ]) {
     const event = await readyEvent(type, subject);
     if (flow === draft.id) await ok("automation.flow.turnon", personal);
-    await app.database.work.outbox.add({ ...event, id: randomUUID(), correlationid: randomUUID(), time: sameInstant }, Date.now());
+    const repeated = { ...event, id: randomUUID(), correlationid: randomUUID(), time: sameInstant };
+    await app.database.work.outbox.add(repeated, Date.now());
+    const delivered = await queue.enqueue("workspace.event.deliver", { event: repeated.id, subscriber: "automation.documents" },
+      { workspace: "default", actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
+    await t.waitFor(async () => assert.equal((await queue.get(delivered.id))?.state, "done"), { timeout: 10000 });
     await t.waitFor(async () => {
       const runs = await flowRuns(flow);
-      assert.equal(runs.filter((run: { state: string }) => run.state === "done").length, 2, JSON.stringify(runs));
+      assert.equal(runs.filter((run: { state: string }) => run.state === "done").length, flow === draft.id ? 2 : 1, JSON.stringify(runs));
     }, { timeout: 10000 });
   }
   assert.equal((await find()).summary, summary);

@@ -42,7 +42,7 @@ export interface RequestRecord {
   createdAt: number;
   expiresAt: number;
   decidedAt?: number;
-  decidedBy?: { id: string; name: string };
+  decidedBy?: { id: string; name: string; taskReview?: string };
   reason?: string;
   usedAt?: number;
   /** The task that waits for the decision. */
@@ -58,6 +58,7 @@ export interface RequestFilter {
   /** Only waiting requests whose stage in turn names one of these deciders. */
   deciders?: string[];
   states?: RequestState[];
+  before?: { createdAt: number; id: string };
   limit: number;
 }
 
@@ -70,7 +71,7 @@ export interface RequestRepository {
   /** Newest first. */
   list(filter: RequestFilter): Promise<RequestRecord[]>;
   /** Ends a waiting request. Answers it as it is after, or `undefined` when it no longer waited. */
-  end(id: string, end: { state: Exclude<RequestState, "waiting">; at: number; by?: { id: string; name: string }; reason?: string }): Promise<RequestRecord | undefined>;
+  end(id: string, end: { state: Exclude<RequestState, "waiting">; at: number; by?: RequestRecord["decidedBy"]; reason?: string }): Promise<RequestRecord | undefined>;
   /** Moves a waiting request from `from` to its next stage, until `expiresAt`. Answers whether it did. */
   advance(id: string, from: number, expiresAt: number): Promise<boolean>;
   /** Marks an approved request's act as run. Answers whether this call marked it: the act runs once. */

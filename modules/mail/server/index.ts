@@ -10,6 +10,7 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
+import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -53,7 +54,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
     models: [{ id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
       description: "Proposes email wording from the writer’s instructions or proofreads the draft body they submit." }],
     aiFeatures: [{ id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
@@ -86,6 +87,7 @@ export const mail: ServerModule = {
     microsoft = microsoftProvider(accounts.credentials);
     const registry = services.find(CAPABILITIES);
     const service = createMail({
+      memberships, serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
       settings, provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? {

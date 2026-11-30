@@ -86,6 +86,7 @@ export default {
   "chat.forward.refusal.copyUnsupported": "此收件目标无法接收文件副本。",
   "chat.forward.refusal.copyUnavailable": "已无法导出所选文件。",
   "chat.mentionApps": "应用",
+  "chat.organizationAgent": "组织智能体",
   "chat.appLabel": "应用",
   "chat.task.details": "任务详情",
   "chat.task.open": "打开任务",

@@ -3,6 +3,8 @@
  * flowchart's edits by insertion, as the page uses them (contracts/tree.ts).
  */
 export { flowDslVersion, flowEvents } from "@open-workspace/automation-contracts";
+export type { FlowDiscover } from "@open-workspace/automation-contracts/ai";
+export type { FlowDecision } from "@open-workspace/automation-contracts/durable";
 export { durableEvents } from "@open-workspace/automation-contracts/durable";
 export type { FlowDocument, FlowFunction, FlowRunView, FlowSchedule, FlowScheduleOccurrence, FlowScheduleSettings, FlowView } from "@open-workspace/automation-contracts";
 export { checkIfTask, exportAs, insertTask } from "@open-workspace/automation-contracts/tree";

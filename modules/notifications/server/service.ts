@@ -140,7 +140,8 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     if (now() - (swept.get(workspace) ?? 0) < SWEEP_EVERY_MS) return;
     swept.set(workspace, now());
     const days = await configuration.value<number>("notifications.retentionDays", placesOf(workspace)) ?? 30;
-    await repository.sweep(workspace, now() - days * DAY_MS);
+    const cutoff = now() - days * DAY_MS;
+    await repository.atomically(store => store.sweep(workspace, cutoff));
   }
 
   function settingsOf(workspace: string): PushSettings {
@@ -418,12 +419,16 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       const user = person(context);
       await sweep(context.workspace);
       const limit = Math.min(LIST_MOST, Math.max(1, input.limit ?? LIST_DEFAULT));
-      const found = await repository.list(context.workspace, user, {
-        limit: limit + 1, ...(input.before ? { before: input.before } : {}), ...(input.unread ? { unread: true } : {}), ...(input.app ? { app: input.app } : {}),
+      // A delivery during localization belongs to the next page snapshot, including its unread count.
+      const { found, unread } = await repository.atomically(async store => {
+        const found = await store.list(context.workspace, user, {
+          limit: limit + 1, ...(input.before ? { before: input.before } : {}), ...(input.unread ? { unread: true } : {}), ...(input.app ? { app: input.app } : {}),
+        });
+        return { found, unread: await store.unread(context.workspace, user) };
       });
       const page = found.slice(0, limit);
       return {
-        notifications: await views(context.workspace, page, await readerOf(context)), unread: await repository.unread(context.workspace, user),
+        notifications: await views(context.workspace, page, await readerOf(context)), unread,
         ...(found.length > limit ? { next: page[page.length - 1].id } : {}),
       };
     },

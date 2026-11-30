@@ -11,9 +11,11 @@ import { judgmentEvents } from "@open-workspace/automation-contracts/judgment";
 import { FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { CHAT_POSTS } from "@open-workspace/server-core/chat-posts";
+import { addressedGoals } from "./addressed-goals.ts";
+import { ORGANIZATION_GOALS, CHAT_ANNOUNCEMENTS, CHAT_POSTS } from "@open-workspace/server-core/chat-posts";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { notificationTexts } from "./notification-texts.ts";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
@@ -36,7 +38,8 @@ import { MODELS } from "@open-workspace/server-core/models";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
-import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { taskOwners } from "./task-owners.ts";
+import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { MENTION_TASK_RECORD, TASK_CREDENTIALS } from "@open-workspace/server-core/task-credentials";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -175,10 +178,11 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       }
       await repository.atomically(async (store) => {
         if (await store.isFileBacked(context.workspace, input.id)) {
-          const current = await store.documentFlow(context.workspace, input.id);
+          const current = await store.documentFlow(context.workspace, input.id, "update");
           if (!current) throw new WorkspaceError("not_found", "The flow was deleted.");
           // The W7 switch controls the active revision. It never promotes an unverified draft or changes its actor.
           if (current.enabled === flow.enabled) return;
+          if (flow.enabled && current.service?.reviewActivation) throw new WorkspaceError("conflict", "An administrator must turn this organization task on with its current service account.");
           if (flow.enabled && current.activeRevision !== flow.createdAt) throw new WorkspaceError("conflict", "The active flow changed. Reload it before switching it on.");
           const { paused, failing, ...rest } = current;
           await store.putDocumentFlow({ ...(flow.enabled ? rest : current), enabled: flow.enabled });
@@ -237,7 +241,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, REQUESTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -309,12 +313,18 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       grantDays: workspace => value<number>("automation.mentionGrantDays", workspace), inputHours: workspace => value<number>("automation.mentionInputHours", workspace) });
     services.provide(MENTION_TASKS, mentionTasks);
     services.provide(MENTION_TASK_RECORD, mentionTasks.record);
-    const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
+    const goals = addressedGoals(repository, events, () => services.find(CHAT_ANNOUNCEMENTS), services.find(SERVICE_ACCOUNTS), context.isOn);
+    services.provide(ORGANIZATION_GOALS, goals);
+    const ai = startAi({ authorizeGoal: goals.authorize, models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
     // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
     const chatStarter = chatMessageStarter(registry, services.find(MEMBERSHIPS));
+    const owners = taskOwners(repository, services.find(MEMBERSHIPS), services.find(SERVICE_ACCOUNTS));
+    services.provide(FLOW_TASK_REVIEWERS, owners);
+    services.find(REQUESTS)?.registerManagers(owners.managers);
     const runner = startRunner({
+      goals,
       acceptsChat: chatStarter.accepts,
       repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
       // A step a rule asks first about waits for its request and goes on when it is decided (AP3, #485).
@@ -323,7 +333,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       ended: (run) => schedules.ended(run),
     });
     // Durable runs (F3): waits for a time, an event or a decision end and wake their runs; organization flows run as service accounts.
-    const durable = startDurable({ repository, tasks, events, runner, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
+    const durable = startDurable({ owners, requests: services.find(REQUESTS), authorizeGoal: goals.authorize, repository, tasks, events, runner, notifications, localize: services.find(LOCALIZATION)?.resolve, announcements: () => services.find(CHAT_ANNOUNCEMENTS), serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
     Object.assign(steps, durable.steps);
     // Flows that start on a table read it through the office module's capabilities, as whom they run as (F4).
     const tables = startTables({ repository, registry, events, runner, blocked: settings.blocked, now, limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }) });
@@ -333,7 +343,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay,
     });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
     // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
     services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));

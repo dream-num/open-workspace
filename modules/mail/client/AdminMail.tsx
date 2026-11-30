@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
+import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
 import { mailApi } from "./api";
 import { MailImports } from "./MailImports";
 import { deliveryDetail } from "./delivery";
@@ -82,6 +83,44 @@ function PeopleMailboxes({ overview, members, onChange }: { overview: MailOvervi
       <button type="submit" className="ad-button">{t("mail.admin.give")}</button>
     </form>
     <RetainMailbox overview={overview} members={members} onChange={onChange}/>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+  </>;
+}
+
+function OrganizationSenders({ overview, onChange }: { overview: MailOverview; onChange(): void }) {
+  const t = useT();
+  const [accounts, setAccounts] = useState<ServiceAccount[]>([]);
+  const [account, setAccount] = useState("");
+  const [address, setAddress] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void callCapability<{ accounts: ServiceAccount[] }>(serviceAccountCapabilities.list.id)
+      .then(result => setAccounts(result.accounts.filter(item => item.state === "active" && item.scopes.includes("write"))), cause => setError(errorText(cause)));
+  }, []);
+  async function bind(serviceAccount: string, address: string, bound: boolean) {
+    setBusy(true); setError("");
+    try {
+      await callCapability("mail.admin.binding.set", { serviceAccount, address, bound });
+      setAddress(""); onChange();
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  }
+  return <>
+    {overview.serviceSenders?.map(sender => <div className="ad-actions" key={sender.address}>
+      <span>{sender.name} · {sender.address}</span>
+      <button type="button" className="ad-link" disabled={busy} onClick={() => void bind(sender.serviceAccount, sender.address, false)}>{t("mail.admin.takeAway")}</button>
+    </div>)}
+    <form className="ad-filters ad-audit-filters" onSubmit={event => { event.preventDefault(); void bind(account, address, true); }}>
+      <label className="ad-field">{t("mail.admin.senderAccount")}
+        <select className="ad-input" required value={account} onChange={event => setAccount(event.target.value)}>
+          <option value="">{t("mail.admin.chooseSender")}</option>
+          {accounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+      <label className="ad-field">{t("mail.admin.senderAddress")}
+        <input className="ad-input" type="email" required value={address} onChange={event => setAddress(event.target.value)}/></label>
+      <button className="ad-button" type="submit" disabled={busy || !account || !address}>{t("mail.admin.give")}</button>
+    </form>
     {error && <p className="ad-error" role="alert">{error}</p>}
   </>;
 }
@@ -315,6 +354,9 @@ export default function AdminMail() {
         {overview.ready && <>
           <Row id="people" title={t("mail.admin.people")} hint={t("mail.admin.peopleHint")}>
             <PeopleMailboxes overview={overview} members={members} onChange={load}/>
+          </Row>
+          <Row id="senders" title={t("mail.admin.senders")} hint={t("mail.admin.sendersHint")}>
+            <OrganizationSenders overview={overview} onChange={load}/>
           </Row>
           <Row id="shared" title={t("mail.admin.shared")} hint={t("mail.admin.sharedHint")}>
             <SharedMailboxes overview={overview} members={members}/>

@@ -14,6 +14,8 @@ export interface Memberships {
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
   /** The organizations a person is an active member of, in the order they joined. */
   of(userId: string): Promise<WorkspaceSummary[]>;
+  /** Current active organization owners and administrators for fallback review. */
+  administrators?(workspace: string): Promise<string[]>;
   /** The active organization roles of these people, read together for a membership roster. */
   roles?(workspace: string, userIds: string[]): Promise<Map<string, WorkspaceRole>>;
   /**

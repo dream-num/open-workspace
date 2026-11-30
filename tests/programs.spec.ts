@@ -86,7 +86,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_mentiontask_get", "automation_mentiontask_answer",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
-    "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
+    "automation_flow_revision_list", "automation_flow_run", "automation_flow_taskowner_set", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "automation_schedule_preview",
     // Records found in a spreadsheet's table, and the caller's flows offered to other agents over A2A (F4).
@@ -98,7 +98,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
     // then calendars, events, free and busy and sharing on the workspace's own store (L1).
     "calendar_timezone_list", "calendar_time_resolve", "calendar_businesscalendar_list", "calendar_businesscalendar_get", "calendar_businesscalendar_compare",
-    "calendar_workingday_add", "calendar_workinghours_save",
+    "calendar_workingday_add", "calendar_workinghours_save", "calendar_scheduling_personal", "calendar_scheduling_reserve",
     "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_update", "calendar_calendar_delete",
     // Organizers manage their own appointment schedules. Guests use the published booking page.
     "calendar_appointment_available", "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_reserve", "calendar_appointment_update", "calendar_appointment_withdraw", "calendar_booking_cancel", "calendar_booking_get",

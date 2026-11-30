@@ -305,6 +305,9 @@ test("WSA-029: an approval addressed to Ada is approved by her agent where her r
   assert.match(at.executed[0].input.note as string, /Approved by .* · ada's agent, by ada's rule/);
   const [entry] = await at.work.activities(ada, {});
   assert.deepEqual([entry.capability, entry.outcome], ["automation.decision.answer", "done"]);
+  const personal = asked("expenses");
+  await at.flows.approvals({ ...personal, data: { ...(personal.data as object), requirePerson: true } });
+  assert.equal(at.executed.length, 1, "a standing rule leaves a personal review for Ada");
   // Under Suggest, the agent proposes the answer instead of giving it.
   await at.choose("copilot.agentAutonomy", "suggest");
   await at.flows.approvals(asked("expenses"));

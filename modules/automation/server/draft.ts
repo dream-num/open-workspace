@@ -1,3 +1,5 @@
+import { addressedGoalPlan } from "./addressed-goals.ts";
+import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
 import { Ajv } from "ajv";
 import { FLOW_PERSONAL_EVENT_METADATA, FLOW_SCHEDULE_METADATA, flowDslVersion, flowFunctionName, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import {
@@ -205,7 +207,8 @@ export function startDrafts(options: DraftOptions) {
     // A step that is listed and not ready is named with its reason, rather than as if it were not installed.
     const all = new Map((await registry.catalog({ ...context, channel: "automation" })).map((entry) => [entry.id, entry]));
     const templates = flowTemplates.map((template): FlowTemplate => {
-      const { plan, ...shown } = template;
+      const { plan: original, ...shown } = template;
+      const plan = context.localization?.uiLocale === "zh-CN" ? chineseMeetingPlans.get(template.id) ?? original : original;
       const built = buildPlan(plan, catalog, context.workspace);
       if (built.definition) return { ...shown, definition: built.definition };
       const missing = [...new Set(walkPlan(plan.steps).flatMap((step) => step.kind === "step" && !catalog.functions.has(step.function) ? [all.get(step.function)?.availability.reason ?? `${step.function} is not installed or not offered to flows here.`] : []))];
@@ -295,6 +298,27 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
     },
   },
   {
+    id: "reviewed-announcement", category: "organization", name: "Review a weekly space announcement",
+    description: "Give the organization’s agent a goal and choose an internal Chat space. On schedule, it drafts the announcement for its responsible employee to review before posting.",
+    steps: ["Start on the weekly schedule", "Draft an announcement from your goal", "Ask the responsible employee before posting to the space"],
+    plan: {
+      name: "Review a weekly space announcement", starter: { kind: "schedule", cron: "0 9 * * 1" },
+      steps: [
+        { kind: "step", name: "draft", function: aiSteps.write.id, input: {
+          instructions: "Draft a concise internal Chat announcement that meets the goal in the material. Use only the facts supplied. Address the space members directly and return only the proposed announcement.",
+          material: "Remind the team to bring one question to its weekly briefing.",
+        } },
+        { kind: "step", name: "announcement", function: "automation.announcement.review", input: { conversation: "", text: "${ $context.draft.text }" } },
+      ],
+    },
+  },
+  {
+    id: "addressed-announcement", category: "organization", name: addressedGoalPlan.name,
+    description: "Let employees select the organization agent in one internal Chat space. Its responsible employee reviews the response before the space receives it.",
+    steps: ["An employee selects the agent in its space", "Draft a response using the addressed message", "Ask the responsible employee before posting"],
+    plan: addressedGoalPlan,
+  },
+  {
     id: "meeting-minutes", category: "ai", name: "Draft minutes when my meeting transcript is ready",
     description: "Use the organization's selected model to draft private minutes from each new transcript you requested, with citations to that revision.",
     steps: ["Your meeting transcript is ready", "Draft private minutes from its finished revision"],
@@ -320,4 +344,5 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
       ],
     },
   },
+  ...meetingTemplates,
 ];

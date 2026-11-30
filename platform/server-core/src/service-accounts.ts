@@ -13,10 +13,23 @@ export interface ServiceAccounts {
    * The service account with this id, whichever organization it belongs to: the caller compares `workspace` with
    * the organization it decides for. `active` is false while its administrators have it disabled.
    */
-  of(id: string): Promise<{ id: string; workspace: string; name: string; active: boolean } | undefined>;
+  of(id: string): Promise<{ id: string; workspace: string; name: string; responsible?: string; scopes?: ("read" | "write")[]; active: boolean } | undefined>;
   /** The names of those of these ids that are service accounts of the organization, for where a member's would be shown. */
   people(workspace: string, ids: string[]): Promise<Person[]>;
 }
+
+/** The effective reviewer of a particular live service run, independent of its credential custodian. */
+export interface OrganizationTaskReview {
+  flow: string;
+  revision: number;
+  version: number;
+  owner?: string;
+  approvers: string[];
+}
+export interface FlowTaskReviewers {
+  forRun(workspace: string, run: string, service: string, transactional?: boolean): Promise<OrganizationTaskReview | undefined>;
+}
+export const FLOW_TASK_REVIEWERS = token<FlowTaskReviewers>("workspace.flow-task-reviewers", "current human reviewers of a governed service flow run", "on-use");
 
 /** The accounts module provides it when the deployment has accounts. */
 export const SERVICE_ACCOUNTS = token<ServiceAccounts>("workspace.service-accounts", "which callers are service accounts of an organization");

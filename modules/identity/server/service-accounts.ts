@@ -438,7 +438,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
   const port: ServiceAccounts = {
     async of(id) {
       const account = await repository.serviceAccount(id);
-      return account && { id: account.id, workspace: account.workspace, name: account.name, active: account.state === "active" };
+      return account && { id: account.id, workspace: account.workspace, name: account.name, responsible: account.responsible, scopes: (["read", "write"] as const).filter(scope => account.scopes.includes(scope)), active: account.state === "active" };
     },
     async people(workspace, ids) {
       if (!ids.length) return [];

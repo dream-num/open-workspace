@@ -345,16 +345,16 @@ export interface DocumentRunRow {
   event_id: string | null; correlation_id: string; task_id: string | null; actor: string; actor_id: string; reason: string | null; error: string | null; input: string | null; confirmed: string | null;
 }
 export const documentRunValues = (run: DocumentRun) => [run.id, run.flow, run.workspace, run.revision, run.mode, run.state, run.at, run.endedAt ?? null, run.event ?? null,
-  run.correlationId, run.task ?? null, JSON.stringify({ ...run.actor, ...(run.personalActivation && { personalActivation: run.personalActivation }) }), run.actor.id, run.reason ?? null, json(run.error), json(run.input), json(run.confirmed)];
+  run.correlationId, run.task ?? null, JSON.stringify({ ...run.actor, ...(run.reviewActivation && { reviewActivation: run.reviewActivation }), ...(run.personalActivation && { personalActivation: run.personalActivation }) }), run.actor.id, run.reason ?? null, json(run.error), json(run.input), json(run.confirmed)];
 export const documentRunRow = (row: DocumentRunRow): DocumentRun => {
-  const { personalActivation, ...actor } = JSON.parse(row.actor) as DocumentRun["actor"] & { personalActivation?: string };
+  const { personalActivation, reviewActivation, ...actor } = JSON.parse(row.actor) as DocumentRun["actor"] & Pick<DocumentRun, "personalActivation" | "reviewActivation">;
   const endedAt = number(row.ended_at);
   const error = parsed<DocumentRun["error"]>(row.error);
   const confirmed = parsed<string[]>(row.confirmed);
   return {
     id: row.id, flow: row.flow_id, workspace: row.workspace_id, revision: Number(row.revision), mode: row.mode as DocumentRun["mode"], state: row.state as DocumentRun["state"],
     at: Number(row.at), ...(endedAt !== undefined ? { endedAt } : {}), ...(row.event_id !== null ? { event: row.event_id } : {}), correlationId: row.correlation_id,
-    ...(row.task_id !== null ? { task: row.task_id } : {}), actor, ...(personalActivation && { personalActivation }), ...(row.reason !== null ? { reason: row.reason } : {}), ...(error ? { error } : {}),
+    ...(row.task_id !== null ? { task: row.task_id } : {}), actor, ...(reviewActivation && { reviewActivation }), ...(personalActivation && { personalActivation }), ...(row.reason !== null ? { reason: row.reason } : {}), ...(error ? { error } : {}),
     ...(row.input !== null ? { input: JSON.parse(row.input) } : {}), ...(confirmed ? { confirmed } : {}),
   };
 };
@@ -442,10 +442,10 @@ export interface WaitRow {
   id: string; workspace_id: string; run_id: string; flow_id: string; step_key: string; kind: string; state: string; created_at: number | string; until_at: number | string;
   event_type: string | null; details: string | null; body: string | null; settled_at: number | string | null; settled_by: string | null;
 }
-type WaitDetails = Pick<RunWait, "filter" | "approvers" | "message" | "actor">;
+type WaitDetails = Pick<RunWait, "announcement" | "filter" | "approvers" | "requirePerson" | "message" | "actor">;
 export const waitColumns = "id, workspace_id, run_id, flow_id, step_key, kind, state, created_at, until_at, event_type, details, body, settled_at, settled_by";
 export const waitValues = (wait: RunWait) => {
-  const details: WaitDetails = { ...(wait.filter ? { filter: wait.filter } : {}), ...(wait.approvers ? { approvers: wait.approvers } : {}), ...(wait.message !== undefined ? { message: wait.message } : {}), ...(wait.actor ? { actor: wait.actor } : {}) };
+  const details: WaitDetails = { ...(wait.announcement && { announcement: wait.announcement }), ...(wait.requirePerson && { requirePerson: true }), ...(wait.filter ? { filter: wait.filter } : {}), ...(wait.approvers ? { approvers: wait.approvers } : {}), ...(wait.message !== undefined ? { message: wait.message } : {}), ...(wait.actor ? { actor: wait.actor } : {}) };
   return [wait.id, wait.workspace, wait.run, wait.flow, wait.step, wait.kind, wait.state, wait.createdAt, wait.until, wait.eventType ?? null,
     Object.keys(details).length ? JSON.stringify(details) : null, json(wait.body), wait.settledAt ?? null, json(wait.settledBy)];
 };

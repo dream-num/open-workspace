@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { apps, homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
@@ -97,10 +97,7 @@ function PlanActs({ request }: { request: WorkspaceRequest }) {
 }
 
 function One({ id }: { id: string }) {
-  const t = useT();
-  const [request, setRequest] = useState<WorkspaceRequest>();
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [found, setRequest] = useState<WorkspaceRequest>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -111,6 +108,20 @@ function One({ id }: { id: string }) {
       (cause: unknown) => { if (live) setError(cause instanceof CapabilityRefusal && cause.code === "not_found" ? "missing" : "loadFailed"); });
     return () => { live = false; };
   }, [id]);
+
+  const show = (request?: WorkspaceRequest, identity?: ReactNode) =>
+    <Decision id={id} request={request} identity={identity} error={error} setRequest={setRequest} setError={setError}/>;
+  const Identity = found && apps().map(app => app.requestIdentity?.(found)).find(Boolean);
+  return found && Identity ? <Identity request={found}>{show}</Identity> : show(found);
+}
+
+function Decision({ id, request, identity, error, setRequest, setError }: {
+  id: string; request?: WorkspaceRequest; identity?: ReactNode; error?: string;
+  setRequest(request: WorkspaceRequest): void; setError(error?: string): void;
+}) {
+  const t = useT();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function act(action: "approve" | "decline" | "cancel") {
     if (busy) return;
@@ -129,7 +140,7 @@ function One({ id }: { id: string }) {
   const mail = reviewingMail ? request.input : undefined;
   const governedMail = reviewingMail && request.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
   return <main className="sign-in"><div className="sign-in-card consent consent-grants">
-    <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
+    <header>{identity ?? <><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</>}</header>
     <div>
       <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>
       {request?.description && request.kind !== "access" && !mail && <p><UserText>{request.description}</UserText></p>}

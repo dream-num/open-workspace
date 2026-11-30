@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { AgentFaceView } from "./face";
+import OrganizationRequestIdentity from "./OrganizationRequestIdentity";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Assistant, BookOpen } from "@open-workspace/client-core/ui/icons";
 import { PersonalAgentMark, PersonalIdentity } from "./agent-mark";
@@ -19,6 +20,7 @@ export const copilot: AppManifest = {
   icon: Assistant,
   Page: lazy(() => import("./Page")),
   AgentFace: AgentFaceView,
+  requestIdentity: request => request.asker.kind === "service" && request.asker.face ? OrganizationRequestIdentity : undefined,
   memberWelcome: lazy(() => import("./MemberIntroduction")),
   header: lazy(() => import("./AgentCallHeader")),
   sidePanel: { label: "Ask Copilot", icon: PersonalAgentMark, Identity: PersonalIdentity, namedLabel: "copilot.askNamed", Panel: lazy(() => import("./Panel")) },

@@ -221,6 +221,8 @@ export default {
   "chat.files": "Files",
   "chat.follow": "Follow",
   "chat.following": "Following",
+  "chat.format": "Format",
+  "chat.formatPreview": "Message preview",
   "chat.formatting": "Formatting options",
   "chat.giveAccess": "Give access",
   "chat.groupOf": "{count} people",

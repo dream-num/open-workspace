@@ -224,6 +224,8 @@ export default {
   "chat.files": "文件",
   "chat.follow": "关注",
   "chat.following": "已关注",
+  "chat.format": "格式",
+  "chat.formatPreview": "消息预览",
   "chat.formatting": "格式选项",
   "chat.giveAccess": "授予访问权限",
   "chat.groupOf": "{count} 人",

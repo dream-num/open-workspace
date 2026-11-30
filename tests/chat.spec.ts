@@ -762,6 +762,50 @@ test("Chat's capabilities answer over HTTP and to MCP clients, and its events re
   expect((await tool(grace, "chat_unread_get", {})).conversations).toBeGreaterThanOrEqual(0);
 });
 
+test("CHAT-010: keyboard formatting previews the selected words, edits a message and carries into a thread reply", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Formatting ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  const preview = ada.getByRole("region", { name: "Message preview" });
+  await box.fill("Review soon");
+  for (let key = 0; key < 4; key++) await box.press("Shift+ArrowLeft");
+  await box.press("ControlOrMeta+b");
+  await expect(preview.locator("strong")).toHaveText("soon");
+  const bold = ada.getByRole("toolbar", { name: "Formatting options" }).getByRole("button", { name: "Bold", exact: true });
+  await expect(bold).toHaveAttribute("aria-keyshortcuts", "Control+B Meta+B");
+  await bold.click();
+  await expect(box).toHaveValue("Review soon");
+  await expect(box).toBeFocused();
+  await expect(preview.locator("strong")).toHaveCount(0);
+  await box.press("ControlOrMeta+i");
+  await expect(preview.locator("em")).toHaveText("soon");
+  await box.press("Enter");
+
+  await openConversation(grace, room.id);
+  await expect(message(timeline(grace), "Review soon").locator("em")).toHaveText("soon");
+  const sent = message(timeline(ada), "Review soon");
+  await sent.hover();
+  await sent.getByRole("button", { name: "Edit", exact: true }).click();
+  await box.press("ControlOrMeta+a");
+  await box.press("Backspace");
+  await ada.keyboard.insertText("Review today");
+  for (let key = 0; key < 5; key++) await box.press("Shift+ArrowLeft");
+  await box.press("ControlOrMeta+b");
+  await box.press("Enter");
+  const edited = message(timeline(grace), "Review today");
+  await expect(edited.locator("strong")).toHaveText("today");
+  await edited.hover();
+  await edited.getByRole("button", { name: "Reply in thread" }).click();
+  const reply = thread(grace).getByRole("textbox", { name: "Reply in thread", exact: true });
+  await reply.fill("Needs review");
+  await reply.press("ControlOrMeta+a");
+  await reply.press("ControlOrMeta+i");
+  await expect(thread(grace).getByRole("region", { name: "Message preview" }).locator("em")).toHaveText("Needs review");
+  await reply.press("Enter");
+  await expect(message(thread(grace), "Needs review").locator("em")).toHaveText("Needs review");
+});
+
 test("CHAT-011: only mentions chosen in the composer survive drafting, formatting, copying text and editing", async () => {
   const [hedy, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `References ${Date.now()}`, people: [ids.grace, ids.hedy] });

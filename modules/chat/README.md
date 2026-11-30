@@ -37,6 +37,7 @@ The desktop conversation contributes a permission-checked timeline to the assist
 | M1.0 | [Verification of Matrix with Tuwunel](VERIFICATION.md) and the decision to qualify it with Workspace-controlled search | done |
 | M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | done |
 | M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message, guests in direct messages and in spaces that allow them | done, without CAT-27: the deployed load test misses CHAT-120 and CHAT-121 and waits for the second phase ([decision 0064](../../docs/decisions/0064-load-figures-wait-for-the-second-phase.md)) |
+| CHAT-010, CHAT-124 | Format, preview and send text in a conversation or thread, or edit a sent message. | Bold and italic have keyboard shortcuts. The preview and sent message share the same renderer for selected mentions and literal code. |
 | M1.3 | First release: permission-checked Drive cards, uploads into the sender's Drive, grants to a conversation, opening a file and returning to the original thread | done |
 | M1.4 | Search, retention, the Admin page and meeting cards | done; a meeting card's Join waits for Meet |
 | AP6 step 2a (server) | Connector mentions and app posts in threads through the Chat ports | built. Step 2b supplies the task handler |

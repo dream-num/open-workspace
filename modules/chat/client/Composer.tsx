@@ -9,13 +9,16 @@ import { capability, provideSurface } from "@open-workspace/client-core/surface"
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
 import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
+import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
-import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
+import { formatSelection } from "./formatting";
+import { MessageText } from "./Text";
 import type { ChatStorage, MicrophoneSends } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
@@ -78,6 +81,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     return () => { live = false; };
   }, [checksModel]);
   const pickerId = useId();
+  const toolbarId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const currentDraft = useRef(composing);
@@ -190,12 +194,21 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     });
   }
 
+  const selectionAfterFormat = useRef<{ start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const range = selectionAfterFormat.current;
+    if (!range || !field.current) return;
+    selectionAfterFormat.current = undefined;
+    field.current.focus();
+    field.current.setSelectionRange(range.start, range.end, range.direction);
+  }, [text]);
   function wrap(mark: string) {
     const element = field.current!;
-    const { selectionStart: start, selectionEnd: end } = element;
-    write(replaceText(replaceText(writing, end, end, mark), start, start, mark));
+    const result = formatSelection(writing, element.selectionStart, element.selectionEnd, mark);
+    if (!result) return;
+    selectionAfterFormat.current = { start: result.start, end: result.end, direction: element.selectionDirection };
+    write(result.draft);
     setMention(undefined);
-    requestAnimationFrame(() => { element.focus(); element.setSelectionRange(start + mark.length, end + mark.length); });
   }
   function listify(ordered: boolean) {
     const element = field.current!;
@@ -330,6 +343,17 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // While the microphone listens, Enter and Escape end the listening and are the voice input's: it has taken the key already.
     if (isComposing(event) || event.defaultPrevented) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+      const key = event.key.toLowerCase();
+      if (key === "b" || key === "i") {
+        event.preventDefault();
+        if (!event.repeat) {
+          setFormatting(true);
+          wrap(key === "b" ? "*" : "_");
+        }
+        return;
+      }
+    }
     if (mention && options.length) {
       const count = options.length;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -360,6 +384,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     {voiceMessages && <small>{voiceMessages}</small>}
   </label>;
 
+  const preview = formatting && text.trim() ? draftOf() : undefined;
   return <div className={`ch-composer ${editing ? "editing" : ""}`}>
     {!editing && quoteId && <div className="ch-draft-quote">
       {preview && <Quote quote={preview} conversation={conversation.id} me={me}/>}
@@ -382,9 +407,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       })}
     </div>}
     <div className="ch-field">
-      {formatting && <div className="ch-format" role="toolbar" aria-label={t("chat.formatting")}>
-        <button type="button" aria-label={t("chat.bold")} title={t("chat.bold")} onClick={() => wrap("*")}><Bold size={18}/></button>
-        <button type="button" aria-label={t("chat.italic")} title={t("chat.italic")} onClick={() => wrap("_")}><Italic size={18}/></button>
+      {formatting && <div id={toolbarId} className="ch-format" role="toolbar" aria-label={t("chat.formatting")}>
+        <button type="button" aria-label={t("chat.bold")} aria-keyshortcuts="Control+B Meta+B" title={`${t("chat.bold")} (${shortcutText("Mod+B")})`} onClick={() => wrap("*")}><Bold size={18}/></button>
+        <button type="button" aria-label={t("chat.italic")} aria-keyshortcuts="Control+I Meta+I" title={`${t("chat.italic")} (${shortcutText("Mod+I")})`} onClick={() => wrap("_")}><Italic size={18}/></button>
         <button type="button" aria-label={t("chat.strikethrough")} title={t("chat.strikethrough")} onClick={() => wrap("~")}><Strikethrough size={18}/></button>
         <button type="button" aria-label={t("chat.code")} title={t("chat.code")} onClick={() => wrap("`")}><Code size={18}/></button>
         <button type="button" aria-label={t("chat.bulletedList")} title={t("chat.bulletedList")} onClick={() => listify(false)}><List size={18}/></button>
@@ -405,6 +430,10 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           suggest(value, selectionStart);
         }} onKeyDown={keyDown} onPaste={pasted}
         onSelect={(event) => suggest(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)}/>
+      {preview && <section className="ch-format-preview" aria-label={t("chat.formatPreview")}>
+        <small>{t("chat.formatPreview")}</small>
+        <MessageText text={preview.text} mentions={preview.mentions ?? []} everyone={preview.everyone ?? false} people={new Map(people.map((person) => [person.id, person]))} me={me}/>
+      </section>}
       <div className="ch-tools" data-empty={empty}>
         <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
           <button type="button" onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
@@ -412,7 +441,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
             onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
         </Popover>
-        <button type="button" className={formatting ? "on" : ""} aria-pressed={formatting} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={20}/></button>
+        <button type="button" className={`ch-format-toggle${formatting ? " on" : ""}`} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={20}/><span>{t("chat.format")}</span></button>
         <span className="ch-emoji-holder">
           <button type="button" aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={20}/></button>
           {emoji && <EmojiPicker onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}

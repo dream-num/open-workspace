@@ -214,6 +214,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-format { border-bottom: 1px solid var(--ow-color-divider-subtle); }
 .ch-format button, .ch-tools > button, .ch-emoji-holder > button { display: grid; place-items: center; width: 36px; height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
 .ch-format button:hover, .ch-tools > button:hover:not(:disabled), .ch-tools > button.on { background: var(--ow-color-state-hover-variant); }
+.ch-field { container-type: inline-size; }
+.ch-tools > .ch-format-toggle { display: inline-flex; justify-content: center; }
+.ch-format-toggle span { display: none; }
+@container (min-width: 420px) {
+  .ch-tools > .ch-format-toggle { gap: 4px; width: auto; padding-inline: 8px; border-radius: var(--ow-radius-12); }
+  .ch-format-toggle span { display: inline; }
+}
+.ch-format-preview { margin: 0 12px 4px; padding: 6px 8px; max-height: 18vh; overflow: auto; border-inline-start: 2px solid var(--ow-color-outline); }
+.ch-format-preview small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-format-preview .ch-text p { margin: 0; }
 .ch-grow { flex: 1; }
 .ch-tools .ch-send { color: var(--ow-color-primary); }
 /* The microphone (V3, docs/ui/chat.md "Voice messages"): the shared voice input, or the recorder of voice messages, laid out as

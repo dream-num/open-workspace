@@ -9,7 +9,7 @@ import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, CirclePause, Play, Plus, Sparkles, Users, X } from "@open-workspace/client-core/ui/icons";
-import { api, useLoaded } from "./api";
+import { api, finished, useLoaded, usePolling } from "./api";
 import { isTimed, scheduleLine } from "./Chart";
 import { ShareReport } from "./ShareReport";
 
@@ -255,6 +255,7 @@ export function Activity({ compact }: { compact?: boolean }) {
   const [refreshing, setRefreshing] = useState(false);
   const flows = useLoaded(() => api.flows(), []);
   const runs = useLoaded(() => api.runs({ ...(flow ? { flow } : {}), ...(state ? { state } : {}), limit: compact ? 20 : 100 }), [flow, state, compact]);
+  usePolling(Boolean(runs.value?.some(run => !finished(run.state))), runs.reload, 2500);
   const refresh = async () => {
     setRefreshing(true);
     try { await Promise.all([flows.reload(), runs.reload()]); }

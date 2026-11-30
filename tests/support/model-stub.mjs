@@ -11,7 +11,8 @@
 //                                what the next calls of a model answer instead, in order. `text` is the answer to give,
 //                                `toolCalls` ([{ name, arguments }]) the calls of tools to make, and `delayMs` the pause
 //                                between the pieces of a streamed answer, for an agent's tests (Copilot, C1). An
-//                                optional `input` scopes one scripted embedding response to the matching synthetic batch.
+//                                optional `input` scopes an embedding response to its synthetic batch, and
+//                                `promptIncludes` scopes a chat response to its intended user prompt during concurrent runs.
 //   GET  /stub/requests          what it was asked, in order: the path, the model, when, whether the key was right, the
 //                                names of the tools offered and the messages
 //   POST /stub/reset             forgets the scripts and the requests
@@ -122,7 +123,9 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         ...(url.pathname === "/v1/audio/speech" ? { input: body.input, voice: body.voice, format: body.response_format } : {}) });
       if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
       const queue = scripts.get(body.model);
-      const index = queue?.findIndex(item => item.input === undefined || JSON.stringify(item.input) === JSON.stringify(body.input));
+      const index = queue?.findIndex(item =>
+        (item.input === undefined || JSON.stringify(item.input) === JSON.stringify(body.input)) &&
+        (!item.promptIncludes || body.messages?.some(message => message.role === "user" && textOf(message.content).includes(item.promptIncludes))));
       const scripted = index !== undefined && index >= 0 ? queue.splice(index, 1)[0] : undefined;
       if (scripted?.status === 429) {
         return json(response, 429, { error: { message: "Rate limit reached for the stub.", type: "rate_limit_exceeded" } },

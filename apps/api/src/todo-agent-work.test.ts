@@ -29,7 +29,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   const personal = await ok("copilot.agent.get", {});
   await ok("copilot.agent.update", { name: "Juniper", expectedVersion: personal.version });
   const script = (text: string) => fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "gpt-4.1", responses: [{ toolCalls: [{ name: "give_answer", arguments: { text } }] }, { text: "Done." }] }) });
+    body: JSON.stringify({ model: "gpt-4.1", responses: [{ toolCalls: [{ name: "give_answer", arguments: { text } }] }, { text: "Done." }]
+      .map(response => ({ ...response, promptIncludes: "Prepare a private editable draft for" })) }) });
   const upload = await ws.call("POST", routes.files, { kind: "upload", name: "Private forecast.txt", parentId: null }, ada);
   assert.equal(upload.status, 201);
   const saved = await ws.server.app.inject({ method: "PUT", url: routes.fileBytes(upload.body.id),
@@ -38,16 +39,18 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   const proposed = await ok("todos.item.create", { title: "Weekly report", source: { type: "drive.file", id: upload.body.id } }, ada);
   const task = await ok("todos.item.assign", { item: proposed.id, to: "bob" }, ada);
   const item = task.id;
-  const current = () => ok("todos.item.get", { item });
   const denied = async (id: string, input: object, who: Headers = bob) => assert.notEqual((await ws.capability(id, input, who)).status, 200, id);
-  async function delivered() {
+  async function untilWork(id: string, state: "in_review" | "failed") {
     for (let i = 0; i < 300; i++) {
-      const row = await current();
-      assert.notEqual(row.agentWork.state, "failed", JSON.stringify(row.agentWork));
-      if (row.agentWork.state === "in_review") return row;
+      const row = await ok("todos.item.get", { item: id });
+      if (row.agentWork.state === state) return row;
+      if (row.agentWork.state === "failed") {
+        const privateRun = row.agentWork.run && await ok("copilot.run.read", { id: row.agentWork.run });
+        assert.fail(JSON.stringify({ work: row.agentWork, run: privateRun?.run }));
+      }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    assert.fail("The employee's draft was not delivered.");
+    assert.fail("The employee's draft did not reach " + state);
   }
   await denied("todos.item.delegate", { item, expectedVersion: task.version });
   const open = await ok("todos.item.confirm", { item });
@@ -60,7 +63,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   const queued = await ok("todos.item.delegate", handoff);
   assert.equal(queued.agentWork.state, "queued");
   await ok("todos.item.delegate", handoff);
-  const first = await delivered();
+  const first = await untilWork(item, "in_review");
   assert.equal(first.state, "open");
   assert.equal((await ok("copilot.run.read", { id: first.agentWork.run })).run.state, "done");
   assert.equal((await ok("todos.item.get", { item }, ada)).agentWork, undefined);
@@ -79,13 +82,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   const revision = { item, decision: "revise", feedback: "Include the month.", expectedVersion: first.version };
   await ok("todos.item.review", revision);
   await ok("todos.item.review", revision);
-  const revised = await delivered();
+  const revised = await untilWork(item, "in_review");
   assert.notEqual(revised.agentWork.run, first.agentWork.run);
   assert.notEqual(revised.agentWork.file, first.agentWork.file);
   assert.match(await ok("office.doc.read", { id: revised.agentWork.file }), /renewed in November/);
   assert.match(await ok("office.doc.read", { id: first.agentWork.file }), /Bob confirmed the renewal dates/);
   const requests = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { tools?: string[]; messages?: unknown }[];
-  const calls = requests.filter(request => request.tools?.includes("give_answer"));
+  const calls = requests.filter(request => request.tools?.includes("give_answer") && JSON.stringify(request.messages).includes("Prepare a private editable draft for"));
   assert.equal(calls.length, 4, "one drafting run and one revision");
   assert.ok(calls.every(request => request.tools?.every(tool => tool === "give_answer")));
   assert.doesNotMatch(JSON.stringify(calls), /Confidential benchmark|73491/);
@@ -100,16 +103,20 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   const blocked = await ok("todos.item.create", { title: "Prepare a second draft" });
   const rules = await ok("copilot.policy.get", {});
   const write = rules.find((entry: { key: string }) => entry.key === "copilot.agentWriteActions");
+  const proactive = rules.find((entry: { key: string }) => entry.key === "copilot.agentProactive");
+  await ok("copilot.policy.update", { key: proactive.key, value: false, expectedVersion: proactive.version });
   await ok("copilot.policy.update", { key: write.key, value: "forbidden", expectedVersion: write.version });
   await script("This attempt must respect the writing rule.");
   await ok("todos.item.delegate", { item: blocked.id, expectedVersion: blocked.version });
-  let refused = await ok("todos.item.get", { item: blocked.id });
-  for (let i = 0; refused.agentWork.state !== "failed" && i < 250; i++) {
-    await new Promise(resolve => setTimeout(resolve, 100));
-    refused = await ok("todos.item.get", { item: blocked.id });
-  }
-  assert.equal(refused.agentWork.state, "failed", JSON.stringify(refused.agentWork));
+  const refused = await untilWork(blocked.id, "failed");
   assert.equal(refused.agentWork.file, undefined);
   assert.equal(refused.canDelegate, true, "the owner can correct the rule and explicitly retry");
   assert.equal(refused.state, "open");
+  await ok("copilot.agent.stop", {});
+  const retry = { item: blocked.id, expectedVersion: refused.version };
+  await ok("todos.item.delegate", retry);
+  await ok("todos.item.delegate", retry);
+  const stopped = await untilWork(blocked.id, "failed");
+  assert.match(stopped.agentWork.error, /stopped|paused/i);
+  assert.equal(stopped.agentWork.run, undefined, "the stopped agent made no model call");
 });

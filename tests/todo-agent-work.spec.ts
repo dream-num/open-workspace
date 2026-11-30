@@ -15,7 +15,8 @@ test("LAT-20: Bob gives his confirmed task to Juniper, opens the draft, requests
   };
   const admin = api(page), employee = api(bob);
   const answer = (text: string) => fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "gpt-4.1", responses: [{ toolCalls: [{ name: "give_answer", arguments: { text } }] }, { text: "Done." }] }) });
+    body: JSON.stringify({ model: "gpt-4.1", responses: [{ toolCalls: [{ name: "give_answer", arguments: { text } }] }, { text: "Done." }]
+      .map(response => ({ ...response, promptIncludes: "Prepare a private editable draft for" })) }) });
   try {
     await page.goto(server.link);
     await makeAdministrator(page);

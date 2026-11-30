@@ -92,14 +92,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
   assert.deepEqual(await pending(bob), []);
 
   // A fresh occurrence uses different anchors. Editing its pending proposal retains the row and surfaces the change.
-  const nextMeeting = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port);
+  const nextMeeting = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port, [
+    { kind: "action", text: "Review the budget", segments: ["mic-1:2"], owner: { phrase: "Ada", segmentId: "mic-1:2" }, due: null },
+  ]);
   const second = await ok("transcription.transcript.create", { recording: nextMeeting.recording });
   await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", { transcript: second.transcript })).state, "ready"), { timeout: 15000 });
   // This separately proofread transcript includes the organizer's own named action as well as an unassigned one.
   const proofread = await ok("transcription.transcript.get", second);
   await ok("transcription.transcript.edit", { ...second, expectedRevision: proofread.revision, segmentId: "mic-1:2", text: "Ada will review the budget at noon." });
-  await script("gpt-4.1", { text: JSON.stringify({ items: [...notes.items, { kind: "action", text: "Review the budget", segments: ["mic-1:2"],
-    owner: { phrase: "Ada", segmentId: "mic-1:2" }, due: null }] }) });
   const generated = await ok("minutes.summary.generate", { transcript: second.transcript });
   await t.waitFor(async () => assert.equal((await pending(bob)).length, 1), { timeout: 15000 });
   assert.deepEqual((await pending(ada)).map((item: { title: string }) => item.title).sort(), ["Prepare the staffing forecast", "Review the budget"]);

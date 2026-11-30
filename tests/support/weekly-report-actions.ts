@@ -4,7 +4,7 @@ import { finishedRecording } from "../../apps/api/src/transcription.testing.ts";
 import { weeklyReportMeeting as meeting } from "./weekly-report-meeting.ts";
 
 /** Use the same two voices, original object, source ids and business clock as the transcript desktop drill. */
-export async function weeklyReportActions(db: WorkspaceDatabase, data: string, owner: string, workspace: string, port: number) {
+export async function weeklyReportActions(db: WorkspaceDatabase, data: string, owner: string, workspace: string, port: number, additionalActions: object[] = []) {
   const { id } = await finishedRecording(db, data, owner, workspace, { audio: await readFile(meeting.audio), durationMs: meeting.durationMs });
   const row = await db.recordings.get(workspace, id);
   if (!row || !await db.recordings.atomically(store => store.put({ ...row, revision: row.revision + 1,
@@ -14,7 +14,7 @@ export async function weeklyReportActions(db: WorkspaceDatabase, data: string, o
     if (!answer.ok) throw new Error("Could not configure the model fixture.");
   };
   await script("whisper-1", { transcript: { text: meeting.segments.map(segment => segment.text).join(" "), language: "en", duration: meeting.durationMs / 1000, segments: meeting.segments } });
-  const notes = { items: meeting.minutes.items.map((action, i) => ({ ...action, owner: i === 0 ? { phrase: "Bob", segmentId: "mic-1:0" } : null })) };
+  const notes = { items: [...meeting.minutes.items.map((action, i) => ({ ...action, owner: i === 0 ? { phrase: "Bob", segmentId: "mic-1:0" } : null })), ...additionalActions] };
   await script("gpt-4.1", { text: JSON.stringify(notes) });
   return { recording: id, notes, script };
 }

@@ -120,9 +120,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     assert.fail("The addressed goal did not finish.");
   }
   const original = selected("employee-goal-1");
-  await ok("chat.message.send", original, colleague);
+  const posted = await ok("chat.message.send", original, colleague);
+  assert.deepEqual([posted.sender.kind, posted.sender.id], ["person", "carol"]);
   await ok("chat.message.send", original, colleague);
   const decision = await review();
+  const pendingRun: FlowRunView = await ok("automation.run.get", { id: decision.run });
+  assert.ok(pendingRun.event);
+  const receipt = await site.database.work.outbox.get(pendingRun.event);
+  assert.deepEqual([receipt?.type, receipt?.actorkind, receipt?.actorid, receipt?.data], [
+    "chat.organizationgoal.addressed", "person", "carol", { address: agent.id, author: "carol", conversation: room.id, message: posted.id },
+  ]);
   assert.equal(decision.requirePerson, true);
   assert.deepEqual(decision.approvers.map(person => person.id), ["bob"]);
   assert.ok(decision.message.endsWith(draft));

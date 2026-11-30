@@ -1,7 +1,7 @@
 import type { MeetingWords } from "./meeting-words.ts";
 
 export const chineseMeetingWords: MeetingWords = {
-  reportLink: "粘贴员工已验收并共享给组织智能体的报告链接。",
+  reportLink: "粘贴员工待办或共享报告窗口给出的已审核版本链接。",
   reportSender: "分配给组织智能体的内网发件地址。",
   reportRecipient: "要接收报告的人的邮箱地址。",
   reportSubject: "收件人将看到的邮件主题。",

@@ -105,7 +105,8 @@ function templates(copy: MeetingWords): Template[] {
         { name: "recipient", type: "string", description: copy.reportRecipient, required: true },
         { name: "subject", type: "string", description: copy.reportSubject, required: true },
       ] }, steps: [
-        step("report", "office.doc.read", { id: jq('$workflow.input.report | split("?") | first | split("/") | last') }),
+        step("report", "office.doc.read", { id: jq('$workflow.input.report | split("?") | first | split("/") | last'),
+          expectedDigest: jq('$workflow.input.report | split("?review=") | if length == 2 then last else "" end') }),
         step("send", "mail.message.send", { mailbox: jq("$workflow.input.sender"), to: jq("[$workflow.input.recipient]"),
           subject: jq("$workflow.input.subject"), text: jq("$context.report") }),
       ] },

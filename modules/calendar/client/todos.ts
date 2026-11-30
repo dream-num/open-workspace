@@ -21,7 +21,7 @@ export interface Todo {
   source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number }; available: boolean };
   sourceChanged?: boolean;
   canDelegate?: boolean;
-  agentWork?: { state: "queued" | "working" | "in_review" | "accepted" | "failed"; run?: string; file?: string; error?: string; request?: string };
+  agentWork?: { state: "queued" | "working" | "in_review" | "accepted" | "failed"; run?: string; file?: string; acceptedDigest?: string; acceptedLink?: string; error?: string; request?: string };
   createdBy: { kind: "person" | "agent" | "app"; id: string; name?: string; for?: string }; version: number; access: "manage" | "edit" | "read";
 }
 export type TodoView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "done";

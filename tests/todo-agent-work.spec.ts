@@ -63,7 +63,10 @@ test("LAT-20: Bob gives his confirmed task to Juniper, opens the draft, requests
     await info.attach("bob-reviews-junipers-revised-draft", { body: await panel.screenshot(), contentType: "image/png" });
     await panel.getByRole("button", { name: "Accept draft" }).click();
     await expect(panel.getByText("You accepted the draft")).toBeVisible();
-    expect((await employee("todos.item.get", { item: task.id })).state).toBe("open");
+    const accepted = await employee("todos.item.get", { item: task.id });
+    expect(accepted.state).toBe("open");
+    expect(accepted.agentWork.acceptedDigest).toMatch(/^[a-f0-9]{64}$/);
+    await expect(panel.getByRole("textbox", { name: "Link to the report you accepted" })).toHaveValue(`${server.origin}/d/${accepted.agentWork.file}?review=${accepted.agentWork.acceptedDigest}`);
     await panel.getByRole("button", { name: "Mark completed", exact: true }).click();
     await expect(bob.getByRole("status").filter({ hasText: "Task completed" })).toBeVisible();
     expect((await employee("todos.item.get", { item: task.id })).state).toBe("done");

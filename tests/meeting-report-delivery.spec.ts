@@ -70,6 +70,7 @@ test("an employee shares a report with the named organization agent and reviews 
       await form.getByLabel(field + " *").fill(value);
     }
     await form.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page).toHaveURL(/#\/flows\/r\//);
     await page.goto(site.origin + "/#/flows/activity");
     const activity = page.getByRole("row").filter({ hasText: title });
     await expect(activity).toContainText(/waiting/i, { timeout: 15000 });

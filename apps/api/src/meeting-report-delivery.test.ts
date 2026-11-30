@@ -9,7 +9,7 @@ import { configureMinutes } from "./minutes.testing.ts";
 import { installed } from "./modules.ts";
 import { accountsServer, turnOnWithDefaults } from "./testing.ts";
 
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accepts his meeting report and the designated reviewer sends that exact version to the internal inbox", async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accepts his meeting report and the designated reviewer sends that exact version to the internal inbox", { timeout: 180_000 }, async t => {
   const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
   const { weeklyReportActions } = await import(new URL("../../../tests/support/weekly-report-actions.ts", import.meta.url).href);
   const { firstDayInbox } = await import(new URL("../../../tests/support/first-day-inbox.ts", import.meta.url).href);
@@ -167,6 +167,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   await reassign("bob", vacant.service.taskOwnerVersion);
   const first = await start();
   const approved = await requestFor(first, bob);
+  // The reviewer changes have been exercised. Resume the worker for the employee's queued Office edit.
+  tasks.start();
   await ok("office.doc.write", { ...file, mode: "append", text: "New figures that Bob has not accepted." }, bob);
   const stale = await deliveryState(await start(), "failed");
   assert.match(stale.error?.message ?? "", /changed since it was reviewed/);

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { authorizationDetailType } from "@open-workspace/core/grant";
+import type { AgentConversation } from "@open-workspace/copilot-contracts";
 import type { ActivityStep, ActivityTask, AgentList } from "@open-workspace/core/agent-activity";
 import { copilotScenario } from "./copilot-testing.ts";
 import { accountsServer, almostNothing, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
@@ -344,4 +345,30 @@ copilotScenario("SUT-09: approval stars the original file; a transfer or rename 
     assert.equal(Boolean((await call("GET", routes.file(id), undefined, who)).body.starred), change === "none");
     assert.deepEqual(await ok<Asked[]>("workspace.request.list", { role: "decider", states: ["waiting"] }, who), []);
   }
+});
+
+copilotScenario("a scheduled private agent message refers to the current calendar event and disappears with its session", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, ada } = server;
+  const employee = await server.person("grace", "member");
+  const read = () => ok<AgentConversation>("copilot.agent.conversation.get", {}, employee);
+  const before = await read();
+  const made = await ok<{ id: string }>("calendar.event.create", { title: "Budget review Thursday",
+    time: { kind: "zoned", start: "2027-06-10T09:00", end: "2027-06-10T10:00", timeZone: "UTC" } }, employee);
+  await ok("copilot.agent.call.configure", { enabled: true, onProposal: false, at: Date.now() + 600, calendarEvent: made.id, expectedVersion: 0 }, employee);
+  const offered = await server.until(read, value => value.invitation?.state === "ringing", "the callback named by its employee");
+  assert.equal(offered.session, before.session);
+  assert.ok(offered.notices[0].title.includes("Budget review Thursday"));
+  assert.deepEqual((await ok<AgentConversation>("copilot.agent.conversation.get", {}, ada)).notices, []);
+  assert.equal((await server.capability("copilot.agent.call.respond", { id: offered.invitation!.id, decision: "accept" }, ada)).status, 404);
+  await ok("copilot.agent.call.respond", { id: offered.invitation!.id, decision: "accept" }, employee);
+  await script([{ text: "I can help reschedule that." }]);
+  const started = await ok<{ id: string }>("copilot.run.start", { session: offered.session, prompt: "Can we move it to eleven?" }, employee);
+  await server.until(() => ok<{ run: { state: string } }>("copilot.run.read", { id: started.id }, employee), result => result.run.state === "done", "a real private turn");
+  const sent = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: { content: unknown }[] }[];
+  assert.ok(sent.some(request => JSON.stringify(request.messages ?? []).includes(made.id)));
+  assert.equal((await server.capability("copilot.run.read", { id: started.id }, ada)).status, 404);
+  await ok("copilot.session.remove", { id: offered.session }, employee);
+  assert.deepEqual((await read()).notices, []);
+  assert.equal((await read()).invitation, undefined);
 });

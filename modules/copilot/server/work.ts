@@ -197,7 +197,7 @@ export function createWork(options: WorkOptions) {
   const now = options.now ?? Date.now;
   const routines = new Map<string, Routine>();
   const conversation = createConversation({
-    repository, registry, models, events, tasks, now, workOf,
+    repository, registry, models, events, tasks, now, contextFor: (workspace, person) => personContext(workspace, person),
     active: async (context, work) => !await idleBecause(context, work),
     waiting: async id => (await options.requests?.standing(id))?.state === "waiting",
     ensureAgent: async context => {
@@ -338,6 +338,7 @@ export function createWork(options: WorkOptions) {
       ...(made ?? entry.resource ? { resource: made ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
       ...(entry.request ? { request: entry.request } : {}), ...(entry.chain ? { chain: entry.chain } : {}),
     };
+    const shouldNotify = entry.source.kind !== "conversation" && (entry.outcome === "proposed" || entry.outcome === "done" && entry.effect !== "none") && await conversation.active(context);
     await repository.atomically(async (store) => {
       if (delivery && await store.activity(context.workspace, delivery.task)) return;
       if (delivery?.firstHour && entry.outcome === "proposed") {
@@ -345,7 +346,7 @@ export function createWork(options: WorkOptions) {
         if (!await store.putWork({ ...work, firstHourRequest: entry.confirmation, version: work.version + 1 }, work.version)) throw new WorkspaceError("conflict", "The agent's work changed while recording its proposal.");
       }
       await store.addActivity(stored);
-      if (entry.source.kind !== "conversation" && (entry.outcome === "proposed" || entry.outcome === "done" && entry.effect !== "none")) {
+      if (shouldNotify) {
         const proposal = entry.outcome === "proposed";
         const event = entry.capability.startsWith("calendar.event.") && typeof input.event === "string" ? input.event : undefined;
         await conversation.deliver(store, context, agent.id, {
@@ -717,9 +718,10 @@ export function createWork(options: WorkOptions) {
           const sourceItems = items.filter(item => prompt.items.includes(item.id));
           const sourceAt = Math.max(...sourceItems.map(item => item.at));
           const event = sourceItems.find(item => item.source.resource?.type === "calendar.event")?.source.resource;
+          const mayNotify = await conversation.active(context);
           await repository.atomically(async store => {
-            const work = await workOf(workspace, person);
-            if (work.conversationClearedAt === undefined || sourceAt > work.conversationClearedAt)
+            const work = await store.work(workspace, person);
+            if (mayNotify && (work?.conversationClearedAt === undefined || sourceAt > work.conversationClearedAt))
               await conversation.deliver(store, context, agent.id, { id, at: now(), kind: "work", ...(event ? { calendarEvent: event.id } : {}) }, "work");
             await store.takeInbox(workspace, person, prompt.items);
           });

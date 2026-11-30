@@ -143,3 +143,22 @@ test("a member who is suspended is cut off within 5 seconds (AUTH-08)", async (c
   assert.equal(code, 1008);
   assert.deepEqual(live.received.map((message) => message.type === "error" && message.code), ["forbidden"]);
 });
+
+test("private agent conversation changes reach only the employee, including when an organization administrator is listening", async (context) => {
+  const { url, capability, person } = await listening(context, { WORKSPACE_MODULES: "organization,authorization,models,copilot" });
+  const employee = await person("grace", "member");
+  const administrator = await person("ada", "owner");
+  const ownerChannel = await client(context, url, employee);
+  const adminChannel = await client(context, url, administrator);
+  const change = "copilot.agent.conversation.changed";
+  for (const channel of [ownerChannel, adminChannel]) channel.say({ type: "subscribe", types: [change] });
+  const grace = (await capability("copilot.agent.get", {}, employee)).body.id;
+  const ada = (await capability("copilot.agent.get", {}, administrator)).body.id;
+  const configure = (who: Headers) => capability("copilot.agent.call.configure", { enabled: true, onProposal: true, expectedVersion: 0 }, who);
+  assert.equal((await configure(employee)).status, 200);
+  await ownerChannel.until(() => ownerChannel.events().some(event => event.type === change));
+  assert.equal((await configure(administrator)).status, 200);
+  await adminChannel.until(() => adminChannel.events().some(event => event.type === change));
+  assert.deepEqual(ownerChannel.events().map(event => [event.subject, event.data]), [[grace, { agent: grace }]]);
+  assert.deepEqual(adminChannel.events().map(event => [event.subject, event.data]), [[ada, { agent: ada }]]);
+});

@@ -7,6 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { planCreate } from "@open-workspace/core/files";
 import { localBlobStores } from "@open-workspace/connector-storage";
+import type { BlobStores } from "@open-workspace/server-core/storage";
 import type { StoredObject } from "@open-workspace/recording-server/repository";
 import type { WorkspaceDatabase } from "@open-workspace/database/open";
 import { PAGE, turnOnWithDefaults } from "./testing.ts";
@@ -14,10 +15,10 @@ import { PAGE, turnOnWithDefaults } from "./testing.ts";
 // 120 ms of silence encoded with FFmpeg's Ogg/Opus muxer, the recorder's output format.
 const silence = readFileSync(new URL("../../../tests/support/silent-microphone.ogg", import.meta.url));
 export interface SpeechFixturePart { audio: Buffer; durationMs: number; startMs: number }
-export async function finishedRecording(db: WorkspaceDatabase, data: string, owner: string, workspace: string, microphone = { audio: silence, durationMs: 120 }, parts?: SpeechFixturePart[], windows?: SpeechFixturePart[]) {
+export async function finishedRecording(db: WorkspaceDatabase, storage: string | BlobStores, owner: string, workspace: string, microphone = { audio: silence, durationMs: 120 }, parts?: SpeechFixturePart[], windows?: SpeechFixturePart[]) {
   const { audio, durationMs } = microphone;
   const id = randomUUID(), now = Date.now();
-  const store = localBlobStores(data).area("recording");
+  const store = (typeof storage === "string" ? localBlobStores(storage) : storage).area("recording");
   async function keep(name: string, bytes: Buffer, durationMs: number) {
     const key = randomUUID();
     const writer = await store.begin(key);

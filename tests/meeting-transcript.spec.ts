@@ -16,7 +16,7 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect.poll(() => db.accounts.hasAdministratorSignIn()).toBe(true);
     await expect.poll(async () => Boolean((await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.workspace?.id)).toBe(true);
     const { principal } = await (await page.request.get(server.origin + "/workspace-api/session")).json();
-    const { id } = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    const { id } = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id);
     // The recording API qualification fills all fifty places. Reopen its durable refusal in the ordinary reader.
     await db.recordings.atomically(async store => {
       const source = (await store.get(principal.workspace.id, id))!;
@@ -121,7 +121,7 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect(panel.getByText("A short meeting.")).toBeVisible();
     expect(await requests()).toHaveLength(1);
 
-    const partial = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    const partial = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id);
     const saved = await db.recordings.get(principal.workspace.id, partial.id);
     expect(saved).toBeDefined();
     const lost = { ...saved!.tracks[0], id: "lost-camera", source: "camera" as const, kind: "video" as const,
@@ -142,7 +142,7 @@ test("a recording owner requests a private transcript and jumps to the recorded 
 
     const audio = await readFile(new URL("./support/silent-microphone.ogg", import.meta.url));
     const sample = { audio, durationMs: 120 };
-    const segmented = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id, sample,
+    const segmented = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id, sample,
       [{ ...sample, startMs: 1000 }, { ...sample, startMs: 2_400_000 }]);
     await page.goto("about:blank");
     await page.goto(server.origin + "/#/file/" + segmented.id);
@@ -153,7 +153,7 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     expect(await player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeLessThan(0.2);
     await test.info().attach("late-recording-segment", { body: await panel.screenshot(), contentType: "image/png" });
 
-    const marked = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    const marked = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id);
     const silentCue = { text: "", language: "en", duration: 0.12, segments: [
       { type: "transcript.text.segment", id: "0", start: 0.02, end: 0.09, text: "", speaker: "unknown", marks: ["inaudible"] },
     ] };
@@ -190,7 +190,7 @@ test("a recording owner follows its queue position and the speech service's earl
     };
     await configureSpeech(capability, stub);
     async function submit() {
-      const { id } = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+      const { id } = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id);
       return { recording: id, task: (await capability("transcription.transcript.create", { recording: id })).body.transcript as string };
     }
     const running = await submit();

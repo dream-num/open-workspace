@@ -48,7 +48,7 @@ test("RAT-27: a person opens cited minutes and reviews their proposed calendar b
     await writeFile(metrics, JSON.stringify(measures));
     await test.info().attach("meeting-artifact-controls", { path: metrics, contentType: "application/json" });
 
-    const recording = await finishedRecording(db, server.data, owner.user.id, owner.workspace.id);
+    const recording = await finishedRecording(db, server.blobs, owner.user.id, owner.workspace.id);
     const day = "2036-03-20", spoken = "Review the budget together on " + day;
     const speech = await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "whisper-1", responses: [{ transcript: {
       task: "transcribe", text: spoken, language: "en", duration: 0.12,

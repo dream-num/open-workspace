@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { turnOff, turnOnWithDefaults } from "./support/features";
+import { synthesizedMicrophone } from "./support/microphone";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -211,4 +212,49 @@ test("a person receives private agent messages and continues the same Chat conve
   const kept = await api("copilot.session.read", { id: session });
   expect(kept.turns.slice(-2).map((turn: { prompt: string; context: { resources: unknown[] } }) => [turn.prompt, turn.context.resources]))
     .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
+});
+
+test("a sent agent voice note can be replayed after reload and followed up in text", async ({ page, request, baseURL }) => {
+  const api = ok(request);
+  await api("models.default.set", { kind: "transcription", model: { connection, model: "whisper-1" } });
+  await turnOnWithDefaults(api, ["copilot.dictation"]);
+  try {
+    await synthesizedMicrophone(page, new URL(baseURL!).origin);
+    await page.goto("/#/chat/agent");
+    const thread = page.getByRole("region", { name: "Your agent" });
+    const session = (await api("copilot.agent.conversation.get", {})).session;
+    const recording = thread.locator(".ch-rec");
+    const started = await api("copilot.session.read", { id: session });
+    await recording.getByRole("button", { name: "Record a voice message" }).click();
+    await expect(recording.locator(".ch-rec-time")).toHaveText(/^0:0[1-9]$/, { timeout: 15_000 });
+    await recording.getByRole("button", { name: "Stop and listen" }).click();
+    await expect(recording).toHaveAttribute("data-phase", "recorded");
+    expect((await api("copilot.session.read", { id: session })).turns.length).toBe(started.turns.length);
+    await script([{ text: "I heard your meeting note." }]);
+    const sent = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.agent.voice.send")),
+      recording.getByRole("button", { name: "Send voice message" }).click(),
+    ]);
+    expect(sent[0].ok()).toBe(true);
+    const { id, prompt } = await sent[0].json() as { id: string; prompt: string };
+    const turn = thread.locator(`[data-run="${id}"]`);
+    await expect(turn.locator(".cp-prompt")).toHaveText(prompt);
+    await expect(turn.getByText("I heard your meeting note.", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(turn.locator(".cp-prompt")).toHaveText(prompt);
+    const note = await api("copilot.agent.voice.get", { run: id });
+    expect(note.mediaType).toBe("audio/wav");
+    expect(Buffer.from(note.audio, "base64").subarray(0, 4).toString()).toBe("RIFF");
+
+    await script([{ text: "Your follow-up is in the same conversation." }]);
+    const ask = thread.getByRole("textbox", { name: "Ask Copilot" });
+    await ask.fill("Continue from my voice note.");
+    await ask.press("Enter");
+    await expect(thread.getByText("Your follow-up is in the same conversation.", { exact: true })).toBeVisible();
+    const kept = await api("copilot.session.read", { id: session });
+    expect(kept.turns.slice(-2).map((value: { input?: string; voiceMessage?: boolean }) => [value.input ?? "text", Boolean(value.voiceMessage)]))
+      .toEqual([["voice", true], ["text", false]]);
+  } finally {
+    await turnOff(api, ["copilot.dictation"]);
+  }
 });

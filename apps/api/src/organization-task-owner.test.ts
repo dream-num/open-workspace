@@ -121,4 +121,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   const refused = await state(sending.run, "failed");
   assert.ok(["forbidden", "not_found"].includes(refused.error?.code ?? ""), JSON.stringify(refused));
   assert.deepEqual(await ok("admin.event.list", { type: "mail.message.sent" }), []);
+
+  // Switching the service away and back cannot make an old editor's assignment version current again.
+  const replacement = (await ok("identity.serviceaccount.create", { name: "Temporary coordinator", responsible: "carol", purpose: "Plan the next meeting" })).account;
+  await ok("calendar.access.share", { calendar: calendar.id, subject: { kind: "user", id: replacement.id }, level: "write" });
+  assert.equal((await ok("automation.flow.turnon", { ...turnOn, serviceAccount: replacement.id, taskOwner: "bob" })).service.taskOwnerVersion, 4);
+  assert.equal((await ok("automation.flow.turnon", { ...turnOn, taskOwner: "bob" })).service.taskOwnerVersion, 5);
+  assert.equal((await site.capability("automation.flow.taskowner.set", assign(null, 3), admin)).status, 409);
 });

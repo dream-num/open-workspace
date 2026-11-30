@@ -259,7 +259,7 @@ export function documentCapabilities(options: DocumentOptions) {
           on = active;
           return;
         }
-        on.service = { ...on.service, ...(owner && { taskOwner: owner }), taskOwnerVersion: (prior?.taskOwnerVersion ?? 0) + 1, reviewActivation: randomUUID() };
+        on.service = { ...on.service, ...(owner && { taskOwner: owner }), taskOwnerVersion: (active?.service?.taskOwnerVersion ?? 0) + 1, reviewActivation: randomUUID() };
       }
       if (personal || addressed) {
         if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {

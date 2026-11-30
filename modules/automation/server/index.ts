@@ -178,10 +178,11 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       }
       await repository.atomically(async (store) => {
         if (await store.isFileBacked(context.workspace, input.id)) {
-          const current = await store.documentFlow(context.workspace, input.id);
+          const current = await store.documentFlow(context.workspace, input.id, "update");
           if (!current) throw new WorkspaceError("not_found", "The flow was deleted.");
           // The W7 switch controls the active revision. It never promotes an unverified draft or changes its actor.
           if (current.enabled === flow.enabled) return;
+          if (flow.enabled && current.service?.reviewActivation) throw new WorkspaceError("conflict", "An administrator must turn this organization task on with its current service account.");
           if (flow.enabled && current.activeRevision !== flow.createdAt) throw new WorkspaceError("conflict", "The active flow changed. Reload it before switching it on.");
           const { paused, failing, ...rest } = current;
           await store.putDocumentFlow({ ...(flow.enabled ? rest : current), enabled: flow.enabled });

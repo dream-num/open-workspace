@@ -57,13 +57,16 @@ test("an employee shares a report with the named organization agent and reviews 
     await bob.getByRole("button", { name: "Share a report with Operations" }).click();
     const share = bob.getByRole("dialog");
     await share.getByLabel("Report to share").selectOption(report.id);
-    await share.getByRole("button", { name: "Give viewer access" }).click();
+    await expect(share.getByText("The checked number is 47.", { exact: true })).toBeVisible();
+    await share.getByRole("button", { name: "Confirm this version and give viewer access" }).click();
     await expect(share.getByRole("status")).toHaveText("Operations can now read the selected report.");
+    const reviewedLink = await share.getByLabel("Reviewed version link for the sender").inputValue();
+    expect(reviewedLink).toMatch(/\?review=[a-f0-9]{64}$/);
     await share.getByRole("button", { name: "Done" }).click();
     await page.goto(site.origin + "/#/flows/mine");
     await page.getByRole("button", { name: "Run " + title, exact: true }).click();
     const form = page.getByRole("form", { name: "Run " + title });
-    for (const [field, value] of [["report", site.origin + "/d/" + report.id], ["sender", sender], ["recipient", recipient], ["subject", subject]]) {
+    for (const [field, value] of [["report", reviewedLink], ["sender", sender], ["recipient", recipient], ["subject", subject]]) {
       await form.getByLabel(field + " *").fill(value);
     }
     await form.getByRole("button", { name: "Run", exact: true }).click();
@@ -80,5 +83,17 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect.poll(async () => (await delivered()).length).toBe(1);
     const thread = await call(bob, "mail.thread.get", { mailbox: recipient, message: (await delivered())[0].id });
     expect(thread.messages[0].text.trim()).toBe("The checked number is 47.");
+    await call(page, "automation.flow.run", { id, mode: "live", input: { report: reviewedLink, sender, recipient, subject } });
+    await expect.poll(approval).toBeTruthy();
+    await bob.goto(site.origin + (await approval()).link);
+    await expect(bob.getByText(subject, { exact: true })).toBeVisible();
+    await page.bringToFront();
+    const current = await call(page, "automation.flow.get", { id });
+    await call(page, "automation.flow.taskowner.set", { id, serviceAccount: account.id, taskOwner: (await session(page)).user.id, expectedVersion: current.service.taskOwnerVersion });
+    await bob.bringToFront();
+    await expect(bob.getByRole("alert")).toBeVisible();
+    await expect(bob.getByText("The checked number is 47.", { exact: true })).toHaveCount(0);
+    await expect(bob.getByRole("button", { name: /Allow this once/ })).toHaveCount(0);
+    expect(await delivered()).toHaveLength(1);
   } finally { await bob.close(); await site.stop(); await mail.stop(); }
 });

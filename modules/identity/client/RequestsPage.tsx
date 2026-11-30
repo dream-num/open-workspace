@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apps, homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
-import { requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
+import { requestEvents, requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
 
 /*
@@ -99,6 +100,17 @@ function PlanActs({ request }: { request: WorkspaceRequest }) {
 function One({ id }: { id: string }) {
   const [found, setRequest] = useState<WorkspaceRequest>();
   const [error, setError] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  useLiveEvents([...requestEvents.map(event => event.type), "automation.flow.taskownerchanged"], event => {
+    if (event.subject === id || event.type === "automation.flow.taskownerchanged") refresh();
+  }, refresh);
+  useEffect(() => {
+    const visible = () => { if (document.visibilityState === "visible") refresh(); };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", visible);
+    return () => { window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", visible); };
+  }, [refresh]);
 
   useEffect(() => {
     let live = true;
@@ -107,7 +119,7 @@ function One({ id }: { id: string }) {
     callCapability<WorkspaceRequest>(ops.get.id, { id }).then((found) => { if (live) setRequest(found); },
       (cause: unknown) => { if (live) setError(cause instanceof CapabilityRefusal && cause.code === "not_found" ? "missing" : "loadFailed"); });
     return () => { live = false; };
-  }, [id]);
+  }, [id, revision]);
 
   const show = (request?: WorkspaceRequest, identity?: ReactNode) =>
     <Decision id={id} request={request} identity={identity} error={error} setRequest={setRequest} setError={setError}/>;
@@ -132,7 +144,10 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
         : await callCapability<WorkspaceRequest>(ops.decide.id, { id, decision: action, ...(action === "decline" && reason.trim() ? { reason: reason.trim() } : {}) }));
     } catch (cause) {
       // A refusal says why in words a person can act on: a shared drive that takes nobody from outside it, say.
-      setError(cause instanceof CapabilityRefusal && cause.code === "not_found" ? "missing" : cause instanceof CapabilityRefusal ? `:${cause.message}` : "actionFailed");
+      if (cause instanceof CapabilityRefusal && cause.code === "not_found") {
+        setRequest(undefined);
+        setError("missing");
+      } else setError(cause instanceof CapabilityRefusal ? `:${cause.message}` : "actionFailed");
     } finally { setBusy(false); }
   }
 

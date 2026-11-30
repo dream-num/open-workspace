@@ -186,6 +186,8 @@ export interface RunWait {
   /** For `event`: the type it waits for, and the rest of the filter. */
   eventType?: string;
   filter?: Record<string, unknown>;
+  /** Digest of the exact reviewed publication, its service identity and its recipients. */
+  announcement?: string;
   /** For `decision`: who may answer, what they are asked, and whom the run runs as. */
   approvers?: { id: string; name?: string }[];
   requirePerson?: boolean;

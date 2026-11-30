@@ -13,7 +13,7 @@ export interface ServiceAccounts {
    * The service account with this id, whichever organization it belongs to: the caller compares `workspace` with
    * the organization it decides for. `active` is false while its administrators have it disabled.
    */
-  of(id: string): Promise<{ id: string; workspace: string; name: string; active: boolean } | undefined>;
+  of(id: string): Promise<{ id: string; workspace: string; name: string; responsible?: string; scopes?: ("read" | "write")[]; active: boolean } | undefined>;
   /** The names of those of these ids that are service accounts of the organization, for where a member's would be shown. */
   people(workspace: string, ids: string[]): Promise<Person[]>;
 }

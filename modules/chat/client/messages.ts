@@ -86,6 +86,7 @@ export default {
   "chat.forward.refusal.copyUnsupported": "This target cannot receive a file copy.",
   "chat.forward.refusal.copyUnavailable": "The selected file can no longer be exported.",
   "chat.mentionApps": "Apps",
+  "chat.organizationAgent": "Organization’s agent",
   "chat.appLabel": "App",
   "chat.task.details": "Task details",
   "chat.task.open": "Open task",

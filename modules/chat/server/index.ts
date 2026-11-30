@@ -1,3 +1,6 @@
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { organizationAnnouncements } from "./announcements.ts";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
 import { flowMessages } from "./flow-messages.ts";
@@ -10,7 +13,7 @@ import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSA
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
-import { CHAT_POSTS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { CHAT_PRIVATE_INBOX, CHAT_FORWARD_DISPATCH, CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
@@ -54,7 +57,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [{ ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -116,6 +119,8 @@ export const chat: ServerModule = {
         if (await admit(target)) await tasks.start({ ...target, message: message.id });
       },
     });
+    const announcements = organizationAnnouncements({ chat: service, repository, provider, available: async workspace => await isOn(workspace, { fresh: true }) && await settings.configured(workspace), memberships: services.find(MEMBERSHIPS), accounts: services.find(SERVICE_ACCOUNTS), authorization: services.find(AUTHORIZATION) });
+    services.provide(CHAT_ANNOUNCEMENTS, announcements.port);
     registerChatAccess(services.find(AUTHORIZATION), repository, settings, service.rolesOf);
     const search = chatSearch(service, repository, provider);
     // Outside targets come from the identity module's connections once they have them (BR2); until then none.
@@ -214,7 +219,7 @@ export const chat: ServerModule = {
       retention.unref();
     }
     return {
-      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities],
+      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

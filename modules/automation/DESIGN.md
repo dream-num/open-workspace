@@ -296,3 +296,7 @@ When an administrator hands everything a leaving member owns to a successor (`dr
 ## Personal event starters
 
 An event plan can set `onlyRunnerEvents`. The active flow stores its real enabling event's outbox position, alongside its runner. An event can start the flow only if it belongs to that person and was published after that position. Equal wall-clock times and delivery delays cannot reverse the comparison. The durable run remembers its activation. Each pending step checks that activation again, including when a person resumes a failed delivery. Turning the flow off and on starts a new interval of consent. Ordinary event starters keep their existing behavior.
+
+Personal Calendar creation and ready-minutes starters identify the occurrence by the source event or summary revision and the enabling person and flow. The database admits a single run for that occurrence even when an outbox publisher reissues it under another envelope ID. Each meeting template is independently opt-in. Private approval notifications contain a link to the owner's pending decisions and no Calendar, transcript or email content.
+
+The decision step accepts `requirePerson: true`. Its durable wait carries that requirement through worker restarts. The owner's standing agent rules skip such requests, and a named member must answer with a personal identity. A delegated program can discover the waiting decision but cannot settle it.

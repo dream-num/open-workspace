@@ -75,3 +75,9 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - A person's agent decides when a flow runs only when something the flow watches changed, and never turns a flow on
 
 A Chat manager can [customize a standing forwarding rule](../../docs/ui/chat.md#automatic-forwarding) in the regular Flow editor. Chat owns the ordered source position. Automation activates the verified revision and returns its durable run outcome. An outside delivery also needs its real provider receipt before Chat advances.
+
+### Prepare and follow up on a meeting
+
+In **Flows → Discover**, enable **Prepare an agenda for a meeting I organize**, then create a Calendar meeting with guests and put its goal in the description. The organization’s selected model drafts an agenda using the event’s details. The bell opens the proposed brief for the organizer. Approving saves it in their Drive with the Calendar source. Changing the event before approval invalidates the proposal.
+
+Two independent templates act on the owner's finished minutes. **Review calendar time for my meeting actions** groups unassigned or personally assigned actions by a confirmed or cited date. It offers the first free half-hour in the owner's working hours on that date. Approval checks the source revision, the current time and the exact opening again. A fully booked day or a slot lost before reservation leaves an action in Activity to choose another time. **Review a follow-up email from my meeting** names a writable personal mailbox and shows the proposed decision and action text. Approval saves a recipientless draft there. Longer drafts and agendas point to the corresponding run step for the full text. Turning a template off stops pending work. Ordinary Calendar editing and Mail sending remain personal choices.

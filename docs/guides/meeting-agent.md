@@ -6,6 +6,18 @@ In Admin › Apps › AI models, connect the organization's provider. Assign a c
 
 For a transcript and cited minutes, configure the recording and speech services, permit meeting recordings, and enable the meeting transcription and minutes features. Administrators can set **Transcribe recordings** to start after a completed recording and **Automatically take meeting notes** to generate notes for the organizer. Accepting partial recordings is a separate choice. See the [recording module](../../modules/recording/README.md) and [meeting transcripts](../../modules/transcription/README.md).
 
+## Prepare a meeting and its follow-up
+
+In **Flows › Discover**, choose the work you want your agent to start on its own and turn on the corresponding template.
+
+| Template | What you receive |
+| --- | --- |
+| Prepare an agenda for a meeting I organize | Add the goal to your Calendar event. The agent prepares an agenda from the event and asks you to save it to your private Drive. |
+| Review calendar time for my meeting actions | After minutes are ready, the agent proposes a free slot during your working hours for a dated action. Approve the private booking from the notification. If that time has gone, the decision tells you to choose another. |
+| Review a follow-up email from my meeting | Review the text from your minutes and the destination mailbox. Approval saves a draft without recipients. Tell your agent who should receive it and review the recipients before delivery. |
+
+For a recurring organization goal, an administrator can enable **Review a weekly space announcement**, set the goal and schedule, and grant the organization's service account one internal Chat space. The responsible employee sees the proposed announcement and its audience before approving publication. See the [Chat administrator guide](../../modules/chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements).
+
 ## Give the agent a task during the meeting
 
 1. Join Meet as an employee, enable your microphone, and select **Let my agent listen to my microphone**. The listening indicator shows your agent's name. While it is on, the workspace speech provider transcribes speech from that microphone.

@@ -1,9 +1,10 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { AgentFaceView } from "./face";
+import OrganizationRequestIdentity from "./OrganizationRequestIdentity";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Assistant, BookOpen } from "@open-workspace/client-core/ui/icons";
-import { PersonalAgentMark, PersonalIdentity } from "./agent-mark";
+import { PersonalAgentMark, PersonalIdentity, PersonalRequestIdentity } from "./agent-mark";
 import { agentOffered } from "./work-store";
 
 registerMessages("copilot", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -19,6 +20,7 @@ export const copilot: AppManifest = {
   icon: Assistant,
   Page: lazy(() => import("./Page")),
   AgentFace: AgentFaceView,
+  requestIdentity: request => request.asker.kind === "service" && request.asker.face ? OrganizationRequestIdentity : undefined,
   memberWelcome: lazy(() => import("./MemberIntroduction")),
   header: lazy(() => import("./AgentCallHeader")),
   sidePanel: { label: "Ask Copilot", icon: PersonalAgentMark, Identity: PersonalIdentity, namedLabel: "copilot.askNamed", Panel: lazy(() => import("./Panel")) },
@@ -43,6 +45,7 @@ export const agent: AppManifest = {
   icon: Assistant,
   Mark: PersonalAgentMark,
   Identity: PersonalIdentity,
+  requestIdentity: request => request.app?.client.startsWith("agent:") ? PersonalRequestIdentity : undefined,
   Page: lazy(() => import("./AgentPage")),
   offered: () => agentOffered().catch(() => false),
   title: (_route, _files, t) => t("copilot.work.title"),

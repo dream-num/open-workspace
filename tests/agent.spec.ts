@@ -144,6 +144,10 @@ test("an administrator's agent asks once for a plan of administration acts; the 
   // The request's page shows the set as the administrator reviews it, and one button approves it whole.
   await page.goto(`/#/requests/${asked!.id}`);
   const card = page.getByRole("main");
+  const own = await agentOf(request);
+  await expect(card.locator("header")).toHaveText(own.name);
+  await expect(card.locator("header [role='img']")).toHaveAttribute("data-seed", own.id);
+  await expect(card.locator("header [role='img']")).toHaveAttribute("data-state", "waiting");
   await expect(card.getByRole("heading", { name: /asks you to approve a plan$/ })).toBeVisible();
   await expect(card.getByRole("heading", { name: "What it will do" })).toBeVisible();
   const act = card.locator("li[data-capability='admin.setting.change']");

@@ -143,6 +143,8 @@ export const REQUESTS = token<Requests>("workspace.requests", "requests for gran
 
 export interface RequestsOptions {
   repository: RequestRepository;
+  /** Current public identity of a configured organization agent, resolved only for an authorized request view. */
+  organizationAppearance?(workspace: string, account: string): Promise<Pick<WorkspaceRequest["asker"], "name" | "face"> | undefined>;
   events?: Pick<Events, "publish">;
   tasks?: Pick<Tasks, "wake" | "get" | "list">;
   /** A request's life in the organization, in milliseconds (AGP-032). Default 7 days. */
@@ -249,8 +251,15 @@ export function createRequests(options: RequestsOptions): Requests {
   const mayDecideNow = (request: RequestRecord, keys: string[], context: ExecutionContext, alone: boolean) => request.state === "waiting"
     && inPerson(context) && decidersNow(request).some((key) => keys.includes(key)) && (alone || !ownAsking(request, context));
 
-  function viewOf(request: RequestRecord, keys: string[], context: ExecutionContext, alone = false): WorkspaceRequest {
+  type Appearance = ReturnType<NonNullable<RequestsOptions["organizationAppearance"]>>;
+  async function viewOf(request: RequestRecord, keys: string[], context: ExecutionContext, alone = false, appearances?: Map<string, Appearance>): Promise<WorkspaceRequest> {
     const { key: _key, fingerprint: _fingerprint, route, lifeMs: _life, payload: _payload, app, resource, decidedBy, ...shown } = request;
+    if (request.asker.kind === "service" && options.organizationAppearance) {
+      const reading = appearances?.get(request.asker.id) ?? options.organizationAppearance(request.workspace, request.asker.id);
+      appearances?.set(request.asker.id, reading);
+      const current = await reading;
+      if (current) shown.asker = { ...request.asker, ...current };
+    }
     // What they could not open, whoever asked is not told the name of by asking: its deciders read it, and so do
     // they once it is theirs to open.
     const unnamed = request.kind === "access" && request.state !== "approved" && request.asker.id === context.actor.id && !decidersNow(request).some((key) => keys.includes(key));
@@ -562,7 +571,7 @@ export function createRequests(options: RequestsOptions): Requests {
 
     async get(context, id) {
       const { request, keys } = await visible(context, id);
-      const view = viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
+      const view = await viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
       const run = reviewRun(request);
       if (view.mayDecide && run && !view.input && view.capability) {
         const data = request.payload;
@@ -593,7 +602,8 @@ export function createRequests(options: RequestsOptions): Requests {
         kept = input.role === "decider" ? allowed.filter((request) => mayDecideNow(request, keys, context, alone)) : allowed;
         if (kept.length >= limit || found.length < count || count >= MOST_READ) break;
       }
-      return kept.slice(0, limit).map((request) => viewOf(request, keys, context, alone));
+      const appearances = new Map<string, Appearance>();
+      return Promise.all(kept.slice(0, limit).map((request) => viewOf(request, keys, context, alone, appearances)));
     },
 
     async decide(context, id, decision, reason) {

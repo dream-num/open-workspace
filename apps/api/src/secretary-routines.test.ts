@@ -87,6 +87,8 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   for (const text of ["Review rollout checklist", "Prepare estimates", "Release evidence"]) assert.ok(reportText.includes(text), reportText);
   assert.ok(!reportText.includes("Alice private budget"));
   assert.notEqual((await app.capability("office.doc.read", { id: report.id }, alice)).status, 200);
+  const read = await app.mcp("tools/call", { name: "office_doc_read", arguments: { id: report.id } }, bob);
+  assert.ok(!read.body.result?.isError && JSON.stringify(read.body.result).includes("Review rollout checklist"));
 
   const request = "Could you send the estimated date?";
   const authorization = "Basic " + Buffer.from(bobBox + ":bob-secret").toString("base64");
@@ -116,6 +118,8 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   const body = { notice: note.id, text: "The estimated date is Friday.", recipients: [aliceBox] };
   assert.notEqual((await app.capability("copilot.agent.followup.reply", body, alice)).status, 200);
   assert.notEqual((await app.capability("copilot.agent.followup.reply", { ...body, recipients: ["elsewhere@example.test"] }, bob)).status, 200);
+  const privateReply = await app.mcp("tools/call", { name: "copilot_agent_followup_reply", arguments: body }, bob);
+  assert.ok(privateReply.body.error || privateReply.body.result?.isError, "the employee requests approval in their own private session");
   const asked = await ok("copilot.agent.followup.reply", body);
   const review = await ok("workspace.request.get", { id: asked.request });
   assert.equal(review.state, "waiting");

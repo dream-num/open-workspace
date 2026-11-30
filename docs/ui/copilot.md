@@ -142,6 +142,10 @@ There is no Google page to follow for the Agent page; its lists follow Workspace
 
 Held by `tests/agent.spec.ts`, written and not run in the batch that built it.
 
+### Weekly reports and mail follow-ups (WA3)
+
+Both appear in the existing private Chat timeline, inside its 16 px rounded surface. The weekly report opens as an editable Doc. A mail follow-up shows the source thread and exact quotation, a link to its pending task, and the recipients above the editable reply. **Review before sending** opens the employee's approval request. The [desktop scenario](../../tests/agent-secretary.spec.ts) captures the report and mail follow-up together. The conversation uses the [existing Google Chat comparison](chat.md).
+
 ### Skills (WA6)
 
 The reference is Workspace Studio's Skills page, as [flows.md](flows.md#what-studio-can-do-read-on-2026-11-23) records it from the owner's organization on 2026-11-23: template cards 247×218 with radius 12px, a title 22px/28px and a line 14px/20px `#444746`; a skill's editor with a "Skill builder" conversation that drafts it, the skill as a name, a one-line description and the instructions, with Share, Delete and "Turn on"; and the card "Turn on, then in Workspace apps enter @ and its name". **Not measured.** The batch that built WA6 had no browser and no access to Google's products: what follows takes the values flows.md recorded and the interface pack's tokens, and nothing else of Studio's was compared. Studio's skill builder is a conversation beside the skill; here describing a skill is one field and a draft to read, which is the part WSA-006 asks for.

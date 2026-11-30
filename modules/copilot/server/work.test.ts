@@ -745,6 +745,11 @@ test("a matched proposal rule rings once for its waiting approval; accepting a c
   assert.equal(offered.invitation?.state, "ringing");
   assert.equal(offered.notices.find(n => n.kind === "proposal")?.request, proposal.request);
   assert.equal((await conversation.respond(ada, offered.invitation!.id, "accept")).state, "accepted");
+  w.at(w.now + 1000);
+  const later = await w.work.propose(ada, { capability: "todos.item.create", input: { title: "A later to-do" }, effect: "write", why: "Prepare a different task.", source: { kind: "event", id: "later-event" } });
+  const duringCall = await conversation.context(ada);
+  assert.ok(duringCall.includes(proposal.request));
+  assert.ok(!duringCall.includes(later.request));
   assert.equal((await w.requests.get(ada, proposal.request)).state, "waiting");
   assert.deepEqual(w.executed, []);
   await w.choose("copilot.agentProactive", false);

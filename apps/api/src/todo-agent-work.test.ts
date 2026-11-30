@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -94,11 +95,30 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   assert.doesNotMatch(JSON.stringify(calls), /Confidential benchmark|73491/);
   assert.equal(JSON.stringify(calls).includes(upload.body.id), false);
   assert.match(JSON.stringify(calls[2].messages), /Bob confirmed the renewal dates/);
+  const file = { id: revised.agentWork.file };
+  assert.equal(revised.agentWork.acceptedLink, undefined);
+  await ok("office.doc.write", { ...file, mode: "append", text: "已复核十一月的数字。" });
+  const acceptedText: string = JSON.parse(await ok("office.doc.read", file));
+  const digest = createHash("sha256").update(acceptedText, "utf8").digest("hex");
   const decision = { item, decision: "accept", expectedVersion: revised.version };
   const accepted = await ok("todos.item.review", decision);
   assert.deepEqual([accepted.state, accepted.agentWork.state], ["open", "accepted"]);
-  await ok("todos.item.review", decision);
+  assert.deepEqual([accepted.agentWork.acceptedDigest, accepted.agentWork.acceptedLink], [digest, `/d/${file.id}?review=${digest}`]);
+  await ok("office.doc.write", { ...file, mode: "append", text: "A later figure Bob has not reviewed." });
+  assert.notEqual(JSON.parse(await ok("office.doc.read", file)), acceptedText);
+  assert.deepEqual((await ok("todos.item.review", decision)).agentWork, accepted.agentWork);
   assert.equal((await ok("todos.item.complete", { item })).item.state, "done");
+  assert.deepEqual((await ok("todos.item.review", decision)).agentWork, accepted.agentWork);
+  assert.equal((await ok("todos.item.get", { item }, ada)).agentWork, undefined);
+  // A task accepted before version links existed still opens its file without claiming the latest text was approved.
+  await ws.database.todos.atomically(async store => {
+    const old = await store.todo("default", item);
+    assert.ok(old?.agentWork);
+    delete old.agentWork.acceptedDigest;
+    await store.putTodo(old);
+  });
+  const legacy = (await ok("todos.item.get", { item })).agentWork;
+  assert.deepEqual([legacy.state, legacy.file, legacy.acceptedLink, legacy.acceptedDigest], ["accepted", file.id, undefined, undefined]);
 
   const blocked = await ok("todos.item.create", { title: "Prepare a second draft" });
   const rules = await ok("copilot.policy.get", {});

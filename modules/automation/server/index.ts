@@ -311,13 +311,13 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       grantDays: workspace => value<number>("automation.mentionGrantDays", workspace), inputHours: workspace => value<number>("automation.mentionInputHours", workspace) });
     services.provide(MENTION_TASKS, mentionTasks);
     services.provide(MENTION_TASK_RECORD, mentionTasks.record);
-    const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
+    const goals = addressedGoals(repository, events, () => services.find(CHAT_ANNOUNCEMENTS), services.find(SERVICE_ACCOUNTS), context.isOn);
+    services.provide(ORGANIZATION_GOALS, goals);
+    const ai = startAi({ authorizeGoal: goals.authorize, models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
     // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
     const chatStarter = chatMessageStarter(registry, services.find(MEMBERSHIPS));
-    const goals = addressedGoals(repository, () => services.find(CHAT_ANNOUNCEMENTS), services.find(SERVICE_ACCOUNTS), context.isOn);
-    services.provide(ORGANIZATION_GOALS, goals);
     const runner = startRunner({
       goals,
       acceptsChat: chatStarter.accepts,
@@ -328,7 +328,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       ended: (run) => schedules.ended(run),
     });
     // Durable runs (F3): waits for a time, an event or a decision end and wake their runs; organization flows run as service accounts.
-    const durable = startDurable({ repository, tasks, events, runner, notifications, localize: services.find(LOCALIZATION)?.resolve, announcements: () => services.find(CHAT_ANNOUNCEMENTS), serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
+    const durable = startDurable({ authorizeGoal: goals.authorize, repository, tasks, events, runner, notifications, localize: services.find(LOCALIZATION)?.resolve, announcements: () => services.find(CHAT_ANNOUNCEMENTS), serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
     Object.assign(steps, durable.steps);
     // Flows that start on a table read it through the office module's capabilities, as whom they run as (F4).
     const tables = startTables({ repository, registry, events, runner, blocked: settings.blocked, now, limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }) });

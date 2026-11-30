@@ -275,7 +275,9 @@ export function documentCapabilities(options: DocumentOptions) {
 
   /** A run as its reader may see it: what went in and out only for whom it ran as (FLW-031). */
   async function runView(run: DocumentRun, context: ExecutionContext): Promise<FlowRunView> {
-    const mine = run.actor.id === context.actor.id;
+    // The service credential may inspect progress. Its one-message handoff never creates a second API for reading Chat.
+    const revision = run.actor.kind === "service" && run.event ? await repository.revision(run.workspace, run.flow, run.revision) : undefined;
+    const mine = run.actor.id === context.actor.id && !(revision && startsOnGoal(revision.definition));
     const steps: FlowRunStep[] = (await repository.steps(run.id)).map((step) => {
       const ref = (side: string) => ({ workspace: run.workspace, type: "automation.step", id: `${run.id}:${step.key}:${side}` });
       return {

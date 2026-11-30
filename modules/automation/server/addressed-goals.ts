@@ -4,14 +4,15 @@ import { flowFunctionName, type FlowDocument } from "@open-workspace/automation-
 import { aiSteps, type FlowPlan } from "@open-workspace/automation-contracts/ai";
 import { isExpression } from "@open-workspace/automation-contracts/expression";
 import { exportAs } from "@open-workspace/automation-contracts/tree";
+import type { Events } from "@open-workspace/server-core/events";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import type { ChatAnnouncements } from "@open-workspace/server-core/chat-posts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
-import { announcementStep } from "./announcement.ts";
 import type { AutomationRepository, DocumentFlow } from "./repository.ts";
 
+export const announcementStep = "automation.announcement.review";
 const material = "${ $workflow.input.goal }";
 const text = "${ $context.draft.text }";
 const boundaries = "Use only the employee's addressed message as the source. If it asks for something from a file, another message or another source that was not supplied, say you cannot read that source and ask for the necessary information. Never claim to have read it.";
@@ -46,7 +47,19 @@ function goalSpace(definition: FlowDocument) {
       isDeepStrictEqual(definition.schedule, { on: { one: { with: { type: organizationGoalAddressed } } } })) return conversation;
 }
 
-export function addressedGoals(repository: AutomationRepository, chat: () => ChatAnnouncements | undefined, accounts: ServiceAccounts | undefined, on: (workspace: string) => Promise<boolean>) {
+export const goalRunId = (workspace: string, flow: string, service: string, receipt: OrganizationGoalReceipt) =>
+  createHash("sha256").update(JSON.stringify([workspace, flow, service, organizationGoalAddressed, receipt.conversation, receipt.message])).digest("hex");
+
+type CheckGoal = (context: ExecutionContext) => Promise<void>;
+/** A queued model or Chat post can outlive the source, so its transport asks again on every attempt. */
+export function sourceAuthorization(context: ExecutionContext, check?: CheckGoal) {
+  if (context.flowStep?.event?.type === organizationGoalAddressed) return async () => {
+    if (!check) throw new WorkspaceError("forbidden", "The original addressed goal is unavailable.");
+    await check(context);
+  };
+}
+
+export function addressedGoals(repository: AutomationRepository, events: Pick<Events, "get">, chat: () => ChatAnnouncements | undefined, accounts: ServiceAccounts | undefined, on: (workspace: string) => Promise<boolean>) {
   async function recipient(context: ExecutionContext, conversation: string) {
     const account = await accounts?.of(context.actor.id);
     if (context.actor.kind !== "service" || !account?.active || account.workspace !== context.workspace || !account.scopes?.includes("read")) return;
@@ -80,16 +93,35 @@ export function addressedGoals(repository: AutomationRepository, chat: () => Cha
       const id = createHash("sha256").update(JSON.stringify([workspace, service, conversation, flow.id, flow.activeRevision, flow.personalActivation])).digest("hex");
       found.push({ id, name: target.service, flow: flow.id, revision: flow.activeRevision, service });
     }
-    return found;
+    const byName = new Map<string, (typeof found)[number] | undefined>();
+    for (const entry of found) {
+      const key = entry.name.trim().normalize("NFKC").toLowerCase();
+      byName.set(key, byName.has(key) ? undefined : entry);
+    }
+    return [...byName.values()].filter(entry => entry !== undefined);
   }
-  return { publishable,
+  async function read(context: ExecutionContext, flow: string, revision: number, receipt: OrganizationGoalReceipt) {
+    if (!receipt?.conversation || !receipt.message || !receipt.author || !receipt.address) return;
+    const current = (await bindings(context.workspace, receipt.conversation)).find(binding => binding.id === receipt.address);
+    if (current?.flow !== flow || current.revision !== revision || current.service !== context.actor.id) return;
+    return chat()?.goal(context, receipt);
+  }
+  async function authorize(context: ExecutionContext) {
+    const flow = context.flowStep?.file;
+    const event = context.causationId && await events.get(context.causationId);
+    if (flow && event && event.type === organizationGoalAddressed && event.workspace === context.workspace && event.module === "chat" && event.actorkind === "person") {
+      const receipt = event.data as OrganizationGoalReceipt;
+      if (receipt?.author === event.actorid && receipt.conversation === event.subject) {
+        const id = goalRunId(context.workspace, flow, context.actor.id, receipt);
+        const run = await repository.documentRun(context.workspace, id);
+        const source = run?.input as { goal?: string } | undefined;
+        if (run?.event === event.id && source?.goal && await read(context, flow, run.revision, receipt) === source.goal) return;
+      }
+    }
+    throw new WorkspaceError("forbidden", "The original goal or its approved space agent is no longer available.");
+  }
+  return { publishable, read, authorize,
     async offers(workspace: string, conversation: string) { return (await bindings(workspace, conversation)).map(({ id, name }) => ({ id, name })); },
-    async read(context: ExecutionContext, flow: string, revision: number, receipt: OrganizationGoalReceipt) {
-      if (!receipt?.conversation || !receipt.message || !receipt.author || !receipt.address) return;
-      const current = (await bindings(context.workspace, receipt.conversation)).find(binding => binding.id === receipt.address);
-      if (current?.flow !== flow || current.revision !== revision || current.service !== context.actor.id) return;
-      return chat()?.goal(context, receipt);
-    },
   };
 }
 export type AddressedGoals = ReturnType<typeof addressedGoals>;

@@ -1,6 +1,7 @@
 import { needsPersonalActivation, personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import type { ChatAnnouncements } from "@open-workspace/server-core/chat-posts";
-import { reviewedAnnouncement, announcementStep } from "./announcement.ts";
+import { announcementStep } from "./addressed-goals.ts";
+import { reviewedAnnouncement } from "./announcement.ts";
 import { randomUUID } from "node:crypto";
 import { decisionOperations, decisionSteps, durableEvents, type FlowDecision } from "@open-workspace/automation-contracts/durable";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
@@ -38,6 +39,7 @@ export interface DurableOptions {
   tasks: Tasks;
   events: Events;
   runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext">;
+  authorizeGoal?(context: ExecutionContext): Promise<void>;
   announcements?: () => ChatAnnouncements | undefined;
   serviceAccounts?: ServiceAccounts;
   notifications?: Notifications;
@@ -221,6 +223,6 @@ export function startDurable(options: DurableOptions) {
     return undefined;
   }
 
-  const announcement = reviewedAnnouncement(() => options.announcements?.(), ask, (run, step) => repository.waitOf(run, step), options.localize);
+  const announcement = reviewedAnnouncement(() => options.announcements?.(), ask, (run, step) => repository.waitOf(run, step), options.localize, options.authorizeGoal);
   return { capabilities: [...capabilities, announcement.capability], steps: { [decisionSteps.ask.id]: ask, [announcementStep]: announcement.engine } as Readonly<Record<string, EngineStep>>, standing };
 }

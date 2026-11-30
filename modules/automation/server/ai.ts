@@ -1,3 +1,4 @@
+import { sourceAuthorization } from "./addressed-goals.ts";
 import { createHash } from "node:crypto";
 import { Ajv } from "ajv";
 import addFormats from "ajv-formats";
@@ -99,6 +100,7 @@ function transport(schema: unknown): JsonSchema {
 }
 
 export interface AiOptions {
+  authorizeGoal?(context: ExecutionContext): Promise<void>;
   /** Absent when the server has no models module: the steps are listed, and say that they cannot run. */
   models?: ModelService;
   registry: CapabilityRegistry;
@@ -138,7 +140,7 @@ export function startAi(options: AiOptions) {
   async function answer<T>(what: string, use: string, instruction: string, material: string | undefined, declared: Record<string, unknown>, context: ExecutionContext, signal?: AbortSignal): Promise<T> {
     if (!models) throw new WorkspaceError("not_configured", "AI steps need the models module, which this server has not loaded.");
     const result = await models.generate({
-      use, priority: "batch", output: transport(declared), ...(signal ? { signal } : {}),
+      use, priority: "batch", authorize: sourceAuthorization(context, options.authorizeGoal), output: transport(declared), ...(signal ? { signal } : {}),
       messages: [{ role: "system", content: RULES }, { role: "user", content: `<instruction>\n${instruction}\n</instruction>${materialBlock(material)}` }],
     }, context);
     let value: unknown = result.output;

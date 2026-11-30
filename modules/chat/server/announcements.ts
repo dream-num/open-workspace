@@ -82,8 +82,9 @@ export function organizationAnnouncements(options: {
     if (mentions.length !== 1 || match.ref.id !== receipt.address || match.ref.resource.workspace !== context.workspace ||
       match.ref.resource.type !== "chat.conversation" || match.ref.resource.id !== space.id || match.ref.anchor?.kind !== "message" || match.ref.anchor.id !== source.id) return;
     return (message.text.slice(0, match.start) + message.text.slice(match.start + match.length)).trim() || undefined;
-  }, async publish(context, approved: AnnouncementDestination, text, decision) {
+  }, async publish(context, approved: AnnouncementDestination, text, decision, authorizeSource) {
     const verify = async () => {
+      await authorizeSource?.();
       const current = await destination(context, approved.conversation);
       if (current.responsible !== approved.responsible || current.service !== approved.service || current.name !== approved.name ||
           current.members.length !== approved.members.length || current.members.some((id, n) => id !== approved.members[n])) {

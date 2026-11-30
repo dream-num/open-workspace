@@ -1,4 +1,4 @@
-import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
+import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatStarter, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
@@ -368,7 +368,7 @@ export function startRunner(options: RunnerOptions) {
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
       // A manual or sample input may resemble an event. Only the actual recorded event carries source authority.
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
-      const trigger = run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined;
+      const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
       const flowStep = { file: run.flow, ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
@@ -828,9 +828,9 @@ export function startRunner(options: RunnerOptions) {
       // These private starters describe a specific business occurrence. Republished envelopes can have a
       // different ID while still referring to the same meeting or minutes revision.
       const data = event.data as { event?: string; summary?: string; revision?: number };
-      const occurrence = addressed ? [addressed.receipt.conversation, addressed.receipt.message] : personal && (event.type === "calendar.event.created" && data.event ? [data.event]
+      const occurrence = personal && (event.type === "calendar.event.created" && data.event ? [data.event]
         : event.type === "minutes.summary.ready" && data.summary && Number.isSafeInteger(data.revision) ? [data.summary, data.revision] : undefined);
-      const runId = occurrence
+      const runId = addressed ? goalRunId(flow.workspace, flow.id, flow.enabledBy.id, addressed.receipt) : occurrence
         ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, flow.enabledBy.id, event.type, ...occurrence])).digest("hex")
         : ruleFlow ? event.id : randomUUID();
       const run: DocumentRun = {

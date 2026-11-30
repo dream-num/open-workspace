@@ -31,7 +31,6 @@ test("LAT-01: Bob receives the weekly report once, opens the spoken commitment a
     await bob.getByLabel("Confirm", { exact: true }).fill("orchard river pebble silver");
     await bob.getByRole("button", { name: "Create account" }).click();
     await expect.poll(async () => (await session(bob))?.workspace?.id).toBe("default");
-    const employee = (await session(bob)).user.id;
     await configureMinutes(call, stub);
     const { templates } = (await call("automation.template.list", {})).body;
     const { definition } = templates.find((entry: { id: string }) => entry.id === "meeting-action-tasks");
@@ -48,9 +47,12 @@ test("LAT-01: Bob receives the weekly report once, opens the spoken commitment a
     await expect(pending.getByRole("button", { name: "Deliver the weekly report" })).toBeVisible({ timeout: 30000 });
     await info.attach("bob-pending-report", { body: await pending.screenshot(), contentType: "image/png" });
     await call("minutes.summary.generate", { transcript });
-    for (const [type, resource] of [["drive.file", recording], ["transcription.transcript", transcript], ["minutes.summary", summary]]) {
-      await db.access.putGrant("default", { type, resource, subject: { kind: "user", id: employee }, role: "viewer", grantedBy: organizer, grantedAt: Date.now() });
-    }
+    await page.goto(server.origin + "/#/meet/minutes/" + encodeURIComponent(summary) + "/0");
+    await page.getByText("Share meeting evidence", { exact: true }).click();
+    await page.getByRole("combobox", { name: "Choose an employee" }).fill("Bob");
+    await page.getByRole("option", { name: /Bob/ }).click();
+    await page.getByRole("button", { name: "Share with Bob", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Meeting evidence shared with Bob." })).toBeVisible();
     await pending.getByRole("button", { name: "Deliver the weekly report" }).click();
     const panel = bob.getByRole("dialog", { name: "Task", exact: true });
     await panel.getByRole("link", { name: "Open where it came from" }).click();

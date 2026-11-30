@@ -4,6 +4,8 @@ Minutes of a meeting written by a model from its transcript, with evidence for e
 
 Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery steps are in [PLAN.md](PLAN.md).
 
+In the minutes reader, **Share meeting evidence** gives a selected employee viewer access to the full minutes, transcript and recording. The person sharing needs permission on all three. Selecting **Remove viewer access** withdraws the employee's direct viewer grants. Existing editor and manager roles are preserved.
+
 | | |
 | --- | --- |
 | Work packages | R1, R7 |

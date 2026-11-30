@@ -34,6 +34,28 @@ function reviewPassages(minutes: MeetingSummary, transcript: Transcript) {
   return { cited, uncited: transcript.segments.filter(segment => segment.text.trim() && !covered.has(segment)) };
 }
 
+function EvidenceAccess({ minutes }: { minutes: MeetingSummary }) {
+  const t = useT();
+  const [person, setPerson] = useState<{ id: string; name: string }>();
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), [notice, setNotice] = useState("");
+  async function change(shared: boolean) {
+    if (!person || busy) return;
+    setBusy(true); setProblem(""); setNotice("");
+    try {
+      await callCapability("minutes.summary.share", { summary: minutes.id, expectedRevision: minutes.revision, user: person.id, shared });
+      setNotice(t(shared ? "meet.minutes.evidenceGranted" : "meet.minutes.evidenceRemoved", { name: person.name }));
+    } catch (error) { setProblem(errorText(error)); }
+    finally { setBusy(false); }
+  }
+  return <details><summary>{t("meet.minutes.evidenceAccess")}</summary>
+    <p>{t("meet.minutes.evidenceScope")}</p>
+    <PeoplePicker kinds={["person"]} disabled={busy} label={t("meet.minutes.evidenceEmployee")} onPick={entry => { setPerson(entry); setNotice(""); setProblem(""); }}/>
+    {person && <><button type="button" disabled={busy} onClick={() => void change(true)}>{t("meet.minutes.shareEvidence", { name: person.name })}</button>
+      <button type="button" disabled={busy} onClick={() => void change(false)}>{t("meet.minutes.unshareEvidence", { name: person.name })}</button></>}
+    {problem && <p role="alert">{problem}</p>}{notice && <p role="status">{notice}</p>}
+  </details>;
+}
+
 export function RecordingMinutes({ transcript, recording, play, target }: {
   transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void; target?: { summary: string; item: number };
 }) {
@@ -158,6 +180,7 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
       {nativeEditor && minutes.you?.createDocument && <button type="button" disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</button>}
       {minutes.you?.export && <button type="button" disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</button>}
       {minutes.you?.proposeTodos && <button type="button" disabled={pending} onClick={() => void propose()}>{t("meet.minutes.proposeTasks")}</button>}
+      {minutes.you?.shareEvidence && <EvidenceAccess key={minutes.id} minutes={minutes}/>}
       {proposed !== undefined && <p role="status">{t("meet.minutes.tasksProposed", { count: proposed })}</p>}
     </>}
   </section>;

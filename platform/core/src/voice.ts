@@ -44,6 +44,8 @@ export const VOICE_TRANSCRIPTIONS_ROUTE = `${API}/models/voice/transcriptions`;
 
 /** The version of the messages below, as a number in `start` and as a WebSocket subprotocol a client may offer. */
 export const VOICE_VERSION = 1;
+/** Model use for private agent dictation from Chat and Meet. */
+export const COPILOT_VOICE_USE = "copilot.voice";
 export const VOICE_PROTOCOL = "open-workspace.voice.v1";
 
 /** The audio a client sends: 16-bit PCM, little-endian, mono, 16 kHz, which is 32 KB a second. */

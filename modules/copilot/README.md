@@ -21,6 +21,8 @@ In a saved Doc or Smart Doc the author can review a whole-body summary and accep
 
 In Mail, **Ask about earlier mail** answers from the selected mailbox's All Mail. `copilot.mail.answer` returns an exact excerpt and the message reference that opens it. Each of up to five matching messages contributes its subject and the first 3,000 characters of its body. The caller's permissions, current matches and the cited text are checked before delivery to the configured model and before the answer is returned. This query keeps no assistant conversation history.
 
+A member can submit a named request from their own published Meet microphone with `copilot.meeting.ask`. The private assistant receives the current meeting and call IDs. Retries of one utterance reuse its run, and a muted device or a deleted conversation rejects a late request. The speaker follows replies and decisions in their ordinary private agent conversation.
+
 ## Owns
 
 - `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`

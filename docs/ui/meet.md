@@ -91,6 +91,12 @@ Nothing here was measured anew. R3 takes the values recorded above, and was not 
 
 Still apart from Google Meet in the call: the side panels are light where Google Meet's are dark (`#1e1f20`, 358px, radius 20px), the bar has no time and code at the top left of the page, and the panels' buttons at the bottom right are text.
 
+### Personal agent on the meeting microphone
+
+On 2026-11-30 desktop Chrome at 1440×900 CSS pixels showed the employee's listening control between the microphone and camera groups. The enabled button measured 56×48, 16px above the viewport bottom, with a 12px radius, background `#a8c7fa` and icon `#062e6f`. The listening notice measured 340×50 with the name Robin in English, 12px above the button, on `#3c4043` with `#e8eaed` text and an 8px radius.
+
+Google Meet's **Ask Gemini** field and its **Only you** notice are recorded above. The workspace control names the private recipient and the employee's microphone. Before enabling it, its tooltip and accessible description explain that the workspace speech provider transcribes the microphone while enabled and only requests addressed to the agent enter the private chat. While the employee is speaking, the indicator stays visible above the control. The private chat opens in a separate tab so the meeting stays on screen.
+
 ## Microphone noise cancellation
 
 [Google Meet's audio guide](https://support.google.com/meet/answer/9919960) puts noise cancellation in Audio settings before or during a meeting. It lists the Business Plus default as on. The workspace initially requests noise suppression and shows the actual device setting as soon as a microphone opens. With a microphone off, changing the choice requests no capture. Screen-share audio has a separate track.
@@ -140,6 +146,8 @@ In the 960 px transcript column, a passage can show the speech service’s overl
 A signed-in person opens a recording, generates its transcript and then chooses **Generate meeting minutes**. At 1440 × 900, production Chrome measured the minutes region at 960 px on SQLite and PostgreSQL. Its topic, decision, disagreement and proposed-action entries include time buttons. Choosing a time plays the cited microphone track at the original passage. The browser scenario reopens the draft and checks that generating it made one text model call. Its desktop capture is attached by [the browser test](../../tests/meeting-minutes.spec.ts).
 
 An editor can revise one point and download the current draft as Markdown. In production desktop Chrome on both databases, the downloaded file retained the cited recording interval and showed typed markup as literal text. Reopening the recording showed the saved edit. In the same 960px reader, **Create private Doc** copies the current minutes revision and its cited recording times. **Open minutes document** opened the native Docs canvas in production desktop Chrome with both SQLite and PostgreSQL. Returning to the reader kept the same link without another model call.
+
+An employee with proactive work enabled can open **Open recording, transcript and minutes** from their agent's private Chat. In desktop Chrome at 1440 × 900, the link opened the recording's transcript and minutes. An edit appeared in the open conversation and deleting the recording removed both its decision and the link. Chat rechecks visible minutes on source and access changes, on focus, and every 30 seconds while the page is visible, since a person losing access can also lose the source's live events. [Private Chat browser scenario](../../tests/verification/meet/private-chat-minutes.mts)
 
 ### Notes
 

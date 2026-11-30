@@ -68,8 +68,8 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       return true;
     },
   });
-  const publish = (context: ExecutionContext, row: MeetingSummaryRecord) => events.publish(context, row.state === "ready" ? "minutes.summary.ready" : "minutes.summary.requested",
-    { summary: row.id, revision: row.revision }, { subject: row.id });
+  const publish = (context: ExecutionContext, row: MeetingSummaryRecord, recording?: string) => events.publish(context, row.state === "ready" ? "minutes.summary.ready" : "minutes.summary.requested",
+    { summary: row.id, revision: row.revision, ...(recording && { recording }) }, { subject: row.id });
   async function get(context: ExecutionContext, id: string): Promise<MeetingSummary> {
     await permissions.artifact(context, ref(context.workspace, id), "minutes.read");
     const row = await store.get(context.workspace, id);
@@ -187,7 +187,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     await store.atomically(async repository => {
       signal.throwIfAborted();
       if (!await repository.put(next, row.revision)) throw changed();
-      await publish(context, next);
+      await publish(context, next, transcript.recordingRef.id);
     });
     return { summary: id };
   }

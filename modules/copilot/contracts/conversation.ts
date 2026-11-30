@@ -9,6 +9,7 @@ export interface AgentNotice {
   at: number;
   kind: "proposal" | "work";
   title: string;
+  minutes?: { recording: string; points: string[] };
   request?: string;
 }
 

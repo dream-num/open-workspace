@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
+import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -18,6 +19,7 @@ import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 import { go } from "./Meet";
 import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
+import { MeetingAgent } from "./MeetingAgent";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
 
@@ -33,6 +35,7 @@ export default function Room(props: Props) {
 
 function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKey: string }) {
   const t = useT();
+  const account = useSession();
   const [meeting, setMeeting] = useState<MeetingView>();
   const [joined, setJoined] = useState<JoinAnswer>();
   const [snapshot, setSnapshot] = useState<CallSnapshot>();
@@ -173,6 +176,12 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const panels = [...(host ? ["people", "chat", "info", "host"] as const : ["people", "chat", "info"] as const), ...(recording.status ? ["recording"] as const : [])];
   // What the call's media is doing, said as it is: nothing is shown as working that does not (RTC-017).
   const state = media.state;
+  const assistant = appById("copilot");
+  const mayAsk = kind === "meeting" && self && self.role !== "guest" && self.user.id === account?.principal?.user.id
+    && assistant && !turnedOff(assistant, account.servicesOff) && endpointId;
+  const agentMic = state?.phase === "live" && own.microphone === "on" && !own.suspended.includes("microphone")
+    && !self?.stopped.audio && may("media.publishAudio") && self?.endpoints.some(e => e.id === endpointId && e.state === "connected")
+    ? own.tracks.microphone : undefined;
   const notice = joined.media.state === "not_configured" ? "meet.call.mediaUnavailable" : joined.media.state === "unavailable" ? "meet.call.mediaUnreachable"
     : !state || state.phase === "connecting" ? "meet.call.mediaConnecting" : state.phase === "live" ? undefined : `meet.call.media.${state.phase}`;
   const stoppedByHost = state && Object.values(state.stopped).some((reason) => reason === "stopped" || reason === "policy");
@@ -259,6 +268,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
       <div className="mc-controls">
         {control("microphone")}
+        {mayAsk && <MeetingAgent key={JSON.stringify([call, endpointId, agentMic?.id])} call={snapshot.call.id} endpoint={endpointId!} track={agentMic}/>}
         {control("camera")}
         {phone && own.camera === "on" && <button type="button" className="mc-round" aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}
           disabled={own.busy.includes("camera")} onClick={() => void local.flip()}><SwitchCamera size={22}/></button>}

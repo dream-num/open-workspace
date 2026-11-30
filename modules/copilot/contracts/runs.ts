@@ -103,8 +103,7 @@ export interface RunStep {
  */
 export const promptInputs = ["text", "voice"] as const;
 export type PromptInput = (typeof promptInputs)[number];
-/** The use of a speech model the composer's voice input asks by; the server's manifest declares it (VOI-001). */
-export const COPILOT_VOICE_USE = "copilot.voice";
+export { COPILOT_VOICE_USE } from "@open-workspace/core/voice";
 
 /**
  * A question the run waits on: may it make this call? It is a request for the confirmation of that one act (AP3):

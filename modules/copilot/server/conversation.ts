@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { MeetingSummary } from "@open-workspace/core/call-artifacts";
 import { CALL_DEFAULTS } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
@@ -66,7 +67,18 @@ export function createConversation(options: {
     const event = entry.calendarEvent ? await calendar(context, entry.calendarEvent) : undefined;
     const texts = notificationTexts[context.localization?.uiLocale ?? "en-US"] ?? notificationTexts["en-US"];
     const title = texts[messageId(entry)];
-    return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title, ...(entry.request ? { request: entry.request } : {}) };
+    let minutes: AgentNotice["minutes"];
+    if (entry.minutes) {
+      try {
+        const source = await registry.execute("minutes.summary.get", { summary: entry.minutes.summary }, context) as MeetingSummary;
+        if (source.state === "ready") minutes = { recording: entry.minutes.recording,
+          points: source.structuredResult.filter(item => item.kind === "decision" || item.kind === "action").map(item => item.text) };
+      } catch (error) {
+        if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled", "unavailable", "conflict"].includes(error.code)) throw error;
+      }
+    }
+    return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title,
+      ...(minutes && { minutes }), ...(entry.request ? { request: entry.request } : {}) };
   }
 
   async function invitation(context: ExecutionContext, work: StoredWork) {

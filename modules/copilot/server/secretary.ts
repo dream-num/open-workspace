@@ -12,6 +12,7 @@ import { localParts, nextWorking, workingHours, workingToday } from "./hours.ts"
 import { currentFollowup, currentMail, extractFollowup, mailCandidates, type MailSource } from "./mail-followups.ts";
 import type { CopilotRepository } from "./repository.ts";
 import { weeklyReport, type ReportPeriod } from "./weekly-report.ts";
+import { secretaryTexts } from "./secretary-texts.ts";
 import { QUEUE, type Work } from "./work.ts";
 
 const job = "copilot.routine.prepare";
@@ -154,10 +155,10 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
         if (!text) throw new WorkspaceError("invalid_input", "Write the reply you want to send.");
         const send = ownKey(context, "followup-reply", source.mailbox, source.message);
         const operation = digest([send, text, mail.recipients]);
-        const zh = context.localization?.uiLocale === "zh-CN";
-        return work.propose(context, { capability: "mail.message.reply", effect: "external", operation, title: (zh ? "回复 " : "Reply to ") + mail.recipients.join(", "),
+        const words = secretaryTexts(context.localization?.uiLocale);
+        return work.propose(context, { capability: "mail.message.reply", effect: "external", operation, title: words.reply + " " + mail.recipients.join(", "),
           input: { mailbox: source.mailbox, message: source.message, ifUnanswered: true, text, send },
-          why: (zh ? "请审核你准备发送的回复。\n" : "Review the reply you prepared.\n") + text,
+          why: words.review + "\n" + text,
           source: { kind: "person", id: notice!.id } });
       } },
   ];

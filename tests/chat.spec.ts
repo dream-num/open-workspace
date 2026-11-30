@@ -773,6 +773,27 @@ test("CHAT-010: keyboard formatting previews the selected words, edits a message
   await openConversation(ada, room.id);
   const box = ada.getByRole("textbox", { name: "Message", exact: true });
   const preview = ada.getByRole("region", { name: "Message preview" });
+  await box.fill("请检查明天的清单");
+  await box.press("ControlOrMeta+a");
+  await box.press("ArrowLeft");
+  await box.press("ArrowRight");
+  await box.press("Shift+ArrowRight");
+  await box.press("Shift+ArrowRight");
+  await box.press("ControlOrMeta+b");
+  await expect(preview.locator("strong")).toHaveText("检查");
+  await box.press("Enter");
+  await openConversation(grace, room.id);
+  await expect(message(timeline(grace), "请检查明天的清单").locator("strong")).toHaveText("检查");
+
+  await box.fill("Reviewing");
+  await box.press("ControlOrMeta+a");
+  await box.press("ArrowLeft");
+  for (let key = 0; key < 6; key++) await box.press("Shift+ArrowRight");
+  await ada.getByRole("toolbar", { name: "Formatting options" }).getByRole("button", { name: "Bold", exact: true }).click();
+  await expect(preview.locator("strong")).toHaveText("Review");
+  await box.press("Enter");
+  await expect(message(timeline(grace), "Reviewing").locator("strong")).toHaveText("Review");
+
   await box.fill("Review soon");
   for (let key = 0; key < 4; key++) await box.press("Shift+ArrowLeft");
   await box.press("ControlOrMeta+b");

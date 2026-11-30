@@ -1,5 +1,5 @@
 import { quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
-import { EVERYONE, MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
+import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -202,7 +202,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     field.current.focus();
     field.current.setSelectionRange(range.start, range.end, range.direction);
   }, [text]);
-  function wrap(mark: string) {
+  function wrap(mark: InlineMark) {
     const element = field.current!;
     const result = formatSelection(writing, element.selectionStart, element.selectionEnd, mark);
     if (!result) return;

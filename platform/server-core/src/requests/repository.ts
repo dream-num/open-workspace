@@ -53,6 +53,7 @@ export interface RequestRecord {
 
 export interface RequestFilter {
   workspace: string;
+  ids?: string[];
   /** Only the requests this identity made. */
   asker?: string;
   /** Only waiting requests whose stage in turn names one of these deciders. */

@@ -22,7 +22,8 @@ export function requestNotification({ what, request, recipients }: RequestNews):
   return {
     recipients, app: REQUEST_APP, category: "request", includeActor: true,
     key: `request:${request.id}:${asking ? `stage:${request.stage}` : what}`,
-    title: asking ? { id: "notifications.request.asked", params: { kind: request.kind, who, name, named: name ? "yes" : "no" } }
+    title: asking ? { id: "notifications.request.asked", params: { kind: request.kind, who, name, named: name ? "yes" : "no",
+      client: request.asker.kind === "person" && !request.app?.grant ? request.app?.client ?? "" : "" } }
       : { id: "notifications.request.ended", params: { state: request.state, kind: request.kind, name, named: name ? "yes" : "no" } },
     ...(asking && about ? { body: { id: "notifications.request.about", params: { text: about } } }
       : !asking && request.reason ? { body: { id: "notifications.request.reason", params: { text: request.reason } } } : {}),

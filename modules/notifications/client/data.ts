@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import type { DeviceView, NotificationPage, NotificationPreferences, NotificationView } from "@open-workspace/core/notification";
+import { notificationAlert, type DeviceView, type NotificationPage, type NotificationPreferences, type NotificationView } from "@open-workspace/core/notification";
 
 /*
  * What the bell and the Notifications page share: the calls to the module's capabilities, the same ones programs and
@@ -58,9 +58,22 @@ export async function setDesktop(on: boolean): Promise<DesktopState> {
 export const addressOf = (notification: Pick<NotificationView, "link">) => notification.link ?? "/#/notifications";
 
 /** Shows a notification on the desktop, as Gmail does for new mail, when the person allowed it in this browser. */
-export function showOnDesktop(notification: NotificationView) {
+export async function showOnDesktop(notification: NotificationView) {
   if (desktopState() !== "on") return;
-  const shown = new Notification(notification.title, { ...(notification.body ? { body: notification.body } : {}), tag: notification.id });
+  let icon: string | undefined;
+  if (notification.personalAgent) {
+    const face = await callCapability<{ svg: string }>("copilot.agent.face", { state: notification.personalAgent.state, size: 96 }).catch(() => undefined);
+    if (face?.svg) icon = URL.createObjectURL(new Blob([face.svg], { type: "image/svg+xml" }));
+  }
+  const { title, body } = notificationAlert(notification);
+  const shown = new Notification(title, { body, icon, tag: notification.id });
+  // The browser reads the local image asynchronously. Release it after display, even if the platform reports no event.
+  if (icon) {
+    const url = icon;
+    const release = () => URL.revokeObjectURL(url);
+    const timeout = window.setTimeout(release, 60_000);
+    shown.onshow = shown.onerror = () => { window.clearTimeout(timeout); release(); };
+  }
   shown.onclick = () => {
     window.focus();
     shown.close();

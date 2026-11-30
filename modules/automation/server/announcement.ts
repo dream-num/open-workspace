@@ -8,13 +8,13 @@ import type { LocalizationResolver } from "@open-workspace/server-core/localizat
 import type { ChatAnnouncements } from "@open-workspace/server-core/chat-posts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { notificationTexts } from "./notification-texts.ts";
-import type { TaskOwners } from "./task-owners.ts";
+import type { FlowTaskReviewers } from "@open-workspace/server-core/service-accounts";
 import type { RunWait } from "./repository.ts";
 import type { EngineStep, EngineStepInput, EngineStepResult } from "./runner.ts";
 
 type Ask = (step: EngineStepInput, binding?: string) => Promise<EngineStepResult>;
 
-export function reviewedAnnouncement(port: () => ChatAnnouncements | undefined, ask: Ask, waiting: (run: string, step: string) => Promise<RunWait | undefined>, owners?: TaskOwners, localize?: LocalizationResolver, authorizeGoal?: (context: ExecutionContext) => Promise<void>) {
+export function reviewedAnnouncement(port: () => ChatAnnouncements | undefined, ask: Ask, waiting: (run: string, step: string) => Promise<RunWait | undefined>, owners?: FlowTaskReviewers, localize?: LocalizationResolver, authorizeGoal?: (context: ExecutionContext) => Promise<void>) {
   const capability: Capability = {
     definition: { id: announcementReviewStep, version: 1, module: "automation", kind: "command", effect: "write", execution: "inline", idempotent: true, openWorld: false,
       requires: { scopes: ["write"] }, channels: ["automation"],

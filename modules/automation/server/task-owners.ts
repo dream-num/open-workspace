@@ -8,7 +8,7 @@ import type { OrganizationTaskReview, ServiceAccounts } from "@open-workspace/se
 import type { AutomationRepository, DocumentFlow } from "./repository.ts";
 
 export function taskOwners(repository: AutomationRepository, memberships?: Memberships, accounts?: ServiceAccounts) {
-  async function appointable(context: ExecutionContext, owner: string | null) {
+  async function validateAppointment(context: ExecutionContext, owner: string | null) {
     if (context.actor.kind !== "person" || agentCall(context) || context.taskId || !administers(context.role))
       throw new WorkspaceError("forbidden", "An organization administrator must appoint the task owner in their own session.");
     const roles = await memberships?.roles?.(context.workspace, owner ? [context.actor.id, owner] : [context.actor.id]);
@@ -17,8 +17,13 @@ export function taskOwners(repository: AutomationRepository, memberships?: Membe
     if (owner && (!roles?.has(owner) || roles.get(owner) === "guest")) throw new WorkspaceError("invalid_input", "Choose an active member of this organization as the task owner.");
   }
 
+  function appointable(context: ExecutionContext, owner: string | null, transactional = false) {
+    const read = () => validateAppointment(context, owner);
+    return transactional && repository.withTransactionReads ? repository.withTransactionReads(read) : read();
+  }
+
   async function effective(flow: DocumentFlow): Promise<OrganizationTaskReview | undefined> {
-    if (!flow.enabled || !flow.activeRevision || !flow.service?.reviewActivation || !flow.service.taskOwnerVersion || flow.enabledBy?.kind !== "service") return;
+    if (!flow.enabled || flow.activeRevision === undefined || !flow.service?.reviewActivation || !flow.service.taskOwnerVersion || flow.enabledBy?.kind !== "service") return;
     const configured = flow.service.taskOwner;
     const role = configured && (await memberships?.roles?.(flow.workspace, [configured]))?.get(configured);
     const owner = role && role !== "guest" ? configured : undefined;
@@ -41,11 +46,23 @@ export function taskOwners(repository: AutomationRepository, memberships?: Membe
     return transactional && repository.withTransactionReads ? repository.withTransactionReads(read) : read();
   }
 
+  async function affected(workspace: string, user: string, admin: boolean) {
+    const active = (await repository.documentFlows(workspace)).filter(flow => flow.enabled && flow.service?.reviewActivation);
+    if (!admin) return active.filter(flow => flow.service?.taskOwner === user).map(flow => flow.id);
+    const configured = active.flatMap(flow => flow.service?.taskOwner ? [flow.service.taskOwner] : []);
+    const roles = await memberships?.roles?.(workspace, [...new Set(configured)]);
+    return active.filter(flow => {
+      const owner = flow.service?.taskOwner;
+      return !owner || owner === user || !roles?.has(owner) || roles.get(owner) === "guest";
+    }).map(flow => flow.id);
+  }
+
   const managers: ManagersProvider = {
     type: "automation.taskowner",
     async managedBy(context) {
       if (context.actor.kind !== "person" || agentCall(context)) return [];
       const flows = (await repository.documentFlows(context.workspace)).filter(flow => flow.enabled && flow.service?.reviewActivation);
+      if (!flows.length) return [];
       const appointed = flows.flatMap(flow => flow.service?.taskOwner ? [flow.service.taskOwner] : []);
       const roles = await memberships?.roles?.(context.workspace, [...new Set([context.actor.id, ...appointed])]);
       const role = roles?.get(context.actor.id);
@@ -61,6 +78,6 @@ export function taskOwners(repository: AutomationRepository, memberships?: Membe
       return flow ? (await effective(flow))?.approvers ?? [] : [];
     },
   };
-  return { appointable, effective, managers, forRun };
+  return { appointable, effective, managers, forRun, affected };
 }
 export type TaskOwners = ReturnType<typeof taskOwners>;

@@ -188,7 +188,10 @@ export function documentCapabilities(options: DocumentOptions) {
     const revision = contentRevision(saved);
     await repository.atomically(async (store) => {
       await store.putRevision({ flow: id, workspace: context.workspace, revision, definition: document, savedAt: revision, by: { id: context.actor.id, name: context.actor.name }, verified: false });
-      if (flow.name !== saved.name) await store.putDocumentFlow({ ...flow, name: saved.name });
+      if (flow.name !== saved.name) {
+        const current = await store.documentFlow(context.workspace, id, "update");
+        if (current) await store.putDocumentFlow({ ...current, name: saved.name });
+      }
       await events.publish(context, flowEvents.updated.type, { id, revision }, { subject: id });
     });
     return view(context, flow, saved);
@@ -248,6 +251,7 @@ export function documentCapabilities(options: DocumentOptions) {
         throw new WorkspaceError("conflict", "The task assignment changed while this flow was being enabled. Read it again.");
       const prior = active?.enabledBy?.id === serviceAccount ? active?.service : undefined;
       if (on.service && (review || taskOwner !== undefined || active?.service?.reviewActivation)) {
+        await options.owners!.appointable(context, taskOwner ?? null, true);
         const owner = taskOwner === undefined ? prior?.taskOwner : taskOwner;
         if (active?.enabled && active.activeRevision === revision && prior?.reviewActivation) {
           if (taskOwner !== undefined && (prior.taskOwner ?? null) !== taskOwner)
@@ -275,7 +279,7 @@ export function documentCapabilities(options: DocumentOptions) {
       await options.judgments?.arm(store, definition, context.workspace, id, revision);
     });
     // What the revision before waited for is let go: its occurrence belongs to a rule that is no longer on.
-    await options.schedules?.release(flow);
+    if (on.schedule?.task !== flow.schedule?.task) await options.schedules?.release(flow);
     return view(context, on, file);
   }
 
@@ -287,6 +291,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const flow = await store.documentFlow(context.workspace, id, "update");
       if (!flow?.enabled || !flow.service || flow.enabledBy?.kind !== "service" || flow.enabledBy.id !== serviceAccount)
         throw new WorkspaceError("conflict", "The active service flow changed. Open it again before appointing a reviewer.");
+      await options.owners!.appointable(context, taskOwner, true);
       const previous = flow.service.taskOwnerVersion ?? 0;
       if (expectedVersion !== previous) throw new WorkspaceError("conflict", "Another administrator changed this assignment. Open it again.");
       if (flow.service.reviewActivation && (flow.service.taskOwner ?? null) === taskOwner) return flow;

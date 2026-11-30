@@ -7,6 +7,7 @@ import { decisionOperations, decisionSteps, durableEvents, type FlowDecision } f
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
+import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -35,6 +36,7 @@ import { matchesFilter, WAIT_EXPIRE, type EngineStep, type EngineStepResult, typ
  */
 
 export interface DurableOptions {
+  requests?: Pick<import("@open-workspace/server-core/requests").Requests, "refreshManagers">;
   owners?: import("./task-owners.ts").TaskOwners;
   repository: AutomationRepository;
   tasks: Tasks;
@@ -119,6 +121,37 @@ export function startDurable(options: DurableOptions) {
   async function approversOf(wait: RunWait) {
     return wait.announcement ? (await currentReview(wait))?.approvers.map(id => ({ id })) ?? [] : wait.approvers ?? [];
   }
+
+  async function affected(event: EventEnvelope) {
+    if (event.type === "automation.flow.taskownerchanged") return event.subject ? [event.subject] : [];
+    const member = event.data as { userId?: string; role?: WorkspaceRole };
+    if (!member.userId || (event.type === "organization.member.joined" && !administers(member.role))) return [];
+    return await options.owners?.affected(event.workspace, member.userId, administers(member.role)) ?? [];
+  }
+  events.subscribe({
+    name: "automation.task-reviewers", types: ["automation.flow.taskownerchanged", "organization.member.changed", "organization.member.joined"],
+    wants: async event => (await affected(event)).length > 0,
+    async handle(event) {
+      for (const flow of await affected(event)) {
+        await options.requests?.refreshManagers(event.workspace, "automation.taskowner", flow);
+        let before: { at: number; id: string } | undefined;
+        for (;;) {
+          const batch = await repository.waits(event.workspace, { kind: "decision", state: "pending", flow, before, limit: 100 });
+          for (const wait of batch) {
+            if (!wait.announcement || !wait.actor || wait.until <= now()) continue;
+            const review = await currentReview(wait);
+            if (!review?.approvers.length) continue;
+            const context = runner.runContext({ workspace: wait.workspace, actor: wait.actor, correlationId: event.correlationid }, event.id);
+            await options.notifications?.notify(context, { recipients: review.approvers, includeActor: true, app: "automation", category: "decision",
+              key: "automation.decision:" + wait.id, title: { id: "automation.notify.announcement" }, link: "/#/flows/activity" });
+          }
+          if (batch.length < 100) break;
+          const last = batch[batch.length - 1];
+          before = { at: last.createdAt, id: last.id };
+        }
+      }
+    },
+  });
 
   /** A decision as the people who may answer it see it. */
   const shown = async (wait: RunWait): Promise<FlowDecision> => {

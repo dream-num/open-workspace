@@ -253,7 +253,7 @@ export function startRunner(options: RunnerOptions) {
     if (run.mode !== "live") return;
     const limits = await options.limits(run.workspace);
     await repository.atomically(async (store) => {
-      const flow = await store.documentFlow(run.workspace, run.flow);
+      const flow = await store.documentFlow(run.workspace, run.flow, "update");
       if (!flow) return;
       const context = runContext(run, run.id);
       if (run.state === "done") {
@@ -726,7 +726,10 @@ export function startRunner(options: RunnerOptions) {
             }
             output = result.output;
           } else {
-            const consequential = run.reviewActivation && organizationActions.has(parsed.id);
+            const organizationAction = run.actor.kind === "service" && organizationActions.has(parsed.id);
+            if (organizationAction && !run.reviewActivation && (await repository.documentFlow(run.workspace, run.flow))?.service?.reviewActivation)
+              throw new WorkspaceError("forbidden", "This service task now requires organization review. Start a new run.");
+            const consequential = run.reviewActivation && organizationAction;
             const authorized = consequential ? askFirst(once, "A human reviewer must approve this organization task.") : once;
             output = await registry.execute(parsed.id, input, { ...authorized, ...(preview ? { preview: true as const } : {}) });
           }

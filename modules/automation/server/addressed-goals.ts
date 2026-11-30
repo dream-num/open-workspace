@@ -78,7 +78,7 @@ export function addressedGoals(repository: AutomationRepository, events: Pick<Ev
     const candidates = new Map<string, DocumentFlow | undefined>();
     if (!await on(workspace)) return [];
     for (const flow of await repository.startingDocuments(workspace, organizationGoalAddressed)) {
-      if (!flow.enabled || flow.enabledBy?.kind !== "service" || !flow.service || flow.activeRevision === undefined || !flow.personalActivation) continue;
+      if (!flow.enabled || flow.enabledBy?.kind !== "service" || !flow.service?.reviewActivation || flow.activeRevision === undefined || !flow.personalActivation) continue;
       const revision = await repository.revision(workspace, flow.id, flow.activeRevision);
       if (revision?.verified && goalSpace(revision.definition) === conversation) {
         const id = flow.enabledBy.id;

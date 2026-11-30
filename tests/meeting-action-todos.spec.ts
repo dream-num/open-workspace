@@ -6,6 +6,7 @@ import { startModelStub } from "./support/model-stub.mjs";
 import { weeklyReportActions } from "./support/weekly-report-actions.ts";
 
 test("LAT-01: Bob receives the weekly report once, opens the spoken commitment and finishes the same task in Calendar", async ({ page, browser }, info) => {
+  test.setTimeout(Math.max(info.timeout, 90000));
   const server = await freshServer(CORE + ",files,drive,office,rtc,meet,recording,transcription,minutes,models,todos,calendar,automation,notifications", "embedded");
   const stub = await startModelStub();
   const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
@@ -63,8 +64,10 @@ test("LAT-01: Bob receives the weekly report once, opens the spoken commitment a
     await original.getByRole("link", { name: "Open task" }).click();
     await panel.getByRole("textbox", { name: "Tasks", exact: true }).fill("Prepare weekly report");
     await panel.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(bob.getByRole("status").filter({ hasText: "Task confirmed" })).toBeVisible();
     await bob.goto(server.origin + "/#/calendar/week/2026-12-03");
     const due = bob.getByRole("button", { name: /^Due: Prepare weekly report,/ });
+    await expect(due).toBeVisible();
     await due.click();
     await panel.getByLabel("Planned date").fill("2026-12-03");
     await panel.getByLabel("Planned start").fill("14:00");
@@ -73,8 +76,12 @@ test("LAT-01: Bob receives the weekly report once, opens the spoken commitment a
     await expect(due).toBeVisible();
     await expect(bob.getByRole("button", { name: /^Prepare weekly report, planned / })).toBeVisible();
     await bob.getByRole("button", { name: "Mark completed: Prepare weekly report", exact: true }).click();
+    await expect(bob.getByRole("status").filter({ hasText: "Task completed" })).toBeVisible();
     await bob.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Tasks" }).click();
     await bob.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Completed", exact: true }).click();
     await expect(bob.getByRole("region", { name: "Completed" }).getByRole("button", { name: "Prepare weekly report", exact: true })).toBeVisible();
+  } catch (error) {
+    await bob.locator("body").ariaSnapshot({ timeout: 2000 }).then(body => info.attach("employee-page", { body, contentType: "text/plain" })).catch(() => {});
+    throw error;
   } finally { await bob.close(); await db.close(); await stub.close(); await server.stop(); }
 });

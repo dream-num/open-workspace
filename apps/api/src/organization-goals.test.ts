@@ -97,6 +97,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   assert.equal((await site.capability("identity.serviceaccount.update", change, admin)).status, 409);
   assert.deepEqual((await offers())[0].face, profile.face);
   assert.deepEqual(await home(), [{ conversation: room.id, space: room.name, address: agent.id, name: account.name, face: profile.face }]);
+  const homeTool = (await site.mcp("tools/call", { name: "chat_agent_home", arguments: {} }, colleague)).body.result;
+  assert.notEqual(homeTool.isError, true);
+  assert.deepEqual(JSON.parse(homeTool.content[0].text).spaces, await home());
   const outsider = await site.person("dana", "member");
   assert.deepEqual(await home(outsider), []);
   const serviceHome = await site.capability("chat.agent.home", {}, service);

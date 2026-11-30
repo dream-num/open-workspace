@@ -144,7 +144,7 @@ export const serviceAccountCapabilities = {
   update: {
     ...common, id: "identity.serviceaccount.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "edit", resource: "identity.serviceaccount" }],
-    description: "Changes a service account's name, purpose, who answers for it, its scopes, or disables and enables it, against the version it was read at. A disabled account is refused at its next call and keeps its grants. Answers the account.",
+    description: "Changes a service account's name, purpose, organization agent profile, responsible member, scopes or enabled state against its observed version. A disabled account is refused at its next call and keeps its grants. Returns the account.",
     input: {
       type: "object", required: ["id", "expectedVersion"], additionalProperties: false,
       properties: {

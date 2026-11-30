@@ -140,7 +140,8 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     if (now() - (swept.get(workspace) ?? 0) < SWEEP_EVERY_MS) return;
     swept.set(workspace, now());
     const days = await configuration.value<number>("notifications.retentionDays", placesOf(workspace)) ?? 30;
-    await repository.sweep(workspace, now() - days * DAY_MS);
+    const cutoff = now() - days * DAY_MS;
+    await repository.atomically(store => store.sweep(workspace, cutoff));
   }
 
   function settingsOf(workspace: string): PushSettings {

@@ -2,12 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { buffer } from "node:stream/consumers";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { VOICE_AUDIO, type VoiceState } from "@open-workspace/core/voice";
+import { VOICE_AUDIO, VOICE_LIMITS, type VoiceState } from "@open-workspace/core/voice";
 import { COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
-import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
+import { personalAgentSession, personalWork, requirePrivateChat, updatePersonalWork } from "./conversation.ts";
 import type { CopilotRepository } from "./repository.ts";
 import type { Runs } from "./runs.ts";
 
@@ -15,6 +15,9 @@ export interface RecordedMessage { session: string; generation?: number; id: str
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
 const workspacePrefix = (workspace: string) => digest(workspace).slice(0, 24);
+
+// The maximum deadline of a configured model call, including time spent waiting for its queue.
+const transcriptionDeadline = 600_000;
 
 function samples(input: RecordedMessage, seconds: number) {
   const invalid = () => new WorkspaceError("invalid_input", "Send a complete mono 16 kHz PCM WAV recording within the voice time limit.");
@@ -44,47 +47,61 @@ export function voiceFiles(repository: CopilotRepository, blobs: BlobStorage) {
     async send(input: RecordedMessage, context: ExecutionContext, registry: CapabilityRegistry, models: ModelService, runs: Runs) {
       requirePrivateChat(context, input.session);
       if (!/^[A-Za-z0-9_-]{8,100}$/.test(input.id)) throw new WorkspaceError("invalid_input", "A voice message needs a stable id.");
-      const run = "voice-" + digest(JSON.stringify([context.workspace, context.actor.id, input.id]));
-      const voice = await registry.execute("models.voice.get", { use: COPILOT_VOICE_USE }, context) as VoiceState;
-      if (voice.state !== "ready" || voice.engine !== "server") throw new WorkspaceError("unavailable", "Server transcription is unavailable for this conversation.");
-      const bytes = samples(input, voice.maxSeconds);
+      const generation = input.generation ?? 0;
+      const run = "voice-" + digest(JSON.stringify([context.workspace, context.actor.id, generation, input.id]));
+      // An already-sent recording can be retried after its organization turns off transcription.
+      const previous = await repository.run(context.workspace, run);
+      const voice = previous ? undefined : await registry.execute("models.voice.get", { use: COPILOT_VOICE_USE }, context) as VoiceState;
+      if (!previous && (voice?.state !== "ready" || voice.engine !== "server"))
+        throw new WorkspaceError("unavailable", "Server transcription is unavailable for this conversation.");
+      const bytes = samples(input, voice?.maxSeconds ?? VOICE_LIMITS.reportedSeconds);
       const fingerprint = digest(bytes);
-      const existing = await repository.run(context.workspace, run);
-      if (existing) {
-        if (existing.session !== input.session || existing.user !== context.actor.id || !existing.voiceBlob?.endsWith("." + fingerprint))
-          throw new WorkspaceError("conflict", "This voice message id already names a different recording.");
-        return runs.read(run, context);
-      }
-      // Pin this incarnation of the conversation before the external speech call.
-      const session = await repository.atomically(async store => {
-        const work = await store.work(context.workspace, context.actor.id);
-        if ((work?.conversationClearedAt ?? 0) !== (input.generation ?? 0))
-          throw new WorkspaceError("conflict", "This recording belongs to a conversation that was cleared.");
-        const previous = await store.session(context.workspace, input.session);
-        if (previous) return previous;
+      const token = randomUUID();
+      const deadline = Date.now() + transcriptionDeadline;
+      const existing = await repository.atomically(async store => {
         const now = Date.now();
-        const first = { workspace: context.workspace, id: input.session, user: context.actor.id, title: "Workspace Agent", createdAt: now, updatedAt: now };
-        await store.putSession(first);
-        return first;
+        const work = await personalWork(store, context, now);
+        if ((work.conversationClearedAt ?? 0) !== generation)
+          throw new WorkspaceError("conflict", "This recording belongs to a conversation that was cleared.");
+        const kept = await store.run(context.workspace, run);
+        if (kept) {
+          if (kept.session !== input.session || kept.user !== context.actor.id || !kept.voiceBlob?.endsWith("." + fingerprint))
+            throw new WorkspaceError("conflict", "This voice message id already names a different recording.");
+          return true;
+        }
+        if (work.voiceClaim && work.voiceClaim.expires > now)
+          throw new WorkspaceError("conflict", "Your recording is being sent. Retry with the same message id after it finishes.");
+        await updatePersonalWork(store, work, { voiceClaim: { token, expires: deadline } });
+        const session = await store.session(context.workspace, input.session);
+        if (session && session.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such private conversation of yours.");
+        await store.putSession({ id: input.session, workspace: context.workspace, user: context.actor.id, title: session?.title ?? "Workspace Agent", createdAt: session?.createdAt ?? now, updatedAt: now });
+        return false;
       });
-      if (session.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such private conversation of yours.");
-      const heard = await models.transcribe({ use: COPILOT_VOICE_USE, audio: { bytes, mediaType: input.mediaType }, language: input.language ?? voice.language, priority: "interactive" }, context);
-      if (!heard.text.trim()) throw new WorkspaceError("invalid_input", "No speech could be recognized in this recording.");
+      if (existing) return runs.read(run, context);
       const key = [workspacePrefix(context.workspace), run, randomUUID(), fingerprint].join(".");
-      const pending = await blobs.begin(key);
+      let committed = false;
       try {
-        await pending.write([bytes], { final: true });
-        await pending.commit({ size: bytes.length, sha256: fingerprint });
-      } catch (error) {
-        await pending.abort().catch(() => undefined);
-        throw error;
-      }
-      try {
-        return await runs.start({ session: input.session, prompt: heard.text, input: "voice", language: input.language ?? voice.language }, context, undefined, undefined, { run, key, digest: fingerprint, sessionCreatedAt: session.createdAt });
+        if (!voice || Date.now() >= deadline) throw new WorkspaceError("conflict", "The voice message changed before transcription. Retry from the conversation.");
+        const language = input.language ?? voice.language;
+        const heard = await models.transcribe({ use: COPILOT_VOICE_USE, audio: { bytes, mediaType: input.mediaType }, language, priority: "interactive", signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) }, context);
+        if (!heard.text.trim()) throw new WorkspaceError("invalid_input", "No speech could be recognized in this recording.");
+        const pending = await blobs.begin(key);
+        try {
+          await pending.write([bytes], { final: true });
+          await pending.commit({ size: bytes.length, sha256: fingerprint });
+          committed = true;
+        } catch (error) {
+          await pending.abort().catch(() => undefined);
+          throw error;
+        }
+        return await runs.start({ session: input.session, prompt: heard.text, input: "voice", language }, context, undefined, undefined, { run, key, token });
       } finally {
-        // A simultaneous retry may have won with its own immutable object. Never remove its recording.
-        const kept = await repository.run(context.workspace, run);
-        if (kept?.voiceBlob !== key) await blobs.remove(key).catch(() => undefined);
+        await repository.atomically(async store => {
+          const work = await store.work(context.workspace, context.actor.id);
+          if (work?.voiceClaim?.token === token) await updatePersonalWork(store, work, { voiceClaim: undefined });
+        });
+        if (committed && (await repository.run(context.workspace, run))?.voiceBlob !== key)
+          await blobs.remove(key).catch(() => undefined);
       }
     },
     async get(run: string, context: ExecutionContext) {

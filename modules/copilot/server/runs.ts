@@ -156,7 +156,7 @@ interface Live {
   calendar?: BusinessCalendarRules;
 }
 
-export interface SentRecording { run: string; key: string; digest: string; sessionCreatedAt: number }
+export interface SentRecording { run: string; key: string; token: string }
 
 export interface RunsOptions {
   voiceFiles?: {
@@ -291,6 +291,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   });
   const runKey = (workspace: string, id: string) => JSON.stringify([workspace, id]);
   const purged = new Map<string, number>();
+  const sweeping = new Set<string>();
 
   const view = (record: StoredRun, live?: Live): RunView => {
     const ask = live && [...live.asks.values()][0]?.ask;
@@ -887,7 +888,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     purged.set(workspace, now());
     const { retentionDays } = await options.settings(context);
     await repository.purge(workspace, now() - retentionDays * DAY).catch(() => undefined);
-    await options.voiceFiles?.sweep(workspace, now() - DAY).catch(() => undefined);
+    if (options.voiceFiles && !sweeping.has(workspace)) {
+      sweeping.add(workspace);
+      void options.voiceFiles.sweep(workspace, now() - DAY).catch(() => undefined).finally(() => sweeping.delete(workspace));
+    }
   }
 
   /**
@@ -1000,14 +1004,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
       const earlier = await repository.atomically(async (store) => {
-        if (recording) {
-          const kept = await store.run(context.workspace, recording.run);
-          if (kept) {
-            if (kept.user !== context.actor.id || kept.session !== sessionId || !kept.voiceBlob?.endsWith("." + recording.digest))
-              throw new WorkspaceError("conflict", "This voice message id already names a different recording.");
-            return undefined;
-          }
-        }
+        if (recording && (await store.work(context.workspace, context.actor.id))?.voiceClaim?.token !== recording.token)
+          throw new WorkspaceError("conflict", "The conversation changed before the recording was sent.");
         if (mention) {
           const kept = await store.run(context.workspace, mention.task);
           if (kept) {
@@ -1017,7 +1015,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         // Both database adapters serialize these transactions across processes. Claim the name and admit a turn together.
         const found = await store.session(context.workspace, sessionId);
-        if (recording && found?.createdAt !== recording.sessionCreatedAt)
+        if (recording && !found)
           throw new WorkspaceError("not_found", "The conversation was removed before the recording was sent.");
         if (found && (mention || found.user !== context.actor.id)) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
         const turns = found ? await store.runs(context.workspace, sessionId, context.actor.id) : [];

@@ -100,6 +100,8 @@ export interface StoredWork {
   calling?: AgentCallingSettings;
   invitation?: AgentCallInvitation;
   conversationClearedAt?: number;
+  /** A bounded claim before forwarding a recorded message to a paid speech model. */
+  voiceClaim?: { token: string; expires: number };
   workspace: string;
   person: string;
   /** When its person stopped it; a stop holds until they resume it (WSA-032). */

@@ -26,6 +26,15 @@ export function requirePrivateChat(context: ExecutionContext, session = personal
     throw new WorkspaceError("not_found", "There is no such private conversation of yours.");
 }
 
+export async function personalWork(store: CopilotRepository, context: ExecutionContext, now: number): Promise<StoredWork> {
+  return await store.work(context.workspace, context.actor.id) ?? { workspace: context.workspace, person: context.actor.id, day: dayOf(now, context.localization?.timeZone ?? "UTC"), calls: 0, version: 0 };
+}
+
+export async function updatePersonalWork(store: CopilotRepository, work: StoredWork, delta: Partial<StoredWork>) {
+  if (!await store.putWork({ ...work, ...delta, version: work.version + 1 }, work.version))
+    throw new WorkspaceError("conflict", "Your agent's work changed. Try again.");
+}
+
 export function createConversation(options: {
   repository: CopilotRepository; registry: Pick<CapabilityRegistry, "execute">; events?: Events; tasks?: Tasks; notifications?: Notifications;
   models: Pick<ModelService, "speak">; now(): number;
@@ -37,12 +46,7 @@ export function createConversation(options: {
   const { repository, registry, events, tasks, now } = options;
   const changed = (context: ExecutionContext, agent: string) =>
     events?.publish(context, conversationChanged, { agent }, { subject: agent });
-  const workOf = async (store: CopilotRepository, context: ExecutionContext): Promise<StoredWork> =>
-    await store.work(context.workspace, context.actor.id) ?? { workspace: context.workspace, person: context.actor.id, day: dayOf(now(), context.localization?.timeZone ?? "UTC"), calls: 0, version: 0 };
-  const save = async (store: CopilotRepository, work: StoredWork, delta: Partial<StoredWork>) => {
-    if (!await store.putWork({ ...work, ...delta, version: work.version + 1 }, work.version))
-      throw new WorkspaceError("conflict", "Your agent's work changed. Try again.");
-  };
+  const workOf = (store: CopilotRepository, context: ExecutionContext) => personalWork(store, context, now());
 
   // Keep only an event identifier. Its current name can be read only through Calendar as this person.
   async function calendar(context: ExecutionContext, event: string) {
@@ -89,7 +93,7 @@ export function createConversation(options: {
     const until = entry.at + CALL_DEFAULTS.ringSeconds * 1000;
     const open = work.invitation;
     if (settings.enabled && (trigger === "time" || trigger === "proposal" && settings.onProposal) && until > now() && (open?.state !== "ringing" || open.expiresAt <= now()) && open?.state !== "accepted") {
-      await save(store, work, { invitation: { id: entry.id, session, state: "ringing", createdAt: entry.at, expiresAt: until } });
+      await updatePersonalWork(store, work, { invitation: { id: entry.id, session, state: "ringing", createdAt: entry.at, expiresAt: until } });
     }
     // Requests already notify their decider. Only the private thread resolves any calendar title or work details.
     if (!entry.request) await options.notifications?.notify(context, {
@@ -148,7 +152,7 @@ export function createConversation(options: {
         if (current.version !== input.expectedVersion) throw new WorkspaceError("conflict", "Calling settings changed. Read them again.");
         const calling: AgentCallingSettings = { enabled: input.enabled, onProposal: input.onProposal, version: current.version + 1,
           ...(input.at !== undefined ? { at: input.at } : {}), ...(input.calendarEvent ? { calendarEvent: input.calendarEvent } : {}) };
-        await save(store, work, { calling, invitation: work.invitation && ["ringing", "accepted"].includes(work.invitation.state) ? { ...work.invitation, state: "ended" } : work.invitation });
+        await updatePersonalWork(store, work, { calling, invitation: work.invitation && ["ringing", "accepted"].includes(work.invitation.state) ? { ...work.invitation, state: "ended" } : work.invitation });
         await changed(context, agent.id);
         return calling;
       });
@@ -170,7 +174,7 @@ export function createConversation(options: {
         if (current.state === state) return current;
         if (current.state !== (decision === "end" ? "accepted" : "ringing")) throw new WorkspaceError("conflict", "This call has already changed.");
         const updated: AgentCallInvitation = { ...current, state };
-        await save(store, work, { invitation: updated });
+        await updatePersonalWork(store, work, { invitation: updated });
         const agent = await store.agent(context.workspace, context.actor.id);
         if (agent) await changed(context, agent.id);
         return updated;
@@ -207,7 +211,7 @@ export function createConversation(options: {
     async clear(store: CopilotRepository, context: ExecutionContext) {
       requirePrivateChat(context);
       const work = await workOf(store, context);
-      await save(store, work, { conversationClearedAt: now(), invitation: undefined });
+      await updatePersonalWork(store, work, { conversationClearedAt: now(), invitation: undefined, voiceClaim: undefined });
       const agent = await store.agent(context.workspace, context.actor.id);
       if (agent) await changed(context, agent.id);
     },

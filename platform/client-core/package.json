@@ -45,6 +45,7 @@
     "./people/PersonCard": "./src/people/PersonCard.tsx",
     "./people/GroupCard": "./src/people/GroupCard.tsx",
     "./server": "./src/server.ts",
+    "./sha256": "./src/sha256.ts",
     "./shell": "./src/shell.tsx",
     "./storage": "./src/storage.ts",
     "./surface": "./src/surface.ts",

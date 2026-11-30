@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { uploadInParts } from "./resumable.ts";
-import { sha256Stream } from "./sha256.ts";
+import { sha256Stream } from "@open-workspace/client-core/sha256";
 
 /*
  * The page's side of a resumable upload (K4), against a server that keeps what it is sent and a connection that

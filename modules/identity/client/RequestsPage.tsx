@@ -99,7 +99,7 @@ function One({ id }: { id: string }) {
 
 function Decision({ id, request, identity, error, setRequest, setError }: {
   id: string; request?: WorkspaceRequest; identity?: ReactNode; error?: string;
-  setRequest(request: WorkspaceRequest): void; setError(error?: string): void;
+  setRequest(request?: WorkspaceRequest): void; setError(error?: string): void;
 }) {
   const t = useT();
   const [reason, setReason] = useState("");

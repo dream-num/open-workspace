@@ -70,6 +70,9 @@ test("an employee shares a report with the named organization agent and reviews 
       await form.getByLabel(field + " *").fill(value);
     }
     await form.getByRole("button", { name: "Run", exact: true }).click();
+    await page.goto(site.origin + "/#/flows/activity");
+    const activity = page.getByRole("row").filter({ hasText: title });
+    await expect(activity).toContainText(/waiting/i, { timeout: 15000 });
     const approval = async () => (await call(bob, "workspace.request.list", { role: "decider" })).find((entry: { capability: string; state: string }) => entry.capability === "mail.message.send" && entry.state === "waiting");
     await expect.poll(approval).toBeTruthy();
     await bob.goto(site.origin + (await approval()).link);
@@ -83,6 +86,7 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect.poll(async () => (await delivered()).length).toBe(1);
     const thread = await call(bob, "mail.thread.get", { mailbox: recipient, message: (await delivered())[0].id });
     expect(thread.messages[0].text.trim()).toBe("The checked number is 47.");
+    await expect(activity).toContainText(/completed|done/i, { timeout: 15000 });
     await call(page, "automation.flow.run", { id, mode: "live", input: { report: reviewedLink, sender, recipient, subject } });
     await expect.poll(approval).toBeTruthy();
     await bob.goto(site.origin + (await approval()).link);

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createConversation } from "./conversation.ts";
+import { createConversation, personalAgentSession } from "./conversation.ts";
 import { selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -348,10 +348,11 @@ export function createWork(options: WorkOptions) {
       await store.addActivity(stored);
       if (shouldNotify) {
         const proposal = entry.outcome === "proposed";
-        const event = entry.capability.startsWith("calendar.event.") && typeof input.event === "string" ? input.event : undefined;
+        const event = made?.type === "calendar.event" ? made.id :
+          entry.capability.startsWith("calendar.event.") && typeof input.event === "string" ? input.event : undefined;
         await conversation.deliver(store, context, agent.id, {
           id: (proposal ? "proposal-" : "work-") + (entry.confirmation ?? entry.request ?? stored.id),
-          at: stored.at, kind: proposal ? "proposal" : "work", ...(proposal && entry.confirmation ? { request: entry.confirmation } : {}),
+          at: stored.at, kind: proposal ? "proposal" : "work", ...(entry.run ? { sourceRun: entry.run } : {}), ...(proposal && entry.confirmation ? { request: entry.confirmation } : {}),
           ...(event ? { calendarEvent: event } : {}),
         }, proposal ? "proposal" : "work");
       }
@@ -721,8 +722,12 @@ export function createWork(options: WorkOptions) {
           const mayNotify = await conversation.active(context);
           await repository.atomically(async store => {
             const work = await store.work(workspace, person);
-            if (mayNotify && (work?.conversationClearedAt === undefined || sourceAt > work.conversationClearedAt))
-              await conversation.deliver(store, context, agent.id, { id, at: now(), kind: "work", ...(event ? { calendarEvent: event.id } : {}) }, "work");
+            if (mayNotify && (work?.conversationClearedAt === undefined || sourceAt > work.conversationClearedAt)) {
+              // A proposal or completed action already tells the person what this run did. Keep that as the latest context.
+              const delivered = await store.notices(workspace, personalAgentSession(person), 50);
+              if (!delivered.some(notice => notice.sourceRun === ended.id))
+                await conversation.deliver(store, context, agent.id, { id, at: now(), kind: "work", ...(event ? { calendarEvent: event.id } : {}) }, "work");
+            }
             await store.takeInbox(workspace, person, prompt.items);
           });
         }

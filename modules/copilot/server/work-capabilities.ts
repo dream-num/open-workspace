@@ -111,11 +111,11 @@ export const workEvents: EventDefinition[] = [
 export function workCapabilities(work: Work, agents: Agents): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], resources?: Capability<Input>["resources"]) => ({ definition, run, resources }) as Capability;
   return [
-    define({ ...query, ...privateChannels, id: "copilot.agent.conversation.get", acts: [{ act: "read", resource: "copilot.agent" }],
+    define<{ includeNotices?: boolean }>({ ...query, ...privateChannels, id: "copilot.agent.conversation.get", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Reads the signed-in employee's private agent conversation ID, recent proactive messages in chronological order, their calling preferences and the current invitation. Read or continue the same session with copilot.session.read and copilot.run.start.",
-      input: { type: "object", additionalProperties: false, properties: {} },
+      input: { type: "object", additionalProperties: false, properties: { includeNotices: { type: "boolean", description: "False to read only the call state and preferences without loading message history." } } },
       output: { type: "object", required: ["session", "notices", "calling"], properties: { session: { type: "string" }, generation: { type: "integer" }, notices: { type: "array", items: notice }, calling, invitation } },
-    }, (_input, call) => work.conversation.read(call)),
+    }, (input, call) => work.conversation.read(call, input.includeNotices)),
     define<ConfigureCalling>({ ...command, ...privateChannels, id: "copilot.agent.call.configure", idempotent: false,
       acts: [{ act: "edit", resource: "copilot.agent" }], description: "Sets the employee's own permission to receive agent calls and the exact callback time or proposal rule they choose. Without both permission and a matching trigger, the agent leaves a private text.",
       input: { type: "object", additionalProperties: false, required: ["enabled", "onProposal", "expectedVersion"], properties: { ...callingFields, expectedVersion: { type: "integer", minimum: 0 } } }, output: calling,

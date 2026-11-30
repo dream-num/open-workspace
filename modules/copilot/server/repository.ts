@@ -93,7 +93,7 @@ export interface StoredNote { workspace: string; person: string; id: string; tex
 
 /** An agent's work: whether its person stopped it, when it looks next, and today's spending (WSA-015). */
 export interface StoredNotice {
-  id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean;
+  id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean; sourceRun?: string;
 }
 
 export interface StoredWork {

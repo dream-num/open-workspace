@@ -8,6 +8,7 @@ import type { CapabilityRegistry } from "@open-workspace/server-core/capabilitie
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Tasks } from "@open-workspace/server-core/tasks";
+import { notificationTexts } from "./notification-texts.ts";
 import { dayOf } from "./hours.ts";
 import type { CopilotRepository, StoredNotice, StoredWork } from "./repository.ts";
 
@@ -36,8 +37,8 @@ export function createConversation(options: {
   const { repository, registry, events, tasks, now } = options;
   const changed = (context: ExecutionContext, agent: string) =>
     events?.publish(context, conversationChanged, { agent }, { subject: agent });
-  const workOf = async (store: CopilotRepository, context: ExecutionContext) =>
-    await store.work(context.workspace, context.actor.id) ?? { workspace: context.workspace, person: context.actor.id, day: dayOf(now(), context.localization?.timeZone ?? "UTC"), calls: 0, version: 0 } as StoredWork;
+  const workOf = async (store: CopilotRepository, context: ExecutionContext): Promise<StoredWork> =>
+    await store.work(context.workspace, context.actor.id) ?? { workspace: context.workspace, person: context.actor.id, day: dayOf(now(), context.localization?.timeZone ?? "UTC"), calls: 0, version: 0 };
   const save = async (store: CopilotRepository, work: StoredWork, delta: Partial<StoredWork>) => {
     if (!await store.putWork({ ...work, ...delta, version: work.version + 1 }, work.version))
       throw new WorkspaceError("conflict", "Your agent's work changed. Try again.");
@@ -55,8 +56,8 @@ export function createConversation(options: {
 
   async function present(context: ExecutionContext, entry: StoredNotice): Promise<AgentNotice> {
     const event = entry.calendarEvent ? await calendar(context, entry.calendarEvent) : undefined;
-    const title = entry.kind === "proposal" ? "Your agent has a proposal for your approval."
-      : entry.scheduled ? "It is time for the callback you scheduled." : "Your agent has finished work for you.";
+    const texts = notificationTexts[context.localization?.uiLocale ?? "en-US"] ?? notificationTexts["en-US"];
+    const title = texts["copilot.notify.conversation." + (entry.kind === "proposal" ? "proposal" : entry.scheduled ? "callback" : "work")];
     return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title, ...(entry.request ? { request: entry.request } : {}) };
   }
 
@@ -103,7 +104,7 @@ export function createConversation(options: {
         if (!tasks || event.module !== "copilot") return;
         const context = options.contextFor(event.workspace, event.actorid);
         const calling = (await workOf(repository, context)).calling;
-        if (calling?.at !== undefined && calling.at > now()) await schedule(context, calling);
+        if (calling?.at !== undefined) await schedule(context, calling);
       } });
       tasks?.define({ kind: callback, queue: "copilot.agents", maxAttempts: 3, description: "Deliver the employee's scheduled private agent callback after checking the current preference.", async run(input: { person: string; version: number; at: number }, run) {
         const context = run.context;
@@ -114,16 +115,16 @@ export function createConversation(options: {
           const work = await workOf(store, context);
           const agent = await store.agent(context.workspace, context.actor.id);
           if (!agent) return;
-          await deliver(store, context, agent.id, { id: "callback-" + input.version, kind: "work", at: input.at, scheduled: true,
+          await deliver(store, context, agent.id, { id: "callback-" + createHash("sha256").update(JSON.stringify([context.workspace, input.person, input.version])).digest("hex"), kind: "work", at: input.at, scheduled: true,
             ...(work.calling?.calendarEvent ? { calendarEvent: work.calling.calendarEvent } : {}) }, "time", input.version);
         });
       } });
     },
-    async read(context: ExecutionContext): Promise<AgentConversation> {
+    async read(context: ExecutionContext, includeNotices = true): Promise<AgentConversation> {
       requirePrivateChat(context);
       const session = personalAgentSession(context.actor.id);
       const work = await workOf(repository, context);
-      const entries = await repository.notices(context.workspace, session, 50);
+      const entries = includeNotices ? await repository.notices(context.workspace, session, 50) : [];
       const current = await invitation(context, work);
       return { session, ...(work.conversationClearedAt !== undefined && { generation: work.conversationClearedAt }), notices: await Promise.all(entries.reverse().map(entry => present(context, entry))), calling: work.calling ?? defaultCalling, ...(current ? { invitation: current } : {}) };
     },
@@ -151,10 +152,12 @@ export function createConversation(options: {
       const current = await invitation(context, observed);
       return repository.atomically(async store => {
         const work = await workOf(store, context);
-        if (work.calling?.version !== observed.calling?.version || work.invitation?.id !== observed.invitation?.id || work.invitation?.state !== observed.invitation?.state)
-          throw new WorkspaceError("conflict", "This call has just changed. Read it again.");
         if (!current || current.id !== id) throw new WorkspaceError("not_found", "There is no such call of yours.");
         const state = decision === "accept" ? "accepted" : decision === "decline" ? "declined" : "ended";
+        if (work.calling?.version === observed.calling?.version && work.invitation?.id === id && work.invitation.state === state &&
+            (current.state === state || current.state === (decision === "end" ? "accepted" : "ringing"))) return work.invitation;
+        if (work.calling?.version !== observed.calling?.version || work.invitation?.id !== observed.invitation?.id || work.invitation?.state !== observed.invitation?.state)
+          throw new WorkspaceError("conflict", "This call has just changed. Read it again.");
         if (current.state === state) return current;
         if (current.state !== (decision === "end" ? "accepted" : "ringing")) throw new WorkspaceError("conflict", "This call has already changed.");
         const updated: AgentCallInvitation = { ...current, state };

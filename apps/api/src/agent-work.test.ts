@@ -368,6 +368,13 @@ copilotScenario("a scheduled private agent message refers to the current calenda
   const sent = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: { content: unknown }[] }[];
   assert.ok(sent.some(request => JSON.stringify(request.messages ?? []).includes(made.id)));
   assert.equal((await server.capability("copilot.run.read", { id: started.id }, ada)).status, 404);
+  await ok("calendar.event.delete", { event: made.id }, employee);
+  assert.ok(!(await read()).notices[0].title.includes("Budget review Thursday"));
+  await script([{ text: "I no longer see the event." }]);
+  const next = await ok<{ id: string }>("copilot.run.start", { session: offered.session, prompt: "Is that event still there?" }, employee);
+  await server.until(() => ok<{ run: { state: string } }>("copilot.run.read", { id: next.id }, employee), result => result.run.state === "done", "the event is checked again on the next turn");
+  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; messages?: { content: unknown }[] }[];
+  assert.ok(!JSON.stringify(requests.filter(request => request.path === "/v1/chat/completions").at(-1)?.messages).includes(made.id));
   await ok("copilot.session.remove", { id: offered.session }, employee);
   assert.deepEqual((await read()).notices, []);
   assert.equal((await read()).invitation, undefined);

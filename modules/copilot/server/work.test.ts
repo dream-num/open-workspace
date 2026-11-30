@@ -747,4 +747,7 @@ test("a matched proposal rule rings once for its waiting approval; accepting a c
   assert.equal((await conversation.respond(ada, offered.invitation!.id, "accept")).state, "accepted");
   assert.equal((await w.requests.get(ada, proposal.request)).state, "waiting");
   assert.deepEqual(w.executed, []);
+  await w.choose("copilot.agentProactive", false);
+  assert.equal((await conversation.read(ada)).invitation?.state, "ended");
+  await assert.rejects(conversation.respond(ada, offered.invitation!.id, "accept"), /already changed/);
 });

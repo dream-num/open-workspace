@@ -870,7 +870,7 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   await select(last, last + name.length);
   await ada.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ada.url()).origin });
   await ada.evaluate((value) => navigator.clipboard.writeText(value), name);
-  await box.press("Control+v");
+  await box.press("ControlOrMeta+v");
   await expect(box).toHaveValue(marked);
   await select(first + 1, first + 1 + name.length);
   await box.press("Backspace");

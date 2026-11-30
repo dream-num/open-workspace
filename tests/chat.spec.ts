@@ -51,6 +51,39 @@ test("AT-20: without a message server Chat says it is not set up, and the files 
   await expect(page.getByRole("navigation", { name: "Drive" })).toBeVisible();
 });
 
+test("CHAT-014: quote in reply stays in the selected timeline and follows edits and removal", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Quotes ${Date.now()}`, people: [ids.grace] });
+  const original = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "First agenda" });
+  await openConversation(grace, room.id);
+  const source = timeline(grace).locator(`[id="message-${original.id}"]`);
+  async function quote(row: Locator) {
+    await row.hover();
+    await row.getByRole("button", { name: "More options" }).click();
+    await row.getByRole("button", { name: "Quote in reply" }).click();
+  }
+  await quote(source);
+  await grace.reload();
+  await expect(grace.getByRole("button", { name: "Remove quote" })).toBeVisible();
+  await expect(grace.locator(".ch-draft-quote")).toContainText("First agenda");
+  await send(grace, "Noted for tomorrow.");
+  const reply = message(timeline(grace), "Noted for tomorrow.");
+  await expect(reply.getByRole("link", { name: /First agenda/ })).toHaveAttribute("href", new RegExp(original.id + "$"));
+  await expect(thread(grace)).toHaveCount(0);
+  await call(ada, "chat.message.edit", { conversation: room.id, message: original.id, text: "Updated agenda" });
+  await expect(reply.getByRole("link", { name: /Updated agenda/ })).toBeVisible();
+  await source.hover();
+  await source.getByRole("button", { name: "Reply in thread" }).click();
+  const pane = thread(grace);
+  await send(grace, "Inside this thread", "Reply in thread");
+  await quote(message(pane, "Inside this thread"));
+  await send(grace, "Only in the thread", "Reply in thread");
+  await expect(message(pane, "Only in the thread").getByRole("link", { name: /Inside this thread/ })).toBeVisible();
+  await expect(timeline(grace).getByText("Only in the thread", { exact: true })).toHaveCount(0);
+  await call(ada, "chat.message.remove", { conversation: room.id, message: original.id });
+  await expect(reply.getByText("Quoted message unavailable")).toBeVisible();
+});
+
 test("GAT-24: confirming an input-method candidate keeps the Chat draft until the next Enter", async () => {
   const [, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Composition ${Date.now()}`, people: [ids.grace] });

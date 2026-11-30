@@ -1,4 +1,4 @@
-import { chatRoute, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel } from "@open-workspace/chat-contracts";
+import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -161,6 +161,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<ChatMessage>();
   const [threadEditing, setThreadEditing] = useState<ChatMessage>();
+  const [quotePick, setQuotePick] = useState<{ message: ChatMessage; thread?: string }>();
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space">();
   const [side, setSide] = useState<"threads" | "files">();
@@ -255,6 +256,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
     setBanner("");
     setMessages([]);
     setEditing(undefined);
+    setQuotePick(undefined);
     readFrom.current = undefined;
     void (async () => {
       try {
@@ -310,6 +312,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
     setRoot(undefined);
     setReplies([]);
     setThreadEditing(undefined);
+    setQuotePick(current => current?.thread ? undefined : current);
     threadArrivals.current = undefined;
     if (!openThread) return;
     let live = true;
@@ -373,7 +376,13 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
   }
   async function refreshMessage(messageId: string, inThread: string | null) {
     const fresh = await chatApi.message(id, messageId).catch(() => undefined);
-    if (fresh && (fresh.thread ?? null) === inThread) applyMessage(fresh);
+    if (!fresh || (fresh.thread ?? null) !== inThread) return;
+    applyMessage(fresh);
+    const updateQuote = (items: ChatMessage[]) => items.map(item =>
+      item.quote?.state === "available" && item.quote.message === fresh.id ? { ...item, quote: quoteOf(fresh) } : item);
+    setMessages(updateQuote);
+    setReplies(updateQuote);
+    setRoot(current => current && updateQuote([current])[0]);
   }
   function updateSummary(rootId: string) {
     for (const changed of pageInvalidations.current) changed.add(rootId);
@@ -495,6 +504,10 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
       applyMessage(fresh);
     }, (failure) => setError(errorText(failure))),
     ...(inThread ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
+    ...(view?.may.post.allowed && { quote: (entry: ChatMessage) => {
+      if (inThread) setThreadEditing(undefined); else setEditing(undefined);
+      setQuotePick({ message: entry, ...(inThread && { thread: openThread }) });
+    } }),
     edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),
     remove: (entry) => void chatApi.removeMessage(id, entry.id).then(() => refreshMessage(entry.id, entry.thread ?? null), (failure) => setError(errorText(failure))),
     cancelTask: async (entry, task) => {
@@ -573,7 +586,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
           <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
             unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
-        <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing}
+        <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
           onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
           label={t("chat.messageField")} placeholder={t("chat.messagePlaceholder", { name })}/>
       </div>
@@ -596,7 +609,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
               <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => void send(entry, openThread, entry).catch(() => {})}>{t("chat.retry")}</button></> : t("chat.sending")}</span></div>
           </article>)}
         </div>
-        <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing}
+        <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
           onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
           label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>
       </aside>}

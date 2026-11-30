@@ -428,3 +428,11 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-dialog.ch-find { min-height: min(520px, calc(100vh - 32px)); }
 .ch-find .pp-popup { position: static; width: 100%; max-width: none; max-height: 392px; margin-top: 4px; box-shadow: none; }
 .ch-find .dialog-actions { margin-top: auto; }
+
+.ch-quote { position: relative; margin: 2px; padding: 10px 10px 10px 30px; border-radius: 18px 18px 8px 8px; background: var(--ow-color-surface); font-size: var(--ow-font-size-14); line-height: 20px; overflow-wrap: anywhere; }
+.ch-quote::before { content: "“"; position: absolute; inset-inline-start: 10px; color: var(--ow-color-primary); font-size: 22px; }
+.ch-quote a { color: inherit; text-decoration: none; }
+.ch-quote a:hover { text-decoration: underline; }
+.ch-quote b, .ch-quote span { display: block; }
+.ch-draft-quote { display: flex; align-items: flex-start; }
+.ch-draft-quote .ch-quote { flex: 1; }

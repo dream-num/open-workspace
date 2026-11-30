@@ -9,7 +9,7 @@ import type { ComposerDraft } from "./mentions";
  * however often it is tried.
  */
 
-export type SavedDraft = ComposerDraft;
+export type SavedDraft = ComposerDraft & { quote?: string };
 /** What the composer's microphone sends: what was said as text, or the recording as a voice message (VOI-034). */
 export type MicrophoneSends = "text" | "message";
 export interface Pending extends Draft { id: string; conversation: string; at: number; failed?: boolean; mentions?: Mention[] }
@@ -51,7 +51,7 @@ export function chatStorage(workspace: string, user: string) {
       get: (conversation: string, thread?: string) => read<SavedDraft>(draftKey(conversation, thread)),
       set(conversation: string, thread: string | undefined, draft: SavedDraft) {
         const key = draftKey(conversation, thread);
-        if (draft.text.trim()) write(key, draft);
+        if (draft.text.trim() || draft.quote) write(key, draft);
         else remove(key);
       },
       clear: (conversation: string, thread?: string) => remove(draftKey(conversation, thread)),

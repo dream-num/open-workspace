@@ -19,8 +19,8 @@ export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "r
 export interface Member extends ChatPerson { role: ConversationRole; addedAt: number; history: HistoryGrant }
 export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean }[] }
 /** A recording ready to be sent as a voice message: its bytes in base64, and what a player draws of it. */
-export interface VoiceDraft { audio: string; mediaType: string; seconds: number; waveform: number[]; language?: string }
-export interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; thread?: string; id?: string }
+export interface VoiceDraft { quote?: string; audio: string; mediaType: string; seconds: number; waveform: number[]; language?: string }
+export interface Draft { quote?: string; text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; thread?: string; id?: string }
 
 const capability = (id: string) => id;
 

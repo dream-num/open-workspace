@@ -33,7 +33,7 @@ test("the personal agent's private reminder opens the original task due tomorrow
     await expect(reminder).toHaveCount(1, { timeout: 30_000 });
     await expect(reminder).toHaveAttribute("href", "#/calendar/tasks/item/" + task.id);
     await reminder.click();
-    await expect(page.getByRole("dialog", { name: "Task", exact: true }).getByLabel("Title")).toHaveValue(title);
+    await expect(page.getByRole("dialog", { name: "Task", exact: true }).getByPlaceholder("Title")).toHaveValue(title);
   } finally {
     await server.stop();
     await model.close();

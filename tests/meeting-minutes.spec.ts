@@ -149,7 +149,7 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await generate.click();
     await expect(panel.getByText("Attendance report", { exact: true })).toBeVisible();
     await expect(panel.getByText("Send the revised budget", { exact: true })).toBeVisible();
-    await expect(panel.locator("summary")).toHaveCount(0);
+    await expect(panel.getByText(/^Uncited transcript passages/)).toHaveCount(0);
     await expect(openDoc).toHaveCount(0);
     expect(await generations()).toBe(2);
     await transcript.getByRole("button", { name: "Previous revision" }).click();

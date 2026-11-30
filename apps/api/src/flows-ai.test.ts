@@ -331,7 +331,7 @@ scenario("a step writes a brief as a new document in the owner's Drive and hands
   const checked = await ok<Findings>("automation.flow.verify", { id: looking.id, revision: looking.draftRevision });
   assert.deepEqual(checked.findings.filter((finding) => finding.severity === "error").map((finding) => [finding.code, finding.pointer]), [["function_not_enabled", "/do/0/research/call"]]);
   const templates = (await ok<{ templates: { id: string; definition?: object; missing?: string[] }[] }>("automation.template.list")).templates;
-  assert.deepEqual(templates.map((template) => template.id), ["summarize", "brief", "research", "new-file", "reviewed-announcement", "addressed-announcement", "meeting-minutes", "meeting-notes-doc", "meeting-action-tasks", "meeting-preparation", "meeting-followup-calendar", "meeting-followup-mail"]);
+  assert.deepEqual(templates.map((template) => template.id), ["summarize", "brief", "research", "new-file", "reviewed-announcement", "addressed-announcement", "meeting-minutes", "meeting-notes-doc", "meeting-action-tasks", "meeting-preparation", "meeting-followup-calendar", "meeting-followup-mail", "meeting-report-delivery", "personal-weekly-report", "personal-mail-followups"]);
   assert.deepEqual(templates.slice(0, 3).map((template) => Boolean(template.definition)), [true, true, false]);
   // Chat has no message server here, so the template that posts in a conversation says that, rather than being offered.
   assert.ok(templates[3].definition || templates[3].missing!.length === 1, JSON.stringify(templates[3]));

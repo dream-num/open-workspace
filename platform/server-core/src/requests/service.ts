@@ -4,8 +4,8 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError, type Resolution } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  actCanonical, confirmedCanonical, DAY_MS, deciderKey, deciderOf, PLAN_ACTS_MAX, REQUEST_INPUT_MAX, REQUEST_LIFE_DAYS, requestPage, shownOf, type ConfirmedAct,
-  type Act, type PlannedAct, type RequestDecider, type RequestKind, type RequestRef, type RequestRoute, type RequestState, type WorkspaceRequest,
+  actCanonical, confirmedCanonical, DAY_MS, deciderKey, deciderOf, personalReplyPreview, PLAN_ACTS_MAX, REQUEST_INPUT_MAX, REQUEST_LIFE_DAYS, requestPage,
+  shownOf, type Act, type ConfirmedAct, type PlannedAct, type RequestDecider, type RequestKind, type RequestRef, type RequestRoute, type RequestState, type WorkspaceRequest,
 } from "@open-workspace/core/request";
 import type { ResourceUse } from "@open-workspace/core/resource";
 import type { AgentDecision } from "../agents.ts";
@@ -627,6 +627,9 @@ export function createRequests(options: RequestsOptions): Requests {
         const provider = accesses.get(request.resource.type);
         if (!provider) throw new WorkspaceError("not_enabled", "The app that keeps this resource is not installed any more.");
         await provider.approve(request, context);
+      }
+      if (wanted === "approved" && personalReplyPreview(request) === null) {
+        throw new WorkspaceError("precondition_failed", "The reply cannot be displayed in full. Open private Chat to shorten it and request approval again.");
       }
       const ended = await repository.atomically(async (store) => {
         const run = reviewRun(request);

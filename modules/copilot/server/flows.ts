@@ -331,8 +331,8 @@ export function createFlowAgents(options: FlowAgentsOptions) {
 
   /** An approval a flow asks of people: each whose rule names the flow has it approved by their agent. */
   async function approvals(event: EventEnvelope) {
-    const data = event.data as { id?: string; flow?: string; approvers?: string[] };
-    if (typeof data.id !== "string" || typeof data.flow !== "string") return;
+    const data = event.data as { id?: string; flow?: string; approvers?: string[]; requirePerson?: boolean };
+    if (data.requirePerson || typeof data.id !== "string" || typeof data.flow !== "string") return;
     for (const person of data.approvers ?? []) {
       if (person === event.actorid && event.correlationid.startsWith("copilot.")) continue;
       const agent = await repository.agent(event.workspace, person);

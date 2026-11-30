@@ -200,10 +200,11 @@ export function sqliteRequests(database: SqliteDatabase): RequestRepository {
     add: (request: RequestRecord) => add.run(...requestValues(request)).changes ? one(get.get(request.id))! : one(waiting.get(request.workspace, request.key))!,
     get: (id) => one(get.get(id)),
     latest: (workspace, key) => one(latest.get(workspace, key)),
-    list: ({ workspace, asker, deciders, states, limit }) => {
+    list: ({ workspace, asker, deciders, states, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (asker) { where.push("asker_id = ?"); values.push(asker); }
+      if (before) { where.push("(created_at, id) < (?, ?)"); values.push(before.createdAt, before.id); }
       if (deciders) {
         if (!deciders.length) return [];
         where.push(`state = 'waiting' AND (${deciders.map(() => "instr(deciders, ?) > 0").join(" OR ")})`);

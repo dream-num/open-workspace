@@ -197,6 +197,20 @@ test("a failure no catch takes fails the run; resumed after it was fixed, the ru
   assert.deepEqual(at.calls, ["guarded:row", "guarded:row", "end"]);
 });
 
+test("a reviewer's older pending decision is reachable beyond other people's first 500 waits", async () => {
+  const at = world();
+  const on = at.server();
+  const run = await at.start(on, [{ review: { call: "automation.decision.ask:1@default", with: { message: "Review the budget?", approvers: ["bob"] } } }]);
+  await on.work();
+  const [mine] = await at.repository.waits("default", { run, kind: "decision", limit: 1 });
+  assert.ok(mine);
+  for (let i = 0; i < 501; i++) {
+    await at.repository.addWait({ ...mine, run: `another-run-${i}`, id: `another-wait-${i}`, approvers: [{ id: "other" }], createdAt: mine.createdAt + 1 });
+  }
+  const decisions = await on.registry.execute("automation.decision.list", { limit: 1 }, person(bob)) as FlowDecision[];
+  assert.deepEqual(decisions.map(decision => decision.id), [mine.id]);
+});
+
 test("EVT-04: Ask for approval waits for one of the people it names; the first answer decides and the run branches on it", async () => {
   const at = world();
   const on = at.server();

@@ -945,7 +945,24 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const refused = (found: RequestRecord | undefined) => found ? refusalWith(found, resolution, asks.because)
         : new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution } });
       const forced = (caller as GrantContext)[forcedAsk];
-      const found = await requests.confirmation(caller, definition, act, asks, { make: !pinned && !checking && !caller.preview, ...(unresolved !== undefined ? { unresolved: true } : {}), ...(forced ? { message: forced.because, ...(forced.title ? { title: forced.title } : {}) } : {}) });
+      const findApproval = async (concrete: Act, make: boolean, renew = false) => {
+        const lookup = { make, ...(unresolved !== undefined && { unresolved: true }) };
+        let ruling = asks;
+        let policyException: string | undefined;
+        if (ruling.decision === "forbidden" && forced && caller.actor.kind === "service" && caller.flowStep?.organizationReviewRun) {
+          const exception = await requests.confirmation(caller, definition, concrete, ruling, { ...lookup, message: ruling.because });
+          if (exception?.state !== "approved") return exception;
+          if (renew && exception.usedAt !== undefined) {
+            return requests.confirmation(caller, definition, concrete, ruling, { ...lookup, renew, message: ruling.because });
+          }
+          // The administrator excepts this act from policy. Its task owner still decides the concrete action.
+          policyException = exception.id;
+          ruling = { decision: "ask", rule: forced.rule ?? ruling.rule, because: forced.because };
+        }
+        return requests.confirmation(caller, definition, concrete, ruling, { ...lookup, renew, policyException,
+          ...(forced && { message: forced.because, title: forced.title }) });
+      };
+      const found = await findApproval(act, !pinned && !checking && !caller.preview);
       const stale = () => new WorkspaceError("conflict", "This act no longer matches its original confirmation.", { retryable: false, detail: { resolution: "original_confirmation_changed" } });
       if (pinned && found?.id !== pinned) throw stale();
       // What cannot be resolved now, a draft gone, is refused for its reason, unless its act ran already.
@@ -957,7 +974,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       askAgain = async (again?: ConfirmedAct) => {
         if (pinned) return stale();
         if (!again && unresolved !== undefined) return unresolved instanceof WorkspaceError ? unresolved : new WorkspaceError("conflict", "What this act would do can no longer be told, so it is not done again.");
-        return refused(await requests.confirmation(caller, definition, again ? { ...called, resolved: again } : act, asks, { make: true, renew: true }));
+        return refused(await findApproval(again ? { ...called, resolved: again } : act, true, true));
       };
       context = { ...context, idempotencyKey: `confirmation:${found.id}` };
     }

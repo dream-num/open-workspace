@@ -34,7 +34,8 @@ export interface StoredRun {
   startedAt: number;
   endedAt?: number;
   error?: string;
-  steps: RunStep[];
+  /** An active tool wait keeps only its request ID alongside the step in its stored JSON. */
+  steps: (RunStep & { pendingRequest?: string })[];
   /** What the run made: the files a call answered with. */
   artifacts: ResourceRef[];
   /** The skills it was given (WA6). */

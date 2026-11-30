@@ -509,7 +509,7 @@ export interface MailProvider {
    * Sends as the mailbox. With `retry`, a send that timed out before is looked for by its Message-ID first: one
    * submitted already is answered as found and not submitted again; one left unsubmitted is discarded (MAIL-021).
    */
-  send(workspace: string, mailbox: string | MailboxAccess, message: OutgoingMessage, options?: { retry?: boolean }): Promise<SendOutcome>;
+  send(workspace: string, mailbox: string | MailboxAccess, message: OutgoingMessage, options?: { retry?: boolean; authorize?: () => Promise<void> }): Promise<SendOutcome>;
   /** Conditions the provider cannot answer on its server, each with why (MAIL-027). The rest it answers. */
   readonly unsupportedConditions?: Partial<Record<MailCondition, string>>;
   /** Finds mail in a folder or the whole mailbox, on the provider's server (MAIL-027), newest first. */
@@ -619,6 +619,7 @@ export interface MailOverview extends MailStatus {
   testCommand: string;
   /** Who has which mailbox on the instance, as administrators bound them (E2). */
   bindings?: { user: string; name: string; address: string; retained?: true }[];
+  serviceSenders?: { serviceAccount: string; name: string; address: string }[];
   /**
    * The mailboxes people connect themselves (E3): the address the organization's applications at Google and Microsoft
    * send people back to, whether each application is set, the IMAP servers allowed, and how many are connected.
@@ -694,6 +695,12 @@ export const mailEvents: EventDefinition[] = [{
       bound: { type: "boolean", description: "True when the person has it now, false when it was taken away." },
     },
   },
+}, {
+  type: "mail.sender.changed", version: 1, resource: "mail.mailbox",
+  description: "An administrator assigned or revoked an existing Stalwart sending address for an organization's reviewed workflow.",
+  data: { type: "object", required: ["serviceAccount", "address", "bound"], properties: {
+    serviceAccount: string("The service account."), address: string("The dedicated sending address."), bound: { type: "boolean" },
+  } },
 }, {
   type: "mail.mailbox.retained", version: 1, resource: "mail.mailbox",
   description: "An administrator gave a successor read-only access to the leaver's original Stalwart account after checking its mail folders.",

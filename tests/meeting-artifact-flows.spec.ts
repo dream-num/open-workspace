@@ -6,8 +6,8 @@ import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
 import { startModelStub } from "./support/model-stub.mjs";
 
-test("RAT-27: a person turns on two meeting flows and opens their cited private Doc from the bell", async ({ page }) => {
-  const server = await freshServer(CORE + ",files,drive,office,exchange,rtc,meet,recording,transcription,minutes,models,automation,notifications", "embedded");
+test("RAT-27: a person opens cited minutes and reviews their proposed calendar block from the bell", async ({ page }) => {
+  const server = await freshServer(CORE + ",files,drive,office,exchange,rtc,meet,recording,transcription,minutes,models,automation,notifications,calendar", "embedded");
   const stub = await startModelStub();
   const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
   try {
@@ -28,7 +28,7 @@ test("RAT-27: a person turns on two meeting flows and opens their cited private 
       await test.info().attach(name, { path, contentType: "image/png" });
     };
     const measures: { name: string; card: number; action: number; switch: number }[] = [];
-    for (const name of ["Draft minutes when my meeting transcript is ready", "Keep a private Doc of my meeting minutes"]) {
+    for (const name of ["Draft minutes when my meeting transcript is ready", "Keep a private Doc of my meeting minutes", "Review calendar time for my meeting actions"]) {
       await page.goto(server.origin + "/#/flows");
       const card = page.locator(".fl-template").filter({ has: page.getByRole("heading", { name, exact: true }) });
       await expect(card).toBeVisible();
@@ -49,7 +49,13 @@ test("RAT-27: a person turns on two meeting flows and opens their cited private 
     await test.info().attach("meeting-artifact-controls", { path: metrics, contentType: "application/json" });
 
     const recording = await finishedRecording(db, server.data, owner.user.id, owner.workspace.id);
-    const item = { kind: "decision", text: "Review the budget together", segments: ["mic-1:0"], due: null };
+    const day = "2036-03-20", spoken = "Review the budget together on " + day;
+    const speech = await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "whisper-1", responses: [{ transcript: {
+      task: "transcribe", text: spoken, language: "en", duration: 0.12,
+      segments: [{ id: 0, start: 0.01, end: 0.08, text: spoken, tokens: [1], seek: 0, temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }],
+    } }] } });
+    expect(speech.ok()).toBe(true);
+    const item = { kind: "action", text: spoken, segments: ["mic-1:0"], due: { phrase: day, segmentId: "mic-1:0" } };
     const script = await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "gpt-4.1", responses: [{ text: JSON.stringify({ items: [item] }) }] } });
     expect(script.ok()).toBe(true);
     await page.goto("about:blank");
@@ -73,6 +79,20 @@ test("RAT-27: a person turns on two meeting flows and opens their cited private 
     expect(content.status).toBe(200);
     expect(String(content.body)).toContain(item.text);
     expect(String(content.body)).toContain("mic-1:0");
+    await page.goto(server.origin + "/#/flows");
+    await bell.click();
+    await page.getByRole("list", { name: "Notifications" }).getByRole("link", { name: /Your personal flow is waiting for your review/ }).click();
+    const pending = page.getByRole("region", { name: "Waiting for your approval" }).getByRole("listitem").filter({ hasText: spoken });
+    await expect(pending).toContainText("09:00");
+    const events = async () => (await capability("calendar.event.list", { from: day + "T00:00:00.000Z", to: "2036-03-21T00:00:00.000Z" })).body.occurrences;
+    expect(await events()).toHaveLength(0);
+    await capture("meeting-followup-calendar-review");
+    await pending.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect.poll(async () => (await events()).length).toBe(1);
+    const booked = (await capability("calendar.event.get", { event: (await events())[0].event })).body;
+    expect(booked.attendees).toEqual([]);
+    expect(booked.visibility).toBe("private");
+    expect(booked.description).toBe(spoken);
   } finally {
     await db.close();
     await server.stop();

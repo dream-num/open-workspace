@@ -19,6 +19,7 @@ import { startModelStub } from "./model-stub.mjs";
 const sessions: Record<string, string> = {};
 const releaseQueue = Promise.withResolvers<void>();
 let tasks!: Tasks;
+let addReviewGuests: () => Promise<void>;
 const poll = "https://poll.example/a2a";
 const fixture: ServerModule = {
   manifest: {
@@ -39,6 +40,14 @@ const fixture: ServerModule = {
         await accounts.claimAdministrator(email, id);
       }
     }
+    addReviewGuests = async () => {
+      const people = services.get(ORGANIZATION_REPOSITORY);
+      for (let i = 0; i < 32; i++) {
+        const id = "guest-" + i;
+        await accounts.putUser({ id, name: "Guest " + i, email: id + "@example.test" }, now, true);
+        await people.putMember("default", id, "guest", "active", "test", now);
+      }
+    };
     await services.get(AUTOMATION_REPOSITORY).putConnector({
       id: "poll", workspace: "default", kind: "agent", name: "Poll", review: "allowed", enabled: true, timeoutMs: 120_000,
       address: poll, signIn: { kind: "none" }, audience: { everyone: false, people: ["ada"], groups: [], places: ["chat"] },
@@ -85,7 +94,7 @@ const origin = "http://127.0.0.1:" + port;
 const config = readConfig({
   WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: "sqlite",
   WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
-  WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,chat,automation,models,copilot,mentionfixture",
+  WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,chat,rtc,meet,automation,models,copilot,mentionfixture",
   WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
   WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + matrixPort, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
 });
@@ -106,8 +115,19 @@ await call("automation.connector.connect", { connector: tool.id, key: "key-ada" 
 await call("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, "ada");
 process.send!({ origin, sessions, tool: tool.id });
 
+async function configureModel(feature: string, responses: object[]) {
+  const provider = await call("models.connection.create", { preset: "openai-compatible", name: "Fixture", address: model.url, key: model.key });
+  await call("models.connection.test", { id: provider.id });
+  await call("models.default.set", { kind: "chat", model: { connection: provider.id, model: "gpt-4.1" } });
+  await turnOnWithDefaults(async (id, input) => ({ status: 200, body: await call(id, input) }), [feature]);
+  const response = await fetch("http://127.0.0.1:" + model.port + "/stub/script", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }),
+  });
+  assert.ok(response.ok);
+}
+
 let externalPolicyVersion = 0;
-process.on("message", async (command: { externalActions: "allowed" | "forbidden" } | { checkCancel: string } | { started: string } | "holdQueue" | "releaseQueue" | "enableTool" | "calls" | "stop") => {
+process.on("message", async (command: { externalActions: "allowed" | "forbidden" } | { checkCancel: string } | { started: string } | { draftAnnouncement: string } | "holdQueue" | "releaseQueue" | "enableTool" | "modelPrompts" | "calls" | "stop") => {
   try {
     if (command === "stop") {
       releaseQueue.resolve();
@@ -116,18 +136,11 @@ process.on("message", async (command: { externalActions: "allowed" | "forbidden"
       process.disconnect();
     } else if (command === "enableTool") {
       await call("copilot.policy.update", { key: "copilot.agentExternalActions", value: "ask", expectedVersion: 0 }, "ada");
-      const provider = await call("models.connection.create", { preset: "openai-compatible", name: "Fixture", address: model.url, key: model.key });
-      await call("models.connection.test", { id: provider.id });
-      await call("models.default.set", { kind: "chat", model: { connection: provider.id, model: "gpt-4.1" } });
-      await turnOnWithDefaults(async (id, input) => ({ status: 200, body: await call(id, input) }), ["copilot.assistant"]);
-      const response = await fetch("http://127.0.0.1:" + model.port + "/stub/script", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-        model: "gpt-4.1", responses: [
-          { toolCalls: [{ name: "sales__list_opportunities", arguments: {} }] },
-          { toolCalls: [{ name: "sales__create_task", arguments: { opportunity: "op-1", title: "Follow-up" } }] },
-          { text: "The Acme renewal was reviewed." },
-        ],
-      }) });
-      assert.ok(response.ok);
+      await configureModel("copilot.assistant", [
+        { toolCalls: [{ name: "sales__list_opportunities", arguments: {} }] },
+        { toolCalls: [{ name: "sales__create_task", arguments: { opportunity: "op-1", title: "Follow-up" } }] },
+        { text: "The Acme renewal was reviewed." },
+      ]);
       process.send!({ ok: true });
     } else if (command === "holdQueue") {
       // Keep the mention in the real queue until the browser observes its first state.
@@ -140,9 +153,19 @@ process.on("message", async (command: { externalActions: "allowed" | "forbidden"
     } else if (command === "releaseQueue") {
       releaseQueue.resolve();
       process.send!({ ok: true });
+    } else if (command === "reviewGuests") {
+      await addReviewGuests();
+      process.send!({ ok: true });
+    } else if (command === "modelPrompts") {
+      const requests = await (await fetch("http://127.0.0.1:" + model.port + "/stub/requests")).json() as { path: string; messages: { role: string; content: string }[] }[];
+      const prompts = requests.filter(request => request.path === "/v1/chat/completions").flatMap(request => request.messages.filter(message => message.role === "user").map(message => message.content));
+      process.send!({ prompts });
     } else if (command === "calls") {
       const calls = await (await fetch(sales.url + "/stub/calls")).json() as { user: string; tool: string }[];
       process.send!({ calls: calls.map(call => [call.user, call.tool]) });
+    } else if ("draftAnnouncement" in command) {
+      await configureModel("automation.aiSteps", [{ text: JSON.stringify({ text: command.draftAnnouncement }) }]);
+      process.send!({ ok: true });
     } else if ("externalActions" in command) {
       await call("admin.setting.change", { key: "copilot.agentExternalActions", value: command.externalActions, expectedVersion: externalPolicyVersion });
       externalPolicyVersion++;

@@ -36,7 +36,9 @@ export function requestRepositoryContract(name: string, make: () => RequestRepos
     const store = await make();
     await store.add(base("r1"));
     assert.equal(await store.use("r1", 150), false, "a waiting request has nothing to use");
-    assert.equal((await store.end("r1", { state: "approved", at: 200, by: { id: "grace", name: "Grace" } }))?.state, "approved");
+    const by = { id: "grace", name: "Grace", taskReview: "assignment-v2" };
+    assert.equal((await store.end("r1", { state: "approved", at: 200, by }))?.state, "approved");
+    assert.deepEqual((await store.get("r1"))?.decidedBy, by);
     assert.equal(await store.end("r1", { state: "declined", at: 300 }), undefined, "it no longer waited");
     assert.equal((await store.get("r1"))?.state, "approved");
     assert.equal(await store.use("r1", 400), true);
@@ -58,6 +60,9 @@ export function requestRepositoryContract(name: string, make: () => RequestRepos
     assert.deepEqual(await ids({ workspace: "default", deciders: ["managers:drive.drive:d1", "person:nobody"], limit: 10 }), ["r2"]);
     assert.deepEqual(await ids({ workspace: "default", deciders: ["administrators"], limit: 10 }), [], "the administrators' stage is not in turn");
     assert.deepEqual(await ids({ workspace: "default", deciders: [], limit: 10 }), []);
+    await store.add(base("same-time", { createdAt: 200 }));
+    assert.deepEqual(await ids({ workspace: "default", deciders: ["person:grace"], before: { createdAt: 200, id: "same-time" }, limit: 2 }), ["r2", "r1"]);
+    await store.end("same-time", { state: "cancelled", at: 201 });
     // The next stage: the first deciders no longer see it, the administrators do.
     assert.equal(await store.advance("r1", 0, 5000), true);
     assert.equal(await store.advance("r1", 0, 9000), false, "it left that stage already");

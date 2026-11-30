@@ -1,7 +1,9 @@
+import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
+import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatStarter, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
@@ -13,7 +15,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { requestPage, type RequestRef } from "@open-workspace/core/request";
-import { askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { askFirst, askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { filled, stepInput } from "./engine.ts";
@@ -36,6 +38,9 @@ import { parseFunction } from "./verify.ts";
  * A failed step says what failed, why and what fixes it (`hint`, AGF-019). A flow whose live runs keep failing tells
  * its owner once, with `automation.flow.failing`, and is paused after the organization's limit (FLW-032).
  */
+
+const organizationActions = new Set(["mail.message.send", "mail.message.reply", "mail.message.forward", "mail.draft.send",
+  "calendar.event.create", "calendar.event.update", "calendar.event.delete", "calendar.event.respond", "calendar.event.import"]);
 
 export const EXECUTE = "automation.run.execute";
 /** Ends a step's wait when its time comes: a `wait` is over, a `listen` or a decision gives up (F3). Defined in durable.ts. */
@@ -151,6 +156,7 @@ export interface RunnerOptions {
   blocked(workspace: string): Promise<readonly string[]>;
   limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
   /** Recheck the selected Chat and its message as the account that enabled the flow. */
+  goals?: Pick<AddressedGoals, "read">;
   acceptsChat?(context: ExecutionContext, definition: FlowDocument, event: EventEnvelope): Promise<boolean>;
   /** The steps the engine runs itself, by their capability's id. */
   steps?: Readonly<Record<string, EngineStep>>;
@@ -235,6 +241,8 @@ export function startRunner(options: RunnerOptions) {
 
   async function start(run: DocumentRun, requester: ExecutionContext) {
     return repository.atomically(async (store) => {
+      if (run.mode === "live" && run.actor.kind === "service")
+        run = { ...run, reviewActivation: (await store.documentFlow(run.workspace, run.flow, "share"))?.service?.reviewActivation };
       if (!await store.addDocumentRun(run)) throw new WorkspaceError("conflict", "That run was started already.");
       return queueIn(store, run, `${run.id}:start`, requester);
     });
@@ -245,7 +253,7 @@ export function startRunner(options: RunnerOptions) {
     if (run.mode !== "live") return;
     const limits = await options.limits(run.workspace);
     await repository.atomically(async (store) => {
-      const flow = await store.documentFlow(run.workspace, run.flow);
+      const flow = await store.documentFlow(run.workspace, run.flow, "update");
       if (!flow) return;
       const context = runContext(run, run.id);
       if (run.state === "done") {
@@ -335,6 +343,10 @@ export function startRunner(options: RunnerOptions) {
       if (kept.state === "done" || kept.state === "cancelled" || kept.state === "suppressed") return { state: kept.state };
       if (kept.mode === "live") {
         const flow = await repository.documentFlow(kept.workspace, kept.flow);
+        if ((kept.reviewActivation || (kept.actor.kind === "service" && flow?.service?.reviewActivation)) &&
+            (!flow?.enabled || flow.activeRevision !== kept.revision || flow.enabledBy?.id !== kept.actor.id || flow.service?.reviewActivation !== kept.reviewActivation)) {
+          return { state: (await end(kept, "cancelled", { code: "forbidden", message: "This organization task activation has changed. Start a new run." })).state };
+        }
         if (!flow) return { state: (await end(kept, "cancelled", { code: "not_found", message: "The flow was deleted before the run ended." })).state };
       }
       const revision = await repository.revision(kept.workspace, kept.flow, kept.revision);
@@ -359,14 +371,15 @@ export function startRunner(options: RunnerOptions) {
       const definition = revision.definition;
       /** The same, under a name a step's capability definition does not hide. */
       const flowDocument = definition;
+      const goalEvent = startsOnGoal(definition) && run.event ? await events.get(run.event) : undefined;
       const legacy = await repository.flow(run.workspace, run.flow);
       const inherited = legacy?.createdAt === run.revision && await repository.isFileBacked(run.workspace, run.flow);
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
       // A manual or sample input may resemble an event. Only the actual recorded event carries source authority.
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
-      const trigger = run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined;
+      const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
-      const flowStep = { file: run.flow, ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
+      const flowStep = { file: run.flow, ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
@@ -410,6 +423,13 @@ export function startRunner(options: RunnerOptions) {
         let jumps = 0;
         while (index < list.length) {
           if (signal.aborted) throw new WorkspaceError("unavailable", "The run was asked to stop.");
+          if (startsOnGoal(definition)) {
+            const source = run.input as { goal: string } | undefined;
+            const receipt = goalEvent?.data as OrganizationGoalReceipt | undefined;
+            if (!source?.goal || !receipt || goalEvent?.type !== organizationGoalAddressed || goalEvent.workspace !== run.workspace ||
+                await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
+              throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
+          }
           if (personalEvent) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
@@ -706,7 +726,12 @@ export function startRunner(options: RunnerOptions) {
             }
             output = result.output;
           } else {
-            output = await registry.execute(parsed.id, input, { ...once, ...(preview ? { preview: true as const } : {}) });
+            const organizationAction = run.actor.kind === "service" && organizationActions.has(parsed.id);
+            if (organizationAction && !run.reviewActivation && (await repository.documentFlow(run.workspace, run.flow))?.service?.reviewActivation)
+              throw new WorkspaceError("forbidden", "This service task now requires organization review. Start a new run.");
+            const consequential = run.reviewActivation && organizationAction;
+            const authorized = consequential ? askFirst(once, "A human reviewer must approve this organization task.") : once;
+            output = await registry.execute(parsed.id, input, { ...authorized, ...(preview ? { preview: true as const } : {}) });
           }
           await record({ ...base, state: "done", attempt, startedAt: started, durationMs: now() - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });
           exported(task, output, variables);
@@ -803,12 +828,29 @@ export function startRunner(options: RunnerOptions) {
         if (!await options.acceptsChat?.(reader, revision.definition, event)) continue;
         if (flow.enabledBy.kind === "service" && await options.standing?.(flow.workspace, flow.enabledBy)) continue;
       }
+      let addressed: { goal: string; receipt: OrganizationGoalReceipt } | undefined;
+      if (event.type === organizationGoalAddressed) {
+        const receipt = event.data as OrganizationGoalReceipt;
+        if (!receipt || event.module !== "chat" || event.actorkind !== "person" || event.actorid !== receipt.author || event.subject !== receipt.conversation) continue;
+        const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
+        const goal = await options.goals?.read(reader, flow.id, flow.activeRevision, receipt);
+        if (!goal) continue;
+        addressed = { goal, receipt };
+      }
       const limits = await options.limits(flow.workspace);
       const at = now();
+      // These private starters describe a specific business occurrence. Republished envelopes can have a
+      // different ID while still referring to the same meeting or minutes revision.
+      const data = event.data as { event?: string; summary?: string; revision?: number };
+      const occurrence = personal && (event.type === "calendar.event.created" && data.event ? [data.event]
+        : event.type === "minutes.summary.ready" && data.summary && Number.isSafeInteger(data.revision) ? [data.summary, data.revision] : undefined);
+      const runId = addressed ? goalRunId(flow.workspace, flow.id, flow.enabledBy.id, addressed.receipt) : occurrence
+        ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, flow.enabledBy.id, event.type, ...occurrence])).digest("hex")
+        : ruleFlow ? event.id : randomUUID();
       const run: DocumentRun = {
-        id: ruleFlow ? event.id : randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
-        ...(personal && { personalActivation: flow.personalActivation }),
-        correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
+        id: runId, flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
+        ...(personal && { personalActivation: flow.personalActivation }), ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }),
+        correlationId: event.correlationid, actor: flow.enabledBy, input: addressed ? { goal: addressed.goal } : [event],
       };
       await repository.atomically(async (store) => {
         const active = await store.documentFlow(flow.workspace, flow.id, "share");
@@ -842,7 +884,7 @@ export function startRunner(options: RunnerOptions) {
     const at = now();
     const run: DocumentRun = {
       id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: `schedule:${planned.name ?? planned.occurrence}`,
-      correlationId: randomUUID(), actor: flow.enabledBy, input: { schedule: { occurrence: planned.occurrence, at: planned.at, timeZone: planned.timeZone } },
+      correlationId: randomUUID(), actor: flow.enabledBy, ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }), input: { schedule: { occurrence: planned.occurrence, at: planned.at, timeZone: planned.timeZone } },
     };
     let reason: string | undefined = suppress;
     if (!reason && await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
@@ -859,6 +901,7 @@ export function startRunner(options: RunnerOptions) {
    * reason; a run whose event the flow has a run for already is not added again. Used by the table starter (F4).
    */
   async function begin(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, looped: boolean, runsPerDay: number) {
+    if (flow.service?.reviewActivation) run = { ...run, reviewActivation: flow.service.reviewActivation };
     let reason: "loop" | "limit" | "day" | undefined = looped ? "loop" : undefined;
     if (!reason && await store.documentRunsSince(flow.id, run.at - 60_000) >= PER_MINUTE) reason = "limit";
     else if (!reason && await store.documentRunsSince(flow.id, run.at - DAY) >= runsPerDay) reason = "day";

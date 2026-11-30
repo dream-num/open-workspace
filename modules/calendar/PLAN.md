@@ -56,3 +56,5 @@ The [recipient tests](../../apps/api/src/workspace-mail.test.ts) cover a matchin
 ## Assistant scheduling
 
 For [#663](https://github.com/dream-num/open-workspace/issues/663), a person can request a time for an unsaved, timed event and one other member. Calendar checks both sources before each model submission and before returning a time. The public protocol, program grant and concurrent change tests run on both databases. The desktop test also requires the organizer to apply the time and save the event. Group scheduling and rescheduling an existing event remain open.
+
+Personal meeting actions can use a deterministic, conflict-checked slot on the employee’s own calendar. The meeting review integration covers a busy morning, a completely booked day, two competing reservations, a review overtaken by another event and an explicitly selected employee zone. The delayed-worker test advances the clock after approval and before the reserved interval can commit.

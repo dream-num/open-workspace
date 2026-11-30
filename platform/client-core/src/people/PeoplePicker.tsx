@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { DirectoryEntry, DirectoryKind } from "@open-workspace/core/people";
+import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind } from "@open-workspace/core/people";
 import { useT } from "../i18n";
 import { Users } from "../ui/icons";
 import { recentPeople, rememberPick, searchPeople } from "./directory";
@@ -39,7 +39,7 @@ export function usePeopleSearch(query: string | undefined, { kinds, among, exclu
     setState((previous) => ({ ...previous, loading: true }));
     const timer = setTimeout(() => {
       const skip = new Set(exclude ?? []);
-      searchPeople({ query, ...(kinds ? { kinds } : {}), ...(among?.length ? { among: among.slice(0, 500) } : {}), recent: recentPeople(), limit: 20 + skip.size })
+      searchPeople({ query, ...(kinds ? { kinds } : {}), ...(among?.length ? { among: among.slice(0, 500) } : {}), recent: recentPeople(), limit: Math.min(SEARCH_LIMIT, 20 + skip.size) })
         .then(({ results, more }) => { if (live) setState({ results: results.filter((entry) => !skip.has(entry.id)).slice(0, 20), more, loading: false, failed: false }); })
         .catch(() => { if (live) setState({ results: [], more: false, loading: false, failed: true }); });
     }, WAIT);

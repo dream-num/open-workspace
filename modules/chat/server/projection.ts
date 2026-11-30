@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CONVERSATION } from "@open-workspace/chat-contracts";
-import { mentionKey } from "@open-workspace/core/mention";
+import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
 import { mentionedPeople, type ProviderEvent } from "./provider.ts";
@@ -50,6 +50,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   const { workspace } = conversation;
   const publish = async (type: string, data: Record<string, unknown>, subject: string) => { await deps.events?.publish(context, type, data, { subject }); };
   if (event.type === "message") {
+    if (event.message.id.startsWith("announcement-") && event.message.app?.organizationAgent !== true) return;
     if (event.message.id.startsWith("bridge-") && !(event.message.app?.platform === "slack" && event.message.app.connector.startsWith("rule:"))) return;
     if (await store.hasMessage(workspace, event.message.id, event.eventId)) return undefined;
     const root = event.message.root ? await store.messageByEvent(workspace, event.message.root) : undefined;
@@ -76,7 +77,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const mentions = mentioned.filter((user) => memberIds.has(user));
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
-      ...(app ? { app: { name: app.name, ...(app.platform === "slack" && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
+      ...(app ? { app: { name: app.name, ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform === "slack" && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
@@ -136,6 +137,12 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         const key = mentionKey(ref);
         if (seen.has(key)) continue;
         seen.add(key);
+        if (ref.kind === "organizationAgent") {
+          if (!conversation.encrypted && conversation.kind === "space") {
+            await publish(organizationGoalAddressed, { conversation: conversation.id, message: message.id, author: sender, address: ref.id }, conversation.id);
+          }
+          continue;
+        }
         await publish("chat.mention.created", { mention: ref, author: { kind: "person", id: sender }, readable: ref.kind === "person" && roles.has(ref.id) }, conversation.id);
       }
     }

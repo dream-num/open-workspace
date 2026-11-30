@@ -1,5 +1,6 @@
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { conversationRoute } from "@open-workspace/core/navigation";
+import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import { forwardRuleChanged, forwardRuleMessage } from "./forward-rules.ts";
@@ -57,12 +58,12 @@ const personProperties = {
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
 /** An app's sender id is its connector id. A person keeps their directory profile. */
-export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; platform?: "slack" };
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; platform?: "slack" };
 export const chatAuthorSchema: JsonSchema = {
   oneOf: [
     { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
     { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { const: "app" }, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+      properties: { kind: { const: "app" }, organizationAgent: { const: true }, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
   ],
 };
 
@@ -297,6 +298,7 @@ export interface ConversationView {
   people: ChatPerson[];
   /** Empty when connector tasks are unavailable. */
   mentionableConnectors: ChatConnector[];
+  mentionableOrganizationAgents?: { id: string; name: string }[];
   memberCount: number;
   role: ConversationRole;
   /** Whether a guest is a member: the list and the conversation's top say so (CHAT-063). */
@@ -398,6 +400,8 @@ const message = id("The message, as chat.message.list gives it.");
 const thread = { type: ["string", "null"], description: "The root of the thread, or null for the main timeline." };
 
 export const chatEvents: EventDefinition[] = [
+  conversationEvent(organizationGoalAddressed, "An employee addressed one message to the approved organization agent in this space. Only its published flow revision may receive that message.",
+    { conversation, message, author: id("The employee who selected the agent."), address: id("The approved agent address in this space.") }),
   conversationEvent(forwardRuleMessage, "The ordered Chat cursor offers one posted message to this rule's own Flow. Its current reader must fetch the message separately.",
     { conversation, rule: id("The forwarding rule."), flow: id("The only Flow that may start."), message: id("The posted message."), sender: id("The message sender.") }),
   conversationEvent("chat.forwardrule.progressed", "An automatic forwarding rule advanced its delivery position. The event carries no message content, destination address, or credential.",

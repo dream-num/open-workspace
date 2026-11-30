@@ -29,8 +29,8 @@ function working(time: ITimeService, rules: BusinessCalendarRules) {
   };
 }
 
-/** Intersect two people's allowed time over exactly one requested civil date, in whole minutes. */
-function openings(time: ITimeService, from: number, to: number, people: AvailabilityForScheduling[], duration: number): Span[] {
+/** Intersect people's allowed time over exactly one requested civil date, in whole minutes. */
+export function openings(time: ITimeService, from: number, to: number, people: AvailabilityForScheduling[], duration: number): Span[] {
   const blocks = people.flatMap(person => person.busy).sort((a, b) => a[0] - b[0]);
   const rules = people.flatMap(person => person.rules ? [working(time, person.rules)] : []);
   const result: Span[] = [];

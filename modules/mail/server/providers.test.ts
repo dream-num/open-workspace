@@ -588,3 +588,17 @@ test("MAIL-025: the shared mailboxes Microsoft 365 lets a person open are found 
   await control(stand, "revoke", { provider: "microsoft", address: "ada@contoso.test" });
   await assert.rejects(accounts.findShared(ada, { mailbox: "ada@contoso.test" }), (error: WorkspaceError) => error.code === "precondition_failed" && /Reconnect ada@contoso\.test/.test(error.message));
 });
+
+test("an organization sending grant reserves the address against employee connections and discards the rejected credential", async t => {
+  const stand = await launch(t);
+  const { accounts, repository, secrets } = setUp(stand);
+  const grace = as("grace");
+  await repository.putBinding({ workspace: grace.workspace, user: "operations", address: GRACE, provider: "stalwart", kind: "organization-sender", senderGrant: "current-grant", state: "active", createdAt: 1 });
+  const connect = () => accounts.addImap(grace, { address: GRACE, password: PASSWORD, ...imapServer(stand) });
+  await assert.rejects(connect(), { code: "conflict" });
+  assert.deepEqual(await repository.bindings(grace.workspace, grace.actor.id), []);
+  assert.equal(secrets.values.size, 0);
+  await repository.removeBinding(grace.workspace, "operations", GRACE);
+  assert.equal((await connect()).account.address, GRACE);
+  assert.equal(secrets.values.size, 1);
+});

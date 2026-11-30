@@ -26,10 +26,14 @@ test("a meeting organizer requests minutes, plays their original evidence and re
       return { body: await result.json(), status: result.status() };
     }, stub);
     const fixture = `http://127.0.0.1:${stub.port}/stub/`;
-    const speech = "Bring the report tomorrow.";
+    const speech = "Bring the report tomorrow.", commitment = "I will send the revised budget.";
     expect((await page.request.post(fixture + "script", { data: { model: "whisper-1", responses: [{ transcript: {
-      task: "transcribe", text: speech, language: "en", duration: 0.12,
-      segments: [{ id: 0, seek: 0, start: 0.01, end: 0.08, text: speech, tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }],
+      text: speech + " " + commitment, language: "en", duration: 0.12,
+      segments: [
+        { type: "transcript.text.segment", id: "a", start: 0.01, end: 0.08, speaker: "A", text: speech },
+        { type: "transcript.text.segment", id: "b", start: 0.08, end: 0.10, speaker: "B", text: commitment },
+        { type: "transcript.text.segment", id: "c", start: 0.10, end: 0.12, speaker: "unknown", text: "", marks: ["inaudible"] },
+      ],
     } }] } })).ok()).toBeTruthy();
     const notes = { items: [{ kind: "action", text: "Bring the report", segments: ["mic-1:0"], due: { phrase: "tomorrow", segmentId: "mic-1:0" } }] };
     expect((await page.request.post(fixture + "script", { data: { model: "gpt-4.1", responses: [{ text: JSON.stringify(notes) }] } })).ok()).toBeTruthy();
@@ -46,8 +50,23 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await expect(panel.getByText("Bring the report", { exact: true })).toBeVisible();
     await panel.getByRole("button", { name: "0:01", exact: true }).click();
     await expect.poll(() => page.getByLabel("Play the recording").evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.009);
+    const uncited = panel.locator("details").filter({ has: page.getByText("Uncited transcript passages (1)", { exact: true }) });
+    await expect(uncited).toBeVisible();
+    await expect(panel.getByText(commitment, { exact: true })).toBeHidden();
+    await uncited.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(uncited.getByRole("listitem")).toHaveCount(1);
+    await expect(uncited.getByText(commitment, { exact: true })).toHaveAttribute("lang", "en");
+    await expect(uncited.getByText("Confirmed speaker")).toHaveCount(0);
+    const seek = page.evaluate(() => new Promise<number>(resolve => document.addEventListener("seeking",
+      event => resolve((event.target as HTMLMediaElement).currentTime), { once: true, capture: true })));
+    await uncited.getByRole("button", { name: "0:01", exact: true }).click();
+    expect(await seek).toBeCloseTo(0.08, 2);
+    await expect(page.getByLabel("Play the recording")).toHaveAttribute("src", new RegExp(id + "/objects/microphone\\.ogg$"));
+    await test.info().attach("uncited-meeting-passage", { body: await panel.screenshot(), contentType: "image/png" });
     await page.reload();
     await expect(panel.getByText("Bring the report", { exact: true })).toBeVisible();
+    await expect(panel.getByText(commitment, { exact: true })).toBeHidden();
     expect(await generations()).toBe(1);
     await expect(panel.getByText("Owner to be confirmed.")).toBeVisible();
     await expect(panel.getByText("Due date to be confirmed.")).toBeVisible();
@@ -104,14 +123,14 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await expect(openDoc).toHaveAttribute("href", link!);
     expect(await generations()).toBe(1);
     const transcript = page.getByRole("region", { name: "Transcript" });
-    await transcript.getByRole("button", { name: "Correct passage" }).click();
+    await transcript.getByRole("listitem").filter({ hasText: speech }).getByRole("button", { name: "Correct passage" }).click();
     await transcript.getByLabel("Passage text").fill("Bring the attendance report.");
     await transcript.getByRole("combobox", { name: "Choose speaker" }).fill(principal.user.name);
     await transcript.getByRole("option").filter({ hasText: principal.user.name }).click();
     await transcript.getByRole("button", { name: "Save changes" }).click();
     await expect(transcript.getByText("Bring the attendance report.", { exact: true })).toBeVisible();
     await expect(transcript.getByText("Confirmed speaker")).toContainText(principal.user.name);
-    await expect(transcript.getByText("Microphone room-mic")).toBeVisible();
+    await expect(transcript.getByRole("listitem").filter({ hasText: "Bring the attendance report." }).getByText("Microphone room-mic")).toBeVisible();
     await expect(generate).toBeVisible();
     expect(await generations()).toBe(1);
     await transcript.getByRole("button", { name: "Previous revision" }).click();
@@ -124,17 +143,39 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await expect(transcript.getByText("Bring the attendance report.")).toBeVisible();
     await expect(generate).toBeVisible();
     expect((await page.request.post(fixture + "script", { data: { model: "gpt-4.1", responses: [{ text: JSON.stringify({
-      items: [{ kind: "topic", text: "Attendance report", segments: ["mic-1:0"], due: null }],
+      items: [{ kind: "topic", text: "Attendance report", segments: ["mic-1:0"], due: null },
+        { kind: "action", text: "Send the revised budget", segments: ["mic-1:1"], due: null }],
     }) }] } })).ok()).toBeTruthy();
     await generate.click();
     await expect(panel.getByText("Attendance report", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Send the revised budget", { exact: true })).toBeVisible();
+    await expect(panel.locator("summary")).toHaveCount(0);
     await expect(openDoc).toHaveCount(0);
     expect(await generations()).toBe(2);
     await transcript.getByRole("button", { name: "Previous revision" }).click();
     await expect(panel.getByText(revision, { exact: true })).toBeVisible();
     await expect(openDoc).toHaveAttribute("href", link!);
+    await expect(uncited).toBeVisible();
+    await expect(panel.getByText("Send the revised budget", { exact: true })).toHaveCount(0);
     await panel.getByRole("button", { name: "0:01", exact: true }).click();
     await expect.poll(() => page.getByLabel("Play the recording").evaluate((e: HTMLMediaElement) => e.currentTime)).toBeGreaterThanOrEqual(0.009);
     await test.info().attach("proofread-original-and-cited-minutes", { body: await page.screenshot(), contentType: "image/png" });
+    await transcript.getByRole("button", { name: "Next revision" }).click();
+    await transcript.getByRole("listitem").filter({ hasText: commitment }).getByRole("button", { name: "Correct passage" }).click();
+    await transcript.getByRole("combobox", { name: "Choose speaker" }).fill(principal.user.name);
+    await transcript.getByRole("option").filter({ hasText: principal.user.name }).click();
+    await transcript.getByRole("button", { name: "Save changes" }).click();
+    const attributed = transcript.getByRole("listitem").filter({ hasText: commitment });
+    await expect(attributed.getByText("Confirmed speaker")).toContainText(principal.user.name);
+    expect((await page.request.post(fixture + "script", { data: { model: "gpt-4.1", responses: [{ text: JSON.stringify({
+      items: [{ kind: "topic", text: "Attendance report", segments: ["mic-1:0"], due: null }],
+    }) }] } })).ok()).toBeTruthy();
+    await generate.click();
+    await uncited.locator("summary").click();
+    await expect(uncited.getByText(commitment, { exact: true })).toBeVisible();
+    await expect(uncited.getByText("Confirmed speaker")).toContainText(principal.user.name);
+    await expect(uncited.getByText("Microphone room-mic")).toBeVisible();
+    expect(await generations()).toBe(3);
+    await test.info().attach("confirmed-uncited-speaker", { body: await panel.screenshot(), contentType: "image/png" });
   } finally { await db.close(); await stub.close(); await server.stop(); }
 });

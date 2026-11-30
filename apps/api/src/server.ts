@@ -94,6 +94,7 @@ import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { LOCALIZATION, productLocalization, type LocalizationResolver } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
@@ -324,6 +325,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
         const principal: Principal | null = await identity?.delegation?.(task.grantId, { id: task.actor.id, name: task.actor.name }, reach?.trust) ?? null;
         if (!principal?.via || principal.workspace?.id !== task.workspace) throw new WorkspaceError("forbidden", "The access of the app that asked for it was taken back.");
         return { ...context, role: principal.workspace.role, scopes: task.scopes.filter((scope) => principal.scopes.includes(scope)), delegation: principal.via };
+      }
+      if (task.actor.kind === "service" && hasAccounts) {
+        // Organization flows enqueue model work as the service account itself, without a person's membership or an app grant.
+        const account = await started?.find(SERVICE_ACCOUNTS)?.of(task.actor.id);
+        if (!account?.active || account.workspace !== task.workspace || !task.scopes.every(scope => scope !== "admin" && account.scopes?.includes(scope))) {
+          throw new WorkspaceError("forbidden", "The service account can no longer do the queued work in this organization.");
+        }
+        return { ...context, role: "guest" };
       }
       const memberships = started?.find(MEMBERSHIPS);
       if (task.actor.kind === "system" || !memberships) return context;

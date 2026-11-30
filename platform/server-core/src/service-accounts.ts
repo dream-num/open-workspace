@@ -28,6 +28,8 @@ export interface OrganizationTaskReview {
 }
 export interface FlowTaskReviewers {
   forRun(workspace: string, run: string, service: string, transactional?: boolean): Promise<OrganizationTaskReview | undefined>;
+  /** Displayable input from a governed run, read on its current reviewer's request detail only. */
+  inputForReview?(run: string, request: string, capability: string, callKey?: string): Promise<Record<string, unknown> | undefined>;
 }
 export const FLOW_TASK_REVIEWERS = token<FlowTaskReviewers>("workspace.flow-task-reviewers", "current human reviewers of a governed service flow run", "on-use");
 

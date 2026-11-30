@@ -44,7 +44,7 @@ export interface ChatAnnouncements {
   destination(context: ExecutionContext, conversation: string): Promise<AnnouncementDestination>;
   /** Read only the addressed message, checking current membership, signed selection and live service access. */
   goal(context: ExecutionContext, receipt: OrganizationGoalReceipt): Promise<string | undefined>;
-  publish(context: ExecutionContext, destination: AnnouncementDestination, text: string, decision: string): Promise<string>;
+  publish(context: ExecutionContext, destination: AnnouncementDestination, text: string, decision: string, authorizeSource?: () => Promise<void>): Promise<string>;
 }
 export const CHAT_ANNOUNCEMENTS = token<ChatAnnouncements>("workspace.chat-announcements", "publish a reviewed service account announcement in an explicitly authorized space", "on-use");
 

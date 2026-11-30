@@ -88,6 +88,8 @@ export default {
   "chat.mentionApps": "应用",
   "chat.organizationAgent": "组织智能体",
   "chat.spaceQuestion": "向{name}询问共享文件",
+  "chat.spaceQuestion.unavailable": "这个智能体在当前空间已不可用。",
+  "chat.spaceQuestion.home": "向组织智能体提问",
   "chat.spaceQuestion.prompt": "你的问题",
   "chat.spaceQuestion.private": "回答仅你可见。资料来自本空间已共享且所有成员和智能体均可读取的文件。",
   "chat.spaceQuestion.ask": "提问",

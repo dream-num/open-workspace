@@ -350,14 +350,15 @@ export type NotificationReason = ChatNotification["reason"];
 // Links (CHAT-013, CHAT-023). A link names the conversation, the thread's root where there is one, and the message;
 // opening it checks access then.
 
-export interface ChatLink { conversation: string; thread?: string; message?: string }
+export interface ChatLink { conversation: string; thread?: string; message?: string; ask?: string }
 
 /** The page's address of a conversation, a thread, or a message in either. */
 export function chatRoute(link: ChatLink) {
   const parts = [conversationRoute(link.conversation)];
   if (link.thread) parts.push("t", encodeURIComponent(link.thread));
   if (link.message) parts.push("m", encodeURIComponent(link.message));
-  return parts.join("/");
+  const path = parts.join("/");
+  return link.ask ? path + "?" + new URLSearchParams({ ask: link.ask }) : path;
 }
 
 export type ChatPlace =
@@ -371,6 +372,8 @@ export function chatPlace(route: string): ChatPlace {
   const parts = path.split("/").filter(Boolean).slice(1).map((part) => { try { return decodeURIComponent(part); } catch { return part; } });
   if (parts[0] === "c" && parts[1]) {
     const link: ChatLink = { conversation: parts[1] };
+    const ask = new URLSearchParams(search).get("ask");
+    if (ask) link.ask = ask;
     for (let index = 2; index + 1 < parts.length; index += 2) {
       if (parts[index] === "t") link.thread = parts[index + 1];
       if (parts[index] === "m") link.message = parts[index + 1];

@@ -402,7 +402,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           {heading && <div className="ch-mention-heading" role="presentation">{t(heading)}</div>}
           <div id={`${pickerId}-${index}`} role="option" aria-selected={index === active && !option.disabled} aria-disabled={option.disabled || undefined} title={option.disabled ? option.detail : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option)}>
-            {option.kind === "everyone" ? <span className="ch-avatar" aria-hidden>@</span> : <Avatar person={option}/>}
+            {option.kind === "everyone" ? <span className="ch-avatar" aria-hidden>@</span> : <span aria-hidden><Avatar person={option}/></span>}
             <span className="ch-mention-who"><span>{option.name}</span>{option.detail && <small>{option.detail}</small>}</span>
             {option.external && <External/>}
           </div>

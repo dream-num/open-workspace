@@ -88,6 +88,8 @@ export default {
   "chat.mentionApps": "Apps",
   "chat.organizationAgent": "Organization’s agent",
   "chat.spaceQuestion": "Ask {name} about shared files",
+  "chat.spaceQuestion.unavailable": "This agent is no longer available in this space.",
+  "chat.spaceQuestion.home": "Ask an organization agent",
   "chat.spaceQuestion.prompt": "Your question",
   "chat.spaceQuestion.private": "Only you see this answer. It uses files shared here that the space and the agent can read.",
   "chat.spaceQuestion.ask": "Ask",

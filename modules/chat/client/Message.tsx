@@ -4,6 +4,8 @@ import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
+import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
+import { appById } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
@@ -21,7 +23,9 @@ import { ThreadTaskStatus } from "./Task";
  * by this reader (CHAT-021). A removed message leaves "Message removed" so that its thread stays readable (CHAT-012).
  */
 
-export function Avatar({ person, size = 32 }: { person: ChatPerson & { kind?: string }; size?: number }) {
+export function Avatar({ person, size = 32, state }: { person: ChatPerson & { kind?: string; face?: AgentFace }; size?: number; state?: FaceState }) {
+  const Face = person.face && appById("copilot")?.AgentFace;
+  if (Face && person.face) return <Face face={person.face} seed={person.id} label={person.name} size={size} state={state}/>;
   return person.kind !== "app" && person.picture ? <img className="ch-avatar" src={person.picture} alt="" width={size} height={size}/>
     : <span className="ch-avatar" style={{ width: size, height: size, fontSize: Math.round(size * .45) }} aria-hidden>{[...(person.name.trim() || "?")][0].toUpperCase()}</span>;
 }

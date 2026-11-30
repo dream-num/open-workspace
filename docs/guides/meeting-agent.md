@@ -31,6 +31,8 @@ To give an **organization agent** a task, open **In-call messages → Open works
 
 ## Find the result after the meeting
 
+In **Admin → Workspace Agent → Organization agents**, select the service account to give it a name, face and writing style. Selecting a Chat space adds a link on the company home for employees who can ask that agent in its approved space. Select **No company home link** to remove the entry. The space's mention picker, the question dialog and announcements from the account show its chosen face.
+
 To ask a question in the shared space, open **More options → Ask [agent name] about shared files**. The answer is private to you and links to the source files with quoted passages. Share a Drive file in that space and grant its service account read access before asking. The current members must also be able to open it. Removing a share takes effect on the next question and on an answer still being prepared.
 
 When private minutes finish and the organizer's proactive agent is enabled, the agent delivers a notice to its private Chat during working hours. Open the notice to see current decisions and actions and follow **Open recording, transcript and minutes** back to the source. Current access is checked again. The private Chat fetches the existing minutes without another summarization call.

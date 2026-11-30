@@ -2,12 +2,14 @@ import { useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { KnowledgeAnswer } from "@open-workspace/core/knowledge";
+import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { chatApi } from "./api";
 import { Dialog } from "./Dialogs";
+import { Avatar } from "./Message";
 
 export function SpaceQuestion({ conversation, agent, files, close }: {
-  conversation: string; agent: { id: string; name: string }; files: WorkspaceFile[]; close(): void;
+  conversation: string; agent: { id: string; name: string; face?: AgentFace }; files: WorkspaceFile[]; close(): void;
 }) {
   const t = useT();
   const [question, setQuestion] = useState("");
@@ -22,7 +24,7 @@ export function SpaceQuestion({ conversation, agent, files, close }: {
     catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); }
   }
-  return <Dialog title={t("chat.spaceQuestion", { name: agent.name })} onClose={close}>
+  return <Dialog title={<><span aria-hidden><Avatar person={agent} size={32} state={busy ? "thinking" : error ? "blocked" : answer ? "done" : "idle"}/></span> {t("chat.spaceQuestion", { name: agent.name })}</>} onClose={close}>
     <form onSubmit={ask}>
       <label className="ch-label">{t("chat.spaceQuestion.prompt")}<input value={question} required maxLength={4096} disabled={busy} autoFocus
         onChange={event => { setQuestion(event.target.value); setAnswer(undefined); setError(""); }}/></label>

@@ -113,15 +113,15 @@ export function stopReading() {
 
 /** Reads one answer aloud: by the person's act, or by `answered` below for their saved choice. */
 export function read(run: { id: string; answer: string }, owner: symbol) {
-  return speak(run, owner, "copilot.run.speak");
+  return speak(run, owner, () => callCapability<SpokenAnswer>("copilot.run.speak", { id: run.id }));
 }
 
 /** The server derives the invitation's opening from the owner's current notice. */
 export function readCallOpening(id: string, deviceGreeting: string, owner: symbol) {
-  return speak({ id, answer: deviceGreeting }, owner, "copilot.agent.call.speak");
+  return speak({ id, answer: deviceGreeting }, owner, () => callCapability<SpokenAnswer>("copilot.agent.call.speak", { id }));
 }
 
-async function speak(run: { id: string; answer: string }, owner: symbol, capability: string) {
+async function speak(run: { id: string; answer: string }, owner: symbol, fromServer: () => Promise<SpokenAnswer>) {
   stopReading();
   speakingFor = owner;
   const mine = ++turn;
@@ -136,7 +136,7 @@ async function speak(run: { id: string; answer: string }, owner: symbol, capabil
   const engine = available.engine;
   try {
     if (engine === "server") {
-      const spoken = await callCapability<SpokenAnswer>(capability, { id: run.id });
+      const spoken = await fromServer();
       if (mine !== turn) return;
       const bytes = Uint8Array.from(atob(spoken.audio), (character) => character.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: spoken.mediaType }));

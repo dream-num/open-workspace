@@ -18,6 +18,8 @@ An organization administrator who manages a space can [authorize a service accou
 
 In an internal space with an enabled organization goal flow, members can select the service account in the mention picker and submit a goal. Only the addressed message goes to that flow. The service's responsible employee reviews the proposed response before it appears in Chat. [Administrator setup](skills/admin-chat/SKILL.md#approve-an-organizations-announcements).
 
+Members can also ask that agent about the space's shared files. The read-only `chat.agent.ask` returns an answer with passages from the current Knowledge index and their source locations. Chat checks the person's visible file cards and the space audience. Knowledge reads as the service account and checks again before the model call and delivery. Enable Knowledge answers and grant the service account read access to the files.
+
 ## Owns
 
 - Conversations as resources of the workspace, with messages, members and rooms behind a provider

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { apps, homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
@@ -80,7 +80,7 @@ function PlanActs({ request }: { request: WorkspaceRequest }) {
 
 function One({ id }: { id: string }) {
   const t = useT();
-  const [request, setRequest] = useState<WorkspaceRequest>();
+  const [found, setRequest] = useState<WorkspaceRequest>();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -107,8 +107,8 @@ function One({ id }: { id: string }) {
     } finally { setBusy(false); }
   }
 
-  return <main className="sign-in"><div className="sign-in-card consent consent-grants">
-    <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
+  const show = (request?: WorkspaceRequest, identity?: ReactNode) => <main className="sign-in"><div className="sign-in-card consent consent-grants">
+    <header>{identity ?? <><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</>}</header>
     <div>
       <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>
       {request?.description && request.kind !== "access" && <p><UserText>{request.description}</UserText></p>}
@@ -137,6 +137,8 @@ function One({ id }: { id: string }) {
       <p><a href="#/requests">{t("identity.request.all")}</a></p>
     </div>
   </div></main>;
+  const Identity = found && apps().map(app => app.requestIdentity?.(found)).find(Boolean);
+  return found && Identity ? <Identity request={found}>{show}</Identity> : show(found);
 }
 
 function All() {

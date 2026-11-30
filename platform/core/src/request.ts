@@ -1,3 +1,4 @@
+import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
 import type { CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 
@@ -206,7 +207,7 @@ export interface WorkspaceRequest {
   kind: RequestKind;
   state: RequestState;
   /** Who asks: the acting identity the request was made under. */
-  asker: { id: string; name: string; kind: string };
+  asker: { id: string; name: string; kind: string; face?: AgentFace };
   /** The agent or app the asking came through, when it came through one. */
   app?: { client: string; name: string };
   /** The capability about to run, for a confirmation, or the one that was refused. */
@@ -292,7 +293,7 @@ export const requestSchema: JsonSchema = {
   required: ["id", "workspace", "kind", "state", "asker", "deciders", "stage", "stages", "createdAt", "expiresAt", "link", "mayDecide"],
   properties: {
     id, workspace: { type: "string" }, kind: { enum: [...requestKinds] }, state: { enum: [...requestStates] },
-    asker: { type: "object", required: ["id", "name", "kind"], properties: { id, name: { type: "string" }, kind: { type: "string" } } },
+    asker: { type: "object", required: ["id", "name", "kind"], properties: { id, name: { type: "string" }, kind: { type: "string" }, face: agentFaceSchema } },
     app: { type: "object", required: ["client", "name"], properties: { client: { type: "string" }, name: { type: "string" } } },
     capability: { type: "string" }, description: { type: "string" }, action: { type: "string" },
     resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id, name: { type: "string" } } },

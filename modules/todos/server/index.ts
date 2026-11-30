@@ -1,6 +1,5 @@
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
-import { createTimeService } from "@open-workspace/intl/time";
-import { epochMilliseconds } from "@open-workspace/intl/time";
+import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";

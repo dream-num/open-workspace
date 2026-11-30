@@ -27,7 +27,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   await turnOnWithDefaults((id, input) => ws.capability(id, input, ada), ["copilot.assistant", "copilot.agentWork"]);
   const script = (text: string) => fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "gpt-4.1", responses: [{ toolCalls: [{ name: "give_answer", arguments: { text } }] }, { text: "Done." }] }) });
-  const task = await ok("todos.item.create", { title: "Weekly report", proposed: true, related: ["ada"] });
+  const privateFile = await ok("office.document.create", { name: "Private forecast", kind: "smartdoc", text: "Confidential benchmark 73491." }, ada);
+  const proposed = await ok("todos.item.create", { title: "Weekly report", source: { type: "drive.file", id: privateFile.id } }, ada);
+  const task = await ok("todos.item.assign", { item: proposed.id, to: "bob" }, ada);
   const item = task.id;
   const current = () => ok("todos.item.get", { item });
   const denied = async (id: string, input: object, who: Headers = bob) => assert.notEqual((await ws.capability(id, input, who)).status, 200, id);
@@ -42,8 +44,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   }
   await denied("todos.item.delegate", { item, expectedVersion: task.version });
   const open = await ok("todos.item.confirm", { item });
+  assert.deepEqual(open.source, { type: "drive.file", available: false });
   const handoff = { item, expectedVersion: open.version, instruction: "Draft a report about customer renewals." };
   await denied("todos.item.delegate", handoff, ada);
+  const fromProgram = (await ws.mcp("tools/call", { name: "todos_item_delegate", arguments: handoff }, bob)).body.result;
+  assert.equal(fromProgram.isError, true, "a program cannot impersonate Bob's decision");
   await script("# Renewals\nThree customers renewed.");
   const queued = await ok("todos.item.delegate", handoff);
   assert.equal(queued.agentWork.state, "queued");
@@ -72,10 +77,27 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob deleg
   const calls = requests.filter(request => request.tools?.includes("give_answer"));
   assert.equal(calls.length, 4, "one drafting run and one revision");
   assert.ok(calls.every(request => request.tools?.every(tool => tool === "give_answer")));
+  assert.doesNotMatch(JSON.stringify(calls), /Confidential benchmark|73491/);
   assert.match(JSON.stringify(calls[2].messages), /Bob confirmed the renewal dates/);
   const decision = { item, decision: "accept", expectedVersion: revised.version };
   const accepted = await ok("todos.item.review", decision);
   assert.deepEqual([accepted.state, accepted.agentWork.state], ["open", "accepted"]);
   await ok("todos.item.review", decision);
   assert.equal((await ok("todos.item.complete", { item })).item.state, "done");
+
+  const blocked = await ok("todos.item.create", { title: "Prepare a second draft" });
+  const rules = await ok("copilot.policy.get", {});
+  const write = rules.find((entry: { key: string }) => entry.key === "copilot.agentWriteActions");
+  await ok("copilot.policy.update", { key: write.key, value: "forbidden", expectedVersion: write.version });
+  await script("This attempt must respect the writing rule.");
+  await ok("todos.item.delegate", { item: blocked.id, expectedVersion: blocked.version });
+  let refused = await ok("todos.item.get", { item: blocked.id });
+  for (let i = 0; refused.agentWork.state !== "failed" && i < 250; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    refused = await ok("todos.item.get", { item: blocked.id });
+  }
+  assert.equal(refused.agentWork.state, "failed", JSON.stringify(refused.agentWork));
+  assert.equal(refused.agentWork.file, undefined);
+  assert.equal(refused.canDelegate, true, "the owner can correct the rule and explicitly retry");
+  assert.equal(refused.state, "open");
 });

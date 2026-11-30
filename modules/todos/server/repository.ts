@@ -64,7 +64,6 @@ export interface TodoAgentWork {
   feedback?: string;
   run?: string;
   file?: string;
-  error?: string;
 }
 
 export interface TodoRecord {

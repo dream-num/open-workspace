@@ -196,6 +196,7 @@ export default {
   "calendar.tasks.draft.open": "Open editable draft",
   "calendar.tasks.draft.revise": "Request changes",
   "calendar.tasks.draft.accept": "Accept draft",
+  "calendar.tasks.draft.approval": "Review the approval request",
   "calendar.tasks.completedCount": "Completed ({count})",
   "calendar.tasks.confirm": "Confirm",
   "calendar.tasks.confirmed": "Task confirmed",

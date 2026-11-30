@@ -3,6 +3,7 @@ import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { requestPage } from "@open-workspace/core/request";
 import { todosApi, type Todo } from "./todos";
 
 const faces = { queued: "thinking", working: "working", in_review: "waiting", accepted: "done", failed: "blocked" } as const;
@@ -15,10 +16,23 @@ export function TodoDraftReview({ todo, onChange, onError }: { todo: Todo; onCha
   const work = todo.agentWork;
   const loadAgent = () => { void callCapability<{ name: string; state: string }>("copilot.agent.get").then(setAgent, () => setAgent(undefined)); };
   useEffect(loadAgent, []);
-  useLiveEvents(["copilot.agent.changed"], loadAgent, loadAgent);
+  useLiveEvents(["copilot.agent.*"], loadAgent, loadAgent);
   useLiveEvents(["todos.item.changed"], event => {
     if (event.subject === todo.id) void todosApi.get(todo.id).then(onChange, onError);
   });
+  // A stopped worker or a pending approval can change progress before the task handler emits another event.
+  useEffect(() => {
+    if (work?.state !== "working" && work?.state !== "queued") return;
+    let active = true;
+    let timer: number;
+    function refresh() {
+      timer = window.setTimeout(() => {
+        void todosApi.get(todo.id).then(found => { if (active) onChange(found); }, () => {}).finally(() => { if (active) refresh(); });
+      }, 3000);
+    }
+    refresh();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [todo.id, work?.state, onChange]);
   const Mark = appById("agent")?.Mark;
   const face = { size: 28, state: work ? faces[work.state] : "idle" as const };
   async function decide(operation: () => Promise<Todo>) {
@@ -31,6 +45,7 @@ export function TodoDraftReview({ todo, onChange, onError }: { todo: Todo; onCha
     {work && <p role="status">{t(`calendar.tasks.draft.${work.state}`)}</p>}
     {work?.file && <p><a href={`#/file/${encodeURIComponent(work.file)}`}>{t("calendar.tasks.draft.open")}</a></p>}
     {work?.error && <p role="alert">{work.error}</p>}
+    {work?.request && <p><a href={requestPage(work.request)}>{t("calendar.tasks.draft.approval")}</a></p>}
     {todo.state === "open" && agent?.state === "active" && (todo.canDelegate || work?.state === "in_review") && <>
       <label className="cal-fields">{t(work?.state === "in_review" ? "calendar.tasks.draft.feedback" : "calendar.tasks.draft.instruction")}
         <textarea rows={2} maxLength={8192} value={instruction} onChange={event => setInstruction(event.target.value)}/>

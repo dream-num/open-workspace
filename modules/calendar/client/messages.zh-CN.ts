@@ -198,6 +198,7 @@ export default {
   "calendar.tasks.draft.open": "打开可编辑草稿",
   "calendar.tasks.draft.revise": "要求修改",
   "calendar.tasks.draft.accept": "验收草稿",
+  "calendar.tasks.draft.approval": "查看待审批请求",
   "calendar.tasks.completedCount": "已完成（{count}）",
   "calendar.tasks.confirm": "确认",
   "calendar.tasks.confirmed": "任务已确认",

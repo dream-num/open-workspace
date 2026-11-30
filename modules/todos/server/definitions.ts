@@ -51,7 +51,7 @@ export interface TodoView {
   source?: SourceView;
   sourceChanged?: boolean;
   canDelegate?: boolean;
-  agentWork?: Pick<TodoAgentWork, "state" | "run" | "file" | "error">;
+  agentWork?: Pick<TodoAgentWork, "state" | "run" | "file"> & { error?: string; request?: string };
   createdBy: TodoCreator;
   createdAt: Instant;
   updatedAt: Instant;
@@ -129,7 +129,7 @@ export const todoSchema: JsonSchema = {
     sourceChanged: { type: "boolean", description: "The meeting action changed since it was first proposed. Review the pending task before confirming." },
     canDelegate: { type: "boolean", description: "The owner may ask their personal agent for a private editable draft." },
     agentWork: { type: "object", additionalProperties: false, required: ["state"], properties: {
-      state: { type: "string", enum: ["queued", "working", "in_review", "accepted", "failed"] }, run: { type: "string" }, file: { type: "string" }, error: { type: "string" },
+      state: { type: "string", enum: ["queued", "working", "in_review", "accepted", "failed"] }, run: { type: "string" }, file: { type: "string" }, error: { type: "string" }, request: { type: "string" },
     } },
     createdBy: {
       type: "object", required: ["kind", "id"], description: "Who made it: a person, a person's Workspace Agent, or an app working for a person.",

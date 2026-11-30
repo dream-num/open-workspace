@@ -105,19 +105,19 @@ function One({ id }: { id: string }) {
   useLiveEvents([...requestEvents.map(event => event.type), "automation.flow.taskownerchanged"], event => {
     if (event.subject === id || event.type === "automation.flow.taskownerchanged") refresh();
   }, refresh);
-  const waitingForOwner = request?.mayDecide && request.state === "waiting" && request.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
+  const waitingForOwner = found?.mayDecide && found.state === "waiting" && found.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
   useEffect(() => {
     const visible = () => { if (document.visibilityState === "visible") refresh(); };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", visible);
     // Reassignment may also revoke access to the event that announces the change.
-    const timer = waitingForOwner && !busy ? window.setInterval(visible, 4000) : undefined;
+    const timer = waitingForOwner ? window.setInterval(visible, 4000) : undefined;
     return () => {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", visible);
       window.clearInterval(timer);
     };
-  }, [busy, refresh, waitingForOwner]);
+  }, [refresh, waitingForOwner]);
 
   useEffect(() => {
     let live = true;

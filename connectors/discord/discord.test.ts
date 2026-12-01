@@ -118,6 +118,10 @@ test("Discord's requests: a reply where the message was, an edit, a private mess
   assert.equal(literal("*a* <@1>\nb"), "\\*a\\* \\<\\@1\\> b");
 
   const opening = connector.private({ conversation: channelId }, { platform: "discord", workspace: "discord", user: speakerId }, "Link your account: https://workspace.example.test/x");
+  const agent = { name: "Clover", image: "https://workspace.example.test/rocket.png" };
+  const marked = connector.private({ conversation: channelId, personalAgent: agent }, { platform: "discord", workspace: "discord", user: speakerId }, "Done");
+  assert.ok(marked.kind === "request" && marked.pending);
+  assert.deepEqual(JSON.parse(marked.pending).embeds, [{ author: { name: agent.name, icon_url: agent.image } }]);
   assert.equal(opening.kind, "request");
   assert.equal(`${opening.method} ${opening.url}`, "POST https://discord.com/api/v10/users/@me/channels");
   assert.deepEqual(JSON.parse(opening.body), { recipient_id: speakerId });

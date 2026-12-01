@@ -56,7 +56,8 @@ export function createFcm(now: () => number = Date.now): PushProvider {
         message: {
           token: device.token,
           data: dataOf(message),
-          ...(dataOnly ? {} : { notification: { title: message.title, ...(message.body ? { body: message.body } : {}) } }),
+          ...(dataOnly ? {} : { notification: { title: message.title, ...(message.body ? { body: message.body } : {}),
+            ...(message.payload.personalAgent?.image && { image: message.payload.personalAgent.image }) } }),
           android: {
             priority: message.urgency === "high" || call ? "HIGH" : "NORMAL", ttl: `${message.ttlSeconds}s`, collapse_key: message.collapse,
             ...(dataOnly ? {} : { notification: { tag: message.collapse, notification_count: message.badge } }),

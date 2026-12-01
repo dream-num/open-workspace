@@ -19,6 +19,9 @@ test("an answer to a group is the robot's plain text message to that conversatio
 });
 
 test("an answer to a direct conversation and a private reply go to the person", () => {
+  const agent = { name: "Clover", image: "https://workspace.example.test/rocket.png" };
+  const marked = body(requests.answer({ conversation: directConversation + staffId, personalAgent: agent, text: "Done" }));
+  assert.deepEqual([marked.userIds, marked.msgKey, JSON.parse(marked.msgParam).content], [[staffId], "sampleText", "Clover\nDone"]);
   for (const request of [requests.answer({ conversation: directConversation + staffId, text: "Answer" }), requests.private({ conversation: conversationId }, speaker, "Answer")]) {
     assert.equal(request.kind === "request" && request.url, dingtalkHost + "/v1.0/robot/oToMessages/batchSend");
     assert.deepEqual(body(request), { robotCode, userIds: [staffId], msgKey: "sampleText", msgParam: JSON.stringify({ content: "Answer" }) });

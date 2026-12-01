@@ -5,7 +5,7 @@ import { startModelStub } from "./support/model-stub.mjs";
 
 test("LAT-20: Bob gives his confirmed task to Juniper, opens the draft, requests changes and accepts the result", async ({ page, browser }, info) => {
   test.setTimeout(Math.max(info.timeout, 120_000));
-  const server = await freshServer(CORE + ",files,drive,office,models,copilot,todos,calendar,notifications", "embedded");
+  const server = await freshServer(CORE + ",files,drive,office,models,copilot,todos,calendar,automation,notifications", "embedded");
   const model = await startModelStub();
   const bob = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const api = (who: Page) => async (id: string, data: object) => {
@@ -67,6 +67,10 @@ test("LAT-20: Bob gives his confirmed task to Juniper, opens the draft, requests
     expect(accepted.state).toBe("open");
     expect(accepted.agentWork.acceptedDigest).toMatch(/^[a-f0-9]{64}$/);
     await expect(panel.getByRole("textbox", { name: "Link to the report you accepted" })).toHaveValue(`${server.origin}/d/${accepted.agentWork.file}?review=${accepted.agentWork.acceptedDigest}`);
+    await panel.getByRole("link", { name: "Request delivery of this version" }).click();
+    await expect(bob).toHaveURL(server.origin + "/#/flows/report/" + accepted.agentWork.file + "/" + accepted.agentWork.acceptedDigest);
+    await expect(bob.getByText("No active report delivery workflow has been shared with you.")).toBeVisible();
+    await bob.goto(path);
     await panel.getByRole("button", { name: "Mark completed", exact: true }).click();
     await expect(bob.getByRole("status").filter({ hasText: "Task completed" })).toBeVisible();
     expect((await employee("todos.item.get", { item: task.id })).state).toBe("done");

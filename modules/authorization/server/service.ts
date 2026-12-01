@@ -577,7 +577,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     async administerGrant(context, resource, subject, role) {
       const { placement } = await administered(context, resource);
       await grantable(context, placement, subject);
-      await repository.atomically(async (store) => {
+      await changeGrant(async (store) => {
         await store.putGrant(context.workspace, { type: resource.type, resource: resource.id, subject, role, grantedBy: context.actor.id, grantedAt: now() });
         await options.changed?.(context, resource, { subject, role, byAdministrator: true });
       });

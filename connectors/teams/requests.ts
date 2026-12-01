@@ -14,7 +14,7 @@ const guid = /^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/;
  * is a run of its own whose label is its text and whose action opens the address, so neither is parsed. Teams takes
  * cards up to version 1.6; 1.5 is what Teams' own examples of bot cards use.
  */
-export function teamsCard(text: string, links: PlatformAnswer["links"] = []) {
+export function teamsCard(text: string, links: PlatformAnswer["links"] = [], agent?: PlatformReplyTarget["personalAgent"]) {
   const run = (value: string, url?: string) => ({ type: "RichTextBlock", inlines: [{ type: "TextRun", text: value,
     ...(url === undefined ? {} : { selectAction: { type: "Action.OpenUrl", url } }) }] });
   return {
@@ -22,13 +22,14 @@ export function teamsCard(text: string, links: PlatformAnswer["links"] = []) {
     content: {
       type: "AdaptiveCard", $schema: "http://adaptivecards.io/schemas/adaptive-card.json", version: "1.5",
       // A link's label is one line.
-      body: [run(text), ...links.map(link => run(link.text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " "), link.url))],
+      body: [...(agent?.image ? [{ type: "Image", url: agent.image, altText: agent.name, size: "Small" }] : []), ...(agent ? [run(agent.name)] : []),
+        run(text), ...links.map(link => run(link.text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " "), link.url))],
     },
   };
 }
 
-const activity = (text: string, links?: PlatformAnswer["links"], replyTo?: string) =>
-  ({ type: "message", ...(replyTo === undefined ? {} : { replyToId: replyTo }), attachments: [teamsCard(text, links)] });
+const activity = (target: PlatformReplyTarget, text: string, links?: PlatformAnswer["links"], replyTo?: string) =>
+  ({ type: "message", ...(replyTo === undefined ? {} : { replyToId: replyTo }), attachments: [teamsCard(text, links, target.personalAgent)] });
 
 export function teamsRequests(botUserId?: string) {
   const request = (method: string, url: string, body: object): Sendable => ({
@@ -40,9 +41,9 @@ export function teamsRequests(botUserId?: string) {
     // Only a conversation an administrator named by hand can fail this: a mention's is built from a checked address.
     if (!at) return { kind: "unsupported", feature: target.thread === undefined ? "states" : "threads" };
     const activities = `${at.service}v3/conversations/${encodeURIComponent(at.id)}/activities`;
-    if (messageId !== undefined) return request("PUT", `${activities}/${encodeURIComponent(messageId)}`, activity(text, links));
-    if (target.thread !== undefined) return request("POST", `${activities}/${encodeURIComponent(target.thread)}`, activity(text, links, target.thread));
-    return request("POST", activities, activity(text, links));
+    if (messageId !== undefined) return request("PUT", `${activities}/${encodeURIComponent(messageId)}`, activity(target, text, links));
+    if (target.thread !== undefined) return request("POST", `${activities}/${encodeURIComponent(target.thread)}`, activity(target, text, links, target.thread));
+    return request("POST", activities, activity(target, text, links));
   }
 
   return {
@@ -70,7 +71,7 @@ export function teamsRequests(botUserId?: string) {
       }
       return { ...request("POST", `${at.service}v3/conversations`, { bot: { id: botUserId }, members: [{ id: speaker.user }],
         channelData: { tenant: { id: speaker.workspace } }, tenantId: speaker.workspace, isGroup: false }),
-      pending: JSON.stringify({ service: at.service, activity: activity(text) }) };
+      pending: JSON.stringify({ service: at.service, activity: activity(target, text) }) };
     },
 
     /** Get Single Member of the conversation, by the speaker's Entra object id, with the bot's bearer. */

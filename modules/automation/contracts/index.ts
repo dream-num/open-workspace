@@ -1,4 +1,5 @@
 import { CAPABILITY_ID, type CapabilityDefinition, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
+import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
 import { errorCodes, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { dstPolicySchema, instantSchema, localDateTimeSchema, timeZoneSchema, type DstPolicy, type Instant, type LocalDateTime, type TimeZoneId } from "@open-workspace/core/localization";
@@ -147,7 +148,9 @@ export interface FlowView {
    * An organization's flow (F3): it runs as this service account of the organization, which an administrator chose
    * when turning it on. `enabledBy` names the account; `by` is the administrator, recorded apart.
    */
-  service?: { id: string; name: string; by: { id: string; name: string }; at: number; taskOwner?: string; taskOwnerVersion: number };
+  service?: { id: string; name: string; face?: AgentFace; by: { id: string; name: string }; at: number; taskOwner?: string; taskOwnerVersion: number };
+  /** Present when this caller may propose a delivery using the active, governed report template. */
+  reportDelivery?: { senders: string[]; reviewer?: { id: string; name: string } };
 }
 
 export interface FlowDraftUpdate { id: string; expectedRevision: number; definition: FlowDocument }
@@ -165,7 +168,7 @@ export interface FlowFinding {
 export interface FlowVerification extends FlowRevision { findings: FlowFinding[] }
 
 export type FlowRunInput =
-  | { id: string; mode: "live"; input?: unknown }
+  | { id: string; mode: "live"; input?: unknown; reportProposal?: { service: string; revision: number } }
   | {
     id: string;
     mode: "test";
@@ -296,7 +299,8 @@ const flowView = shape({
   canEdit: { type: "boolean" }, shared: { type: "boolean" },
   lastRun: shape({ id, state: { enum: [...taskStates, "suppressed"] }, at: time }, ["id", "state", "at"]),
   schedule: flowSchedule,
-  service: shape({ id, name: text, by: person, at: time, taskOwner: id, taskOwnerVersion: integer }, ["id", "name", "by", "at", "taskOwnerVersion"]),
+  service: shape({ id, name: text, face: agentFaceSchema, by: person, at: time, taskOwner: id, taskOwnerVersion: integer }, ["id", "name", "by", "at", "taskOwnerVersion"]),
+  reportDelivery: shape({ senders: { type: "array", items: text }, reviewer: person }, ["senders"]),
 }, ["id", "name", "owner", "createdAt", "enabled", "definition", "draftRevision"]);
 
 const finding = shape({
@@ -440,6 +444,7 @@ export const flowOperations = {
     description: "Queues a run and returns its run and task ids. Use live for the active revision. Test requires a draft revision and accepts confirmedTasks for steps allowed to act for real. Either mode accepts input.",
     input: shape({
       id, mode: runMode, revision, input: { description: "The value passed to the flow as its input." },
+      reportProposal: shape({ service: id, revision }, ["service", "revision"]),
       confirmedTasks: { ...list(pointer), uniqueItems: true },
     }, ["id", "mode"]),
     output: runHandle,
@@ -491,9 +496,9 @@ export function checkFlowUpdate({ id, definition, expectedRevision, enabled }: R
   throw new WorkspaceError("invalid_input", "Give either id and enabled or a non-empty id, definition and expectedRevision.");
 }
 
-export function checkFlowRun({ mode, revision, confirmedTasks }: Record<string, unknown>): void {
+export function checkFlowRun({ mode, revision, confirmedTasks, reportProposal }: Record<string, unknown>): void {
   if (mode === "live" && revision === undefined && confirmedTasks === undefined) return;
-  if (mode === "test" && revision !== undefined) return;
+  if (mode === "test" && revision !== undefined && reportProposal === undefined) return;
   throw new WorkspaceError("invalid_input", "Test mode requires a revision. Revision and confirmedTasks are only valid in test mode.");
 }
 

@@ -345,16 +345,16 @@ export interface DocumentRunRow {
   event_id: string | null; correlation_id: string; task_id: string | null; actor: string; actor_id: string; reason: string | null; error: string | null; input: string | null; confirmed: string | null;
 }
 export const documentRunValues = (run: DocumentRun) => [run.id, run.flow, run.workspace, run.revision, run.mode, run.state, run.at, run.endedAt ?? null, run.event ?? null,
-  run.correlationId, run.task ?? null, JSON.stringify({ ...run.actor, ...(run.reviewActivation && { reviewActivation: run.reviewActivation }), ...(run.personalActivation && { personalActivation: run.personalActivation }) }), run.actor.id, run.reason ?? null, json(run.error), json(run.input), json(run.confirmed)];
+  run.correlationId, run.task ?? null, JSON.stringify({ ...run.actor, ...(run.reportProposer && { reportProposer: run.reportProposer }), ...(run.reviewActivation && { reviewActivation: run.reviewActivation }), ...(run.personalActivation && { personalActivation: run.personalActivation }) }), run.actor.id, run.reason ?? null, json(run.error), json(run.input), json(run.confirmed)];
 export const documentRunRow = (row: DocumentRunRow): DocumentRun => {
-  const { personalActivation, reviewActivation, ...actor } = JSON.parse(row.actor) as DocumentRun["actor"] & Pick<DocumentRun, "personalActivation" | "reviewActivation">;
+  const { personalActivation, reviewActivation, reportProposer, ...actor } = JSON.parse(row.actor) as DocumentRun["actor"] & Pick<DocumentRun, "personalActivation" | "reviewActivation" | "reportProposer">;
   const endedAt = number(row.ended_at);
   const error = parsed<DocumentRun["error"]>(row.error);
   const confirmed = parsed<string[]>(row.confirmed);
   return {
     id: row.id, flow: row.flow_id, workspace: row.workspace_id, revision: Number(row.revision), mode: row.mode as DocumentRun["mode"], state: row.state as DocumentRun["state"],
     at: Number(row.at), ...(endedAt !== undefined ? { endedAt } : {}), ...(row.event_id !== null ? { event: row.event_id } : {}), correlationId: row.correlation_id,
-    ...(row.task_id !== null ? { task: row.task_id } : {}), actor, ...(reviewActivation && { reviewActivation }), ...(personalActivation && { personalActivation }), ...(row.reason !== null ? { reason: row.reason } : {}), ...(error ? { error } : {}),
+    ...(row.task_id !== null ? { task: row.task_id } : {}), actor, ...(reportProposer && { reportProposer }), ...(reviewActivation && { reviewActivation }), ...(personalActivation && { personalActivation }), ...(row.reason !== null ? { reason: row.reason } : {}), ...(error ? { error } : {}),
     ...(row.input !== null ? { input: JSON.parse(row.input) } : {}), ...(confirmed ? { confirmed } : {}),
   };
 };

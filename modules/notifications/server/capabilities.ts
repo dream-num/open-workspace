@@ -1,3 +1,4 @@
+import { agentFaceSchema } from "@open-workspace/core/agent-face";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { PUSH_PAYLOAD_VERSION, pushServices, type DeviceRegistration } from "@open-workspace/core/notification";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -20,7 +21,7 @@ const notification = answer({
   id: { type: "string" }, app: { type: "string", description: "The app it comes from, such as chat or calendar." }, category: { type: "string" },
   title: { type: "string", description: "In the caller's language." }, body: { type: "string" }, link: { type: "string", description: "Where it leads, as an address after the workspace's origin." },
   resource: answer({ type: { type: "string" }, id: { type: "string" } }), actor: person, at: { type: "integer", description: "When it happened, in milliseconds since 1970." },
-  personalAgent: answer({ id: { type: "string" }, name: { type: "string" }, state: { type: "string", enum: ["waiting", "done", "blocked"] } }),
+  personalAgent: answer({ id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema, state: { type: "string", enum: ["waiting", "done", "blocked"] } }, ["id", "name", "state"]),
   readAt: { type: "integer" }, urgency: { type: "string", enum: ["normal", "high"] },
 }, ["id", "app", "category", "title", "at", "urgency"]);
 const unread = { type: "integer", description: "How many of the caller's notifications are unread, in all." };

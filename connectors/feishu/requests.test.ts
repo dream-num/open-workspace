@@ -84,6 +84,10 @@ test("files and addresses that are not HTTPS produce only an unsupported result"
 
 test("a private reply is the bot's own message to the speaker, on the speaker's service", () => {
   const speaker = { platform: "feishu", workspace: "test-tenant", user: "ou_test_speaker" };
+  const agent = { name: "Clover", image: "https://workspace.example.test/rocket.png" };
+  const marked = JSON.parse(sendable(privately({ ...target, personalAgent: agent }, speaker, "Done")).body);
+  assert.equal(marked.receive_id, speaker.user);
+  assert.deepEqual(JSON.parse(marked.content).header.title, { tag: "plain_text", content: agent.name });
   assert.deepEqual(privately(target, speaker, literal), { kind: "request", method: "POST", url: api + "?receive_id_type=open_id", authorization: "bearer", headers,
     body: JSON.stringify({ receive_id: "ou_test_speaker", msg_type: "interactive", content: card(literal) }) });
   for (const other of [{ ...speaker, platform: "lark" }, { ...speaker, platform: "slack" }, { ...speaker, user: " " }]) {

@@ -8,11 +8,11 @@ import { expandSeries, overrideOccurrence, parseRecurrence, splitSeries, type Ev
 import {
   epochMilliseconds, icalendarDstPolicy, instant, isInstant, isLocalDateTime, isPlainDate, localDateTime, localMilliseconds, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService,
 } from "@open-workspace/intl/time";
-import type { BusySource } from "@open-workspace/server-core/busy";
+import type { BusySource, BusyTime } from "@open-workspace/server-core/busy";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
-import { personalScheduling } from "./personal-scheduling.ts";
+import { personalOpenings, personalScheduling } from "./personal-scheduling.ts";
 import { schedulingCapability, type AvailabilityForScheduling } from "./scheduling.ts";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { atLeast, CALENDAR, DEFAULT_COLOR, FREE_BUSY, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
@@ -80,6 +80,8 @@ export function eventCapabilities(options: {
   repository: CalendarRepository; access: CalendarAccess; events: Events; time: ITimeService; memberships?: Memberships;
   /** Other modules' busy time, such as to-dos' planned blocks, asked for a person once their free and busy may be read. */
   busySources?: BusySource[];
+  personalTime?: BusyTime;
+  enabled?(workspace: string): Promise<boolean>;
   models?: () => ModelService | undefined;
   registry?: () => CapabilityRegistry | undefined;
   /** Telling invitees, each in their own language and zone (G7), where the notifications module is installed. */
@@ -370,7 +372,7 @@ export function eventCapabilities(options: {
     if (!calendar || !await access.level(context, calendar)) return;
     return availabilityData(repository, context, id, from, to, viewerZone, complete);
   }
-  async function availabilityData(store: CalendarRepository, context: ExecutionContext, id: string, from: number, to: number, viewerZone: TimeZoneId, complete: boolean) {
+  async function availabilityData(store: CalendarRepository, context: ExecutionContext, id: string, from: number, to: number, viewerZone: TimeZoneId, complete: boolean, excludeOwnTask?: string) {
     const person = primaryOwner(id), spans: [number, number][] = [];
     const hosted = await store.events(context.workspace, [id], from, to);
     const invited = complete && person ? await store.invitations(context.workspace, person, from, to) : [];
@@ -390,7 +392,7 @@ export function eventCapabilities(options: {
     }
     if (person) {
       for (const source of busySources) {
-        const found = await source.busy(context, [person], { from: instant(from), to: instant(to) }).catch(() => undefined);
+        const found = await source.busy(context, [person], { from: instant(from), to: instant(to), ...(excludeOwnTask && { excludeOwnTask }) }).catch(() => undefined);
         if (!found && complete) return;
         for (const span of found?.get(person) ?? []) spans.push([Math.max(from, epochMilliseconds(span.start)), Math.min(to, epochMilliseconds(span.end))]);
       }
@@ -408,6 +410,14 @@ export function eventCapabilities(options: {
     if (complete && hours && !rules) return;
     return { busy, hours, rules };
   }
+  if (options.personalTime) options.personalTime.taskOpenings = async (ctx, { from, to, zone, item, duration }) => {
+    if (options.enabled && !await options.enabled(ctx.workspace)) return;
+    if (ctx.actor.kind !== "person" || !memberships || !(await memberships.of(ctx.actor.id)).some(row => row.id === ctx.workspace)) return;
+    time.assertAuthoritative();
+    const data = await availabilityData(repository, ctx, primaryId(ctx.actor.id), from, to, zone, true, item);
+    if (!data) return;
+    return personalOpenings(time, from, to, zone, { busy: data.busy, rules: data.rules?.rules }, duration);
+  };
   async function createEvent(input: EventInput & { time: TimeInput }, context: ExecutionContext, guard?: (store: CalendarRepository) => Promise<boolean>) {
     const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
     const { time: when, defaults } = eventTime(input.time, context);

@@ -314,6 +314,7 @@ export function todoService(options: {
     for (const { record, level } of records) {
       const own = (stepsOf.get(record.id) ?? []).filter((step) => step.state !== "dismissed");
       const due = record.due && dueAt(record.due);
+      const latestRules = new Map(record.ruleChanges?.map(change => [change.rule, change]));
       const source = await sourceView(context, record, sources);
       shown.push({
         id: record.id, list: record.list, owner: personView(record.owner, known), title: record.title, ...(record.notes ? { notes: record.notes } : {}), state: record.state,
@@ -326,6 +327,8 @@ export function todoService(options: {
         related: record.related.map((id) => personView(id, known)), membersCanEdit: record.membersCanEdit,
         ...(record.assignedTo ? { assignedTo: personView(record.assignedTo, known) } : {}), ...(record.assignedBy ? { assignedBy: personView(record.assignedBy, known) } : {}),
         ...(source ? { source } : {}), ...(record.state === "pending" && record.meetingProposal?.changed && { sourceChanged: true }),
+        ...(latestRules.size > 0 && record.owner === context.actor.id && { ruleChanges: [...latestRules.values()].map(change => ({ rule: change.rule, agent: change.agent, at: instant(change.at),
+          canUndo: record.state === "open" && !(change.rule === "organizedMeeting" && record.agentWork) })) }),
         ...await options.agentWork?.view(context, record),
         createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
         ...(record.completedAt !== undefined ? { completedAt: instant(record.completedAt) } : {}), ...(record.completedBy ? { completedBy: record.completedBy } : {}),
@@ -415,6 +418,8 @@ export function todoService(options: {
         if (!next) invalid("This is the repetition's last occurrence: there is no next one to skip to.");
         const moved: TodoRecord = { ...current, due: next, ...shifted(current, current.due!, next), repeat: { ...current.repeat!, after: dueKey(current.due!) }, version: current.version + 1, updatedAt: stamp };
         delete moved.agentWork;
+        delete moved.ruleChanges;
+        delete moved.heldRules;
         await store.putTodo(moved);
         await publish(context, todoEvents.completed.type, moved, { skipped: true });
         return { item: moved };
@@ -437,6 +442,8 @@ export function todoService(options: {
         delete made.completedAt;
         delete made.completedBy;
         delete made.agentWork;
+        delete made.ruleChanges;
+        delete made.heldRules;
         await store.putTodo(made);
         // Its steps come along open, as titles to do again.
         let position = 0;
@@ -594,6 +601,8 @@ export function todoService(options: {
       const current = await store.todo(context.workspace, record.id);
       if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
       const next: TodoRecord = { ...current, ...(block ?? {}), version: current.version + 1, updatedAt: stamp };
+      next.ruleChanges = current.ruleChanges?.filter(change => change.rule !== "weeklyPlan");
+      if (remove && current.ruleChanges?.some(change => change.rule === "weeklyPlan")) next.heldRules = [...new Set([...(current.heldRules ?? []), "weeklyPlan" as const])];
       if (remove) { delete next.planned; delete next.plannedFrom; delete next.plannedTo; }
       await store.putTodo(next);
       await publish(context, remove ? todoEvents.unscheduled.type : todoEvents.scheduled.type, next);
@@ -638,7 +647,7 @@ export function todoService(options: {
         next.position = await positionIn(store, next);
         for (const step of await store.steps(context.workspace, current.id)) {
           const nextStep = { ...step, list: list.id, owner, version: step.version + 1, updatedAt: stamp };
-          if (owner !== step.owner) delete nextStep.agentWork;
+          if (owner !== step.owner) { delete nextStep.agentWork; delete nextStep.ruleChanges; delete nextStep.heldRules; }
           await store.putTodo(nextStep);
         }
       }
@@ -687,6 +696,8 @@ export function todoService(options: {
       if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
       const next: TodoRecord = { ...record, state: "pending", assignedTo: input.to, assignedBy: context.actor.id, related: record.related.filter((id) => id !== input.to), version: record.version + 1, updatedAt: stamp };
       delete next.agentWork;
+      delete next.ruleChanges;
+      delete next.heldRules;
       await store.putTodo(next);
       await publish(context, todoEvents.assigned.type, next, { to: input.to });
       if (notifications) {
@@ -897,6 +908,7 @@ export function todoService(options: {
         const spans = new Map<string, { start: Instant; end: Instant }[]>();
         const records = await repository.planned(context.workspace, people, epochMilliseconds(range.from), epochMilliseconds(range.to));
         for (const record of records) {
+          if (record.owner === context.actor.id && record.id === range.excludeOwnTask) continue;
           if (!record.busy || record.plannedFrom === undefined || record.plannedTo === undefined) continue;
           const list = spans.get(record.owner) ?? [];
           list.push({ start: instant(record.plannedFrom), end: instant(record.plannedTo) });

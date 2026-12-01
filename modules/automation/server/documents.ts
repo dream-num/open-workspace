@@ -1,4 +1,5 @@
 import type { TaskOwners } from "./task-owners.ts";
+import { isReportDelivery } from "./draft.ts";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
@@ -17,6 +18,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, type WorkspaceFile } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { agentCall } from "@open-workspace/server-core/agents";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ITimeService } from "@open-workspace/intl/time";
@@ -64,6 +66,7 @@ export interface DocumentOptions {
   time?: ITimeService;
   /** The organization's service accounts, which an organization's flow runs as (F3, decision 0056). */
   serviceAccounts?: ServiceAccounts;
+  senderAddresses?(workspace: string, service: string): Promise<string[]>;
   /** The longest a run waits at one step, in days (F3). */
   waitDays?(workspace: string): Promise<number>;
   chatStarter?: NonNullable<VerifyOptions["starter"]>;
@@ -77,6 +80,9 @@ export interface DocumentOptions {
 const shownActor = (actor: RunActor) => ({ id: actor.id, name: actor.name });
 
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
+
+const mayPropose = (context: ExecutionContext) => context.actor.kind === "person" && !!context.role && context.role !== "guest"
+  && !agentCall(context) && !context.taskId && !context.flowStep && context.channel !== "automation";
 
 /** A few lines a file list shows of a flow: its starter and its steps' names. */
 export function summaryOf(definition: FlowDocument) {
@@ -151,12 +157,20 @@ export function documentCapabilities(options: DocumentOptions) {
       flow.enabledBy?.kind === "service" ? options.serviceAccounts?.of(flow.enabledBy.id) : undefined,
     ]);
     const actor = service?.workspace === context.workspace && flow.enabledBy ? { ...flow.enabledBy, name: service.name } : flow.enabledBy;
+    let reportDelivery: FlowView["reportDelivery"];
+    if (flow.enabled && flow.service?.reviewActivation && flow.activeRevision !== undefined && service?.active && service.workspace === context.workspace && service.scopes?.includes("write") && mayPropose(context)) {
+      const active = flow.activeRevision === current.revision ? current.definition : (await repository.revision(context.workspace, flow.id, flow.activeRevision))?.definition;
+      if (active && isReportDelivery(active)) {
+        const review = await options.owners?.reportReviewer(flow);
+        if (review) reportDelivery = { senders: await options.senderAddresses?.(context.workspace, service.id) ?? [], ...review };
+      }
+    }
     return {
       id: flow.id, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: flow.enabled, definition, draftRevision: current.revision,
       ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(actor ? { enabledBy: shownActor(actor) } : {}),
-      ...(actor?.kind === "service" && flow.service ? { service: { id: actor.id, name: actor.name, by: flow.service.by, at: flow.service.at, taskOwnerVersion: flow.service.taskOwnerVersion ?? 0, ...(flow.service.taskOwner && { taskOwner: flow.service.taskOwner }) } } : {}),
+      ...(actor?.kind === "service" && flow.service ? { service: { id: actor.id, name: actor.name, ...(service?.workspace === context.workspace && service.agentProfile && { face: service.agentProfile.face }), by: flow.service.by, at: flow.service.at, taskOwnerVersion: flow.service.taskOwnerVersion ?? 0, ...(flow.service.taskOwner && { taskOwner: flow.service.taskOwner }) } } : {}),
       ...(flow.paused ? { paused: flow.paused } : {}), ...(flow.failing ? { failing: flow.failing } : {}),
-      canEdit, shared: flow.owner.id !== context.actor.id,
+      canEdit, shared: flow.owner.id !== context.actor.id, ...(reportDelivery && { reportDelivery }),
       ...(last ? { lastRun: { id: last.id, state: last.state, at: last.at } } : {}),
       ...(flow.schedule ? { schedule: scheduleView(flow) } : {}),
     };
@@ -398,21 +412,43 @@ export function documentCapabilities(options: DocumentOptions) {
     return [...runs, ...mine].sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map((run) => summary(run, flows.get(run.flow)));
   }
 
-  async function run(input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[] }, context: ExecutionContext) {
+  async function run(input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number } }, context: ExecutionContext) {
     checkFlowRun(input);
     const { flow, file } = input.mode === "test" ? await editable(context, input.id) : await visible(context, input.id);
     let revision: number;
     let definition: FlowDocument;
+    let reportProposer: string | undefined;
     if (input.mode === "live") {
       if (!flow.enabled || flow.activeRevision === undefined || !flow.enabledBy) throw new WorkspaceError("precondition_failed", `${file.name} is off. Turn it on first, or test it.`);
-      // A flow runs as whoever turned it on: only they start it, so nobody runs a flow with another person's access.
-      if (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id) {
+      revision = flow.activeRevision;
+      definition = (await repository.revision(context.workspace, flow.id, revision))!.definition;
+      // Only the prescribed report proposal can be started by another member under a service account.
+      const report = flow.enabledBy.kind === "service" && flow.service?.reviewActivation && isReportDelivery(definition);
+      if (report || input.reportProposal) {
+        if (!mayPropose(context)) throw new WorkspaceError("forbidden", "The employee must release this report for delivery in their own session.");
+        if (!report || (input.reportProposal && (input.reportProposal.service !== flow.enabledBy.id || input.reportProposal.revision !== revision)))
+          throw new WorkspaceError("precondition_failed", "The active report delivery changed. Review its organization agent and version again.");
+        const values = input.input as Record<string, unknown> | undefined;
+        const reviewed = typeof values?.report === "string" && /^(?:https?:\/\/[^/?#@\s]+)?\/d\/([\w.~-]+)\?review=([a-f0-9]{64})$/.exec(values.report);
+        if (!reviewed) throw new WorkspaceError("invalid_input", "Choose the reviewed version of a report.");
+        const [, id, expectedDigest] = reviewed;
+        if (!await documents().allowed(callerOf(context), id, "share"))
+          throw new WorkspaceError("forbidden", "You need sharing permission on this report to propose its delivery.");
+        const addresses = await options.senderAddresses?.(context.workspace, flow.enabledBy.id);
+        if (typeof values?.sender !== "string" || !addresses?.includes(values.sender.trim().toLowerCase()))
+          throw new WorkspaceError("forbidden", "Choose a sending address currently assigned to this organization agent.");
+        const { refusal } = await registry.check("office.doc.read", { id, expectedDigest }, context);
+        if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
+        const serviceCaller = callerOf({ workspace: context.workspace, requestId: context.requestId, channel: "automation",
+          actor: { id: flow.enabledBy.id, name: flow.enabledBy.name, kind: "service" }, role: "guest", scopes: ["read"] });
+        if (!await documents().allowed(serviceCaller, id, "read"))
+          throw new WorkspaceError("forbidden", "Give this organization agent viewer access to the report before requesting delivery.");
+        reportProposer = context.actor.id;
+      } else if (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id) {
         throw new WorkspaceError("forbidden", flow.enabledBy.kind === "service"
           ? `${file.name} is an organization's flow that runs as ${flow.enabledBy.name}: its administrators run it.`
           : `${file.name} runs as ${flow.enabledBy.name}, so only they can run it. Make a copy to run it as yourself.`);
       }
-      revision = flow.activeRevision;
-      definition = (await repository.revision(context.workspace, flow.id, revision))!.definition;
     } else {
       revision = input.revision!;
       definition = await at(context, flow, revision);
@@ -436,7 +472,7 @@ export function documentCapabilities(options: DocumentOptions) {
     const kept: DocumentRun = {
       id: randomUUID(), flow: flow.id, workspace: context.workspace, revision, mode: input.mode, state: "queued", at: Date.now(),
       correlationId: context.correlationId ?? context.requestId, actor: input.mode === "live" ? flow.enabledBy! : { id: context.actor.id, name: context.actor.name },
-      ...(workflowInput !== undefined ? { input: workflowInput } : {}), ...(input.confirmedTasks?.length ? { confirmed: input.confirmedTasks } : {}),
+      ...(reportProposer && { reviewActivation: flow.service!.reviewActivation, reportProposer }), ...(workflowInput !== undefined ? { input: workflowInput } : {}), ...(input.confirmedTasks?.length ? { confirmed: input.confirmedTasks } : {}),
     };
     const { run: started, task } = await runner.start(kept, context);
     return { run: started.id, task: task.id, state: task.state, ...(task.position !== undefined ? { position: task.position } : {}) };
@@ -523,10 +559,10 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       const { file } = await flows.editable(context, id);
       return flows.view(context, await flows.turnOff(id, context), file);
     }),
-    capability<{ id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[] }>({
+    capability<{ id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number } }>({
       ...command, id: ops.run.id, idempotent: false, input: ops.run.input, output: ops.run.output,
       acts: [{ act: "run_once", resource: "automation.flow", target: "id" }],
-      description: `${ops.run.description} A live run of a flow runs as whoever turned it on and only they may start one; a manual flow's input is checked against the values it asks for. Follow the run with automation.run.get.`,
+      description: `${ops.run.description} Members with sharing rights on a reviewed report may propose delivery through a shared report flow using reportProposal with its current service id and active revision. Its designated reviewer confirms the send. Follow the run with automation.run.get.`,
     }, (input, context) => flows.run(input, context)),
     capability<{ id: string }>({
       ...query, id: ops.getRun.id, input: ops.getRun.input, output: ops.getRun.output,

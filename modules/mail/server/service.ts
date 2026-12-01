@@ -136,6 +136,9 @@ function labelName(name: string) {
   return clean;
 }
 
+export const activeOrganizationSender = (binding: MailBindingRecord) =>
+  binding.provider === "stalwart" && binding.kind === "organization-sender" && binding.state === "active" && !!binding.senderGrant;
+
 export function createMail(deps: {
   settings: MailSettings;
   models?: Pick<ModelService, "generate" | "available">;
@@ -515,7 +518,7 @@ export function createMail(deps: {
       throw new WorkspaceError("forbidden", "Only a reviewed organization workflow may compose new mail from its own assigned address.");
     await configured(context);
     const bindings = await repository.bindings(context.workspace, context.actor.id);
-    const grant = bindings.find(row => row.provider === "stalwart" && row.kind === "organization-sender" && row.state === "active" && row.address === address)?.senderGrant;
+    const grant = bindings.find(row => activeOrganizationSender(row) && row.address === address)?.senderGrant;
     if (!grant)
       throw new WorkspaceError("forbidden", "This service account has no sending grant for that mailbox.");
     return { mailbox: { address, name: address, provider: "stalwart", kind: "personal", rights: { read: false, sendAs: true, manage: false } }, access: { address }, senderGrant: { grant, review } };

@@ -460,6 +460,12 @@ export function createFlowAgents(options: FlowAgentsOptions) {
     ({ kind: "person", name: "todos.item.delegate", id: item, resource: { workspace, type: "todos.item", id: item } });
   const todoAgent: PersonalTodoAgent = {
     author: (context, item) => actingFor(context, `todos.item:${item}`),
+    async forTaskRules(context) {
+      await ready(context, false);
+      const acting = await actingFor(context, context.correlationId ?? context.requestId);
+      await agents.prepare(acting);
+      return acting;
+    },
     async delivered(context, delivery) {
       await work.record(context, { capability: "office.document.create", effect: "write", outcome: "done", source: todoSource(context.workspace, delivery.item),
         run: delivery.run, title: delivery.title, input: { kind: "smartdoc", name: delivery.title }, output: { id: delivery.file },

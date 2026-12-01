@@ -1,10 +1,10 @@
-import type { Action, Role } from "@open-workspace/core/access";
+import { atLeast, type Action } from "@open-workspace/core/access";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
-import { REQUEST_RESOURCE, requestSchema } from "@open-workspace/core/request";
+import { deciderKey, REQUEST_RESOURCE, requestSchema } from "@open-workspace/core/request";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -59,11 +59,10 @@ export function driveAccessRequests({ repository, authorization, requests, membe
     }
   };
 
+  const managedDrives = async (context: ExecutionContext) => (await repository.teamDrives(context.workspace, context.actor.id))
+    .filter((drive) => drive.role === "manager" && !drive.removed && drive.trashedAt === undefined).map((drive) => drive.id);
   requests.registerManagers({
-    type: DRIVE_MANAGERS,
-    async managedBy(context) {
-      return (await repository.teamDrives(context.workspace, context.actor.id)).filter((drive) => drive.role === "manager" && !drive.removed && drive.trashedAt === undefined).map((drive) => drive.id);
-    },
+    type: DRIVE_MANAGERS, managedBy: managedDrives,
     async people(workspace, id) {
       return (await repository.teamDriveMembers(workspace, id)).filter((member) => member.role === "manager" && member.kind !== "service").map((member) => member.userId);
     },
@@ -85,15 +84,53 @@ export function driveAccessRequests({ repository, authorization, requests, membe
       const here = !memberships?.roles || (await memberships.roles(context.workspace, [file.owner])).has(file.owner);
       return { name: file.name, payload: { role }, route: here && file.owner !== context.actor.id ? [[{ kind: "person", id: file.owner }]] : [] };
     },
+    async withDecision(request, context, decision, change) {
+      if (!authorization.withGrantChanges) throw new WorkspaceError("not_configured", "Deciding file access requires transactional sharing.");
+      return authorization.withGrantChanges(async () => {
+        const deciders = request.route[request.stage];
+        const role = memberships?.roles ? (await memberships.roles(context.workspace, [context.actor.id])).get(context.actor.id) : context.role;
+        const administrator = role && deciders.includes(deciderKey({ kind: "administrators" })) && administers(role);
+        if (administrator && decision === "decline") return change();
+        const catalog = await repository.catalog(context.workspace);
+        const file = catalog.find(entry => entry.id === request.resource!.id);
+        if (decision === "approve" && (!file || file.source || isTrashed(catalog, file))) {
+          throw new WorkspaceError("precondition_failed", "The file is no longer available to share.");
+        }
+        if (administrator) return change();
+        if ((!memberships?.roles || role) && file) {
+          const drive = driveIdOf(catalog, file.id);
+          if (!drive && file.owner === context.actor.id && deciders.includes(deciderKey({ kind: "person", id: file.owner }))) return change();
+          if (drive && deciders.includes(deciderKey({ kind: "managers", type: DRIVE_MANAGERS, id: drive }))) {
+            if ((await managedDrives(context)).includes(drive)) return change();
+          }
+        }
+        throw new WorkspaceError("not_found", "There is no such request of yours, or to decide.");
+      });
+    },
     async approve(request, decider) {
-      const { role } = request.payload as { role: Role };
+      const { role } = request.payload as { role: Askable };
       const resource = fileRef(request.workspace, request.resource!.id);
-      const subject = { kind: "user" as const, id: request.asker.id };
+      const { id, name, kind } = request.asker;
+      if (kind !== "person" && kind !== "service" && kind !== "agent" && kind !== "system") {
+        throw new WorkspaceError("precondition_failed", "The requester is no longer available.");
+      }
+      const member = kind === "person" && memberships?.roles ? (await memberships.roles(request.workspace, [id])).get(id) : undefined;
+      if (kind === "person" && memberships?.roles && !member) throw new WorkspaceError("precondition_failed", "The requester is no longer an active member.");
+      const asker: ExecutionContext = { workspace: request.workspace, requestId: decider.requestId, channel: "automation", scopes: ["read"], actor: { id, name, kind }, role: kind === "service" ? "guest" : member };
+      try {
+        const current = await authorization.explain(asker, resource);
+        if (current.actions[actionOf[role]].allowed) return;
+        if (atLeast(current.role ?? undefined, role)) throw new WorkspaceError("precondition_failed", "The file's current sharing rules prevent the requested access.");
+      } catch (error) {
+        if (!isWorkspaceError(error) || error.code !== "not_found") throw error;
+      }
+      const subject = { kind: "user" as const, id };
       try {
         await authorization.grant(decider, resource, subject, role);
       } catch (error) {
         // An administrator the request reached shares what they have no role on, as Admin does (W13).
-        if (!isWorkspaceError(error) || (error.code !== "forbidden" && error.code !== "not_found") || !administers(decider.role)) throw error;
+        if (!isWorkspaceError(error) || (error.code !== "forbidden" && error.code !== "not_found")
+          || !administers(decider.role) || !request.route[request.stage].includes(deciderKey({ kind: "administrators" }))) throw error;
         await authorization.administerGrant(decider, resource, subject, role);
       }
     },

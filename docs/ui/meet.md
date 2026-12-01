@@ -161,7 +161,7 @@ Google's published desktop example shows an action list after Details. It uses a
 
 OWS opens an editable, pageless Univer Smart Doc from the private recording reader. Supported decisions and topics appear under Summary, proposed actions under Next steps, each with its transcript revision and original time range. The source recording and transcript remain in the permission-checked Meet reader. The desktop test uses a synthetic meeting for its Smart Doc capture.
 
-The action editor uses the workspace person picker and a calendar-date field in the same 960px desktop reader. A dated quotation sits above the editor and explicit **Use suggested date** and **Save changes** controls retain the date. The [production browser scenario](../../tests/meeting-minutes.spec.ts) picks a real member, saves the dates and reads them back in the downloaded Markdown on both databases. The Google sources above provide no equivalent measurements for this editor.
+The action editor uses the workspace person picker and a calendar-date field in the same 960px desktop reader. An action awaiting a person offers **Choose an owner** beside its recording citation. A dated quotation sits above the editor and explicit **Use suggested date** and **Save changes** controls retain the date. The [production browser scenario](../../tests/meeting-minutes.spec.ts) picks a real member, saves the dates and reads them back in the downloaded Markdown on both databases. The Google sources above provide no equivalent measurements for this editor.
 
 ## Attendance reports
 

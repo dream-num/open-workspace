@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { agentArtworkUrl } from "@open-workspace/core/agent-face";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { LocalizationContext } from "@open-workspace/core/localization";
@@ -290,8 +291,14 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       const unread = await repository.unread(context.workspace, stored.user);
       const ttl = await configuration.value<number>("notifications.push.ttlSeconds", placesOf(context.workspace)) ?? 2_419_200;
       const ends = stored.call?.expiresAt ?? stored.expiresAt;
+      const payload = payloadOf(stored, unread, view.actor && { id: view.actor.id, name: view.actor.name });
+      if (view.personalAgent) {
+        const { face, state } = view.personalAgent;
+        const image = face && agentArtworkUrl(options.origin?.(), face, state);
+        payload.personalAgent = { ...view.personalAgent, ...(image && { image }) };
+      }
       const message: PushMessage = {
-        ...notificationAlert(view), payload: payloadOf(stored, unread, view.actor && { id: view.actor.id, name: view.actor.name }),
+        ...notificationAlert(view), payload,
         urgency: stored.urgency, collapse: stored.call ? `call-${stored.call.id}` : stored.id, thread: stored.app, badge: unread,
         ttlSeconds: ends !== undefined ? Math.max(stored.call ? RING_FLOOR_SECONDS : 60, Math.min(ttl, Math.ceil((ends - now()) / 1000))) : ttl,
       };

@@ -136,6 +136,10 @@ Needs: AP1. [Decision 0069](../../docs/decisions/0069-agent-delegation-and-confi
 - [x] `copilot.activity.list`, `copilot.activity.undo` and `copilot.activity.undone` removed; the Agent page links to the agent's activity in My agents.
 - [x] A paused agent makes no call; what was undone in My agents leaves "Made by your agent".
 
+## WA3 meeting preparation
+
+WAT-07 uses an employee's own Calendar attendance, working hours and current agent permissions. The worker keeps a private receipt for each occurrence and its actual start. A rescheduled occurrence receives a fresh source-linked Smart Doc. [HTTP, MCP and both SQL engines](../../apps/api/src/meeting-prep.test.ts) cover source access and rescheduling. [The browser scenario](../../tests/meeting-prep.spec.ts) opens the private document from Calendar.
+
 ## WA4: The agent and flows
 
 Needs: WA2, F3. Decision [0033](../../docs/decisions/0033-flows-and-the-agent.md). With `modules/automation` (its PLAN.md, WA4).

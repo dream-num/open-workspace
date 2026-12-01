@@ -36,7 +36,7 @@ import { handleEvent, listenedTypes } from "./sources.ts";
 
 interface Push {
   service: PushService; token: string; title: string; body?: string; payload: PushPayload; voip?: boolean; silent?: boolean; topic?: string; type?: string;
-  priority?: number | string; collapse?: string; aps?: Record<string, unknown>; ttl?: string | number; category?: string;
+  priority?: number | string; collapse?: string; aps?: Record<string, unknown>; ttl?: string | number; category?: string; image?: string;
 }
 interface Setup { endpoints: Record<string, string>; values: Record<string, string>; secrets: Record<string, string> }
 
@@ -62,7 +62,7 @@ const mobile = (user: string) => as(user, { delegation: { client: "app", name: "
 const plain = (text: string | undefined) => (text ?? "").replace(/[\u202f\u00a0]/g, " ").replace(/\b0(\d:)/g, "$1");
 const reader = (uiLocale: string, timeZone: string): LocalizationContext => deriveContext({ uiLocale, formatLocale: uiLocale, timeZone }).context;
 
-async function setUp(options: { credentials?: boolean; beforeLocalization?(): Promise<void> } = {}) {
+async function setUp(options: { credentials?: boolean; beforeLocalization?(): Promise<void>; personalIdentity?: Parameters<typeof createNotifications>[0]["personalIdentity"] } = {}) {
   const clock = { now: Date.UTC(2026, 10, 23, 12, 0, 0) };
   const now = () => clock.now;
   const repository = memoryNotifications();
@@ -92,6 +92,7 @@ async function setUp(options: { credentials?: boolean; beforeLocalization?(): Pr
   const providers = [createApns(), createFcm(), createHuawei(), createHonor(), createXiaomi(), createOppo(), createVivo()];
   const service = createNotifications({
     repository, tasks, renderer, configuration, providers, events, memberships, identity: () => identity, endpoints: () => standIn.setup.endpoints, now,
+    ...(options.personalIdentity && { personalIdentity: options.personalIdentity, origin: () => "https://workspace.example.test" }),
     localization: { resolve: async ({ user }) => { await options.beforeLocalization?.(); return settings.get(user ?? "") ?? reader("en-US", "UTC"); }, defaultLanguage: async () => ({ key: "localization.uiLocale", source: "default" }) },
   });
   service.catalog("notifications", { "en-US": english, "zh-CN": chinese });
@@ -140,6 +141,35 @@ test("the events listened to are the mentions of any module, Chat's notification
   const declared = ["exchange.mention.created", "chat.mention.created", "chat.notification.created", "chat.message.created", "rtc.invitation.offered", "rtc.invitation.answered",
     "rtc.invitation.closed", "rtc.call.ended", "drive.file.created", "calendar.event.created"].map((type) => ({ type, version: 1, description: "", data: { type: "object" as const } }));
   assert.deepEqual(listenedTypes(declared), ["exchange.mention.created", "chat.mention.created", "chat.notification.created", "rtc.invitation.offered", "rtc.invitation.answered", "rtc.invitation.closed"]);
+});
+
+test("Apple and Google carry the recipient's chosen face and keep a human sender distinct", async t => {
+  const face = { shape: "rocket", color: "#337711", eyes: "#112233" } as const;
+  const { service, work, close } = await setUp({ personalIdentity: async (workspace, user) => {
+    assert.deepEqual([workspace, user], ["default", "bob"]);
+    return { id: "agent-bob", name: "Clover", face };
+  } });
+  t.after(close);
+  service.catalog("copilot", { "en-US": { "copilot.notify.conversation.work": "Your report is ready." } });
+  await service.register(mobile("bob"), iphone);
+  await service.register(mobile("bob"), pixel);
+  await service.notify(as("ada"), { recipients: ["bob"], app: "copilot", category: "message", key: "copilot.private:bob:report",
+    title: { id: "copilot.notify.conversation.work" }, link: "/#/chat/agent" });
+  await handleEvent(mention("bob"), service);
+  await work();
+  const sent = await pushes();
+  const owned = sent.filter(push => push.payload.app === "copilot");
+  assert.deepEqual(owned.map(push => push.service).sort(), ["apns", "fcm"]);
+  const image = "https://workspace.example.test/workspace-api/agent-faces/v1/rocket/337711/112233/done.png";
+  for (const push of owned) {
+    assert.equal(push.title, "Clover");
+    assert.deepEqual(push.payload.personalAgent, { id: "agent-bob", name: "Clover", face, state: "done", image });
+    if (push.service === "fcm") assert.equal(push.image, image);
+    else assert.equal(push.aps?.["mutable-content"], 1);
+  }
+  const human = sent.filter(push => push.payload.app !== "copilot");
+  assert.equal(human.length, 2);
+  assert.ok(human.every(push => !push.payload.personalAgent && !push.image));
 });
 
 test("a mention reaches a phone that is closed", async (context) => {

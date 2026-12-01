@@ -32,6 +32,7 @@ import { createPolicy, policySettings } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
 import { secretaryRoutines } from "./secretary.ts";
+import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
 import { BURST_MS, concerned, createWork, PROPOSAL, QUEUE, WAKE, WorkFailure, workSettings } from "./work.ts";
 import { createAgents } from "./workspace-agent.ts";
 
@@ -74,7 +75,7 @@ async function world(options: Options = {}) {
   const now = () => clock;
   const repository = memoryCopilot();
   const configRepository = memoryConfig();
-  const configuration = createConfiguration({ now, definitions: [...policySettings, ...workSettings], repository: configRepository, secrets: sealedSecrets(configRepository, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
+  const configuration = createConfiguration({ now, definitions: [...policySettings, ...workSettings, ...meetingPrepSettings], repository: configRepository, secrets: sealedSecrets(configRepository, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
   const definitions = Object.entries(tools).map(([id, effect]) => definitionOf(id, effect));
   for (const [resource, noun, key] of [["calendar.event", "calendar.event", "event"], ["todos.todo", "todos.item", "item"]]) {
     const create = definitions.find(entry => entry.id === noun + ".create")!;
@@ -362,6 +363,40 @@ test("a weekly Flow triggered during Friday's break delivers one report when wor
   assert.equal(documentsMade, 1);
   w.at("2026-11-27T18:00:00Z");
   assert.deepEqual(await trigger(), { scheduled: false });
+});
+
+test("WAT-07 prepares a meeting once, thirty minutes before it, only for an opted-in attendee", async t => {
+  const documents: Pick<Documents, "metadata"> = { metadata: async (caller, id) => caller.user === "ada" && id === "brief" ? { id, kind: "smartdoc", name: "Meeting preparation", mine: true } : undefined };
+  const w = await world({ documents, start: Date.parse("2026-12-03T09:00:00Z") });
+  const time = createTimeService({ clock: { now: () => instant(w.now) } });
+  const slot = { event: "meeting", recurrenceId: "Thursday", start: "2026-12-03T10:00:00.000Z" };
+  const original = { id: "meeting", title: "Acme", createdBy: "bob", attendees: [{ id: "ada" }], attachments: [] };
+  let files = 0;
+  w.registry.register([
+    { definition: definitionOf("calendar.event.list", "none"), run: async () => ({ occurrences: [{ ...slot, time: { kind: "instant" } }] }) },
+    { definition: definitionOf("calendar.event.get", "none"), run: async () => original },
+    { definition: definitionOf("office.document.create", "write"), run: async (input, context) => {
+      assert.equal(context.actor.id, "ada"); assert.equal(input.kind, "smartdoc"); files++; return { id: "brief" };
+    } },
+    ...meetingPreparation({ registry: w.registry, repository: w.repository, work: w.work, configuration: w.configuration, tasks: w.tasks, time, documents }),
+  ]);
+  const call = (id: string, input = {}, context = ada) => w.registry.execute("copilot.meetingprep." + id, input, context);
+  assert.deepEqual(await call("settings"), { enabled: false, allowed: true, version: 0 });
+  await call("configure", { enabled: true, expectedVersion: 0 });
+  await w.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  const jobs = (await w.waiting()).filter(task => task.kind === "copilot.meeting.prepare");
+  assert.deepEqual(jobs.map(task => task.runAfter), [Date.parse("2026-12-03T09:30:00Z")]);
+  assert.doesNotMatch(JSON.stringify(jobs[0].input), /Acme/);
+  await w.turn(); assert.equal(files, 0);
+  w.at("2026-12-03T09:30:00Z");
+  await t.waitFor(async () => { await w.turn(); assert.deepEqual(await call("get", slot), { file: "brief" }); });
+  assert.equal(files, 1);
+  assert.deepEqual(await call("get", slot, { ...ada, actor: { id: "bob", kind: "person", name: "Bob" } }), {});
+  original.attendees = [];
+  assert.deepEqual(await call("get", slot), {}, "removing the invite also removes the event's private link");
+  await w.configuration.change("copilot.allowMeetingPreparation", "organization", { organization: "acme" }, { value: false, expectedVersion: 0, actor: "admin" });
+  await assert.rejects(call("configure", { enabled: true, expectedVersion: 1 }), /administrator/);
+  assert.deepEqual(await call("configure", { enabled: false, expectedVersion: 1 }), { enabled: false, allowed: false, version: 2 });
 });
 
 test("a burst of events on one source is taken in one wake, and nobody's agent wakes for what it did itself (WSA-057)", async () => {

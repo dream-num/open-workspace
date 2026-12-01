@@ -13,6 +13,37 @@ import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
+test("the first Smart Doc loads the Linux formula binding without network diagnostics", {
+  skip: process.platform !== "linux" || process.env.UNIVER_NODE_SDK_RUNTIME_DIR_OVERRIDE !== undefined,
+}, async (context) => {
+  const { capability, person } = await accountsServer(context, { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+  const writer = await person("writer", "member");
+  const report = process.report;
+  assert.ok("excludeNetwork" in report);
+  const previous = report.excludeNetwork;
+  context.after(() => { report.excludeNetwork = previous; });
+  report.excludeNetwork = false;
+  const original = report.getReport.bind(report);
+  const probes: unknown[] = [];
+  const afterLoad: unknown[] = [];
+  context.mock.method(report, "getReport", (error?: Error) => {
+    probes.push(report.excludeNetwork);
+    queueMicrotask(() => afterLoad.push(report.excludeNetwork));
+    assert.equal(report.excludeNetwork, true, "libc detection must not resolve network interfaces");
+    return original(error);
+  });
+
+  const created = await capability("office.document.create", { kind: "smartdoc", name: "Cold start", text: "# Friday\n\nReady for review." }, writer);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  assert.deepEqual(probes, [true]);
+  assert.deepEqual(afterLoad, [false]);
+  assert.equal(report.excludeNetwork, false);
+  const read = await capability("office.doc.read", { id: created.body.id }, writer);
+  assert.equal(read.status, 200);
+  assert.match(read.body, /Ready for review\./);
+  assert.deepEqual(probes, [true]);
+});
+
 for (const database of ["sqlite", "postgres"] as const) {
   test(`queued document work recovers the original append when its SDK acknowledgement is lost (${database})`, async () => {
     const data = await mkdtemp(join(tmpdir(), "headless-office-"));

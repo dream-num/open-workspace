@@ -85,6 +85,10 @@ test("a later state or the answer updates the app's message in place, its button
 });
 
 test("a private message names the speaker as its only viewer, in the space and thread where they asked", () => {
+  const agent = { name: "Clover", image: "https://workspace.example.test/rocket.png" };
+  const marked = sendable(connector.private({ ...target, personalAgent: agent }, { platform: "googlechat", workspace: "test-domain", user: speaker }, "Done"));
+  assert.deepEqual(JSON.parse(marked.body).cardsV2[0].card.header, { title: agent.name, imageUrl: agent.image, imageAltText: agent.name });
+  assert.deepEqual(JSON.parse(marked.body).privateMessageViewer, { name: speaker });
   const request = sendable(connector.private(target, { platform: "googlechat", workspace: "test-domain", user: speaker }, "Link your account"));
   const body = JSON.parse(request.body);
   assert.deepEqual(body.privateMessageViewer, { name: speaker });

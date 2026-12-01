@@ -73,8 +73,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
     const evidence = [{ segmentId: "mic-1:0", transcriptRevision: source.revision, startMs: 1010, endMs: 1080 }];
     assert.deepEqual(minutes.structuredResult, [
       { kind: "topic", text: "Budget discussion", evidence },
-      { kind: "action", text: "Bring figures", suggestedDue: { phrase: "tomorrow", segmentId: "mic-1:0", date: "2026-03-08" }, evidence },
-      { kind: "action", text: "Review results", evidence },
+      { kind: "action", actionSlot: 0, text: "Bring figures", suggestedDue: { phrase: "tomorrow", segmentId: "mic-1:0", date: "2026-03-08" }, evidence },
+      { kind: "action", actionSlot: 1, text: "Review results", evidence },
     ]);
     assert.deepEqual((await app.database.work.tasks.get(summary))?.output, { summary });
     const calls = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; tools: string[]; responseFormat: { strict: boolean; schema: { properties: { items: { items: { required: string[]; properties: { segments: { items: { enum: string[] } }; due: { anyOf: { type: string }[] } } } } } } }; messages: { role: string; content: string }[] }[];

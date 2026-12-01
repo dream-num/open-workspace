@@ -86,12 +86,25 @@ export async function workingHours(registry: Pick<CapabilityRegistry, "execute" 
   return defaultHours(zone);
 }
 
-/** Check today's exceptions and holidays before a first-hour proposal interrupts the person. */
-export async function workingToday(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number) {
+/** The first working instant before a deadline, including the actual hours on holidays and exceptional days. */
+export async function nextWorkingBefore(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number, until: number) {
   const hours = await workingHours(registry, context, at, true);
-  if (!hours.calendar) return isWorking(hours, at);
-  const result = await registry.execute("calendar.businesscalendar.get", { id: hours.calendar }, context) as { rules: BusinessCalendarRules };
-  const local = localParts(at, result.rules.timeZone);
-  const day = dayStatus(result.rules, local.date);
-  return day.working && day.hours.some(segment => local.minute >= minutes(segment.start) && local.minute < minutes(segment.end));
+  const calendar = hours.calendar ? await registry.execute("calendar.businesscalendar.get", { id: hours.calendar }, context) as { rules: BusinessCalendarRules } : undefined;
+  const zone = calendar?.rules.timeZone ?? hours.timeZone;
+  let date: string | undefined;
+  let segments: WorkingHours["hours"] = [];
+  // Calendar segments have minute precision. Walking instants also visits both occurrences of a repeated local hour.
+  for (let candidate = at; candidate < until; candidate = (Math.floor(candidate / 60_000) + 1) * 60_000) {
+    const local = localParts(candidate, zone);
+    if (local.date !== date) {
+      date = local.date;
+      if (calendar) segments = dayStatus(calendar.rules, date).hours;
+      else segments = hours.workingDays.includes(local.weekDay) ? hours.hours : [];
+    }
+    if (segments.some(segment => local.minute >= minutes(segment.start) && local.minute < minutes(segment.end))) return candidate;
+  }
+}
+
+export async function workingToday(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number) {
+  return await nextWorkingBefore(registry, context, at, at + 1) === at;
 }

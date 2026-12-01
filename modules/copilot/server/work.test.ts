@@ -9,6 +9,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
+import type { CalendarException } from "@open-workspace/intl/business";
 import { DAILY_BUDGET_SETTING, type ProfileInEffect } from "@open-workspace/copilot-contracts";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createRequests } from "@open-workspace/server-core/requests";
@@ -64,7 +65,7 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; exceptions?: CalendarException[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
 
 async function world(options: Options = {}) {
   let clock = options.start ?? TUESDAY_10;
@@ -101,7 +102,7 @@ async function world(options: Options = {}) {
     async run(input, context) {
       const { id } = definition;
       if (id === "calendar.freebusy.query") return { calendars: [{ person: context.actor.id, workingHours: { calendar: "c", version: 1, ...options.calendar } }] };
-      if (id === "calendar.businesscalendar.get") return { rules: { ...options.calendar, holidays: options.holidays, exceptions: [] } };
+      if (id === "calendar.businesscalendar.get") return { rules: { ...options.calendar, holidays: options.holidays, exceptions: options.exceptions ?? [] } };
       if (id === "drive.file.update") options.star?.();
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
       if (context.actor.agent?.onItsOwn) ownWork.push(id);
@@ -211,7 +212,8 @@ test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050
 test("a tomorrow reminder follows the employee's local day and working hours and checks the task again on delivery (WAT-03)", async (t) => {
   const zone = "Pacific/Auckland";
   const w = await world({ start: Date.parse("2026-11-24T17:00:00Z"), timeZone: zone,
-    calendar: { timeZone: zone, workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "12:00" }] }, holidays: [] });
+    calendar: { timeZone: zone, workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "12:00" }] }, holidays: [],
+    exceptions: [{ date: "2026-11-25", working: true, hours: [{ start: "09:00", end: "10:01" }, { start: "10:04", end: "10:05" }] }] });
   const person = { ...ada, localization: { ...utc, timeZone: zone } };
   const task = (id: string) => ({ id, title: id, owner: { id: "ada" }, state: "open", due: { date: "2026-11-26", at: undefined as string | undefined } });
   const tasks = [task("Report"), task("Moved"), task("Finished"), task("Reassigned"), task("Shared")];
@@ -235,6 +237,13 @@ test("a tomorrow reminder follows the employee's local day and working hours and
   tasks[1].due.date = "2026-11-27";
   tasks[2].state = "done";
   tasks[3].owner.id = "bob";
+  w.at("2026-11-24T21:02:00Z");
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.deepEqual((await waiting()).map(job => job.runAfter), Array(4).fill(Date.parse("2026-11-24T21:04:00Z")));
+  });
+  assert.deepEqual((await read()).notices, [], "a queued reminder waits through the calendar exception's break");
+  w.at("2026-11-24T21:04:00Z");
   await t.waitFor(async () => {
     await w.turn();
     assert.equal((await waiting()).length, 0);

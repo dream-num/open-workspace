@@ -4,7 +4,7 @@ import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./dat
 
 export function postgresTodos(database: PostgresDatabase): TodoRepository {
   const store = todos(database, []);
-  const guarded = todos(database, ["access", "config", "drive", "identity", "meet", "minutes", "organization", "recording", "transcription"]);
+  const guarded = todos(database, ["access", "calendar", "config", "drive", "identity", "meet", "minutes", "organization", "recording", "transcription"]);
   return { ...store, proposeAtomically: change => guarded.atomically(inside => withTransactionReads(database, () => change(inside))) };
 }
 

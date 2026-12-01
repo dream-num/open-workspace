@@ -65,6 +65,15 @@ export const isAgentFace = (value: unknown): value is AgentFace => {
   return Boolean(face && typeof face === "object" && agentShapes.includes(face.shape) && AGENT_COLOR.test(face.color) && AGENT_COLOR.test(face.eyes));
 };
 
+export const agentArtworkPath = "/workspace-api/agent-faces/v1";
+
+/** An image service can fetch this still without receiving anyone's name, account, organization or access token. */
+export function agentArtworkUrl(origin: string | undefined, face: AgentFace, state: FaceState): string | undefined {
+  const base = origin && URL.parse(origin);
+  if (!base || base.protocol !== "https:" || base.username || base.password || !isAgentFace(face)) return;
+  return new URL(`${agentArtworkPath}/${face.shape}/${face.color.slice(1).toLowerCase()}/${face.eyes.slice(1).toLowerCase()}/${state}.png`, base.origin).href;
+}
+
 /** The personas the workspace ships: each a tone of writing, told to the model, which grants nothing (COP-06). */
 export const agentPersonas = {
   cheerful: "Cheerful: upbeat and encouraging, with short sentences and a light touch.",

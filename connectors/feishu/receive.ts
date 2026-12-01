@@ -114,6 +114,6 @@ export function readFeishu(delivery: PlatformDelivery, botUserId?: string, platf
   return { kind: "mention", mention: {
     installation, speaker: { platform, workspace, user: speaker }, text: named(text, mentions),
     // An answer is a reply to the message that asked, which also keeps it inside that message's topic.
-    conversation: message.chat_id, thread: message.message_id, deliveryId: message.message_id, sentAt,
+    conversation: message.chat_id, thread: message.message_id, deliveryId: message.message_id, sentAt, ...(message.chat_type === "p2p" && { directMessage: true }),
   } };
 }

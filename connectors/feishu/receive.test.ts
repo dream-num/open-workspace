@@ -43,7 +43,7 @@ test("the service an installation was made for names the speaker's platform", ()
 test("a message written to the bot directly is read without a mention", () => {
   const result = readFeishu(plain(withMessage({ chat_type: "p2p", content: JSON.stringify({ text: "hello" }), mentions: undefined })), botUserId);
   assert.deepEqual(result, { kind: "mention", mention: {
-    installation: appId, speaker, text: "hello", conversation: "oc_test_chat", thread: "om_test_message", deliveryId: "om_test_message", sentAt: 1800000000123,
+    installation: appId, speaker, text: "hello", conversation: "oc_test_chat", thread: "om_test_message", deliveryId: "om_test_message", sentAt: 1800000000123, directMessage: true,
   } });
 });
 

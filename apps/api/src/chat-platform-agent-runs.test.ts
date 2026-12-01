@@ -42,7 +42,8 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const logs: string[] = [];
   const calls: { request: AgentRunRequest; context: ExecutionContext }[] = [];
-  const messages: { method: string; channel: string; text: string; thread_ts?: string; ts?: string; user?: string }[] = [];
+  const messages: { method: string; channel: string; text: string; thread_ts?: string; ts?: string; user?: string;
+    blocks?: { type: string; elements: { type: string; image_url?: string; alt_text?: string }[] }[] }[] = [];
   const invitations = new Map<string, string>();
   let events!: Events, tasks!: Tasks, registry!: CapabilityRegistry;
   const fixtureModule: ServerModule = {
@@ -202,6 +203,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await report({ state: "completed", answer: as.actor.id + " answered " + request.prompt + " " + fileUrl });
     }, true);
     const ada = await ws.member("ada"), grace = await ws.member("grace");
+    const personal = await ws.capability("copilot.agent.get", {}, ada);
+    assert.equal((await ws.capability("copilot.agent.update", { expectedVersion: personal.body.version, name: "Clover (private)",
+      face: { shape: "rocket", color: "#553311", eyes: "#112233" } }, ada)).status, 200);
     const created = await ws.call("POST", routes.files, { name: "Fixture report", kind: "upload", parentId: null }, ada);
     assert.ok(created.status >= 200 && created.status < 300);
     const file: string = created.body.id;
@@ -242,6 +246,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(posts.length, 4);
     assert.ok(posts.every(post => post.thread_ts === thread));
     assert.ok(ws.messages.every(message => message.channel === mention.event.channel));
+    assert.doesNotMatch(JSON.stringify(ws.messages), /Clover|agent-faces|553311/);
     const firstStates = posts.filter(post => post.text === "Your Workspace Agent is queued.");
     assert.equal(firstStates.length, 2);
     for (const post of firstStates) {
@@ -274,23 +279,27 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: private platform notices resolve two same-named agents by their linked members after a rename`, async t => {
     const ws = await fixture(t, engine, async () => ({ reason: "no_model" }));
     const ada = await ws.member("ada"), grace = await ws.member("grace");
-    async function rename(who: Headers, name: string) {
+    async function rename(who: Headers, name: string, shape: string) {
       const profile = await ws.capability("copilot.agent.get", {}, who);
       assert.equal(profile.status, 200);
-      const changed = await ws.capability("copilot.agent.update", { expectedVersion: profile.body.version, name }, who);
+      const changed = await ws.capability("copilot.agent.update", { expectedVersion: profile.body.version, name, face: { shape, color: "#553311", eyes: "#112233" } }, who);
       assert.equal(changed.status, 200);
       return changed.body.id;
     }
-    assert.notEqual(await rename(ada, "Juniper"), await rename(grace, "Juniper"));
+    assert.notEqual(await rename(ada, "Juniper", "mug"), await rename(grace, "Juniper", "cat"));
     assert.equal((await ws.capability("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: 0 } } }, ada)).status, 200);
     await ws.handOver("ada", "first-owner");
     await ws.handOver("grace", "second-owner");
-    await rename(ada, "Clover $$ {url}");
+    await rename(ada, "Clover $$ {url}", "rocket");
     await ws.dispatch();
     await ws.done(2);
     assert.deepEqual(ws.messages.map(m => [m.user, m.method, m.text]).sort(), [
       ["ada-speaker", "/api/chat.postEphemeral", "Clover $$ {url}暂时不可用。"],
       ["grace-speaker", "/api/chat.postEphemeral", "Juniper is unavailable."],
+    ]);
+    assert.deepEqual(ws.messages.map(m => [m.user, m.blocks?.[0].elements[0]]).sort(), [
+      ["ada-speaker", { type: "image", image_url: origin + "/workspace-api/agent-faces/v1/rocket/553311/112233/blocked.png", alt_text: "Clover $$ {url}" }],
+      ["grace-speaker", { type: "image", image_url: origin + "/workspace-api/agent-faces/v1/cat/553311/112233/blocked.png", alt_text: "Juniper" }],
     ]);
   });
 

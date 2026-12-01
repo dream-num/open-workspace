@@ -305,6 +305,9 @@ importers:
       '@univerjs-pro/engine-formula':
         specifier: 1.6.0
         version: 1.6.0(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-formula-rust':
+        specifier: 1.6.0
+        version: 1.6.0(react@19.2.4)(rxjs@7.8.2)
       '@univerjs-pro/engine-shape':
         specifier: 1.6.0
         version: 1.6.0(react@19.2.4)(rxjs@7.8.2)

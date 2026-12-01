@@ -15,10 +15,26 @@ import type { FUniver } from "@univerjs/core/facade";
 
 interface Runtime { create: HeadlessUniverFactory; facade(univer: Awaited<ReturnType<HeadlessUniverFactory>>): FUniver }
 
+async function prepareLinuxFormulaBinding() {
+  if (process.platform !== "linux" || process.env.UNIVER_NODE_SDK_RUNTIME_DIR_OVERRIDE !== undefined) return;
+  const report = process.report;
+  if (!("excludeNetwork" in report)) return;
+  const { loadNativeBinding } = await import("@univerjs-pro/engine-formula-rust");
+  const previous = report.excludeNetwork;
+  try {
+    // The SDK synchronously selects the glibc or musl binary from the report header. Resolving interface
+    // addresses for that report can block the worker past its lease. Restore the setting before yielding.
+    report.excludeNetwork = true;
+    return loadNativeBinding();
+  } finally { report.excludeNetwork = previous; }
+}
+
 let loading: Promise<Runtime> | undefined;
 const runtime = (license: string) => loading ??= import("@univer-cli/headless-univer")
-  .then(({ createStandardHeadlessUniverFactory, createStandardHeadlessUniverFacade }): Runtime =>
-    ({ create: createStandardHeadlessUniverFactory({ license }), facade: createStandardHeadlessUniverFacade }))
+  .then(async ({ createStandardHeadlessUniverFactory, createStandardHeadlessUniverFacade }): Promise<Runtime> => {
+    await prepareLinuxFormulaBinding();
+    return { create: createStandardHeadlessUniverFactory({ license }), facade: createStandardHeadlessUniverFacade };
+  })
   .catch((error: unknown) => {
     loading = undefined;
     // A server whose packages predate these tools still starts; it says what is missing when one is called.

@@ -1,5 +1,7 @@
 // Copilot's messages in Simplified Chinese.
 export default {
+  "copilot.work.prepareMeetings": "在会议前 30 分钟准备我的私人会前文档",
+  "copilot.work.preparationDisabled": "管理员已停用会前准备。",
   "copilot.voiceMessage.play": "播放原始语音消息",
   "copilot.voiceMessage.failed": "无法播放这条录音。",
   "copilot.call.anotherTab": "另一个标签页正在通话。",

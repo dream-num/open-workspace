@@ -29,6 +29,7 @@ import { agentStep, finishAgentSetup } from "./setup.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { mailHistory } from "./mail-history.ts";
 import { secretaryRoutines } from "./secretary.ts";
+import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { CALLS } from "@open-workspace/server-core/calls";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
@@ -115,6 +116,7 @@ const settings: ServerConfigDefinition[] = [
   readAloudSetting,
   // The agent at work on its own (WA2). Each number is a published default an organization changes (AGENTS.md).
   ...workSettings,
+  ...meetingPrepSettings,
   // The skills people write (WA6): the organization's switch for its people's own.
   personalSkillsSetting,
   // The person's own rule of which flows' approvals their agent gives for them (WA4).
@@ -272,6 +274,7 @@ export const copilot: ServerModule = {
     work.attach(runs);
     work.define();
     const secretary = secretaryRoutines({ registry, repository, work, tasks, documents: services.find(DOCUMENTS), events, time });
+    const meetingPrep = meetingPreparation({ registry, repository, configuration, work, tasks, documents: services.find(DOCUMENTS), events, time, origin: config.url, localize: services.find(LOCALIZATION)?.resolve });
     // With flows (WA4): deciding when a flow runs, a flow's step, proposing flows, approvals by rule.
     const flows = createFlowAgents({ repository, registry, configuration, policy, agents, work, runs, events });
     services.provide(FLOW_AGENTS, flows.provider);
@@ -340,7 +343,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...meetingPrep, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

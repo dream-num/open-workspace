@@ -98,6 +98,15 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const [directory, setDirectory] = useState<Member[]>([]);
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState<Dialog>();
+  const openedEvent = useRef("");
+  useEffect(() => {
+    const query = new URLSearchParams(route.split("?")[1]);
+    const event = query.get("event"), start = query.get("start");
+    if (!event || !start) { openedEvent.current = ""; return; }
+    if (openedEvent.current === route) return;
+    const occurrence = occurrences.find(item => item.event === event && item.start === start && !item.hidden);
+    if (occurrence) { openedEvent.current = route; setDialog({ kind: "details", occurrence }); }
+  }, [route, occurrences]);
   const [snack, setSnack] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [mini, setMini] = useState(place.date);

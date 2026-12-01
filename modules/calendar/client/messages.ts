@@ -1,5 +1,6 @@
 // Calendar's messages in English, their source (ICU MessageFormat).
 export default {
+  "calendar.privateMeetingBrief": "Open my meeting brief",
   "calendar.suggestTime": "Suggest a time",
   "calendar.checkingTime": "Checking both calendars…",
   "calendar.suggestedTime": "{start} to {end}",

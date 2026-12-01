@@ -5,6 +5,7 @@ import { conversationRoute, documentRoute } from "@open-workspace/core/navigatio
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
+import { dayOf } from "./hours.ts";
 
 export interface BriefEvent {
   id: string; title: string; description?: string; createdBy: string; hidden?: boolean;
@@ -18,7 +19,7 @@ const labels = {
 };
 
 // Source text stays text when it is inserted into an editable Markdown document.
-const plain = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 600).replace(/[\\`*_{}\[\]()<>#!|~]/g, "\\$&");
+const plain = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 600).replace(/[\\`*_{}\[\]()<>#!|~:]/g, "\\$&");
 const segment = (id: string) => encodeURIComponent(id).replace(/[()]/g, c => c === "(" ? "%28" : "%29");
 type Source = { text: string; route: string };
 
@@ -29,19 +30,20 @@ export async function meetingMaterials(options: { registry: Pick<CapabilityRegis
   async function read<T>(id: string, input: object): Promise<T | undefined> {
     if (!available.has(id)) return;
     try { return await registry.execute(id, input, context) as T; } catch (error) {
-      if (!isWorkspaceError(error) || !["forbidden", "not_found", "not_enabled", "not_configured", "confirmation_required"].includes(error.code)) throw error;
+      if (!isWorkspaceError(error) || !["forbidden", "not_found", "not_enabled", "not_configured", "unavailable"].includes(error.code)) throw error;
     }
   }
   const sections: string[] = [];
-  const origin = options.origin?.replace(/\/$/, "") ?? "";
+  const prefix = options.origin ? options.origin.replace(/\/$/, "") + "/#" : "#";
   function section(name: string, items: Source[]) {
     if (!items.length) return;
-    sections.push("## " + name, ...items.slice(0, 12).map(item => "- " + plain(item.text) + " [" + words.source + "](" + origin + "/#" + item.route + ")"), "");
+    sections.push("## " + name, ...items.slice(0, 12).map(item => "- " + plain(item.text) + " [" + words.source + "](" + prefix + item.route + ")"), "");
   }
   const title = event.title.trim();
   const topic = title.split(/\s+/).filter(word => !/^(meeting|weekly|review|sync|the|with|about)$/i.test(word)).join(" ") || title;
   const related = (s: string) => !!topic && s.toLowerCase().includes(topic.toLowerCase());
-  section(words.agenda, [{ text: title + (event.description ? " — " + event.description : ""), route: "/calendar/day/" + start.slice(0, 10) + "?event=" + segment(event.id) + "&start=" + segment(start) }]);
+  const date = dayOf(Date.parse(start), context.localization?.timeZone ?? "UTC");
+  section(words.agenda, [{ text: title + (event.description ? " — " + event.description : ""), route: "/calendar/day/" + date + "?event=" + segment(event.id) + "&start=" + segment(start) }]);
   const tasks = await read<{ items: { id: string; title: string; state: string; source?: { type: string; id?: string; available: boolean } }[] }>("todos.item.list", { view: "open" });
   const summaries = new Set(event.attachments.filter(link => link.type === "minutes.summary").map(link => link.id));
   const actionItems = tasks?.items.filter(item => item.state === "open" && (related(item.title) || item.source?.id && summaries.has(item.source.id))) ?? [];
@@ -81,5 +83,5 @@ export async function meetingMaterials(options: { registry: Pick<CapabilityRegis
     }
     section(words.mail, mail);
   }
-  return { kind: "smartdoc", name: words.brief + " · " + title, text: ["# " + plain(title), start, "", ...sections].join("\n") };
+  return { kind: "smartdoc", name: words.brief + " · " + title, text: ["# " + plain(title), plain(start), "", ...sections].join("\n") };
 }

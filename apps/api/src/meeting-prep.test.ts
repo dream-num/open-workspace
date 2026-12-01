@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { MODELS } from "@open-workspace/server-core/models";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { copilotScenario } from "./copilot-testing.ts";
+import { installed } from "./modules.ts";
+import { accountsServer, type Headers } from "./testing.ts";
+
+copilotScenario("WAT-07 links a sourced private brief only from its attendee's own event view", async (t, db) => {
+  const fixture: ServerModule = { manifest: { id: "briefmodels", platform: 1, version: "1", requires: [MODELS] }, start(_, services) {
+    t.mock.method(services.get(MODELS), "available", async () => ({ state: "ready" }));
+    return {};
+  } };
+  const api = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    WORKSPACE_MODULES: "files,drive,office,organization,authorization,calendar,todos,localization,models,copilot,briefmodels" }, [...installed, fixture]);
+  const ada = await api.person("ada", "member"), bob = await api.person("bob", "owner");
+  async function call(who: Headers, id: string, input = {}) {
+    const result = await api.capability(id, input, who);
+    assert.equal(result.status, 200, id + ": " + JSON.stringify(result.body));
+    return result.body;
+  }
+  await call(ada, "copilot.agent.get");
+  await call(bob, "copilot.agent.get");
+  const zone = new Date().getUTCHours() < 12 ? "Asia/Tokyo" : "America/New_York";
+  await call(ada, "calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone: zone, workingDays: [1, 2, 3, 4, 5, 6, 7],
+    hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } });
+  const action = await call(ada, "todos.item.create", { title: "Acme estimate for Ada" });
+  await call(bob, "todos.item.create", { title: "Acme confidential acquisition" });
+  const hidden = await call(bob, "office.document.create", { kind: "doc", name: "Private Acme budget" });
+  const start = new Date(Date.now() + 15 * 60_000).toISOString(), end = new Date(Date.parse(start) + 45 * 60_000).toISOString();
+  const event = await call(bob, "calendar.event.create", { title: "Acme", time: { kind: "instant", start, end }, attendees: ["ada"], attachments: [{ type: "drive.file", id: hidden.id }] });
+  const listed = await call(ada, "calendar.event.list", { from: start, to: end });
+  const occurrence = listed.occurrences.find((item: { event: string }) => item.event === event.id);
+  const slot = { event: event.id, start: occurrence.start, recurrenceId: occurrence.recurrenceId };
+  assert.deepEqual(await call(ada, "copilot.meetingprep.get", slot), {});
+  await call(ada, "copilot.meetingprep.configure", { enabled: true, expectedVersion: 0 });
+  let file: string;
+  await t.waitFor(async () => {
+    file = (await call(ada, "copilot.meetingprep.get", slot)).file;
+    assert.ok(file, JSON.stringify((await call(ada, "workspace.task.list", { limit: 15 })).map((task: { kind: string; state: string; error?: unknown }) => [task.kind, task.state, task.error])));
+  }, { timeout: 20000 });
+  const read = await api.mcp("tools/call", { name: "office_doc_read", arguments: { id: file! } }, ada);
+  assert.ok(!read.body.result?.isError && JSON.stringify(read.body.result).includes("Acme estimate for Ada"));
+  const snapshot = await call(ada, "drive.file.read", { id: file! });
+  assert.ok(snapshot.includes(action.id), "the saved smart document retains its action-item link");
+  assert.doesNotMatch(snapshot, /confidential acquisition|Private Acme budget/);
+  assert.deepEqual(await call(bob, "copilot.meetingprep.get", slot), {});
+  assert.notEqual((await api.capability("office.doc.read", { id: file! }, bob)).status, 200);
+  assert.ok(!JSON.stringify((await call(bob, "calendar.event.get", { event: event.id })).attachments).includes(file!));
+});

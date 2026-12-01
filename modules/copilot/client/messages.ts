@@ -1,5 +1,7 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.work.prepareMeetings": "Prepare a private brief 30 minutes before my meetings",
+  "copilot.work.preparationDisabled": "An administrator has disabled meeting preparation.",
   "copilot.voiceMessage.play": "Play original voice message",
   "copilot.voiceMessage.failed": "The recording could not be played.",
   "copilot.call.anotherTab": "Another tab is using this call.",

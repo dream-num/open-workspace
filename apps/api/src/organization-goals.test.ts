@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { FlowDecision, FlowDiscover, FlowDocument, FlowRunView } from "@open-workspace/automation-server/flows";
+import { CHAT_REPOSITORY, type ChatRepository } from "@open-workspace/chat-server/repository";
+import { fileRef } from "@open-workspace/core/files";
 import type { KnowledgeAnswer } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { KNOWLEDGE_REPOSITORY, type KnowledgeRepository } from "@open-workspace/knowledge-server/repository";
+import { DOCUMENTS, type Documents } from "@open-workspace/server-core/documents";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
 import { accountsServer, bearer, turnOnWithDefaults } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employee addresses one signed message to the organization agent for review", async t => {
@@ -13,9 +19,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   const port = await matrix.listen(0);
   t.after(() => matrix.close());
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,exchange,knowledge,chat,notifications,automation,models,copilot",
+  let chat!: ChatRepository, documents!: Documents, knowledge!: KnowledgeRepository;
+  const observer: ServerModule = {
+    manifest: { id: "answerobserver", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [CHAT_REPOSITORY, DOCUMENTS, KNOWLEDGE_REPOSITORY] },
+    start(_host, services) {
+      chat = services.get(CHAT_REPOSITORY);
+      documents = services.get(DOCUMENTS);
+      knowledge = services.get(KNOWLEDGE_REPOSITORY);
+      return {};
+    },
+  };
+  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,exchange,knowledge,chat,notifications,automation,models,copilot,answerobserver",
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, observer]).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await site.person("ada", "owner"), reviewer = await site.person("bob", "member"), colleague = await site.person("carol", "member");
   const ok = async (id: string, input: object, who = admin) => {
     const out = await site.capability(id, input, who);
@@ -46,7 +62,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   const inFlight = "Lodestar deadline while the file is shared?";
   let reading = false;
   let finishReading!: () => void;
-  const heldAnswer = new Promise<void>(resolve => { finishReading = resolve; });
+  let heldAnswer = Promise.resolve();
   const model = await startModelStub({ async onChat(prompt: string) {
     if (prompt.includes(occupied)) { occupyingSlot = true; await hold; }
     if (prompt.includes(inFlight)) { reading = true; await heldAnswer; }
@@ -84,31 +100,53 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   assert.equal(agent?.name, "Atlas");
   assert.notEqual(agent.id, account.id);
   assert.deepEqual(await offers(other.id), []);
-  await t.test("the space agent cites shared files and a repeated question respects revocation", async () => {
+  await t.test("the space agent cites shared files and a repeated question respects revocation", async t => {
     await turnOnWithDefaults((id, args) => site.capability(id, args, admin), ["knowledge.answers"]);
     const subject = { kind: "user", id: account.id };
     const doc = async (name: string, text: string) => (await ok("office.document.create", { kind: "doc", name, text })).id as string;
     const shared = await doc("Weekly brief", "Lodestar reports are due Friday.");
-    const hidden = await doc("Private notes", "Lodestar private notes say Wednesday.");
+    // One restricted file occupies a full page of higher-ranked matches. It is readable by the service alone.
+    const hidden = await doc("Private notes", Array(100).fill("Lodestar Lodestar Lodestar private notes say Wednesday.").join("\n"));
     const elsewhere = await doc("Other room", "Lodestar in the other room says Monday.");
-    for (const file of [shared, elsewhere]) await ok("drive.access.grant", { id: file, subject, role: "viewer" });
+    for (const file of [shared, hidden, elsewhere]) await ok("drive.access.grant", { id: file, subject, role: "viewer" });
     await ok("chat.file.grant", { conversation: room.id, files: [shared], to: "conversation", role: "viewer" });
     await ok("chat.file.grant", { conversation: other.id, files: [elsewhere], to: "conversation", role: "viewer" });
     await ok("chat.message.send", { conversation: room.id, text: "Weekly attachments", files: [shared, hidden] });
     await ok("chat.message.send", { conversation: other.id, text: "Other room attachment", files: [elsewhere] });
     const until = Date.now() + 30_000;
-    while ((await ok("knowledge.search", { query: "Lodestar", module: "drive" })).passages.length < 3) {
+    const ranked = () => site.database.knowledge.search({ workspace: "default", words: ["lodestar"], module: "drive",
+      resources: [fileRef("default", shared), fileRef("default", hidden)], limit: 101 });
+    while ((await ranked()).length < 101) {
       assert.ok(Date.now() < until, "the files should reach the index"); await wait(60);
     }
+    assert.deepEqual((await ranked()).map(hit => hit.passage.resource.id), [...Array(100).fill(hidden), shared]);
     const question = { conversation: room.id, address: agent.id, question: "Lodestar?" };
     assert.notEqual((await site.capability("chat.agent.ask", { ...question, conversation: other.id }, colleague)).status, 200);
     assert.notEqual((await site.capability("chat.agent.ask", question, service)).status, 200);
     const phrases = async () => JSON.stringify(await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json());
+    await t.test("an unmatched question skips roster and Drive checks", async t => {
+      const members = t.mock.method(chat, "members");
+      const access = t.mock.method(documents, "allowed");
+      const before = await phrases();
+      assert.deepEqual(await ok("chat.agent.ask", { ...question, question: "Quasarunmatched?" }, colleague), { found: false, sources: [] });
+      assert.deepEqual({ rosters: members.mock.callCount(), fileChecks: access.mock.callCount() }, { rosters: 0, fileChecks: 0 });
+      assert.equal(await phrases(), before);
+    });
     const scripted = await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ found: true, answer: "Friday.", used: [1] }) }] }) });
     assert.ok(scripted.ok);
-    const answer: KnowledgeAnswer = await ok("chat.agent.ask", question, colleague);
-    assert.deepEqual([answer.answer, answer.sources.map(source => [source.resource.id, source.anchor.kind])], ["Friday.", [[shared, "paragraph"]]]);
+    await t.test("rank past a full page of inaccessible matches with one roster per check", async t => {
+      const rosters = t.mock.method(chat, "members");
+      const access = t.mock.method(documents, "allowed");
+      const search = t.mock.method(knowledge, "search");
+      const answer: KnowledgeAnswer = await ok("chat.agent.ask", question, colleague);
+      assert.deepEqual([answer.answer, answer.sources.map(source => [source.resource.id, source.anchor.kind])], ["Friday.", [[shared, "paragraph"]]]);
+      assert.deepEqual(search.mock.calls.map(call => Boolean(call.arguments[0].after)), [false, true]);
+      assert.equal(rosters.mock.callCount(), 3, "ranking, sending to the provider and returning the answer");
+      const checked = access.mock.calls.filter(call => call.arguments[1] === hidden).map(call => call.arguments[0].user);
+      assert.ok(checked.length);
+      assert.equal(checked.length, new Set(checked).size, "the inaccessible file is checked at most once per member despite its 100 passages");
+    });
     const before = await phrases();
     assert.ok(before.includes("Lodestar reports are due Friday."));
     for (const privateText of ["private notes say Wednesday", "other room says Monday"]) assert.ok(!before.includes(privateText));
@@ -121,14 +159,31 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     assert.deepEqual(await ok("chat.agent.ask", question, colleague), { found: false, sources: [] });
     assert.equal(await phrases(), before, "the model received no passages after either revocation");
     await ok("chat.file.grant", { conversation: room.id, files: [shared], to: "conversation", role: "viewer" });
-    const pending = site.capability("chat.agent.ask", { ...question, question: inFlight }, colleague);
-    try {
-      const untilRead = Date.now() + 5000;
-      while (!reading && Date.now() < untilRead) await wait(25);
-      assert.ok(reading, "the shared passage reached the provider");
-      await ok("drive.access.revoke", { id: shared, subject });
-    } finally { finishReading(); }
-    assert.notEqual((await pending).status, 200, "an answer in flight cannot return passages after revocation");
+    const queuedQuestion = "Lodestar deadline queued for the space?";
+    for (const losesAccess of [subject, { kind: "chat.conversation", id: room.id }]) {
+      reading = false;
+      heldAnswer = new Promise(resolve => { finishReading = resolve; });
+      const pending = site.capability("chat.agent.ask", { ...question, question: inFlight }, colleague);
+      let queued: ReturnType<typeof site.capability> | undefined;
+      try {
+        const untilRead = Date.now() + 5000;
+        while (!reading && Date.now() < untilRead) await wait(25);
+        assert.ok(reading, "the shared passage reached the provider");
+        if (losesAccess.kind === "chat.conversation") {
+          queued = site.capability("chat.agent.ask", { ...question, question: queuedQuestion }, colleague);
+          const waiting = () => site.database.work.tasks.list({ workspace: "default", queue: "models." + connection.id, states: ["queued"], limit: 1 });
+          const untilQueued = Date.now() + 5000;
+          while (!(await waiting()).length && Date.now() < untilQueued) await wait(25);
+          assert.ok((await waiting()).length, "the second question has selected passages and is waiting for a model slot");
+        }
+        await ok("drive.access.revoke", { id: shared, subject: losesAccess });
+      } finally { finishReading(); }
+      assert.notEqual((await pending).status, 200, "an answer cannot return passages the service or the audience lost");
+      if (queued) {
+        assert.notEqual((await queued).status, 200);
+        assert.ok(!(await phrases()).includes(queuedQuestion), "the queued question was refused before sending passages");
+      } else await ok("drive.access.grant", { id: shared, subject, role: "viewer" });
+    }
   });
   const goal = "Please summarize the private project brief in Drive.";
   const draft = "I can only read your addressed message. Please paste the information you want summarized.";

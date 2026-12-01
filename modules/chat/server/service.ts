@@ -108,6 +108,25 @@ export function createChat(deps: ChatDeps) {
     }
     return found;
   }
+  /** The active recipients for one check. A queued response or a later delivery must read the roster again. */
+  async function appAudience(workspace: string, conversation: StoredConversation) {
+    const users = (await repository.members(workspace, conversation.id)).filter(member => member.state === "active").map(member => member.user);
+    const roles = await rolesOf(workspace, users);
+    return {
+      within(audience: "organization" | string[]) {
+        return users.every(user => audience === "organization" ? roles.has(user) && roles.get(user) !== "guest" : audience.includes(user));
+      },
+      async readable(file: string) {
+        for (const user of users) {
+          const role = roles.get(user);
+          if (!role || !documents) return false;
+          const theirs: ExecutionContext = { workspace, role, actor: { id: user, name: user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
+          if (!await documents.allowed(callerOf(theirs), file, "read")) return false;
+        }
+        return true;
+      },
+    };
+  }
   async function peopleOf(workspace: string, users: string[]): Promise<Map<string, ChatPerson>> {
     const ids = [...new Set(users.filter(Boolean))];
     if (!ids.length) return new Map();
@@ -1514,20 +1533,13 @@ export function createChat(deps: ChatDeps) {
      * member who cannot open a file it was made from (CHAT-103). Nothing when every active member may read it.
      */
     async appOutside(workspace: string, conversation: StoredConversation, reach: { audience?: "organization" | string[]; files?: string[] }): Promise<{ kept: AnswerKept; message: string } | undefined> {
-      const members = (await repository.members(workspace, conversation.id)).filter((member) => member.state === "active");
-      const roles = await rolesOf(workspace, members.map((member) => member.user));
-      if (reach.audience !== undefined) {
-        const within = (user: string) => reach.audience === "organization" ? roles.has(user) && roles.get(user) !== "guest" : reach.audience!.includes(user);
-        if (members.some((member) => !within(member.user))) {
-          return { kept: "audience", message: reach.audience === "organization" ? "A guest is in this conversation, and the app may reply only to the organization's people."
-            : "Someone in this conversation is not among the people the app may reply to." };
-        }
+      const audience = await appAudience(workspace, conversation);
+      if (reach.audience !== undefined && !audience.within(reach.audience)) {
+        return { kept: "audience", message: reach.audience === "organization" ? "A guest is in this conversation, and the app may reply only to the organization's people."
+          : "Someone in this conversation is not among the people the app may reply to." };
       }
-      for (const file of [...new Set(reach.files ?? [])]) {
-        for (const member of members) {
-          const theirs: ExecutionContext = { workspace, role: roles.get(member.user), actor: { id: member.user, name: member.user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
-          if (!roles.has(member.user) || !documents || !await documents.allowed(callerOf(theirs), file, "read")) return { kept: "files", message: "Someone in this conversation cannot open a file the answer was made from." };
-        }
+      for (const file of new Set(reach.files)) {
+        if (!await audience.readable(file)) return { kept: "files", message: "Someone in this conversation cannot open a file the answer was made from." };
       }
     },
     async admitApp(input: ChatPostTarget) {
@@ -1545,6 +1557,7 @@ export function createChat(deps: ChatDeps) {
     projectSent,
     textOf,
     messageViews,
+    appAudience,
     within,
   };
   return service;

@@ -23,9 +23,15 @@ export interface PassageSources {
 
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
 
-/** The space owns its file list. Knowledge also checks every passage as the service account that answers. */
+/** Visible file cards limit the search. The current audience must also be able to read each selected file. */
+export interface SharedFileAccess {
+  files: ReadonlySet<string>;
+  readable(id: string): Promise<boolean>;
+}
+
+/** Knowledge requests fresh access before sending passages to a model and before returning its answer. */
 export interface SharedFileAnswers {
-  answer(question: string, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<Set<string>>, signal?: AbortSignal): Promise<KnowledgeAnswer>;
+  answer(question: string, service: ExecutionContext, shared: (candidates?: readonly string[]) => Promise<SharedFileAccess>, signal?: AbortSignal): Promise<KnowledgeAnswer>;
 }
 export const SHARED_FILE_ANSWERS = token<SharedFileAnswers>("knowledge.shared-file-answers", "answer from currently shared, readable files", "on-use");
 

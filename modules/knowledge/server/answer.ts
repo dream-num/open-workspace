@@ -41,16 +41,17 @@ export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>
     async answer(input: KnowledgeAnswerInput, context: ExecutionContext, signal?: AbortSignal, shared?: SharedFiles): Promise<KnowledgeAnswer> {
       const nothing: KnowledgeAnswer = { found: false, sources: [] };
       if (!models) return nothing;
-      const resources = shared && [...await shared()].map(id => fileRef(context.workspace, id));
+      const access = await shared?.();
       const { passages } = await index.search({ query: input.question, module: input.module, type: input.type, place: input.place, limit: input.limit ?? PASSAGES },
-        context, resources, shared && (async () => { await shared([]); }));
+        context, access && { resources: [...access.files].map(id => fileRef(context.workspace, id)), readable: access.readable,
+          authorize: async () => { await shared?.([]); } });
       // Nothing the caller may read speaks of it: said without asking a model, which would only guess.
       if (!passages.length) return nothing;
       // Both the model queue and a slow answer may outlive a share, a source revision or the space's agent.
       const authorize = shared && (async () => {
-        const files = await shared([...new Set(passages.map(p => p.resource.id))]);
+        const current = await shared([...new Set(passages.map(p => p.resource.id))]);
         for (const passage of passages) {
-          if (!files.has(passage.resource.id) || (await index.get(passage.id, context)).revision !== passage.revision)
+          if (!await current.readable(passage.resource.id) || (await index.get(passage.id, context)).revision !== passage.revision)
             throw new WorkspaceError("forbidden", "A source or its audience changed. Ask the question again.");
         }
       });

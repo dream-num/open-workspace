@@ -266,6 +266,26 @@ test("a tomorrow reminder follows the employee's local day and working hours and
   assert.deepEqual(w.calls, []);
 });
 
+test("a scheduled wake discovers tomorrow's to-do on an exceptional working Saturday", async t => {
+  const w = await world({ start: Date.parse("2026-11-27T18:00:00Z"), holidays: [],
+    calendar: { timeZone: "UTC", workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }] },
+    exceptions: [{ date: "2026-11-28", working: true, hours: [{ start: "10:04", end: "10:05" }] }] });
+  const todo = { id: "report", title: "Report", owner: { id: "ada" }, state: "open", due: { date: "2026-11-29" } };
+  w.registry.register([
+    { definition: definitionOf("todos.item.list", "none"), run: async () => ({ items: [todo] }) },
+    { definition: definitionOf("todos.item.get", "none"), run: async () => todo },
+  ]);
+  const opening = Date.parse("2026-11-28T10:04:00Z");
+  const planned = await w.work.plan(ada, w.now, true);
+  assert.ok(planned !== undefined && planned >= opening && planned < opening + 60_000);
+  w.at(planned);
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.deepEqual((await w.work.conversation.read(ada)).notices.map(entry => entry.todo), [{ id: todo.id, title: todo.title }]);
+  });
+  assert.equal(w.told.length, 1);
+});
+
 test("wakes keep to working hours, asked of the calendar when it is there, and are spread over the hour (WSA-014, WSA-057)", async () => {
   const plain = await world();
   plain.at("2026-11-24T20:00:00Z");

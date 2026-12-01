@@ -1,4 +1,5 @@
 import { dayStatus, type BusinessCalendarRules } from "@open-workspace/intl/business";
+import { epochMilliseconds, type ITimeService } from "@open-workspace/intl/time";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -17,6 +18,7 @@ export interface WorkingHours {
   hours: { start: string; end: string }[];
   source: "calendar" | "default";
   calendar?: string;
+  rules?: BusinessCalendarRules;
 }
 
 /** Google Calendar's working hours when a person set none: Monday to Friday, 9 am to 5 pm. */
@@ -24,8 +26,6 @@ export const defaultHours = (timeZone: string): WorkingHours => ({ timeZone, wor
 
 const FREEBUSY = "calendar.freebusy.query";
 const DAY = 24 * 60 * 60_000;
-/** How finely the next working minute is searched for. */
-const STEP = 5 * 60_000;
 const weekDays: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -46,18 +46,33 @@ export function localParts(at: number, timeZone: string): { weekDay: number; dat
 
 const minutes = (time: string) => { const [hour, minute] = time.split(":").map(Number); return hour * 60 + minute; };
 
+function dayHours(hours: WorkingHours, local: ReturnType<typeof localParts>) {
+  if (hours.rules) return dayStatus(hours.rules, local.date).hours;
+  return hours.workingDays.includes(local.weekDay) ? hours.hours : [];
+}
+const openAt = (segments: WorkingHours["hours"], minute: number) =>
+  segments.some(segment => minute >= minutes(segment.start) && minute < minutes(segment.end));
+
 export function isWorking(hours: WorkingHours, at: number): boolean {
-  const { weekDay, minute } = localParts(at, hours.timeZone);
-  return hours.workingDays.includes(weekDay) && hours.hours.some((segment) => minute >= minutes(segment.start) && minute < minutes(segment.end));
+  const local = localParts(at, hours.timeZone);
+  return openAt(dayHours(hours, local), local.minute);
 }
 
-/** The first instant at or after `at` inside working hours, within eight days; undefined for hours with no working time. */
-export function nextWorking(hours: WorkingHours, at: number): number | undefined {
-  if (!hours.workingDays.length || !hours.hours.length) return undefined;
-  const start = Math.ceil(at / STEP) * STEP;
-  if (isWorking(hours, at)) return at;
-  for (let candidate = start; candidate < at + 8 * DAY; candidate += STEP) if (isWorking(hours, candidate)) return candidate;
-  return undefined;
+/** Find the first working minute before the deadline. Walking instants visits both occurrences of a repeated local hour. */
+export function nextWorking(hours: WorkingHours, at: number, time: ITimeService, until = at + 8 * DAY): number | undefined {
+  let candidate = at;
+  while (candidate < until) {
+    const local = localParts(candidate, hours.timeZone);
+    const segments = dayHours(hours, local);
+    if (openAt(segments, local.minute)) return candidate;
+    const midnight = Math.min(until, epochMilliseconds(time.dayBounds(local.date, hours.timeZone).end));
+    if (segments.length) {
+      for (let minute = (Math.floor(candidate / 60_000) + 1) * 60_000; minute < midnight; minute += 60_000) {
+        if (openAt(segments, localParts(minute, hours.timeZone).minute)) return minute;
+      }
+    }
+    candidate = midnight;
+  }
 }
 
 /** The day an instant is in, in a zone, as YYYY-MM-DD: what a daily budget counts on. */
@@ -86,25 +101,15 @@ export async function workingHours(registry: Pick<CapabilityRegistry, "execute" 
   return defaultHours(zone);
 }
 
-/** The first working instant before a deadline, including the actual hours on holidays and exceptional days. */
-export async function nextWorkingBefore(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number, until: number) {
-  const hours = await workingHours(registry, context, at, true);
-  const calendar = hours.calendar ? await registry.execute("calendar.businesscalendar.get", { id: hours.calendar }, context) as { rules: BusinessCalendarRules } : undefined;
-  const zone = calendar?.rules.timeZone ?? hours.timeZone;
-  let date: string | undefined;
-  let segments: WorkingHours["hours"] = [];
-  // Calendar segments have minute precision. Walking instants also visits both occurrences of a repeated local hour.
-  for (let candidate = at; candidate < until; candidate = (Math.floor(candidate / 60_000) + 1) * 60_000) {
-    const local = localParts(candidate, zone);
-    if (local.date !== date) {
-      date = local.date;
-      if (calendar) segments = dayStatus(calendar.rules, date).hours;
-      else segments = hours.workingDays.includes(local.weekDay) ? hours.hours : [];
-    }
-    if (segments.some(segment => local.minute >= minutes(segment.start) && local.minute < minutes(segment.end))) return candidate;
-  }
+/** Load the applicable exceptions once for the wake or delivery choosing its next opening. */
+export async function effectiveWorkingHours(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number, requireCalendarAnswer = false): Promise<WorkingHours> {
+  const hours = await workingHours(registry, context, at, requireCalendarAnswer);
+  if (!hours.calendar) return hours;
+  if (!requireCalendarAnswer && !registry.definitions().some(entry => entry.id === "calendar.businesscalendar.get")) return hours;
+  const { rules } = await registry.execute("calendar.businesscalendar.get", { id: hours.calendar }, context) as { rules: BusinessCalendarRules };
+  return { ...hours, timeZone: rules.timeZone, rules };
 }
 
 export async function workingToday(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number) {
-  return await nextWorkingBefore(registry, context, at, at + 1) === at;
+  return isWorking(await effectiveWorkingHours(registry, context, at, true), at);
 }

@@ -9,7 +9,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
-import { localParts, nextWorking, workingHours, workingToday } from "./hours.ts";
+import { effectiveWorkingHours, isWorking, localParts, nextWorking } from "./hours.ts";
 import { currentFollowup, currentMail, extractFollowup, mailCandidates, type MailSource } from "./mail-followups.ts";
 import type { CopilotRepository } from "./repository.ts";
 import { weeklyReport, type ReportPeriod } from "./weekly-report.ts";
@@ -63,8 +63,9 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
     if (!activation) return { scheduled: false };
     const to = time.now();
     const stamp = epochMilliseconds(to);
-    if (await work.idle(context) || !await workingToday(registry, context, stamp)) return { scheduled: false };
-    const hours = await workingHours(registry, context, stamp, true);
+    if (await work.idle(context)) return { scheduled: false };
+    const hours = await effectiveWorkingHours(registry, context, stamp, true);
+    if (!isWorking(hours, stamp)) return { scheduled: false };
     const { date, weekDay } = localParts(stamp, hours.timeZone);
     if (kind === "weekly") {
       const week = addDays(date, 1 - weekDay);
@@ -83,10 +84,10 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
     if (await repository.activity(context.workspace, input.key)) return;
     if ((await ownFlow(context, input.flow))?.revision !== input.revision || await work.idle(context)) return { inactive: true };
     const stamp = epochMilliseconds(time.now());
-    if (!await workingToday(registry, context, stamp)) {
-      const hours = await workingHours(registry, context, stamp, true);
-      const next = nextWorking(hours, Date.parse(time.dayBounds(localParts(stamp, hours.timeZone).date, hours.timeZone).end));
-      if (next) throw new RetryLater("The secretary will resume in working hours.", next - stamp);
+    const hours = await effectiveWorkingHours(registry, context, stamp, true);
+    if (!isWorking(hours, stamp)) {
+      const next = nextWorking(hours, stamp, time);
+      if (next !== undefined) throw new RetryLater("The secretary will resume in working hours.", next - stamp);
       return;
     }
     const acting = await work.routineActor(context, "copilot.routine:" + input.key);

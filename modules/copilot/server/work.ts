@@ -29,7 +29,7 @@ import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstH
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { dayOf, isWorking, nextWorking, workingHours, workingToday } from "./hours.ts";
+import { dayOf, effectiveWorkingHours, isWorking, nextWorking, workingToday } from "./hours.ts";
 import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredNotice, StoredWork } from "./repository.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -497,10 +497,14 @@ export function createWork(options: WorkOptions) {
     const offset = hash(`${context.workspace}\n${person}`) % interval;
     let slot = Math.floor((from - offset) / interval) * interval + offset + interval;
     if (hoursKnown) {
-      const hours = await workingHours(registry, context, slot);
+      const hours = await effectiveWorkingHours(registry, context, slot);
       if (!isWorking(hours, slot)) {
-        const start = nextWorking(hours, slot);
-        slot = start === undefined ? from + DAY : start + (offset % Math.min(interval, 60 * MINUTE));
+        const start = nextWorking(hours, slot, time);
+        if (start === undefined) slot = from + DAY;
+        else {
+          const spread = start + (offset % Math.min(interval, 60 * MINUTE));
+          slot = isWorking(hours, spread) ? spread : start;
+        }
       }
     }
     await tasks.enqueue(WAKE, { person, reason: "schedule" }, context, { runAfter: slot, priority: "batch", idempotencyKey: `schedule:${person}:${slot}:${work.resumedAt ?? 0}`, maxAttempts: 24 });
@@ -675,8 +679,8 @@ export function createWork(options: WorkOptions) {
     }
     await resolve(workspace, person, "model:configuration");
     // Working hours are asked again now, not when the wake was planned (WSA-014).
-    const hours = await workingHours(registry, context, now());
-    if (input.reason !== "person" && !isWorking(hours, now())) {
+    const at = now();
+    if (input.reason !== "person" && !isWorking(await effectiveWorkingHours(registry, context, at), at)) {
       await plan(context, now(), true).catch(() => undefined);
       return { skipped: "Outside its person's working hours." };
     }
@@ -826,7 +830,7 @@ export function createWork(options: WorkOptions) {
     const work = await workOf(context.workspace, context.actor.id, zoneOf(context));
     const mode = await proactive(context);
     const idle = await idleBecause(context, work);
-    const hours = await workingHours(registry, context, now());
+    const hours = await effectiveWorkingHours(registry, context, now());
     const current = runs?.current(context.workspace, context.actor.id) ?? [];
     const working = isWorking(hours, now());
     const state: WorkState = idle?.state ?? (current.length ? "working" : working ? "idle" : "outsideHours");

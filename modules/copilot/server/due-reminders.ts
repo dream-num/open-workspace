@@ -4,7 +4,7 @@ import { isWorkspaceError } from "@open-workspace/core/errors";
 import { addDays, dateOf, epochMilliseconds, instant, type ITimeService, type Instant, type PlainDate } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import { nextWorkingBefore, workingToday } from "./hours.ts";
+import { effectiveWorkingHours, nextWorking, workingToday } from "./hours.ts";
 import type { Routine } from "./work.ts";
 import type { DueTodo } from "./repository.ts";
 
@@ -47,7 +47,7 @@ export function defineDueReminders(options: {
       const at = options.now();
       if (tomorrow(context, at) !== input.due.date || !await options.active(context)) return;
       const midnight = epochMilliseconds(time.dayBounds(input.due.date, zoneOf(context)).start);
-      const next = await nextWorkingBefore(registry, context, at, midnight);
+      const next = nextWorking(await effectiveWorkingHours(registry, context, at, true), at, time, midnight);
       if (next === undefined) return;
       if (next > at) throw new RetryLater("The reminder waits for the employee's working hours.", next - at);
       if (await currentDueTodo(registry, await options.acting(context), time, input.due)) {

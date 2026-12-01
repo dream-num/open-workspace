@@ -66,6 +66,29 @@ export function anchorActions(items: SummaryItem[], previous?: Pick<MeetingSumma
   return history;
 }
 
+/** A person's owner correction follows the same action through proofreading of other passages. */
+export function retainOwners(items: SummaryItem[], previous: SummaryItem[], before: TranscriptSegment[], after: TranscriptSegment[]) {
+  const unchanged = new Set<string>();
+  const original = new Map(before.map(segment => [segment.segmentId, segment]));
+  for (const segment of after) {
+    const old = original.get(segment.segmentId);
+    if (old && old.text === segment.text && old.speaker.confirmedUserId === segment.speaker.confirmedUserId) unchanged.add(segment.segmentId);
+  }
+  function unique(points: SummaryItem[]) {
+    const result = new Map<string, SummaryItem | undefined>();
+    for (const { point, evidence } of actions(points)) {
+      const key = JSON.stringify([evidence, point.text]);
+      result.set(key, result.has(key) ? undefined : point);
+    }
+    return result;
+  }
+  const earlier = unique(previous);
+  for (const [key, point] of unique(items)) {
+    const owner = earlier.get(key)?.assigneeId;
+    if (point && owner && point.evidence.every(cite => unchanged.has(cite.segmentId))) point.assigneeId = owner;
+  }
+}
+
 export function actionProposals(summary: MeetingSummary): MeetingActionProposal[] {
   return actions(summary.structuredResult).map(({ item, point, evidence, slot }) => {
     const id = "minutes-" + createHash("sha256").update(JSON.stringify([summary.transcriptRef.id, evidence, slot])).digest("hex");

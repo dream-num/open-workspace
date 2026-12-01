@@ -6,6 +6,8 @@ Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery 
 
 In the minutes reader, **Share meeting evidence** gives a selected employee viewer access to the full minutes, transcript and recording. The person sharing needs permission on all three. Selecting **Remove viewer access** withdraws the employee's direct viewer grants. Existing editor and manager roles are preserved.
 
+If speech recognition misses an employee's name, play the cited recording, select **Choose an owner** and save the employee on the action. An open proposal moves to that employee. Proofreading another passage and regenerating the same action preserves the choice and task. Changed action evidence or indistinguishable actions need a fresh review.
+
 | | |
 | --- | --- |
 | Work packages | R1, R7 |

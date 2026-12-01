@@ -11,7 +11,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
 import { meetingDay, suggestedDeadline } from "./deadline.ts";
-import { anchorActions, suggestedOwner, type QuotedName } from "./action-todos.ts";
+import { anchorActions, retainOwners, suggestedOwner, type QuotedName } from "./action-todos.ts";
 import { summaryMarkdown } from "./markdown.ts";
 import type { MeetingSummaryRecord, MeetingSummaryRepository } from "./repository.ts";
 
@@ -139,7 +139,8 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
         if (details.assigneeId === null) { delete point.assigneeId; delete point.suggestedOwner; }
         else if (details.assigneeId !== undefined) {
           const roles = await memberships?.roles?.(context.workspace, [details.assigneeId]);
-          if (!roles?.has(details.assigneeId)) throw new WorkspaceError("invalid_input", "Choose a current member of this organization.");
+          const role = roles?.get(details.assigneeId);
+          if (!role || role === "guest") throw new WorkspaceError("invalid_input", "Choose a current employee of this organization.");
           point.assigneeId = details.assigneeId;
         }
       }
@@ -190,8 +191,13 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       if (!answer.output || answer.toolCalls.length) throw new WorkspaceError("invalid_input", "The model did not return evidence-backed meeting notes.");
       const draft = answer.output as Draft;
       items = cite(draft, transcript, day, locale);
+      const previous = await store.previousSource(context.workspace, row.owner, resource.id, sourceRevision);
+      actionHistory = anchorActions(items, previous);
+      if (previous?.structuredResult.some(item => item.assigneeId)) {
+        const original = await reader.read(context, resource.id, previous.sourceRevision);
+        retainOwners(items, previous.structuredResult, original.transcript.segments, transcript.segments);
+      }
       if (search) {
-        actionHistory = anchorActions(items, await store.previousSource(context.workspace, row.owner, resource.id, sourceRevision));
         const found = new Map<string, PeopleSearchResult>();
         const segments = new Map(transcript.segments.map(segment => [segment.segmentId, segment]));
         for (const [index, point] of items.entries()) {

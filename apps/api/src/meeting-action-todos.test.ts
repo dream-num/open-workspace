@@ -124,6 +124,35 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
   assert.deepEqual([planned.planned.start.slice(0, 16), planned.due.date], ["2026-12-03T14:00", "2026-12-04"]);
   await ok("todos.item.complete", { item: planned.id }, bob);
   assert.deepEqual((await ok("todos.item.list", { view: "done" }, bob)).items.map((item: { id: string }) => item.id), [planned.id]);
+  // Correct the unnamed action after listening. A later correction on a different passage keeps the same recipient and task.
+  const selected = await ok("minutes.summary.get", generated);
+  const unassigned = selected.structuredResult[1];
+  await app.person("visitor", "guest");
+  const editOwner = { ...generated, expectedRevision: selected.revision, item: 1, text: unassigned.text };
+  assert.equal((await app.capability("minutes.summary.edit", { ...editOwner, assigneeId: "visitor" }, ada)).status, 400);
+  await ok("minutes.summary.edit", { ...editOwner, assigneeId: "grace" });
+  await t.waitFor(async () => assert.deepEqual((await pending(grace)).map((item: { id: string }) => item.id), [unassigned.todo]));
+  const before = await ok("transcription.transcript.get", second);
+  await ok("transcription.transcript.edit", { ...second, expectedRevision: before.revision, segmentId: "mic-1:2", text: "Ada will review the budget at one." });
+  await nextMeeting.script("gpt-4.1", { text: JSON.stringify(nextMeeting.notes) });
+  const revised = await ok("minutes.summary.generate", second);
+  await t.waitFor(async () => assert.equal((await ok("minutes.summary.get", revised)).state, "ready"), { timeout: 15000 });
+  const repaired = await ok("minutes.summary.get", revised);
+  assert.equal(repaired.structuredResult[1].assigneeId, "grace");
+  await ok("minutes.summary.propose", { ...revised, expectedRevision: repaired.revision });
+  assert.deepEqual((await pending(grace)).map((item: { id: string }) => item.id), [unassigned.todo]);
+  assert.ok(!(await pending(ada)).some((item: { id: string }) => item.id === unassigned.todo));
+  // A change to the cited words puts this action back up for review.
+  const reviewed = await ok("transcription.transcript.get", second);
+  await ok("transcription.transcript.edit", { ...second, expectedRevision: reviewed.revision, segmentId: "mic-1:1", text: "Our team will prepare the staffing forecast." });
+  await nextMeeting.script("gpt-4.1", { text: JSON.stringify(nextMeeting.notes) });
+  const changedSource = await ok("minutes.summary.generate", second);
+  await t.waitFor(async () => assert.equal((await ok("minutes.summary.get", changedSource)).state, "ready"), { timeout: 15000 });
+  const changed = await ok("minutes.summary.get", changedSource);
+  assert.equal(changed.structuredResult[1].assigneeId, undefined);
+  await ok("minutes.summary.propose", { ...changedSource, expectedRevision: changed.revision });
+  assert.deepEqual(await pending(grace), []);
+  assert.equal((await pending(ada)).filter((item: { id: string }) => item.id === unassigned.todo).length, 1);
   await ok("recording.recording.delete", { recording });
   assert.notEqual((await app.capability("minutes.summary.get", { summary }, bob)).status, 200);
 });

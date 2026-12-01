@@ -4,7 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
-import { REQUEST_RESOURCE, requestSchema } from "@open-workspace/core/request";
+import { deciderKey, REQUEST_RESOURCE, requestSchema } from "@open-workspace/core/request";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -84,6 +84,25 @@ export function driveAccessRequests({ repository, authorization, requests, membe
       // An owner who left decides nothing: the request goes on to the administrators at once (AGP-033).
       const here = !memberships?.roles || (await memberships.roles(context.workspace, [file.owner])).has(file.owner);
       return { name: file.name, payload: { role }, route: here && file.owner !== context.actor.id ? [[{ kind: "person", id: file.owner }]] : [] };
+    },
+    async withDecision(request, context, change) {
+      if (!authorization.withGrantChanges) throw new WorkspaceError("not_configured", "Deciding file access requires transactional sharing.");
+      return authorization.withGrantChanges(async () => {
+        const deciders = request.route[request.stage];
+        const role = memberships?.roles ? (await memberships.roles(context.workspace, [context.actor.id])).get(context.actor.id) : context.role;
+        if (role && deciders.includes(deciderKey({ kind: "administrators" })) && administers(role)) return change();
+        const catalog = await repository.catalog(context.workspace);
+        const file = catalog.find(entry => entry.id === request.resource!.id);
+        if (role && file && !file.source && !isTrashed(catalog, file)) {
+          const drive = driveIdOf(catalog, file.id);
+          if (!drive && file.owner === context.actor.id && deciders.includes(deciderKey({ kind: "person", id: file.owner }))) return change();
+          if (drive && deciders.includes(deciderKey({ kind: "managers", type: DRIVE_MANAGERS, id: drive }))) {
+            const drives = await repository.teamDrives(context.workspace, context.actor.id);
+            if (drives.some(entry => entry.id === drive && entry.role === "manager" && !entry.removed && entry.trashedAt === undefined)) return change();
+          }
+        }
+        throw new WorkspaceError("not_found", "There is no such request of yours, or to decide.");
+      });
     },
     async approve(request, decider) {
       const { role } = request.payload as { role: Role };

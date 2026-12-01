@@ -132,6 +132,7 @@
     "@univerjs-pro/docs-table-ui": "1.6.0",
     "@univerjs-pro/engine-chart": "1.6.0",
     "@univerjs-pro/engine-formula": "1.6.0",
+    "@univerjs-pro/engine-formula-rust": "1.6.0",
     "@univerjs-pro/engine-shape": "1.6.0",
     "@univerjs-pro/exchange-client": "1.6.0",
     "@univerjs-pro/exchange-node": "1.6.0",

@@ -9,7 +9,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
-import { localParts, nextWorking, workingHours, workingToday } from "./hours.ts";
+import { effectiveWorkingHours, isWorking, localParts, nextWorking } from "./hours.ts";
 import { currentFollowup, currentMail, extractFollowup, mailCandidates, type MailSource } from "./mail-followups.ts";
 import type { CopilotRepository } from "./repository.ts";
 import { weeklyReport, type ReportPeriod } from "./weekly-report.ts";
@@ -47,12 +47,12 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
     if (current.enabled && !current.service && current.enabledBy?.id === context.actor.id && current.activeRevision !== undefined)
       return { flow: file.id, revision: current.activeRevision };
   }
-  async function enqueue(context: ExecutionContext, input: Input) {
+  async function enqueue(context: ExecutionContext, input: Input, runAfter?: number) {
     if (await repository.activity(context.workspace, input.key)) return;
     if (!tasks) throw new WorkspaceError("not_configured", "Private secretary routines need a worker.");
     let key = input.key;
     for (;;) {
-      const queued = await tasks.enqueue(job, input, context, { priority: "batch", idempotencyKey: key });
+      const queued = await tasks.enqueue(job, input, context, { priority: "batch", idempotencyKey: key, runAfter });
       if (queued.state !== "done" || !(queued.output as { inactive?: boolean } | undefined)?.inactive) return;
       // The employee stopped an earlier activation before it acted. A fresh activation may claim the next slot.
       key = input.key + ":after:" + queued.id;
@@ -63,14 +63,18 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
     if (!activation) return { scheduled: false };
     const to = time.now();
     const stamp = epochMilliseconds(to);
-    if (await work.idle(context) || !await workingToday(registry, context, stamp)) return { scheduled: false };
-    const hours = await workingHours(registry, context, stamp, true);
+    if (await work.idle(context)) return { scheduled: false };
+    const hours = await effectiveWorkingHours(registry, context, stamp, true);
     const { date, weekDay } = localParts(stamp, hours.timeZone);
     if (kind === "weekly") {
+      const end = epochMilliseconds(time.dayBounds(date, hours.timeZone).end);
+      const opening = nextWorking(hours, stamp, time, end);
+      if (opening === undefined) return { scheduled: false };
       const week = addDays(date, 1 - weekDay);
       const period = { week, from: time.dayBounds(week, hours.timeZone).start, to };
-      await enqueue(context, { key: ownKey(context, "weekly", week), ...activation, kind, period });
+      await enqueue(context, { key: ownKey(context, "weekly", week), ...activation, kind, period }, opening);
     } else {
+      if (!isWorking(hours, stamp)) return { scheduled: false };
       const agent = await work.routineActor(context, context.correlationId ?? context.requestId);
       const from = time.dayBounds(addDays(date, 1 - days), hours.timeZone).start;
       await mailCandidates(registry, agent, epochMilliseconds(from), stamp + 1, source =>
@@ -83,10 +87,10 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
     if (await repository.activity(context.workspace, input.key)) return;
     if ((await ownFlow(context, input.flow))?.revision !== input.revision || await work.idle(context)) return { inactive: true };
     const stamp = epochMilliseconds(time.now());
-    if (!await workingToday(registry, context, stamp)) {
-      const hours = await workingHours(registry, context, stamp, true);
-      const next = nextWorking(hours, Date.parse(time.dayBounds(localParts(stamp, hours.timeZone).date, hours.timeZone).end));
-      if (next) throw new RetryLater("The secretary will resume in working hours.", next - stamp);
+    const hours = await effectiveWorkingHours(registry, context, stamp, true);
+    if (!isWorking(hours, stamp)) {
+      const next = nextWorking(hours, stamp, time);
+      if (next !== undefined) throw new RetryLater("The secretary will resume in working hours.", next - stamp);
       return;
     }
     const acting = await work.routineActor(context, "copilot.routine:" + input.key);

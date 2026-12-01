@@ -18,7 +18,7 @@ import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from
 
 export const gmailAbilities: MailAbilities = {
   sharedMailboxes: true, sendAs: false, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
-  drafts: true, labels: true, archive: true, trash: true, counts: true,
+  drafts: true, labels: true, archive: true, trash: true, counts: true, threadHistory: true,
 };
 export const gmailReasons: Partial<Record<keyof MailAbilities, string>> = {
   sendAs: "Sending as another address is set up in Gmail itself.",
@@ -170,7 +170,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
       const thread = await api<{ id: string; messages?: GmailMessage[] }>(workspace, access, `/threads/${encodeURIComponent(first.threadId)}?format=minimal`);
       const messages = await Promise.all((thread.messages ?? [first]).map(async (entry) => (await full(workspace, access, entry.id)).message));
       messages.sort((left, right) => left.receivedAt - right.receivedAt);
-      return { id: thread.id, subject: messages[0]?.subject ?? "", messages };
+      return { id: thread.id, subject: messages[0]?.subject ?? "", messages, historyComplete: Boolean(thread.messages?.length) };
     },
     async mark(workspace, access, messages, seen) {
       await api(workspace, access, "/messages/batchModify", {

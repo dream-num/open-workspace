@@ -381,6 +381,7 @@ export function createMail(deps: {
     const found = thread?.messages.find((message) => message.id === id);
     if (!found) throw new WorkspaceError("not_found", `The mailbox ${access.address} has no message ${id}.`);
     if (onlyLatest) {
+      if (!thread!.historyComplete) throw new WorkspaceError("unsupported", "The mailbox cannot verify an unanswered message without its complete conversation.");
       const latest = thread!.messages.findLast(message => !message.draft && !message.folders.includes("trash"));
       if (latest?.id !== id || !found.folders.includes("inbox")) {
         // A retry can see its own already delivered reply. The sending ledger still verifies the exact content.

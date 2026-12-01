@@ -88,5 +88,5 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
     addBusinessCalendarVersion: (entry) => addVersion.run(...businessCalendarVersionValues(entry)).changes > 0,
     businessCalendarVersion: (workspace, id, number) => { const row = version.get(workspace, id, number) as BusinessCalendarVersionRow | undefined; return row && businessCalendarVersionRow(row); },
     businessCalendarVersions: (workspace, id) => (versions.all(workspace, id) as BusinessCalendarVersionRow[]).map(businessCalendarVersionRow),
-  });
+  }, { readJoins: ["events", "invitations", "businessCalendar", "businessCalendarVersion"] });
 }

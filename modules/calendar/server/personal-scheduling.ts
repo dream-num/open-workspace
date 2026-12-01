@@ -15,6 +15,12 @@ const duration = { type: "integer", minimum: 1, maximum: 1440 } as const;
 const state = { type: "string", enum: ["suggested", "noOpening", "unavailable"] };
 const scope = (_input: unknown, ctx: ExecutionContext) => ({ targets: [{ workspace: ctx.workspace, type: CALENDAR, id: primaryId(ctx.actor.id) }], uses: [] });
 
+export function personalOpenings(time: ITimeService, from: number, to: number, zone: string, availability: AvailabilityForScheduling, duration: number) {
+  const rules: BusinessCalendarRules = availability.rules ?? { timeZone: zone, workingDays: [1, 2, 3, 4, 5],
+    hours: [{ start: "09:00:00", end: "17:00:00" }], holidays: [], exceptions: [] };
+  return openings(time, from, to, [{ busy: availability.busy, rules }], duration);
+}
+
 export function personalScheduling(time: ITimeService, read: Reader, reserve: Reserve): Capability[] {
   async function free(ctx: ExecutionContext, date: PlainDate, zone: string, minutes: number, store?: CalendarRepository) {
     time.assertAuthoritative();
@@ -22,10 +28,7 @@ export function personalScheduling(time: ITimeService, read: Reader, reserve: Re
     const from = epochMilliseconds(start), to = epochMilliseconds(end);
     const availability = await read(ctx, from, to, zone, store);
     if (!availability) return;
-    // Calendar's working-hours default also governs the personal agent until someone sets their own.
-    const rules: BusinessCalendarRules = availability.rules ?? { timeZone: zone, workingDays: [1, 2, 3, 4, 5],
-      hours: [{ start: "09:00:00", end: "17:00:00" }], holidays: [], exceptions: [] };
-    return openings(time, from, to, [{ busy: availability.busy, rules }], minutes * 60_000);
+    return personalOpenings(time, from, to, zone, availability, minutes * 60_000);
   }
   function zoneOf(ctx: ExecutionContext) {
     const zone = ctx.localization?.timeZone;

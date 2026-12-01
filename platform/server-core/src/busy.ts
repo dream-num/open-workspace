@@ -24,11 +24,13 @@ export interface BusySource {
    * The spans these people are busy for between two instants, by person id, in no order. The caller has already been
    * allowed to see these people's free and busy; the source answers for each, without anything that says what.
    */
-  busy(context: ExecutionContext, people: string[], range: { from: Instant; to: Instant }): Promise<Map<string, BusySpan[]>>;
+  busy(context: ExecutionContext, people: string[], range: { from: Instant; to: Instant; excludeOwnTask?: string }): Promise<Map<string, BusySpan[]>>;
 }
 
 export interface BusyTime {
   register(source: BusySource): void;
+  /** Working openings on the caller's primary calendar, omitting only their named task while replanning it. */
+  taskOpenings?(context: ExecutionContext, range: { from: number; to: number; zone: string; item: string; duration: number }): Promise<[number, number][] | undefined>;
 }
 
 /** The calendar module provides it. */

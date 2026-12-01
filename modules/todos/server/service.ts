@@ -897,6 +897,7 @@ export function todoService(options: {
         const spans = new Map<string, { start: Instant; end: Instant }[]>();
         const records = await repository.planned(context.workspace, people, epochMilliseconds(range.from), epochMilliseconds(range.to));
         for (const record of records) {
+          if (record.owner === context.actor.id && record.id === range.excludeOwnTask) continue;
           if (!record.busy || record.plannedFrom === undefined || record.plannedTo === undefined) continue;
           const list = spans.get(record.owner) ?? [];
           list.push({ start: instant(record.plannedFrom), end: instant(record.plannedTo) });

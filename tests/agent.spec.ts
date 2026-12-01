@@ -78,8 +78,10 @@ test("with proactive mode on, the launcher has an Agent entry under the agent's 
   const launcher = await openLauncher(page);
   const entry = launcher.getByRole("link", { name: agent.name, exact: true });
   await expect(entry).toBeVisible();
+  await expect(entry.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await entry.click();
   await expect(page).toHaveURL(/#\/agent$/);
+  await expect(page).toHaveTitle(`${agent.name} - Open Agent`);
   const main = agentPage(page);
   await expect(main.getByRole("heading", { level: 1, name: agent.label })).toBeVisible();
   for (const section of ["Now", "Waiting for you", "Activity", "Made by your agent", "Today's budget", "Settings"]) {
@@ -93,8 +95,14 @@ test("with proactive mode on, the launcher has an Agent entry under the agent's 
   await page.reload();
   await expect(main.getByText("Proactive mode off", { exact: true })).toBeVisible();
   const again = await openLauncher(page);
-  await expect(again.getByRole("link", { name: "Copilot", exact: true })).toBeVisible();
+  const chat = again.getByRole("link", { name: `Ask ${agent.name}`, exact: true });
+  await expect(chat.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await expect(again.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
+  await chat.click();
+  await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
+  const header = page.locator(".ph-logo");
+  await expect(header).toHaveAccessibleName(`Ask ${agent.name}`);
+  await expect(header.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await ownRule(request, "copilot.agentProactive", null);
 });
 

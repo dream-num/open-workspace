@@ -169,12 +169,13 @@ export function createAgents(options: AgentsOptions) {
         if (JSON.stringify(face) !== JSON.stringify(current.face)) { next.face = face; changed.push("face"); }
       }
       if (!changed.length) return view(current, context.actor.name);
-      // The account's name first, which the accounts module checks against the members' again.
-      if (changed.includes("name")) await accounts?.rename(context.workspace, current.id, next.name);
-      await repository.atomically(async (store) => {
+      const commit = (rename?: () => Promise<void>) => repository.atomically(async (store) => {
         if (!await store.putAgent(next, current.version)) throw new WorkspaceError("conflict", "The agent was changed meanwhile. Read it again.");
+        await rename?.();
         await events?.publish(context, agentProfileChanged, { agent: current.id, changed }, { subject: current.id });
       });
+      if (changed.includes("name") && accounts) await accounts.rename(context.workspace, current.id, next.name, commit);
+      else await commit();
       return view(next, context.actor.name);
     },
 

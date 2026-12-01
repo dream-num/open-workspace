@@ -1,4 +1,5 @@
 import type { AgentRuleView } from "@open-workspace/core/agent-activity";
+import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
@@ -45,7 +46,7 @@ export interface AgentWorkNote {
 
 export interface InsideAgentFeed {
   /** The person's existing agent, without starting its work or creating an agent for a reader. */
-  identity?(workspace: string, person: string): Promise<{ id: string; name: string } | undefined>;
+  identity?(workspace: string, person: string): Promise<{ id: string; name: string; face?: AgentFace } | undefined>;
   /** Where the person's agent stands in its work on its own, or nothing when they have none. */
   work(context: ExecutionContext): Promise<InsideAgentWork | undefined>;
   /** The rules in effect for the person's agent, each with the level that set it and whether it is locked (decision 0042, item 5). */

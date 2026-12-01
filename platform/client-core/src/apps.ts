@@ -151,6 +151,8 @@ export interface AppManifest {
   /** An app with a mark of its own draws it here; the others get a tile in their color with the icon on it. */
   Mark?: ComponentType<AppMarkProps>;
   Identity?: ComponentType<IdentityProps>;
+  /** A translated action label around the person's chosen name, such as "Ask {name}". */
+  namedLabel?: string;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
   /** A recorder that other apps can place in their composers. Retrying the same reviewed clip keeps its send id. */
@@ -159,7 +161,7 @@ export interface AppManifest {
     onSend(clip: { audio: string; mediaType: string }, id: string): Promise<void>;
   }>;
   /** Draws a supplied agent identity with the workspace's avatar engine. */
-  AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState }>;
+  AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState; still?: boolean }>;
   /** An entry the app offers on the company home to the current member. */
   companyHome?: ComponentType;
   /** A separate address for people outside the workspace. The page receives only its route and calls public APIs itself. */
@@ -299,6 +301,10 @@ export const panelLabel = (app: AppManifest, locale?: Locale) => translateText(`
 
 /** An app's name in `locale`. */
 export const appName = (app: AppManifest, locale?: Locale) => translateText(`${messagesOf(app)}.app.${app.id}.name`, app.name, locale);
+
+export function appIdentityName(app: AppManifest, identity: AppIdentity) {
+  return app.namedLabel ? translate(app.namedLabel, undefined, { name: identity.name }) : identity.name;
+}
 
 /** A template's name or subtitle in `locale`. */
 export function templateText(kind: Kind, template: KindTemplate, field: "name" | "subtitle", locale?: Locale) {

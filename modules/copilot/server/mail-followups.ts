@@ -11,8 +11,11 @@ export interface Followup extends MailSource { item: string; excerpt: string; re
 const normalize = (address: string) => address.trim().toLowerCase();
 
 async function personalMailboxes(registry: Registry, context: ExecutionContext) {
-  const { mailboxes } = await registry.execute("mail.mailbox.list", {}, context) as { mailboxes: { address: string; kind: string; rights: { read: boolean; sendAs: boolean }; state?: string }[] };
-  return mailboxes.filter(mailbox => mailbox.kind === "personal" && mailbox.rights.read && mailbox.state !== "reconnect");
+  const { mailboxes } = await registry.execute("mail.mailbox.list", {}, context) as { mailboxes: {
+    address: string; kind: string; rights: { read: boolean; sendAs: boolean }; state?: string; abilities?: { ability: string; available: boolean }[];
+  }[] };
+  return mailboxes.filter(mailbox => mailbox.kind === "personal" && mailbox.rights.read && mailbox.state !== "reconnect"
+    && mailbox.abilities?.some(entry => entry.ability === "threadHistory" && entry.available));
 }
 
 /** Search both sides once per schedule. A thread's newest delivered message is the only source of open work. */
@@ -42,7 +45,8 @@ export async function currentMail(registry: Registry, context: ExecutionContext,
   try {
     const mailbox = (await personalMailboxes(registry, context)).find(box => normalize(box.address) === normalize(source.mailbox));
     if (!mailbox) return;
-    const thread = await registry.execute("mail.thread.get", { mailbox: mailbox.address, message: source.message }, context) as { messages: Message[] };
+    const thread = await registry.execute("mail.thread.get", { mailbox: mailbox.address, message: source.message }, context) as { messages: Message[]; historyComplete?: boolean };
+    if (!thread.historyComplete) return;
     const latest = thread.messages.findLast(message => !message.draft && !message.folders.some(folder => ["drafts", "trash", "spam"].includes(folder)));
     if (!latest || latest.id !== source.message) return;
     const outgoing = latest.folders.includes("sent") && normalize(latest.from) === normalize(mailbox.address);

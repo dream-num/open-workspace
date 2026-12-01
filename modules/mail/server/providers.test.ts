@@ -231,6 +231,9 @@ test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, read and sent fro
   assert.match(sent.recipients[1].reply ?? "", /^550/);
   const sentFolder = await mail.search(grace, { mailbox: GRACE, folder: "sent" });
   assert.deepEqual(sentFolder.messages.map((message) => message.subject), ["Re: Quarterly plan"]);
+  await assert.rejects(mail.reply(grace, { mailbox: GRACE, message: inbox.messages[1].id, send: "guarded-imap-reply", text: "Another reply", ifUnanswered: true }),
+    (error: WorkspaceError) => error.code === "unsupported");
+  assert.equal((await mail.search(grace, { mailbox: GRACE, folder: "sent" })).total, 1);
   // The same send again answers the first outcome and sends nothing.
   assert.deepEqual(await mail.reply(grace, { mailbox: GRACE, message: inbox.messages[1].id, send: "imap-send-1", text: "Thanks!", cc: ["nobody@refused.test"] }), sent);
   assert.equal((await mail.search(grace, { mailbox: GRACE, folder: "sent" })).messages.length, 1);
@@ -335,6 +338,13 @@ test("MAT-07: a Microsoft 365 mailbox and a shared mailbox it gives, sent as whe
   assert.equal((await mail.search(ada, { mailbox: "team@contoso.test", text: "order", from: "customer" })).messages.length, 1);
   const thread = await mail.thread(ada, { mailbox: "team@contoso.test", message: inbox.messages[0].id });
   assert.equal(thread.messages[0].text, "Where is my order?");
+  assert.equal(thread.historyComplete, true);
+  const paged = microsoftProvider(accounts.credentials, { fetch: async (url, options) => {
+    const response = await fetch(url, options);
+    if (!new URL(String(url)).searchParams.get("$filter")?.startsWith("conversationId eq ")) return response;
+    return Response.json({ ...await response.json(), "@odata.nextLink": "https://graph.example.test/messages?page=2" });
+  } });
+  assert.equal((await paged.thread("default", { address: "team@contoso.test", via: "ada@contoso.test", owner: "ada" }, inbox.messages[0].id))?.historyComplete, false);
   // G7: Graph's sent date is an instant only, as Microsoft 365 declares (GLB-054).
   assert.deepEqual([typeof thread.messages[0].sent?.at, thread.messages[0].sent?.offset], ["number", undefined]);
   assert.deepEqual((await mail.mailboxes(ada)).find((entry) => entry.address === "team@contoso.test")?.regional, { sentDate: "instant", receivedDate: true, contentLanguage: false, storage: "provider" });

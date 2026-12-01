@@ -47,6 +47,8 @@ export interface AccessProvider {
    * resource's rules let nobody grant it.
    */
   route(context: ExecutionContext, resource: { type: string; id: string }, action: string): Promise<{ route: RequestRoute; name?: string; payload?: unknown } | undefined>;
+  /** Holds the current resource authority and its grants through the request's decision. */
+  withDecision?<T>(request: RequestRecord, decider: ExecutionContext, change: () => Promise<T>): Promise<T>;
   /** Gives what was asked, as the decider, by the resource's own sharing. A refusal leaves the request waiting. */
   approve(request: RequestRecord, decider: ExecutionContext): Promise<void>;
 }
@@ -656,26 +658,28 @@ export function createRequests(options: RequestsOptions): Requests {
           detail: { resolution: request.kind === "exception" ? "ask_admin" : "ask_resource_owner", request: { ...refOf(request) } }, retryable: false,
         });
       }
-      if (wanted === "approved" && request.kind === "access" && request.resource) {
-        const provider = accesses.get(request.resource.type);
-        if (!provider) throw new WorkspaceError("not_enabled", "The app that keeps this resource is not installed any more.");
-        await provider.approve(request, context);
-      }
+      const access = request.kind === "access" && request.resource ? accesses.get(request.resource.type) : undefined;
+      if (wanted === "approved" && request.kind === "access" && !access) throw new WorkspaceError("not_enabled", "The app that keeps this resource is not installed any more.");
       if (wanted === "approved" && personalReplyPreview(request) === null) {
         throw new WorkspaceError("precondition_failed", "The reply cannot be displayed in full. Open private Chat to shorten it and request approval again.");
       }
       if (wanted === "approved" && requiresReviewInput(request) && !await inputForDecision(request)) {
         throw new WorkspaceError("precondition_failed", "The full proposed action is unavailable. Open the request again, or ask the sender to submit a new request.");
       }
-      const ended = await repository.atomically(async (store) => {
+      const commit = () => repository.atomically(async (store) => {
         const run = reviewRun(request);
         const review = run ? await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id, true) : undefined;
         if (run && (!review || !review.approvers.includes(context.actor.id))) throw unknown();
         const by = { id: context.actor.id, name: context.actor.name, ...(review ? { taskReview: reviewBinding(review) } : {}) };
         const after = await store.end(id, { state: wanted, at: now(), by, ...(wanted === "declined" && reason?.trim() ? { reason: reason.trim() } : {}) });
-        if (after) await publish(context, wanted, after);
+        if (after) {
+          if (after.stage !== request.stage) throw unknown();
+          if (wanted === "approved") await access?.approve(after, context);
+          await publish(context, wanted, after);
+        }
         return after;
       });
+      const ended = access?.withDecision ? await access.withDecision(request, context, commit) : await commit();
       if (!ended) {
         // Only the same person repeating the same decision receives their earlier success.
         const now = (await repository.get(id))!;

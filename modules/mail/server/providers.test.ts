@@ -342,7 +342,8 @@ test("MAT-07: a Microsoft 365 mailbox and a shared mailbox it gives, sent as whe
   const paged = microsoftProvider(accounts.credentials, { fetch: async (url, options) => {
     const response = await fetch(url, options);
     if (!new URL(String(url)).searchParams.get("$filter")?.startsWith("conversationId eq ")) return response;
-    return Response.json({ ...await response.json(), "@odata.nextLink": "https://graph.example.test/messages?page=2" });
+    const page = await response.json() as { value: unknown[] };
+    return Response.json({ ...page, "@odata.nextLink": "https://graph.example.test/messages?page=2" });
   } });
   assert.equal((await paged.thread("default", { address: "team@contoso.test", via: "ada@contoso.test", owner: "ada" }, inbox.messages[0].id))?.historyComplete, false);
   // G7: Graph's sent date is an instant only, as Microsoft 365 declares (GLB-054).

@@ -10,6 +10,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import type { CalendarException } from "@open-workspace/intl/business";
+import { createTimeService, instant } from "@open-workspace/intl/time";
 import { DAILY_BUDGET_SETTING, type ProfileInEffect } from "@open-workspace/copilot-contracts";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createRequests } from "@open-workspace/server-core/requests";
@@ -30,6 +31,7 @@ import { memoryCopilot } from "./memory.ts";
 import { createPolicy, policySettings } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
+import { secretaryRoutines } from "./secretary.ts";
 import { BURST_MS, concerned, createWork, PROPOSAL, QUEUE, WAKE, WorkFailure, workSettings } from "./work.ts";
 import { createAgents } from "./workspace-agent.ts";
 
@@ -317,6 +319,35 @@ test("wakes keep to working hours, asked of the calendar when it is there, and a
     minutes.add(new Date(at!).getUTCMinutes());
   }
   assert.ok(minutes.size >= 20, `40 agents wake at ${minutes.size} different minutes`);
+});
+
+test("a weekly Flow triggered during Friday's break delivers one report when work resumes", async t => {
+  const documents: Pick<Documents, "metadata"> = { metadata: async (_caller, id) => ({ id, kind: id === "weekly-flow" ? "flow" : "doc", name: id, mine: true }) };
+  const w = await world({ documents, start: Date.parse("2026-11-27T15:00:00Z"), holidays: [],
+    calendar: { timeZone: "UTC", workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }] },
+    exceptions: [{ date: "2026-11-27", working: true, hours: [{ start: "09:00", end: "14:45" }, { start: "15:15", end: "17:00" }] }] });
+  const time = createTimeService({ clock: { now: () => instant(w.now) } });
+  let documentsMade = 0;
+  w.registry.register([
+    { definition: definitionOf("automation.flow.get", "none"), run: async () => ({ enabled: true, enabledBy: { id: "ada" }, activeRevision: 1 }) },
+    { definition: definitionOf("office.document.create", "write"), run: async () => { documentsMade++; return { id: "weekly-report" }; } },
+    ...secretaryRoutines({ registry: w.registry, repository: w.repository, work: w.work, tasks: w.tasks, documents, time }),
+  ]);
+  const trigger = () => w.registry.execute("copilot.routine.weekly", {}, { ...ada, channel: "automation", flowStep: { file: "weekly-flow" } });
+  assert.deepEqual(await trigger(), { scheduled: true });
+  await trigger();
+  await w.turn();
+  const opening = Date.parse("2026-11-27T15:15:00Z");
+  assert.deepEqual((await w.waiting()).filter(job => job.kind === "copilot.routine.prepare").map(job => job.runAfter), [opening]);
+  assert.equal(documentsMade, 0);
+  w.at(opening);
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.deepEqual((await w.work.conversation.read(ada)).notices.map(note => note.report?.id), ["weekly-report"]);
+  });
+  assert.equal(documentsMade, 1);
+  w.at("2026-11-27T18:00:00Z");
+  assert.deepEqual(await trigger(), { scheduled: false });
 });
 
 test("a burst of events on one source is taken in one wake, and nobody's agent wakes for what it did itself (WSA-057)", async () => {

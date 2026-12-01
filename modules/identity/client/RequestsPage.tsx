@@ -147,7 +147,6 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
 
   const reviewingMail = request?.mayDecide && request.kind === "confirmation" && request.capability === "mail.message.send";
   const mail = reviewingMail ? request.input : undefined;
-  const governedMail = reviewingMail && request.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
   const missingReply = !!request && personalReplyPreview(request) === null;
   return <main className="rq-page"><div className="rq-column">
     <a className="rq-back" href="#/requests"><ArrowLeft size={18}/>{t("identity.request.all")}</a>
@@ -156,7 +155,7 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
       <div className="rq-byline"><div className="rq-source"><span className="rq-caption">{t("identity.request.from")}</span>
         <header className="rq-actor"><RequestActor request={request} identity={identity}/></header></div><RequestState request={request} live/></div>
       <div className="rq-paper">
-        <RequestPreview request={request} mail={mail} governedMail={!!governedMail}/>
+        <RequestPreview request={request} mail={mail} reviewingMail={!!reviewingMail}/>
         <RequestDetails request={request}/>
       </div>
       {request.mayDecide && <section className="rq-decision" aria-label={t("identity.request.decision")}>
@@ -168,7 +167,7 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
         </details>}
           <div className="rq-actions">
             <button type="button" className="rq-secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.request.decline")}</button>
-            <button type="button" className="rq-primary" disabled={busy || missingReply || !!governedMail && !mail} onClick={() => void act("approve")}><Check size={18}/><UserText>{approveText(request, t)}</UserText></button>
+            <button type="button" className="rq-primary" disabled={busy || missingReply || !!reviewingMail && !mail} onClick={() => void act("approve")}><Check size={18}/><UserText>{approveText(request, t)}</UserText></button>
           </div>
         </div>
       </section>}

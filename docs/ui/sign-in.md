@@ -58,6 +58,8 @@ After signing in, the link from a notification opens the proposed action and the
 | The preview has 28 px side padding. Mail shows its envelope and full text. A file shows its name, the requester's message and the link available to the reviewer. | The same content has 18 px side padding. The decision follows it in reading order. |
 | One filled action states what approval does. The rule, reviewer and expiry are in **Approval details**. Declining takes one click, with an optional reason. | Controls are at least 44 px high for the two decisions. Returning to all requests is a text link above the title. |
 
+An email from a connected app goes through the same review as an email from an agent. When an older request has lost its full draft, the page explains how to request a fresh copy and keeps approval disabled. The reviewer can still decline.
+
 The [file access scenario](../../tests/requests.spec.ts) captures the list and review at both widths. The [mail scenario](../../tests/meeting-report-delivery.spec.ts) captures a pending send, exercises To, Cc and Bcc and checks the old reviewer's page after reassignment. The [organization identity scenario](../../tests/organization-request-identity.spec.ts) captures the configured agent on a calendar request.
 
 ## My agents

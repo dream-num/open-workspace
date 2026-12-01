@@ -423,7 +423,7 @@ export default {
   "identity.request.mail.noSubject": "(No subject)",
   "identity.request.mail.body": "Email body",
   "identity.request.mail.empty": "(Empty message)",
-  "identity.request.mail.unavailable": "Reload to read the proposed email before approving it.",
+  "identity.request.mail.unavailable": "The full email is unavailable. Reload this request. If the preview is still missing, ask the sender to submit it again.",
   "identity.request.decider.taskOwner": "The appointed task owner, or the current organization administrators if the position is vacant",
   "identity.request.fact.guests": "Guests",
   "identity.request.fact.attachments": "Attachments",

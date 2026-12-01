@@ -69,6 +69,9 @@ export interface RequestDraft {
   resource?: RequestRecord["resource"];
   shown?: RequestRecord["shown"];
   input?: RequestRecord["input"];
+  requiresReviewInput?: boolean;
+  /** Displayable fields too large for a list row. Stored and read only with the individual request. */
+  reviewInput?: Record<string, unknown>;
   plan?: RequestRecord["plan"];
   rule?: RequestRecord["rule"];
   message?: string;
@@ -86,6 +89,8 @@ export interface Requests {
   /** Notify current reviewers of still-pending requests after a manager assignment changes. */
   refreshManagers(workspace: string, type: string, id: string): Promise<void>;
   registerAccess(provider: AccessProvider): void;
+  /** This capability requires its displayable input to be available before a person can approve it. */
+  registerReviewInput(capability: string, project: (input: Record<string, unknown>) => Record<string, unknown> | undefined): void;
   /** Told of every request made, passed on and ended, after it is kept. A failure to tell fails nothing. */
   listen(listener: (news: RequestNews) => Promise<void>): void;
   /** Makes a request as the context's actor, or answers the waiting one with the same key. A task that asks waits for it. */
@@ -202,6 +207,7 @@ export function createRequests(options: RequestsOptions): Requests {
   const managers = new Map<string, ManagersProvider>();
   let actsOf: ((id: string) => Pick<CapabilityDefinition, "administrative"> | undefined) | undefined;
   const accesses = new Map<string, AccessProvider>();
+  const reviewInputs = new Map<string, (input: Record<string, unknown>) => Record<string, unknown> | undefined>();
   const listeners: ((news: RequestNews) => Promise<void>)[] = [];
   const lifeOf = async (workspace: string) => await options.lifeMs?.(workspace) ?? REQUEST_LIFE_DAYS * DAY_MS;
   const systemContext = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
@@ -210,6 +216,26 @@ export function createRequests(options: RequestsOptions): Requests {
     const data = request.payload;
     if (request.kind === "confirmation" && request.asker.kind === "service" && data && typeof data === "object"
         && "organizationReviewRun" in data && typeof data.organizationReviewRun === "string") return data.organizationReviewRun;
+  }
+  const requiresReviewInput = (request: RequestRecord) => request.requiresReviewInput
+    || (request.kind === "confirmation" && request.capability !== undefined && reviewInputs.has(request.capability));
+  async function inputForDecision(request: RequestRecord) {
+    const capability = request.capability;
+    if (!capability || request.kind !== "confirmation") return request.input;
+    const project = reviewInputs.get(capability);
+    if (request.input) return project ? project(request.input) : request.input;
+    if (request.requiresReviewInput) {
+      const stored = await repository.reviewInput(request.id);
+      if (stored) return stored;
+    }
+    const run = reviewRun(request);
+    if (run) {
+      const data = request.payload;
+      const key = data && typeof data === "object" && "reviewCall" in data && typeof data.reviewCall === "string" ? data.reviewCall : undefined;
+      const input = await options.taskReviewers?.()?.inputForReview?.(run, request.id, capability, key);
+      return input && project ? project(input) : input;
+    }
+    return undefined;
   }
   const reviewBinding = (review: OrganizationTaskReview) => JSON.stringify([review.flow, review.revision, review.version, review.owner ?? null]);
   async function canUseApproval(request: RequestRecord, transactional = false) {
@@ -255,7 +281,8 @@ export function createRequests(options: RequestsOptions): Requests {
 
   type Appearance = ReturnType<NonNullable<RequestsOptions["organizationAppearance"]>>;
   async function viewOf(request: RequestRecord, keys: string[], context: ExecutionContext, alone = false, appearances?: Map<string, Appearance>): Promise<WorkspaceRequest> {
-    const { key: _key, fingerprint: _fingerprint, route, lifeMs: _life, payload: _payload, app, resource, decidedBy, ...shown } = request;
+    const { key: _key, fingerprint: _fingerprint, route, lifeMs: _life, payload: _payload, requiresReviewInput: _needsInput, app, resource, decidedBy, ...shown } = request;
+    if (requiresReviewInput(request)) delete shown.input;
     if (request.asker.kind === "service" && options.organizationAppearance) {
       const reading = appearances?.get(request.asker.id) ?? options.organizationAppearance(request.workspace, request.asker.id);
       appearances?.set(request.asker.id, reading);
@@ -393,10 +420,14 @@ export function createRequests(options: RequestsOptions): Requests {
       if (accesses.has(provider.type)) throw new Error(`Two modules answer requests for access to ${provider.type}.`);
       accesses.set(provider.type, provider);
     },
+    registerReviewInput(capability, project) {
+      if (reviewInputs.has(capability)) throw new Error(`Two modules provide the approval preview for ${capability}.`);
+      reviewInputs.set(capability, project);
+    },
     listen(listener) { listeners.push(listener); },
 
     async ask(context, draft) {
-      const { route, after, ...rest } = draft;
+      const { route, after, reviewInput, ...rest } = draft;
       const at = Math.max(now(), after === undefined ? -Infinity : after + 1);
       const lifeMs = await lifeOf(context.workspace);
       const record: RequestRecord = {
@@ -407,7 +438,7 @@ export function createRequests(options: RequestsOptions): Requests {
         ...(context.taskId ? { task: context.taskId } : {}),
       };
       const kept = await repository.atomically(async (store) => {
-        const added = await store.add(record);
+        const added = await store.add(record, reviewInput);
         if (added.id === record.id) await publish(context, "created", added);
         return added;
       });
@@ -493,11 +524,13 @@ export function createRequests(options: RequestsOptions): Requests {
           : [[{ kind: "person", id: context.actor.id }]];
       const first = act.targets[0];
       const shown = act.resolved?.shown ?? shownOf(act.input);
-      const readable = kind === "confirmation" && JSON.stringify(act.input).length <= REQUEST_INPUT_MAX;
-      const reviewCall = !readable && run ? context.idempotencyKey : undefined;
+      const project = kind === "confirmation" ? reviewInputs.get(definition.id) : undefined;
+      const readable = kind === "confirmation" && !project && JSON.stringify(act.input).length <= REQUEST_INPUT_MAX;
+      const reviewCall = !readable && !project && run ? context.idempotencyKey : undefined;
       return service.ask(context, {
         kind, key, route, fingerprint, ...(run ? { payload: { organizationReviewRun: run, ...(reviewCall && { reviewCall }), ...(policyException && { policyException }) } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
         ...(message?.trim() ? { message: message.trim().slice(0, 1000) } : {}), ...(readable ? { input: act.input } : {}),
+        ...(project ? { requiresReviewInput: true, reviewInput: project(act.input) } : {}),
         ...(first ? { resource: { type: first.type, id: first.id } } : {}), ...(Object.keys(shown).length ? { shown } : {}),
       });
     },
@@ -578,13 +611,7 @@ export function createRequests(options: RequestsOptions): Requests {
     async get(context, id) {
       const { request, keys } = await visible(context, id);
       const view = await viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
-      const run = reviewRun(request);
-      if (view.mayDecide && run && !view.input && view.capability) {
-        const data = request.payload;
-        const callKey = data && typeof data === "object" && "reviewCall" in data && typeof data.reviewCall === "string" ? data.reviewCall : undefined;
-        const input = await options.taskReviewers?.()?.inputForReview?.(run, id, view.capability, callKey);
-        if (input) view.input = input;
-      }
+      if (view.mayDecide) view.input = await inputForDecision(request);
       return view;
     },
     async list(context, input) {
@@ -636,6 +663,9 @@ export function createRequests(options: RequestsOptions): Requests {
       }
       if (wanted === "approved" && personalReplyPreview(request) === null) {
         throw new WorkspaceError("precondition_failed", "The reply cannot be displayed in full. Open private Chat to shorten it and request approval again.");
+      }
+      if (wanted === "approved" && requiresReviewInput(request) && !await inputForDecision(request)) {
+        throw new WorkspaceError("precondition_failed", "The full proposed action is unavailable. Open the request again, or ask the sender to submit a new request.");
       }
       const ended = await repository.atomically(async (store) => {
         const run = reviewRun(request);

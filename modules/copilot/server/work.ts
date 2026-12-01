@@ -488,23 +488,24 @@ export function createWork(options: WorkOptions) {
   }
 
   // Planning the next wake: spread over the interval by the agent's own offset (WSA-057), inside working hours.
-  async function plan(context: ExecutionContext, from = now(), hoursKnown = false) {
+  async function plan(context: ExecutionContext, from = now(), afterWake = true) {
     if (!tasks) return undefined;
+    context.localization ??= await options.localize?.(subjectOf(context));
     const person = context.actor.id;
     const work = await workOf(context.workspace, person, zoneOf(context));
     if (work.stoppedAt !== undefined) return undefined;
     const interval = Math.max(5, await numberSetting(WAKE_MINUTES_SETTING, context, workDefaults.wakeMinutes)) * MINUTE;
     const offset = hash(`${context.workspace}\n${person}`) % interval;
     let slot = Math.floor((from - offset) / interval) * interval + offset + interval;
-    if (hoursKnown) {
-      const hours = await effectiveWorkingHours(registry, context, slot);
-      if (!isWorking(hours, slot)) {
-        const start = nextWorking(hours, slot, time);
-        if (start === undefined) slot = from + DAY;
-        else {
-          const spread = start + (offset % Math.min(interval, 60 * MINUTE));
-          slot = isWorking(hours, spread) ? spread : start;
-        }
+    const hours = await effectiveWorkingHours(registry, context, from);
+    const openNow = isWorking(hours, from);
+    if (!openNow || !isWorking(hours, slot) || (!afterWake && dayOf(slot, hours.timeZone) !== dayOf(from, hours.timeZone))) {
+      // A short opening can both begin and end before the next ordinary wake. A startup sweep can still use the current opening.
+      const start = nextWorking(hours, openNow && afterWake ? slot : from, time);
+      if (start === undefined) slot = from + DAY;
+      else {
+        const spread = start + (offset % Math.min(interval, 60 * MINUTE));
+        slot = dayOf(start, hours.timeZone) === dayOf(spread, hours.timeZone) && isWorking(hours, spread) ? spread : start;
       }
     }
     await tasks.enqueue(WAKE, { person, reason: "schedule" }, context, { runAfter: slot, priority: "batch", idempotencyKey: `schedule:${person}:${slot}:${work.resumedAt ?? 0}`, maxAttempts: 24 });
@@ -666,7 +667,7 @@ export function createWork(options: WorkOptions) {
     context.localization ??= await options.localize?.(subjectOf(context));
     const work = await workOf(workspace, person, zoneOf(context));
     const scheduled = input.reason === "schedule";
-    const next = async (hours = true) => scheduled ? plan(context, now(), hours).catch(() => undefined) : undefined;
+    const next = async () => scheduled ? plan(context).catch(() => undefined) : undefined;
     const idle = await idleBecause(context, work);
     if (idle) {
       // Not set up is said on the Agent page, not told to everyone: an organization may leave the feature off. Its agents
@@ -681,7 +682,7 @@ export function createWork(options: WorkOptions) {
     // Working hours are asked again now, not when the wake was planned (WSA-014).
     const at = now();
     if (input.reason !== "person" && !isWorking(await effectiveWorkingHours(registry, context, at), at)) {
-      await plan(context, now(), true).catch(() => undefined);
+      await plan(context).catch(() => undefined);
       return { skipped: "Outside its person's working hours." };
     }
     await changeWork(workspace, person, (current) => ({ ...current, lastWake: now() }), zoneOf(context));
@@ -1039,7 +1040,7 @@ export function createWork(options: WorkOptions) {
         return { ...rest, resumedAt: at };
       });
       await events?.publish(context, "copilot.agent.resumed", { agent: agent.id, person, by: context.actor.id }, { subject: agent.id });
-      if (person === context.actor.id) await plan(context, at, true).catch(() => undefined);
+      if (person === context.actor.id) await plan(context, at, false).catch(() => undefined);
       return { resumed: agent.id, at };
     },
 

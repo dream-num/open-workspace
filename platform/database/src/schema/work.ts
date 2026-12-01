@@ -178,8 +178,12 @@ export const workMigrations: Migration[] = [{
 }, {
   id: 307,
   name: "full request previews read only for individual decisions",
-  sqlite: "ALTER TABLE requests ADD COLUMN review_input TEXT;",
-  postgres: "ALTER TABLE requests ADD COLUMN review_input TEXT;",
+  sqlite: `ALTER TABLE requests ADD COLUMN review_input TEXT;
+    UPDATE requests SET body = json_set(body, '$.requiresReviewInput', json('true'))
+    WHERE kind = 'confirmation' AND json_extract(body, '$.capability') = 'mail.message.send';`,
+  postgres: `ALTER TABLE requests ADD COLUMN review_input TEXT;
+    UPDATE requests SET body = jsonb_set(body::jsonb, '{requiresReviewInput}', 'true'::jsonb)::text
+    WHERE kind = 'confirmation' AND body::jsonb->>'capability' = 'mail.message.send';`,
 }];
 
 function requests(big: string) {

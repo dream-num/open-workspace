@@ -223,11 +223,11 @@ export function createRequests(options: RequestsOptions): Requests {
     const capability = request.capability;
     if (!capability || request.kind !== "confirmation") return request.input;
     const project = reviewInputs.get(capability);
-    if (request.input) return project ? project(request.input) : request.input;
+    if (request.input && project) return project(request.input);
     if (request.requiresReviewInput) {
       const stored = await repository.reviewInput(request.id);
-      if (stored) return stored;
-    }
+      if (stored || !project) return stored;
+    } else if (request.input) return request.input;
     const run = reviewRun(request);
     if (run) {
       const data = request.payload;

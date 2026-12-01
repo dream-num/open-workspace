@@ -82,7 +82,7 @@ test("a request for access goes to any one of a shared drive's managers, who alo
   // The app that asked sees it, and is told that a decision is its person's own.
   const through = await refusal(requests.decide(person("ada", "member", { delegation: app }), asked.id, "approve"));
   assert.deepEqual([through.code, (through.detail as { resolution: string }).resolution], ["forbidden", "approve_yourself"]);
-  assert.equal((await refusal(requests.decide(person("grace", "member", { actor: { id: "grace", name: "grace", kind: "person", agent: { id: "a", name: "Mochi" } } }), asked.id, "approve"))).code, "forbidden");
+  assert.equal((await refusal(requests.decide(person("grace", "member", { actor: { id: "grace", name: "grace", kind: "person", agent: { id: "a", name: "Mochi" } } }), asked.id, "approve"))).code, "not_found");
 
   const approved = await requests.decide(person("hedy"), asked.id, "approve");
   assert.deepEqual([approved.state, approved.decidedBy, approved.mayDecide], ["approved", { id: "hedy", name: "hedy" }, false]);
@@ -235,6 +235,34 @@ test("governed service actions follow the current human assignment through appro
   enabled = false;
   assert.equal((await refusal(ask(worker))).code, "forbidden");
   assert.equal((await ask(robot))?.id, raw.id);
+});
+
+test("a person's Workspace Agent follows only the requests it made, before and after its person's decision", async () => {
+  const { requests } = setup();
+  const ada = person("ada");
+  const agent: ExecutionContext = { ...ada, channel: "mcp", actor: { ...ada.actor, agent: { id: "a", name: "Mochi" } } };
+  const throughApp: ExecutionContext = { ...ada, channel: "mcp", delegation: app };
+  const ask = (caller: ExecutionContext, key: string) => requests.ask(caller, { kind: "confirmation", key, route: [[{ kind: "person", id: ada.actor.id }]] });
+  const own = await ask(agent, "agent-confirmation");
+  const other = await ask(throughApp, "app-confirmation");
+
+  async function checkVisibility(state: "waiting" | "approved") {
+    assert.deepEqual((await requests.list(agent, {})).map((request) => request.id), [own.id]);
+    assert.deepEqual(await requests.list(agent, { role: "decider" }), []);
+    assert.equal((await requests.get(agent, own.id)).state, state);
+    assert.equal(await requests.concerns(agent, own.id), true);
+    assert.equal((await refusal(requests.get(agent, other.id))).code, "not_found");
+    assert.equal(await requests.concerns(agent, other.id), false);
+    assert.deepEqual((await requests.list(throughApp, {})).map((request) => request.id), [other.id]);
+    assert.deepEqual((await requests.list(ada, {})).map((request) => request.id).sort(), [own.id, other.id].sort());
+    assert.equal((await requests.get(ada, other.id)).state, state);
+  }
+
+  await checkVisibility("waiting");
+  assert.deepEqual((await requests.list(ada, { role: "decider" })).map((request) => request.id).sort(), [own.id, other.id].sort());
+  await requests.decide(ada, own.id, "approve");
+  await requests.decide(ada, other.id, "approve");
+  await checkVisibility("approved");
 });
 
 test("an app or a task's credential decides nothing, and sees and takes back only what it asked itself", async () => {

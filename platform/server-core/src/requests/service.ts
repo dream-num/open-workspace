@@ -253,11 +253,12 @@ export function createRequests(options: RequestsOptions): Requests {
     return inPerson(context) && !context.flowStep && !context.taskId && context.channel !== "automation" && current.approvers.includes(context.actor.id);
   }
 
+  /** Deciding is its person's own act, signed in: never an app's, an agent's or a flow's (AGP-033, AGP-035). */
+  const inPerson = (context: ExecutionContext) => context.actor.kind === "person" && !context.delegation && !context.actor.agent;
+
   /** The deciders the caller is now: themselves, the administrators when they are one, and what they manage. */
   async function keysOf(context: ExecutionContext): Promise<string[]> {
-    // Only a person decides: a service account, an agent's own account and the workspace itself are never asked. Nor
-    // is an app acting for a person, or a task's credential: what their person may decide is not theirs to read.
-    if (context.actor.kind !== "person" || context.delegation) return [];
+    if (!inPerson(context)) return [];
     const keys = [deciderKey({ kind: "person", id: context.actor.id })];
     if (administers(context.role) || context.scopes.includes("admin")) keys.push(deciderKey({ kind: "administrators" }));
     for (const provider of managers.values()) {
@@ -265,8 +266,6 @@ export function createRequests(options: RequestsOptions): Requests {
     }
     return keys;
   }
-  /** Deciding is its person's own act, signed in: never an app's, an agent's or a flow's (AGP-033, AGP-035). */
-  const inPerson = (context: ExecutionContext) => context.actor.kind === "person" && !context.delegation && !context.actor.agent;
 
   /**
    * Whether the request is the context's own asking for something only someone else may give: access it lacks, or an
@@ -308,7 +307,7 @@ export function createRequests(options: RequestsOptions): Requests {
     && (!context.delegation || request.app?.client === context.delegation.client)
     && (!context.actor.agent || request.app?.client === agentClient(context.actor.agent.id));
   const sees = (request: RequestRecord, keys: string[], context: ExecutionContext) => request.workspace === context.workspace
-    && (askedBy(request, context) || (!context.delegation && request.decidedBy?.id === context.actor.id)
+    && (askedBy(request, context) || (inPerson(context) && request.decidedBy?.id === context.actor.id)
       || (request.state === "waiting" && decidersNow(request).some((key) => keys.includes(key))));
   const unknown = () => new WorkspaceError("not_found", "There is no such request of yours, or to decide.");
   /**

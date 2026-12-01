@@ -1,5 +1,9 @@
 # Work with your agent in Meet
 
+## Prepare for a meeting
+
+Open your Workspace Agent and enable **Prepare my meetings**. About thirty minutes before an event you organize or attend, open the event in Calendar and follow the private preparation link. The editable document in your Drive brings together the agenda, linked materials, relevant decisions and open tasks you can read. Each item links to its source. If the meeting moves, its Calendar link opens the new brief when it is ready. Your administrator can limit this option for your organization or group.
+
 ## Set up the workspace
 
 In Admin › Apps › AI models, connect the organization's provider. Assign a chat model that can call tools to the Workspace Agent and a speech recognition model to Copilot voice input. Enable the appropriate features. A text model alone cannot hear the meeting. Calls also need the workspace media service.

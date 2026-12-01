@@ -79,10 +79,10 @@ test("an employee shares a report with the named organization agent and reviews 
     await bob.goto(site.origin + (await approval()).link);
     await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
     await expect(bob.getByText(sender, { exact: true })).toBeVisible();
-    await expect(bob.getByText(subject, { exact: true })).toBeVisible();
+    await expect(bob.getByRole("heading", { name: subject, exact: true })).toBeVisible();
     await expect(bob.getByText("The checked number is 47.", { exact: true })).toBeVisible();
     await info.attach("report-delivery-review", { body: await bob.screenshot({ fullPage: true }), contentType: "image/png" });
-    await bob.getByRole("button", { name: /Confirm|Approve|Allow/ }).click();
+    await bob.getByRole("button", { name: "Approve sending to " + recipient, exact: true }).click();
     const delivered = async () => (await call(bob, "mail.message.search", { mailbox: recipient, folder: "inbox", subject })).messages;
     await expect.poll(async () => (await delivered()).length).toBe(1);
     const thread = await call(bob, "mail.thread.get", { mailbox: recipient, message: (await delivered())[0].id });
@@ -98,7 +98,25 @@ test("an employee shares a report with the named organization agent and reviews 
     await bob.bringToFront();
     await expect(bob.getByRole("alert")).toBeVisible({ timeout: 12000 });
     await expect(bob.getByText("The checked number is 47.", { exact: true })).toHaveCount(0);
-    await expect(bob.getByRole("button", { name: /Allow this once/ })).toHaveCount(0);
+    await expect(bob.getByRole("button", { name: "Approve sending to " + recipient, exact: true })).toHaveCount(0);
+
+    // A request with copies keeps the approved audience readable without turning the primary button into an address list.
+    const copy = "editor@openworkspace.test", blind = "archive@openworkspace.test";
+    const envelope = { mailbox: sender, to: [recipient], cc: [copy], bcc: [blind], subject: "Report with copies", text: "Ready for review." };
+    const copies = await call(page, "automation.flow.create", { definition: {
+      document: { dsl: "1.0.0", namespace: "default", name: "report-copies", version: "1.0.0" },
+      do: [{ send: { call: "mail.message.send:1@default", with: envelope } }],
+    } });
+    await call(page, "automation.flow.turnon", { id: copies.id, revision: copies.draftRevision, serviceAccount: account.id, taskOwner: user });
+    await call(page, "automation.flow.run", { id: copies.id, mode: "live" });
+    await expect.poll(approval).toBeTruthy();
+    await bob.goto(site.origin + (await approval()).link);
+    for (const [label, address] of [["To", recipient], ["Cc", copy], ["Bcc", blind]]) {
+      await expect(bob.locator("dl > div").filter({ has: bob.getByText(label, { exact: true }) }).getByText(address, { exact: true })).toBeVisible();
+    }
+    await expect(bob.getByRole("button", { name: "Approve sending to 3 recipients" })).toBeEnabled();
+    await bob.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(bob.getByRole("status")).toHaveText("Declined.");
     expect(await delivered()).toHaveLength(1);
   } finally { await bob.close(); await site.stop(); await mail.stop(); }
 });

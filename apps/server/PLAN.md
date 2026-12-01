@@ -15,6 +15,52 @@
 
 Track tested steps and release decisions in [#51](https://github.com/dream-num/open-workspace/issues/51).
 
+### Installed Smart Doc and failover qualification
+
+On December 1, 2026, the [Office runtime change](https://github.com/dream-num/open-workspace/commit/fa4ebc2abfeecb92864b9afbfcc033e00e412e95) was packaged with the [verified web build](https://github.com/dream-num/open-workspace/actions/runs/46589231091), artifact `15458522648`. That web build and main shared tree `209bcb15`. The private server tarball's SHA-256 was `d6a6c4081e3e8a41a0ee12f1c003530c220198a2e99d6624d5ddc0ebde8a98a8`. The frozen pnpm installation used native formula binding 1.3.0. A fresh Ubuntu 24.04.3 npm installation on Node 24.13.0 selected binding 1.3.1.
+
+```sh
+node apps/server/build.mjs
+npm pack ./apps/server/dist --pack-destination "$packages"
+npm install --prefix "$installation" --no-audit --no-fund "$packages/open-workspace-server-0.1.0.tgz"
+cli="$installation/node_modules/.bin/open-workspace"
+"$cli" https init --ip "$private_ip" --data "$source"
+certutil -A -d "sql:$test_nss" -n source -t 'C,,' -i "$source/lan-https/root.pem"
+env -u NODE_OPTIONS "$cli" start --lan-https --yes --data "$source" --port "$source_port"
+# In a second terminal while the original server is running
+WORKSPACE_DATA="$source" "$cli" backup --to "$backup" --key-file "$key"
+WORKSPACE_DATA="$source" "$cli" backup verify "$backup" --key-file "$key"
+# After stopping the original server
+WORKSPACE_DATA="$restored" "$cli" restore "$backup" --key-file "$key" --apart --address "https://$private_ip:$restore_port"
+"$cli" https init --ip "$private_ip" --data "$restored"
+certutil -A -d "sql:$test_nss" -n restored -t 'C,,' -i "$restored/lan-https/root.pem"
+env -u NODE_OPTIONS "$cli" start --lan-https --yes --data "$restored" --port "$restore_port"
+```
+
+Chrome 158.0.8127.88 trusted the temporary installation CA. The owner claimed the setup link once, set a password, and created a Smart Doc with text through `office.document.create`. The first create returned HTTP 200 in 235 ms with the default 30-second lease. The owner opened the native editor, verified the encrypted SQLite backup, started the separate restore with LAN HTTPS, signed in and released the hold. Chrome reopened the same file ID and paragraph. The [single-worker regression](../api/src/office-headless-tasks.test.ts) checks the report setting at native loading and again in the next microtask.
+
+Two subsequent failovers ran the installed server on Node 24.22.3 alongside PostgreSQL 15.20 in disposable containers on one physical WSL host. Each logical host ran the API, collaboration and worker roles in one server process alongside its database. A private TCP proxy kept the application and database addresses stable. For each pair the fixture used these commands inside the respective database containers, with `$PGDATA` owned by PostgreSQL.
+
+```sh
+pg_basebackup -h "$primary" -U postgres -D "$PGDATA" -R -X stream -c fast
+psql -c "ALTER SYSTEM SET synchronous_standby_names TO '*'"
+psql -c "SELECT pg_reload_conf()"
+psql -c "SELECT state, sync_state FROM pg_stat_replication"
+# From the fixture controller, after confirming streaming and sync
+docker kill "$fixture_primary_host"
+# After switching the proxy to the standby and confirming pg_is_in_recovery()
+pg_ctl promote -D "$PGDATA" -w -t 25
+psql -c "ALTER SYSTEM SET synchronous_standby_names TO ''"
+psql -c "SELECT pg_reload_conf()"
+```
+
+- In the first failover, a signed-in owner created and read a native Smart Doc. Losing the serving API, worker and primary together left a new authenticated edit waiting on the read-only standby. After promotion, the original session and file ID worked. Two submissions with the same idempotency key produced one committed `office.doc.write` and one correction in the document.
+- In the second failover, the [reviewed-mail scenario](../api/src/upgrade.test.ts) used the published report workflow, the document text digest and the real Stalwart 1.2.0 test inbox on a separate fixture endpoint. The appointed member saw the exact sender, To, subject and body while the inbox was empty. With the request still waiting, the serving application and primary stopped together. The same member reopened the same request after promotion. Another signed-in user received 404. Two approvals delivered one message with matching sender, To, subject and body, and empty Cc and Bcc. The former primary stayed stopped.
+
+The fixture controller directed the proxy and PostgreSQL promotion. Losing an independent physical host, automatic failover of the deployment's load balancer and mailbox host, and native Windows recovery of this exact tarball require dedicated targets. Earlier evidence covers [two physical API members](https://github.com/dream-num/open-workspace/actions/runs/46409331373), [the native Windows MSI lifecycle](https://github.com/dream-num/open-workspace/actions/runs/46274723311/job/141384063201), and [Windows npm installation](https://github.com/dream-num/open-workspace/actions/runs/46274723311/job/141384063213).
+
+Populated cross-engine Office transfer awaits [the upstream SDK change](https://github.com/dream-num/univer-collaboration-sdk/pull/220) and its release into [the workspace package](https://github.com/dream-num/open-workspace/pull/870). The public npm scope and OCI release require the [release owner's registry access](../../docs/preparation.md). [Gmail and Microsoft 365 imports](https://github.com/dream-num/open-workspace/issues/119), [provider mail](https://github.com/dream-num/open-workspace/issues/73) and production MX require authorized mailboxes or a domain operator.
+
 The private one-machine installer checks the speech wrapper, platform-specific native addon and selected English model before admitting a speech-only node. The operator can select the resulting private connection in Admin.
 
 ### BP1 local HTTPS

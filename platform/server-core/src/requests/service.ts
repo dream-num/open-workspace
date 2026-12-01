@@ -48,7 +48,7 @@ export interface AccessProvider {
    */
   route(context: ExecutionContext, resource: { type: string; id: string }, action: string): Promise<{ route: RequestRoute; name?: string; payload?: unknown } | undefined>;
   /** Holds the current resource authority and its grants through the request's decision. */
-  withDecision?<T>(request: RequestRecord, decider: ExecutionContext, change: () => Promise<T>): Promise<T>;
+  withDecision?<T>(request: RequestRecord, decider: ExecutionContext, decision: "approve" | "decline", change: () => Promise<T>): Promise<T>;
   /** Gives what was asked, as the decider, by the resource's own sharing. A refusal leaves the request waiting. */
   approve(request: RequestRecord, decider: ExecutionContext): Promise<void>;
 }
@@ -679,7 +679,7 @@ export function createRequests(options: RequestsOptions): Requests {
         }
         return after;
       });
-      const ended = access?.withDecision ? await access.withDecision(request, context, commit) : await commit();
+      const ended = access?.withDecision ? await access.withDecision(request, context, decision, commit) : await commit();
       if (!ended) {
         // Only the same person repeating the same decision receives their earlier success.
         const now = (await repository.get(id))!;

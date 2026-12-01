@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createTimeService, fixedClock } from "@open-workspace/intl/time";
+import { createTimeService, fixedClock } from "@open-workspace/automation-server/flows";
 import { PERSONAL_TASK_RULES } from "@open-workspace/server-core/agent-runs";
 import { TIME } from "@open-workspace/server-core/time";
 import { MODELS } from "@open-workspace/server-core/models";

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createTimeService } from "@open-workspace/intl/time";
+import { createTimeService } from "../platform/intl/src/time.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 
 test("an employee controls task rules and previews a plan before accepting it (LAT-21, LAT-22)", async ({ page }, info) => {

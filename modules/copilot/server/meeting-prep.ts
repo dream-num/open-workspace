@@ -126,7 +126,7 @@ export function meetingPreparation(options: { registry: Pick<CapabilityRegistry,
     } });
   return [
     { definition: { ...base, id: "copilot.meetingprep.settings", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-      acts: [{ act: "read", resource: "copilot.agent" }], description: "Read your personal meeting preparation choice and the administrative limit.", input: object({}), output: state },
+      acts: [{ act: "read", resource: "copilot.agent" }], description: "Read your personal meeting preparation choice, its revision and the effective organization or group limit.", input: object({}), output: state },
       run: (_, context) => { person(context); return settings(context); } },
     { definition: { ...base, id: "copilot.meetingprep.configure", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: "copilot.agent" }], description: "Choose whether your agent prepares a private sourced document before your meetings. Starts off for every employee.",

@@ -843,7 +843,7 @@ export function startRunner(options: RunnerOptions) {
       // different ID while still referring to the same meeting or minutes revision.
       const data = event.data as { event?: string; summary?: string; revision?: number };
       const occurrence = personal && (event.type === "calendar.event.created" && data.event ? [data.event]
-        : event.type === "minutes.summary.ready" && data.summary && Number.isSafeInteger(data.revision) ? [data.summary, data.revision] : undefined);
+        : (event.type === "minutes.summary.ready" || event.type === "minutes.actions.available") && data.summary && Number.isSafeInteger(data.revision) ? [data.summary, data.revision] : undefined);
       const runId = addressed ? goalRunId(flow.workspace, flow.id, flow.enabledBy.id, addressed.receipt) : occurrence
         ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, flow.enabledBy.id, event.type, ...occurrence])).digest("hex")
         : ruleFlow ? event.id : randomUUID();

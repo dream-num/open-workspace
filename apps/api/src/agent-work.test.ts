@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
+import { createTimeService } from "@open-workspace/automation-server/flows";
 import { authorizationDetailType } from "@open-workspace/core/grant";
 import type { ActivityStep, ActivityTask, AgentList } from "@open-workspace/core/agent-activity";
 import { copilotScenario } from "./copilot-testing.ts";
@@ -285,6 +286,35 @@ async function uploadFixture(context: TestContext, db: Record<string, string>) {
   return { ...workspaceServer, hours, upload };
 }
 
+copilotScenario("WAT-03: a confirmed task due tomorrow reaches its owner's private chat once", async (context, db) => {
+  const { ok, ada, person, hours, until } = await uploadFixture(context, db);
+  const bob = await person("bob", "member");
+  await ok("copilot.agent.get", {}, bob);
+  await hours(bob);
+  const { timeZone } = await ok<{ timeZone: string }>("todos.item.list", {}, bob);
+  const time = createTimeService();
+  const today = time.today(timeZone);
+  const tomorrow = time.toLocal(time.dayBounds(today, timeZone).end, timeZone).slice(0, 10);
+  const create = (title: string) => ok<{ id: string }>("todos.item.create", { title, due: tomorrow }, bob);
+  const task = await create("Weekly report for Friday");
+  const done = await create("Finished report");
+  await ok("todos.item.complete", { item: done.id }, bob);
+  const moved = await create("Postponed report");
+  await ok("todos.item.update", { item: moved.id, due: today }, bob);
+  await ok("todos.item.create", { title: "Only shared with Bob", related: ["bob"], due: tomorrow }, ada);
+  type Thread = { notices: { id: string; todo?: { id: string; title: string } }[] };
+  const read = () => ok<Thread>("copilot.agent.conversation.get", {}, bob);
+  await Promise.all([ok("copilot.agent.wake", {}, bob), ok("copilot.agent.wake", {}, bob)]);
+  const delivered = await until(read, thread => thread.notices.some(entry => entry.todo?.id === task.id), "Bob's private reminder arrived");
+  assert.deepEqual(delivered.notices.flatMap(entry => entry.todo ?? []), [{ id: task.id, title: "Weekly report for Friday" }]);
+  assert.deepEqual((await ok<Thread>("copilot.agent.conversation.get", {}, ada)).notices.flatMap(entry => entry.todo ?? []), []);
+  await ok("todos.item.complete", { item: task.id }, bob);
+  await ok("copilot.agent.wake", {}, bob);
+  const reminderIds = (thread: Thread) => thread.notices.map(entry => entry.id).filter(id => id.startsWith("due-"));
+  assert.deepEqual(reminderIds(await read()), reminderIds(delivered));
+  assert.deepEqual((await read()).notices.flatMap(entry => entry.todo ?? []), []);
+});
+
 copilotScenario("SUT-09: two real uploads yield one personal star proposal, and decline keeps both unchanged", async (context, db) => {
   const { ada, call, hours, ok, tool, until, upload } = await uploadFixture(context, db);
   await hours(ada);
@@ -356,11 +386,17 @@ copilotScenario("a scheduled private agent message refers to the current calenda
   type AgentConversation = { session: string; notices: { title: string }[]; invitation?: { id: string; state: string } };
   const read = () => ok<AgentConversation>("copilot.agent.conversation.get", {}, employee);
   const before = await read();
+  const profile = await ok<{ name: string; version: number }>("copilot.agent.get", {}, employee);
+  const thread = () => ok<{ title: string }>("copilot.session.read", { id: before.session }, employee);
+  assert.equal((await thread()).title, profile.name);
   const made = await ok<{ id: string }>("calendar.event.create", { title: "Budget review Thursday",
     time: { kind: "zoned", start: "2027-06-10T09:00", end: "2027-06-10T10:00", timeZone: "UTC" } }, employee);
   await ok("copilot.agent.call.configure", { enabled: true, onProposal: false, at: Date.now() + 600, calendarEvent: made.id, expectedVersion: 0 }, employee);
   const offered = await server.until(read, value => value.invitation?.state === "ringing", "the callback named by its employee");
   assert.equal(offered.session, before.session);
+  assert.equal((await thread()).title, profile.name);
+  await ok("copilot.agent.update", { name: "Lumen", expectedVersion: profile.version }, employee);
+  assert.equal((await thread()).title, "Lumen");
   assert.ok(offered.notices[0].title.includes("Budget review Thursday"));
   const inbox = async (who: Headers) => (await ok<{ notifications: { title: string; body?: string; link?: string; resource?: unknown }[] }>("notifications.notification.list", { app: "copilot" }, who)).notifications;
   const delivered = await inbox(employee);
@@ -374,6 +410,7 @@ copilotScenario("a scheduled private agent message refers to the current calenda
   await script([{ text: "I can help reschedule that." }]);
   const started = await ok<{ id: string }>("copilot.run.start", { session: offered.session, prompt: "Can we move it to eleven?" }, employee);
   await server.until(() => ok<{ run: { state: string } }>("copilot.run.read", { id: started.id }, employee), result => result.run.state === "done", "a real private turn");
+  assert.equal((await thread()).title, "Lumen");
   const sent = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: { content: unknown }[] }[];
   assert.ok(sent.some(request => JSON.stringify(request.messages ?? []).includes(made.id)));
   assert.equal((await server.capability("copilot.run.read", { id: started.id }, ada)).status, 404);

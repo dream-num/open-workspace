@@ -470,7 +470,8 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         acts: [{ act: "read", resource: "mail.thread", reaches: ["outside"] }],
         description: "Reads the conversation a message is in, in one of the caller's mailboxes they may read: every message of it, oldest first, with its sender, recipients, subject, time, text and the files attached (named, without their bytes: mail.attachment.get gives those). Marks nothing read: mail.message.mark does.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: messageField } },
-        output: { type: "object", required: ["mailbox", "id", "subject", "messages"], properties: { mailbox: { type: "string" }, id: { type: "string" }, subject: { type: "string" }, messages: { type: "array", items: messageSchema } } },
+        output: { type: "object", required: ["mailbox", "id", "subject", "messages"], properties: { mailbox: { type: "string" }, id: { type: "string" }, subject: { type: "string" }, messages: { type: "array", items: messageSchema },
+          historyComplete: { type: "boolean", description: "Whether the provider returned the complete conversation for checking if a message is unanswered." } } },
       },
       run: (input: Input, context: ExecutionContext) => mail.thread(context, input as never),
     },
@@ -594,7 +595,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         // Whole messages attached go to the recipients as a forward does, so they need the forward act as well.
         acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }, { act: "forward", resource: "mail.message", when: "messages", reaches: ["people", "outside"] }],
         description: "Replies to a message of one of the caller's mailboxes, from that mailbox: to its sender, or with all to everyone on it but the mailbox itself, with Re: before the subject, the message quoted under the text and the conversation kept. Recipients may be given to replace those. Sent once, as mail.message.send is, and publishes mail.message.sent.",
-        input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: messageField, all: { type: "boolean", description: "Reply to everyone on the message, not only its sender." }, to: addresses("Recipients in place of those worked out."), subject: { type: "string", maxLength: 998, description: "A subject in place of Re: and the message's." }, ...writing } },
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: messageField, ifUnanswered: { type: "boolean", description: "Reply only if this inbox message is still the thread's latest delivered message. Checked when approval is prepared and at send time." }, all: { type: "boolean", description: "Reply to everyone on the message, not only its sender." }, to: addresses("Recipients in place of those worked out."), subject: { type: "string", maxLength: 998, description: "A subject in place of Re: and the message's." }, ...writing } },
         output: outcomeSchema,
       },
       confirmation: sending(mail, "mail.message.reply"),

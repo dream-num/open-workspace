@@ -242,5 +242,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a DingTal
   assert.deepEqual(await folders(), ["Forged approved"]);
   assert.equal((await ws.database.work.tasks.list({ workspace: "default", actor: "bob", limit: 100 }))
     .filter(entry => entry.kind === platformAgentRunTask && (entry.input as { deliveryId: string }).deliveryId === "forged-4").length, 1);
+
+  const profile = await ok<{ version: number }>("copilot.agent.get", {}, bobAccount);
+  await ok("copilot.agent.update", { name: "Bamboo", expectedVersion: profile.version }, bobAccount);
+  await fetch(modelBase + "/stub/reset", { method: "POST" });
+  await script([{ text: "Hello Bob." }]);
+  await post(signed(message({ msgId: "bob-direct", conversationType: "1", senderStaffId: bob, senderId: "$:LWCP_v1:$" + bob, text: { content: " Hello" } }), at()));
+  await until(async () => privately("Hello Bob.").length || undefined, "Bob did not receive his direct answer");
+  assert.ok(privately("Bamboo is working.").length);
+  assert.deepEqual(shown("Bamboo"), []);
   assert.ok(!JSON.stringify([sent, await ws.database.work.tasks.list({ workspace: "default", limit: 200 })]).includes(clientSecret));
 });

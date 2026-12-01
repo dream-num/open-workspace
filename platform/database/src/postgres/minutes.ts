@@ -16,6 +16,9 @@ function summaries(database: PostgresDatabase, reads: string[]) {
     forSource(on, workspace, owner, transcript, revision) {
       return read(on, "SELECT body FROM minutes_summaries WHERE workspace_id=$1 AND owner_id=$2 AND transcript_id=$3 AND source_revision=$4", [workspace, owner, transcript, revision]);
     },
+    previousSource(on, workspace, owner, transcript, revision) {
+      return read(on, "SELECT body FROM minutes_summaries WHERE workspace_id=$1 AND owner_id=$2 AND transcript_id=$3 AND source_revision<$4 AND body::jsonb->>'state'='ready' ORDER BY source_revision DESC LIMIT 1", [workspace, owner, transcript, revision]);
+    },
     async add(on, record) {
       return (await on.query("INSERT INTO minutes_summaries (workspace_id,id,owner_id,transcript_id,source_revision,revision,body) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
         [record.workspace, record.id, record.owner, record.transcriptRef.id, record.sourceRevision, record.revision, JSON.stringify(record)])).rowCount === 1;

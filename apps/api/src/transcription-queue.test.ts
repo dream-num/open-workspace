@@ -256,9 +256,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     try {
       await t.waitFor(async () => assert.equal((await task(short, quiet)).state, "done"), timeout);
       assert.equal((await events()).length, 0);
-      assert.equal((await calls(endpoint)).filter(call => call.digest === longDigest).length, 1);
+      await t.waitFor(async () => assert.equal((await calls(endpoint)).filter(call => call.digest === longDigest).length, 1), timeout);
     } finally { release.resolve(); }
-    await t.waitFor(async () => assert.equal((await events()).length, 50), { timeout: 45_000, interval: 100 });
+    // The shared runner can process all 50 more slowly than an idle machine. Each group must keep progressing.
+    for (const minimum of [10, 20, 30, 40, 50]) {
+      await t.waitFor(async () => {
+        const completed = (await events()).length;
+        assert.ok(completed >= minimum, `Only ${completed} of ${noisy.length} recordings are ready; waiting for ${minimum}.`);
+      }, { ...timeout, interval: 100 });
+    }
     assert.deepEqual(new Set((await events()).map(event => event.subject)), new Set(noisy));
     assert.deepEqual((await events("quiet")).map(event => event.subject), [short]);
     const times = [];

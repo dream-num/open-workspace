@@ -66,8 +66,8 @@ export interface AgentAccounts {
   of(workspace: string, id: string): Promise<AgentAccount | undefined>;
   /** The person's agent in the organization, if they have one. */
   forPerson(workspace: string, person: string): Promise<AgentAccount | undefined>;
-  /** Gives the agent another name: refused when it is a member's name. */
-  rename(workspace: string, id: string, name: string): Promise<AgentAccount>;
+  /** Refuses a member's name. The profile owner may commit the account write in its versioned transaction. */
+  rename(workspace: string, id: string, name: string, commit?: (write: () => Promise<void>) => Promise<void>): Promise<AgentAccount>;
   /** Whether a name is a member's in the organization, so that no agent takes it (decision 0043). */
   isMemberName(workspace: string, name: string): Promise<boolean>;
   /** The organization's agents, for its administrators. */

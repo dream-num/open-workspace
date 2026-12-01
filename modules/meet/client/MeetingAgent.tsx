@@ -1,8 +1,8 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { appById, type AppIdentity, type AppMarkProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Assistant } from "@open-workspace/client-core/ui/icons";
 import { listen } from "@open-workspace/client-core/voice";
 import { COPILOT_VOICE_USE, type VoiceState } from "@open-workspace/core/voice";
 import { MeetingAgentReply, type MeetingRun } from "./MeetingAgentReply";
@@ -10,10 +10,20 @@ import { listenForWakeName } from "./call/wake-name";
 
 type Phase = "off" | "starting" | "listening" | "transcribing";
 
-export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint: string; track?: MediaStreamTrack }) {
+interface Microphone { call: string; endpoint: string; track?: MediaStreamTrack }
+
+export function MeetingAgent(props: Microphone) {
+  const app = appById("agent");
+  if (!app?.Identity || !app.Mark) return null;
+  const { Identity, Mark } = app;
+  return <Identity>{identity => <Listener key={identity?.id} {...props} identity={identity} Mark={Mark}/>}</Identity>;
+}
+
+function Listener({ call, endpoint, track, identity, Mark }: Microphone & { identity?: AppIdentity; Mark: ComponentType<AppMarkProps> }) {
   const t = useT();
   const [phase, setPhase] = useState<Phase>("off");
-  const [name, setName] = useState("");
+  const name = identity?.name;
+  const listeningName = useRef<string>(undefined);
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState("");
   const [submitted, setSubmitted] = useState<MeetingRun>();
@@ -23,32 +33,38 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
   const cancel = useRef<(() => void) | undefined>(undefined);
   function stop() {
     ++lease.current;
+    listeningName.current = undefined;
     cancel.current?.();
     cancel.current = undefined;
     setPhase("off");
   }
+  useLayoutEffect(() => {
+    if (!listeningName.current || (identity?.active && listeningName.current === name)) return;
+    // A partial turn or a pending follow-up belongs to the previous wake name.
+    stop();
+    if (identity?.active) void start();
+  }, [name, identity?.active]);
   useLayoutEffect(() => {
     function leave() { ++lease.current; cancel.current?.(); forget(); }
     window.addEventListener("pagehide", leave);
     return () => { window.removeEventListener("pagehide", leave); leave(); };
   }, [forget]);
   async function start() {
-    if (!track) return;
+    if (!track || !name || !identity?.active) return;
+    listeningName.current = name;
     const current = ++lease.current;
     const active = () => current === lease.current && track.enabled && !track.muted && track.readyState === "live";
     setPhase("starting"); setProblem(""); forget();
     try {
-      const [profile, conversation, voice] = await Promise.all([
-        callCapability<{ name: string; state: string }>("copilot.agent.get"),
+      const [conversation, voice] = await Promise.all([
         callCapability<{ generation?: number }>("copilot.agent.conversation.get", { includeNotices: false }),
         callCapability<VoiceState>("models.voice.get", { use: COPILOT_VOICE_USE, recognizers: [] }),
       ]);
       if (!active()) return;
-      if (profile.state !== "active" || voice.state !== "ready") throw Error(voice.reason || t("meet.agent.unavailable"));
-      setName(profile.name);
+      if (voice.state !== "ready") throw Error(voice.reason || t("meet.agent.unavailable"));
       cancel.current = listenForWakeName({
-        name: profile.name, now: Date.now, waiting: setWaiting,
-        capture: events => listen({ use: COPILOT_VOICE_USE, hints: [profile.name] }, events, track),
+        name, now: Date.now, waiting: setWaiting,
+        capture: events => listen({ use: COPILOT_VOICE_USE, hints: [name] }, events, track),
         id: () => crypto.randomUUID(),
         async submit(utterance, prompt) {
           if (!active()) return;
@@ -63,18 +79,16 @@ export function MeetingAgent({ call, endpoint, track }: { call: string; endpoint
     } catch (error) { if (current === lease.current) { stop(); setProblem(errorText(error)); } }
   }
   const enabled = phase !== "off";
-  const action = t(enabled ? "meet.agent.stop" : "meet.agent.start");
+  const action = name ? t(enabled ? "meet.agent.stop" : "meet.agent.start", { name }) : t("meet.agent.unavailable");
   let status = t("meet.agent.starting");
-  if (waiting) status = t("meet.agent.awaiting", { name });
+  if (name && waiting) status = t("meet.agent.awaiting", { name });
   else if (phase === "transcribing") status = t("workspace.voice.transcribing");
   else if (name && phase === "listening") status = t("meet.agent.listening", { name });
-  let hint = t("meet.agent.disclosure");
-  if (!track) hint = t("meet.agent.micNeeded");
-  else if (enabled) hint = action;
+  const hint = track ? action : t("meet.agent.micNeeded");
   return <div className="mc-agent">
     <button type="button" className={`mc-button${enabled ? " on" : ""}`} aria-label={action} aria-pressed={enabled}
       aria-description={t("meet.agent.disclosure")}
-      title={hint} disabled={!track} onClick={() => enabled ? stop() : void start()}><Assistant size={22}/></button>
+      title={hint} disabled={!track || !identity?.active} onClick={() => enabled ? stop() : void start()}><Mark size={22} state={problem ? "blocked" : waiting ? "waiting" : phase === "transcribing" ? "thinking" : "idle"}/></button>
     {(enabled || problem || submitted) && <div className="mc-agent-status">
       {enabled && <span role="status">{status}</span>}
       {problem && <span role="alert">{problem}</span>}

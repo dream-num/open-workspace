@@ -15,11 +15,13 @@ Proves: LAT-01 with a to-do made by hand, LAT-02 to LAT-06, LAT-09 to LAT-17.
 
 ## L3: Pending to-dos from minutes
 
-Needs: L2, R7. Each action item proposed once to its owner or the organizer through `todos.item.create`, found again by its source and anchor, confirmed, edited, given or dismissed; the link back to the minutes at the action item. Proves LAT-01 from minutes, LAT-07, LAT-08.
+Needs L2 and R7. The organizer can enable the meeting-action Flow or use `minutes.summary.propose`. The employee confirms, edits, transfers or dismisses the pending item. The source opens the cited recording time when the reader has access. LAT-01 from minutes, LAT-07 and LAT-08 are exercised in `apps/api/src/meeting-action-todos.test.ts` on both databases and in `tests/meeting-action-todos.spec.ts` through Calendar and Tasks.
 
 ## L4: Agents take the to-dos over
 
 Needs: L2, WA2. Doing a to-do as an agent task, managing the list within the agent's autonomy, confirming by rule. Proves LAT-20 to LAT-22.
+
+The owner [authorized LAT-20](https://github.com/dream-num/open-workspace/issues/81#issuecomment-7275729005). `todos.item.delegate` starts a private agent run from an open to-do. The owner receives a Smart Doc to edit and can ask for changes or accept it with `todos.item.review`. Acceptance leaves the task open for the owner to mark complete. LAT-21 and LAT-22 await their own decision.
 
 ## Every step
 

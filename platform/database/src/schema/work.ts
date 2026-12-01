@@ -175,6 +175,15 @@ export const workMigrations: Migration[] = [{
     CREATE INDEX audit_log_agent ON audit_log (workspace_id, actor_id, seq) WHERE agent_id IS NOT NULL;
     CREATE INDEX audit_log_task ON audit_log (workspace_id, activity_task);
   `,
+}, {
+  id: 307,
+  name: "full request previews read only for individual decisions",
+  sqlite: `ALTER TABLE requests ADD COLUMN review_input TEXT;
+    UPDATE requests SET body = json_set(body, '$.requiresReviewInput', json('true'))
+    WHERE kind = 'confirmation' AND json_extract(body, '$.capability') = 'mail.message.send';`,
+  postgres: `ALTER TABLE requests ADD COLUMN review_input TEXT;
+    UPDATE requests SET body = jsonb_set(body::jsonb, '{requiresReviewInput}', 'true'::jsonb)::text
+    WHERE kind = 'confirmation' AND body::jsonb->>'capability' = 'mail.message.send';`,
 }];
 
 function requests(big: string) {

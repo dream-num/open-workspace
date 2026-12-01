@@ -2,11 +2,12 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import {
-  AGENT_NAME_MAX, AGENT_NOTE_MAX, agentPersonaIds, agentShapes, actDecisions, faceMoods, faceStates, type AgentChange, type AgentFace,
+  AGENT_NAME_MAX, AGENT_NOTE_MAX, agentPersonaIds, agentProfileChanged, agentShapes, actDecisions, faceMoods, faceStates, type AgentChange, type AgentFace,
   type FaceMood, type FaceState,
 } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { STILL_MAX, STILL_MIN } from "./face.ts";
+import { AGENT_RESOURCE } from "./work-capabilities.ts";
 import type { Policy } from "./policy.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -71,7 +72,7 @@ export const agentEvents: EventDefinition[] = [
     data: { type: "object", required: ["agent", "name"], properties: { agent: { type: "string", description: "The agent's account." }, name: { type: "string" } } },
   },
   {
-    type: "copilot.agent.changed", version: 1, description: "A person changed their agent's name, persona or face. Read it with copilot.agent.get.",
+    type: agentProfileChanged, version: 1, resource: AGENT_RESOURCE, description: "A person changed their agent's name, persona or face. Its owner may reread copilot.agent.get.",
     data: { type: "object", required: ["agent", "changed"], properties: { agent: { type: "string" }, changed: { type: "array", items: { type: "string", enum: ["name", "persona", "face"] } } } },
   },
   {

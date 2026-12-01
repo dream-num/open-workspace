@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { administers } from "@open-workspace/core/organization";
 import { useSession } from "./account";
-import { appName, apps, panelLabel, turnedOff, type AppManifest } from "./apps";
+import { appName, apps, panelLabel, StaticIdentity, turnedOff, type AppManifest } from "./apps";
 import { useLocale, useT } from "./i18n";
 import { ProductIcon } from "./shell";
 import { composing } from "./text";
@@ -95,18 +95,22 @@ function usePanelApps(): AppManifest[] {
 /** The buttons that open the panels, for a header. */
 export function PanelButtons() {
   const locale = useLocale();
+  const t = useT();
   const shown = usePanelApps();
   const current = useOpenPanel();
   return <>{shown.map((app) => {
-    const Icon = app.sidePanel!.icon;
-    const label = panelLabel(app, locale);
-    return <button key={app.id} type="button" className="panel-button" aria-label={label} title={label} aria-pressed={current === app.id}
-      data-panel={app.id} onClick={() => togglePanel(app.id)}><Icon size={24}/></button>;
+    const { icon: Icon, Identity = StaticIdentity, namedLabel } = app.sidePanel!;
+    return <Identity key={app.id}>{identity => {
+      const label = identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app, locale);
+      return <button type="button" className="panel-button" aria-label={label} title={label} aria-pressed={current === app.id}
+        data-panel={app.id} onClick={() => togglePanel(app.id)}><Icon size={24}/></button>;
+    }}</Identity>;
   })}</>;
 }
 
 /** The open panel, on the right of the page. */
 export function PanelHost() {
+  const t = useT();
   const current = useOpenPanel();
   const app = usePanelApps().find((entry) => entry.id === current);
   useEffect(() => {
@@ -114,10 +118,10 @@ export function PanelHost() {
     return () => document.body.classList.remove("panel-open");
   }, [app]);
   if (!app) return null;
-  const { Panel, label } = app.sidePanel!;
-  return <aside className="side-panel" aria-label={panelLabel(app) || label} data-panel={app.id}>
+  const { Panel, Identity = StaticIdentity, namedLabel } = app.sidePanel!;
+  return <Identity>{identity => <aside className="side-panel" aria-label={identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app)} data-panel={app.id}>
     <Suspense fallback={<div className="side-panel-loading" role="status"/>}>
       <Panel app={app} close={closePanel}/>
     </Suspense>
-  </aside>;
+  </aside>}</Identity>;
 }

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
 import { administers } from "@open-workspace/core/organization";
 import { useSession } from "@open-workspace/client-core/account";
-import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { apps, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -51,6 +51,7 @@ export default function Company({ app, route }: AppPageProps) {
 
   return <div className="ph ss-company" style={colors}>
     <ProductBar app={app} {...(home ? { brand: { name: home.name, logo: home.logo } } : {})} navigation={navigation}/>
+    {(home || failure?.code === "not_found") && apps().map(({ id, companyHome: Entry }) => Entry && <Suspense key={id} fallback={null}><Entry/></Suspense>)}
     {failure ? <main className="message ss-company-message" role="alert">
       <h1>{failure.code === "not_found" ? t("sites.company.none") : failure.code === "forbidden" ? t("sites.company.needAccess") : t("sites.cannotOpen")}</h1>
       <p>{failure.code === "not_found" ? t("sites.company.noneHint") : failure.code === "forbidden" ? t("sites.company.needAccessHint") : failure.message}</p>

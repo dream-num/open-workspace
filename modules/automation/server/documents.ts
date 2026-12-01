@@ -1,5 +1,4 @@
 import type { TaskOwners } from "./task-owners.ts";
-import { announcementReviewStep } from "@open-workspace/automation-contracts/durable";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
@@ -11,7 +10,7 @@ import {
   type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
-import { readFlow, stepCount, walk } from "@open-workspace/automation-contracts/tree";
+import { readFlow, requiresOrganizationReview, stepCount, walk } from "@open-workspace/automation-contracts/tree";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -146,14 +145,16 @@ export function documentCapabilities(options: DocumentOptions) {
   async function view(context: ExecutionContext, flow: DocumentFlow, file: WorkspaceFile, revision?: number): Promise<FlowView> {
     const current = await draft(context, flow);
     const definition = revision === undefined || revision === current.revision ? current.definition : await at(context, flow, revision);
-    const [canEdit, [last]] = await Promise.all([
+    const [canEdit, [last], service] = await Promise.all([
       documents().allowed(callerOf(context), flow.id, "edit"),
       repository.documentRuns(context.workspace, { flow: flow.id, limit: 1 }),
+      flow.enabledBy?.kind === "service" ? options.serviceAccounts?.of(flow.enabledBy.id) : undefined,
     ]);
+    const actor = service?.workspace === context.workspace && flow.enabledBy ? { ...flow.enabledBy, name: service.name } : flow.enabledBy;
     return {
       id: flow.id, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: flow.enabled, definition, draftRevision: current.revision,
-      ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(flow.enabledBy ? { enabledBy: shownActor(flow.enabledBy) } : {}),
-      ...(flow.enabledBy?.kind === "service" && flow.service ? { service: { id: flow.enabledBy.id, name: flow.enabledBy.name, by: flow.service.by, at: flow.service.at, taskOwnerVersion: flow.service.taskOwnerVersion ?? 0, ...(flow.service.taskOwner && { taskOwner: flow.service.taskOwner }) } } : {}),
+      ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(actor ? { enabledBy: shownActor(actor) } : {}),
+      ...(actor?.kind === "service" && flow.service ? { service: { id: actor.id, name: actor.name, by: flow.service.by, at: flow.service.at, taskOwnerVersion: flow.service.taskOwnerVersion ?? 0, ...(flow.service.taskOwner && { taskOwner: flow.service.taskOwner }) } } : {}),
       ...(flow.paused ? { paused: flow.paused } : {}), ...(flow.failing ? { failing: flow.failing } : {}),
       canEdit, shared: flow.owner.id !== context.actor.id,
       ...(last ? { lastRun: { id: last.id, state: last.state, at: last.at } } : {}),
@@ -219,7 +220,7 @@ export function documentCapabilities(options: DocumentOptions) {
     const definition = await at(context, flow, revision);
     const personal = needsPersonalActivation(definition);
     if (personal && serviceAccount) throw new WorkspaceError("invalid_input", "A personal event flow must run as the person turning it on.");
-    const review = [...walk(readFlow(definition))].some(node => node.kind === "call" && node.function.split(":")[0] === announcementReviewStep);
+    const review = requiresOrganizationReview(definition);
     if (review || taskOwner !== undefined || flow.service?.reviewActivation) {
       if (!serviceAccount || !options.owners) throw new WorkspaceError("forbidden", "An organization task must stay under an administrator-appointed service account.");
       await options.owners.appointable(context, taskOwner ?? null);

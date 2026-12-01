@@ -5,7 +5,9 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
-import type { RecordingView } from "@open-workspace/core/call-artifacts";
+import type { MeetingSummary, RecordingView, Transcript } from "@open-workspace/core/call-artifacts";
+import { useRecordingResult } from "./recording-result";
+import { RecordingMinutes } from "./RecordingMinutes";
 import { RecordingTranscript } from "./RecordingTranscript";
 import "./meet.css";
 
@@ -19,6 +21,23 @@ const playback = (id: string, name: string, download = false) =>
   `/workspace-api/recording/recordings/${encodeURIComponent(id)}/objects/${encodeURIComponent(name)}${download ? "?download=1" : ""}`;
 
 export default function RecordingFile({ file, back }: FileViewProps) {
+  return <RecordingReader file={file} back={back}/>;
+}
+
+export function MinutesSource({ summary, item }: { summary: string; item: number }) {
+  const t = useT();
+  const notes = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", summary);
+  const source = useRecordingResult<Transcript>("transcription.transcript.get", "transcript", notes.result?.transcriptRef.id, notes.result?.sourceRevision);
+  if (notes.problem || source.problem) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
+  if (!notes.result || !source.result) return <p role="status">{t("meet.recordingFile.loading")}</p>;
+  const action = notes.result.structuredResult[item];
+  if (action?.kind !== "action") return <p role="alert">{t("meet.minutes.unavailable")}</p>;
+  return <RecordingReader file={{ id: source.result.recordingRef.id, name: t("meet.minutes.title") }}
+    back={action.todo ? `#/calendar/tasks/item/${encodeURIComponent(action.todo)}` : "#/calendar/tasks"}
+    targetMinutes={{ transcript: source.result, summary, item }}/>;
+}
+
+function RecordingReader({ file, back, targetMinutes }: { file: { id: string; name: string }; back: string; targetMinutes?: { transcript: Transcript; summary: string; item: number } }) {
   const t = useT();
   const locale = useLocale();
   const [playAt, setPlayAt] = useState<{ file: string; object: string; seconds: number; sequence: number }>();
@@ -38,6 +57,9 @@ export default function RecordingFile({ file, back }: FileViewProps) {
     void player.play().catch(() => {});
   }
   const playable = !!object && (recording?.state === "ready" || recording?.state === "partial");
+  function play(object: string, seconds: number) {
+    if (recording?.objects.some(item => item.name === object)) setPlayAt(current => ({ file: file.id, object, seconds, sequence: (current?.sequence ?? 0) + 1 }));
+  }
   return <div className="ph mr-file">
     <ProductBar app={appById("meet")!}/>
     <main className="mr-file-body">
@@ -55,9 +77,8 @@ export default function RecordingFile({ file, back }: FileViewProps) {
           ? <video key={target?.sequence} onLoadedMetadata={event => seek(event.currentTarget)} className="mr-player" controls preload="metadata" src={playback(recording.id, object!.name)} aria-label={t("meet.recording.play")}/>
           : <audio key={target?.sequence} onLoadedMetadata={event => seek(event.currentTarget)} className="mr-player" controls preload="metadata" src={playback(recording.id, object!.name)} aria-label={t("meet.recording.play")}/>)}
         {playable && recording.you.export && <a className="mr-action" href={playback(recording.id, object!.name, true)} download>{t("meet.recordingFile.download")}</a>}
-        {playable && <RecordingTranscript key={recording.id + ":" + recording.revision} recording={recording} play={(object, seconds) => {
-          if (recording.objects.some(item => item.name === object)) setPlayAt(current => ({ file: file.id, object, seconds, sequence: (current?.sequence ?? 0) + 1 }));
-        }}/>}
+        {targetMinutes ? <RecordingMinutes transcript={targetMinutes.transcript} recording={recording} play={play} target={targetMinutes}/>
+          : playable && <RecordingTranscript key={recording.id + ":" + recording.revision} recording={recording} play={play}/>}
       </>}
     </main>
   </div>;

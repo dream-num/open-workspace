@@ -72,6 +72,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   assert.ok(request);
   const decision = { id: request, decision: "approve" };
   assert.equal((await ok("workspace.request.get", { id: request }, bob)).mayDecide, true);
+  const face = { shape: "rocket", color: "#a8693f", eyes: "#202124" };
+  const configured = await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, name: "Atlas",
+    agentProfile: { face, persona: "warm", homeSpace: "private-room" } });
+  assert.deepEqual((await ok("workspace.request.get", { id: request }, bob)).asker, { id: account.id, kind: "service", name: "Atlas", face });
+  assert.equal((await site.capability("workspace.request.get", { id: request }, custodian)).status, 404);
+  await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: configured.version, name: "Orion" });
+  assert.deepEqual((await ok("workspace.request.get", { id: request }, bob)).asker, { id: account.id, kind: "service", name: "Orion", face });
   for (const who of [custodian, second, admin]) assert.notEqual((await site.capability("workspace.request.decide", decision, who)).status, 200);
   assert.equal((await occurrences()).length, 0);
   await ok("workspace.request.decide", decision, bob);

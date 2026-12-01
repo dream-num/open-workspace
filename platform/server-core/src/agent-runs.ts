@@ -45,6 +45,18 @@ export interface AgentRuns {
 
 export const AGENT_RUNS = token<AgentRuns>("workspace.agent-runs", "run a person's Workspace Agent with its own tools or one connector's allowed operations");
 
+/** The owner explicitly hands a confirmed to-do to their personal agent for a private editable draft. */
+export interface PersonalTodoAgent {
+  /** The acting identity for reading and writing the private draft under the person's current agent rules. */
+  author(context: ExecutionContext, item: string): Promise<ExecutionContext>;
+  /** Links the editable delivery and its run in the employee's existing private agent activity. */
+  delivered(context: ExecutionContext, delivery: { item: string; run: string; attempt: string; file: string; title: string }): Promise<void>;
+  draft(context: ExecutionContext, task: {
+    item: string; title: string; notes?: string; due?: string; instruction?: string; feedback?: string; previous?: string;
+  }, signal: AbortSignal, started: (run: string) => Promise<void>): Promise<{ run: string; text: string }>;
+}
+export const PERSONAL_TODO_AGENT = token<PersonalTodoAgent>("copilot.todo-agent", "a private draft by the employee's Workspace Agent", "on-use");
+
 /**
  * Start a person's own agent for what they asked themselves, from inside the task of the app that carried the asking:
  * a chat platform's bot delivers a mention its speaker signed (requirements-agent-permissions, 13.1, AGP-090). The run

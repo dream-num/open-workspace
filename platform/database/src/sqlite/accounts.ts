@@ -202,5 +202,5 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       staleAttempts.run(attemptsBefore);
       endedLinks.run(now);
     },
-  }, { readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts"] });
+  }, { joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts"] });
 }

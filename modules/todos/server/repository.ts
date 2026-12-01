@@ -54,6 +54,20 @@ export interface TodoCreator { kind: "person" | "agent" | "app"; id: string; nam
 
 export type TodoState = "pending" | "open" | "done" | "dismissed";
 
+export interface TodoAgentWork {
+  attempt: string;
+  person: string;
+  state: "queued" | "working" | "in_review" | "accepted" | "failed";
+  requestVersion: number;
+  requestText?: string;
+  decision: "delegate" | "revise" | "accept";
+  instruction?: string;
+  feedback?: string;
+  run?: string;
+  file?: string;
+  acceptedDigest?: string;
+}
+
 export interface TodoRecord {
   id: string;
   workspace: string;
@@ -87,6 +101,9 @@ export interface TodoRecord {
   /** Who assigned it, who stays a related member once it is confirmed. */
   assignedBy?: string;
   source?: TodoSource;
+  /** The last proposal seen at this meeting action; a person's later edits stay theirs. */
+  meetingProposal?: { title: string; owner: string; due?: string; changed?: boolean; confirmed?: boolean };
+  agentWork?: TodoAgentWork;
   createdBy: TodoCreator;
   completedAt?: number;
   completedBy?: string;
@@ -98,7 +115,7 @@ export interface TodoRecord {
   updatedAt: number;
 }
 
-export interface TodoRepository {
+export interface TodoStore {
   /** The lists a person owns, "My tasks" first, then by when they were made. */
   lists(workspace: string, owner: string): Promise<TodoListRecord[]>;
   list(workspace: string, id: string): Promise<TodoListRecord | undefined>;
@@ -120,7 +137,11 @@ export interface TodoRepository {
   putTodo(todo: TodoRecord): Promise<void>;
   /** Removes a to-do and its steps. */
   removeTodo(workspace: string, id: string): Promise<void>;
-  atomically<T>(change: (store: TodoRepository) => Promise<T>): Promise<T>;
+  atomically<T>(change: (store: TodoStore) => Promise<T>): Promise<T>;
+}
+
+export interface TodoRepository extends TodoStore {
+  proposeAtomically<T>(change: (store: TodoStore) => Promise<T>): Promise<T>;
 }
 
 /** Whom a to-do involves besides its owner, as they are kept for finding it. */
@@ -130,3 +151,7 @@ export const involved = (todo: TodoRecord): { person: string; role: "related" | 
 ];
 
 export const TODO_REPOSITORY = token<TodoRepository>("todos.repository", "where lists and to-dos are kept");
+
+/** Every member has a primary list, materialized when its first task is kept. */
+export const primaryList = (person: string) => `primary:${person}`;
+export const PRIMARY_TITLE = "My tasks";

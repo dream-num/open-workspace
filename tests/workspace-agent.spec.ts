@@ -64,10 +64,10 @@ test.beforeEach(async ({ request }) => {
   await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
 });
 
-const panel = (page: Page) => page.getByRole("complementary", { name: "Ask Copilot" });
+const panel = (page: Page) => page.getByRole("complementary", { name: /^Ask / });
 async function openPanel(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Ask Copilot" }).click();
+  await page.locator('button[data-panel="copilot"]').click();
   await expect(panel(page)).toBeVisible();
   return panel(page);
 }
@@ -76,6 +76,9 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   const agent = (await capability(request, "copilot.agent.get")).body as { id: string; name: string; version: number; label: string; firstFace: { shape: string } };
   // Start from the name it was offered, so that the test can be run again.
   const listed = await openPanel(page);
+  const chat = await page.context().newPage();
+  await chat.goto("/#/chat/agent");
+  await expect(chat.getByRole("region", { name: agent.name, exact: true }).getByRole("heading", { name: agent.name, exact: true })).toBeVisible();
   const face = listed.getByRole("img", { name: agent.label }).last();
   await expect(face).toBeVisible();
   // Open Bot Avatar's living face takes the still's place once the package has loaded: one canvas, no still SVG.
@@ -105,12 +108,23 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await identity.getByRole("button", { name: "Save" }).click();
   await expect(identity.getByRole("status")).toHaveText("Saved.");
   await expect(identity.getByRole("heading", { name: /^Mochi · .+'s agent$/ })).toBeVisible();
+  const entry = page.getByRole("button", { name: "Ask Mochi", exact: true });
+  await expect(entry.locator(".cp-face")).toHaveAttribute("data-shape", "ghost");
+  await expect(entry.locator("canvas")).toBeVisible();
+  const privateChat = chat.getByRole("region", { name: "Mochi", exact: true });
+  await expect(privateChat.getByRole("heading", { name: "Mochi", exact: true })).toBeVisible();
+  await expect(privateChat.locator(".cp-agent-heading .cp-face")).toHaveAttribute("data-shape", "ghost");
+  await chat.emulateMedia({ reducedMotion: "reduce" });
+  await expect(privateChat.locator(".cp-face-still svg")).toBeVisible();
+  await expect(privateChat.locator(".cp-agent-heading canvas")).toHaveCount(0);
+  await test.info().attach("personal-agent-private-chat", { body: await privateChat.locator("header").first().screenshot(), contentType: "image/png" });
+  await chat.close();
 
   // Back in the conversation, it answers as Mochi; its face thinks while the model is asked, and is done after.
   await listed.getByRole("button", { name: "Back" }).click();
   await expect(listed.locator(".cp-agent-label").filter({ hasText: /^Mochi · .+'s agent$/ })).toBeVisible();
   await script([{ text: "I am Mochi, and I work for you.", delayMs: 400 }]);
-  await listed.getByRole("textbox", { name: "Ask Copilot" }).fill("Who are you?");
+  await listed.getByRole("textbox", { name: "Ask Mochi", exact: true }).fill("Who are you?");
   await listed.getByRole("button", { name: "Send" }).click();
   const mark = listed.locator(".cp-mark .cp-face");
   await expect(mark).toHaveAttribute("data-state", /thinking|working/);
@@ -129,6 +143,8 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await expect(still.locator(".cp-face-still svg")).toHaveCount(1);
   await expect(still.locator("canvas")).toHaveCount(0);
   await capability(request, "copilot.agent.update", { name: agent.name, expectedVersion: (await capability(request, "copilot.agent.get")).body.version });
+  await expect(page.locator(".ph-logo")).toHaveAccessibleName(`Ask ${agent.name}`);
+  await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
 });
 
 test("the agent's rules show who set each, a rule the organization fixed overrides the person's choice with the reason, and what a level above forbids is not offered (WAT-05, WAT-23)", async ({ page, request }) => {

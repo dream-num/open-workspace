@@ -30,10 +30,10 @@ test("Docs and Smart Docs insert, discard and refresh one reviewed summary parag
       const open = async () => {
         await page.goto(site.origin + "/#/file/" + id);
         await saved(page);
-        await page.getByRole("button", { name: "Ask Copilot" }).click();
+        await page.locator('button[data-panel="copilot"]').click();
       };
       await open();
-      const side = page.getByRole("complementary", { name: "Ask Copilot" });
+      const side = page.getByRole("complementary", { name: /^Ask / });
       const initial = side.getByText("Insert or refresh a document summary", { exact: true });
       const refresh = side.getByRole("button", { name: "Refresh document summary" });
       const accept = side.getByRole("button", { name: "Accept summary" });
@@ -57,7 +57,7 @@ test("Docs and Smart Docs insert, discard and refresh one reviewed summary parag
       await call("office.doc.write", { id, text: "The second trip is cancelled." });
       await page.reload();
       await saved(page);
-      await page.getByRole("button", { name: "Ask Copilot" }).click();
+      await page.locator('button[data-panel="copilot"]').click();
       await page.request.post(control + "reset");
       const revised = "Only the eight o'clock sailing remains.";
       await script(revised);

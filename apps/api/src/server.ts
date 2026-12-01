@@ -376,6 +376,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // are told by the notifications module, which listens to it; the administrators are read from the directory.
   requests = createRequests({
     taskReviewers: () => started?.find(FLOW_TASK_REVIEWERS),
+    async organizationAppearance(workspace, id) {
+      const account = await started?.find(SERVICE_ACCOUNTS)?.of(id);
+      if (account?.workspace === workspace && account.agentProfile) return { name: account.name, face: account.agentProfile.face };
+    },
     repository: database.work.requests, events, tasks, log: (error) => log.error("A request's people could not be told.", errorFields(error)),
     lifeMs: async (workspace) => (await configuration.value<number>(REQUEST_LIFE_SETTING, { organization: workspace }) ?? REQUEST_LIFE_DAYS) * DAY_MS,
     async administrators(workspace) {

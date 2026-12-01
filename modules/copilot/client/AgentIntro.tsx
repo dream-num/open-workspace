@@ -1,7 +1,7 @@
 import { useT } from "@open-workspace/client-core/i18n";
 import { AgentFaceView } from "./face";
 import { faceState, useAgent } from "./agent-store";
-import { running, useConversation } from "./store";
+import { conversationStore, running } from "./store";
 
 /*
  * The agent where the person talks to it (WSA-001, WAT-01): its face and "Mochi · Ada's agent" above the greeting, and,
@@ -20,11 +20,11 @@ export function AgentIntro({ onSettings }: { onSettings?: () => void }) {
   </div>;
 }
 
-export function AgentMark() {
+export function AgentMark({ store = conversationStore, size = 24 }: { store?: typeof conversationStore; size?: number }) {
   const { agent } = useAgent();
-  const conversation = useConversation();
+  const conversation = store.useConversation();
   if (!agent) return null;
   const turn = running(conversation) ?? conversation.turns.at(-1);
   const state = faceState(turn?.run, Boolean(turn?.run.answer));
-  return <AgentFaceView face={agent.face} seed={agent.id} size={24} state={state} label={agent.label} still={agent.state === "suspended"}/>;
+  return <AgentFaceView face={agent.face} seed={agent.id} size={size} state={state} label={agent.label} still={agent.state === "suspended"}/>;
 }

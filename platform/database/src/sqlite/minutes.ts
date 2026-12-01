@@ -11,6 +11,9 @@ export function sqliteMeetingSummaries(database: SqliteDatabase): MeetingSummary
     forSource(workspace, owner, transcript, revision) {
       return read("SELECT body FROM minutes_summaries WHERE workspace_id=? AND owner_id=? AND transcript_id=? AND source_revision=?", workspace, owner, transcript, revision);
     },
+    previousSource(workspace, owner, transcript, revision) {
+      return read("SELECT body FROM minutes_summaries WHERE workspace_id=? AND owner_id=? AND transcript_id=? AND source_revision<? AND json_extract(body,'$.state')='ready' ORDER BY source_revision DESC LIMIT 1", workspace, owner, transcript, revision);
+    },
     add(record) {
       return database.prepare("INSERT INTO minutes_summaries (workspace_id,id,owner_id,transcript_id,source_revision,revision,body) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING")
         .run(record.workspace, record.id, record.owner, record.transcriptRef.id, record.sourceRevision, record.revision, JSON.stringify(record)).changes === 1;

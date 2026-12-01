@@ -2,7 +2,7 @@ import {
   PART_BYTES, PART_TYPE, UPLOAD_OFFSET, uploadRoutes, type UploadSession, type UploadStart,
 } from "@open-workspace/drive-contracts/uploads";
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import { sha256Of } from "./sha256.ts";
+import { sha256Of } from "@open-workspace/client-core/sha256";
 
 /*
  * The page's side of a resumable upload (K4): a large file is sent in parts of 8 MiB, each acknowledged with the

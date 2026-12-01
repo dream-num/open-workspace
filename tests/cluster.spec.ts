@@ -1,10 +1,11 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import type { ClusterView } from "@open-workspace/core/cluster";
 import { SERVER } from "./support/workspace";
 
 /*
  * Account › Cluster in Admin (N2; docs/design/cluster.md, sections 8 and 9). The person of a workspace of one's own
- * administers the deployment. The test server keeps its data on one machine, so the cluster has no machines yet,
- * roles that share the stores are shown disabled with the reason, and a token can be made for an optional service.
+ * administers the deployment. Its database and object store determine whether a machine that holds them can join.
+ * A token can be made for an optional service with either storage configuration.
  * Machines joining, being refused and removed are apps/api/src/cluster.test.ts's, on both databases.
  */
 
@@ -24,7 +25,9 @@ test.beforeEach(clean);
 test.afterEach(clean);
 
 test("an administrator sees the cluster, makes a token for a media machine that is shown once, and revokes it", async ({ page, request }) => {
-  const cluster = await call<{ id: string; version: string; fingerprint: string }>(request, "workspace.cluster.get");
+  const cluster = await call<ClusterView>(request, "workspace.cluster.get");
+  const shared = cluster.stores.database === "postgres" && cluster.stores.objects === "s3";
+  expect(cluster.stores.shared).toBe(shared);
   await page.goto("/#/admin");
   const nav = page.getByRole("navigation", { name: "Admin" });
   await nav.getByRole("link", { name: "Cluster", exact: true }).click();
@@ -34,15 +37,17 @@ test("an administrator sees the cluster, makes a token for a media machine that 
   await expect(about.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Cluster ID", exact: true }) })).toContainText(cluster.id);
   await expect(about.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Version", exact: true }) })).toContainText(cluster.version);
   await expect(about.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Authority fingerprint", exact: true }) })).toContainText(cluster.fingerprint);
-  await expect(about).toContainText("One machine only");
+  const stores = about.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Database and storage" }) });
+  await expect(stores).toContainText(`${cluster.stores.database}, ${cluster.stores.objects}`);
+  await expect(stores).toContainText(shared ? "Shared by every machine" : "One machine only");
   await expect(page.getByText("No machine has joined yet.", { exact: false })).toBeVisible();
   await expect(page.getByText("No join tokens yet.")).toBeVisible();
 
   await page.getByRole("button", { name: "Make a join token" }).click();
   const dialog = page.getByRole("dialog", { name: "Make a join token" });
-  // Roles that share the database and the object store cannot join a cluster that keeps them on one machine.
-  for (const role of ["api", "collab", "worker"]) await expect(dialog.getByRole("checkbox", { name: role, exact: true })).toBeDisabled();
-  await expect(dialog.getByText("Needs PostgreSQL and an object store shared by every machine").first()).toBeVisible();
+  const storeRoles = ["api", "collab", "worker"];
+  for (const role of storeRoles) await expect(dialog.getByRole("checkbox", { name: role, exact: true })).toBeEnabled({ enabled: shared });
+  await expect(dialog.getByText("Needs PostgreSQL and an object store shared by every machine")).toHaveCount(shared ? 0 : storeRoles.length);
   await expect(dialog.getByRole("button", { name: "Make token" })).toBeDisabled();
   await dialog.getByRole("checkbox", { name: "media", exact: true }).check();
   await dialog.getByRole("textbox", { name: "Note" }).fill("The media machine");

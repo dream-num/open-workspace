@@ -107,7 +107,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting g
     const speech = { transcript: { task: "transcribe", text: action, language: "en", duration: 0.12,
       segments: [{ id: 0, seek: 0, start: 0.01, end: 0.08, text: action, tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }] } };
     await script("whisper-1", speech);
-    await script("gpt-4.1", { text: JSON.stringify({ items: [{ kind: "action", text: action, segments: ["mic-1:0"], due: { phrase: date, segmentId: "mic-1:0" } }] }) });
+    await script("gpt-4.1", { text: JSON.stringify({ items: [{ kind: "action", text: action, owner: null, segments: ["mic-1:0"], due: { phrase: date, segmentId: "mic-1:0" } }] }) });
     const { id: recording } = await finishedRecording(app.database, app.data, "ada", "default");
     const { transcript } = await ok("transcription.transcript.create", { recording });
     await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", { transcript })).state, "ready"), { timeout: 10000 });

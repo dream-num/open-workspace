@@ -1,8 +1,12 @@
+import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
 import type { JsonSchema } from "./capability.ts";
 import { errorCodes, resolutions, type ErrorCode, type Resolution } from "./errors.ts";
 import { grantItemSchema, type GrantItem } from "./grant.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 import { taskStates, type TaskState } from "./task.ts";
+
+/** A person's selected name or face changed in the workspace that published the event. */
+export const agentProfileChanged = "copilot.agent.changed";
 
 /*
  * "My agents" (AP4; AGP-003, AGP-040 to AGP-044; decision 0069, item 7): what each of a person's agents may do, and
@@ -58,6 +62,8 @@ export type AgentState = (typeof agentStates)[number];
 
 /** One of a person's agents in one organization, with what it may do there. */
 export interface AgentView extends AgentRef {
+  /** The caller's own profile in this account's organization, when its module keeps one. */
+  face?: AgentFace;
   workspace: string;
   workspaceName?: string;
   /** The app's home page, when it gave one. */
@@ -180,7 +186,7 @@ export const agentViewSchema: JsonSchema = {
   type: "object", required: ["kind", "id", "name", "workspace", "state", "items"],
   properties: {
     kind: { enum: [...agentKinds], description: "inside: the person's Workspace Agent; app: an outside agent or app they connected; service: a service account." },
-    id: text, name: text, workspace: text, workspaceName: text, uri: text, grant: text, scopes: { type: "array", items: text }, signIn: { type: "boolean" },
+    id: text, name: text, face: agentFaceSchema, workspace: text, workspaceName: text, uri: text, grant: text, scopes: { type: "array", items: text }, signIn: { type: "boolean" },
     grantedAt: time, usedAt: time, trustedUntil: { ...time, description: "Until when its person trusts this terminal: a rule that says ask first does not ask meanwhile." }, state: { enum: [...agentStates] }, pausedAt: time, pausable: { type: "boolean" },
     items: { type: "array", items: { ...grantItemSchema, additionalProperties: true, properties: { ...grantItemSchema.properties, resourceName: text, grantedByName: text } } },
     work: { type: "object", required: ["state", "reason"], properties: { state: text, reason: text } },

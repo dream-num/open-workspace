@@ -34,7 +34,7 @@ test("BAT-06 and BAT-07: preview a quote for a real room and Me, then preview a 
     await page.getByRole("button", { name: /Send message/ }).first().click();
     const picker = page.getByRole("combobox", { name: "Recipients" });
     await picker.click();
-    await page.getByRole("option").filter({ hasText: "Me" }).first().click();
+    await page.getByRole("option").getByText("Me", { exact: true }).click();
     await page.getByLabel("Example values for the input and previous steps (JSON)").fill(JSON.stringify({ input: quote }));
     const preview = page.getByRole("region", { name: "Preview message" });
     const request = page.waitForRequest(req => req.url().endsWith("/chat.flowmessage.preview") && req.postDataJSON()?.text);

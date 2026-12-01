@@ -41,7 +41,7 @@ export type MailProviderKind = (typeof mailProviderKinds)[number];
 
 /** What a provider may be able to do (MAIL-001). Each is declared, never guessed from the provider's name. */
 export const mailAbilities = [
-  "sharedMailboxes", "sendAs", "deliveryStatus", "serverSearch", "push", "original", "manageAccounts",
+  "sharedMailboxes", "sendAs", "deliveryStatus", "serverSearch", "push", "original", "manageAccounts", "threadHistory",
   // E2's second part: drafts kept at the provider, labels, archiving, the Trash, and how many messages each place holds.
   "drafts", "labels", "archive", "trash", "counts",
 ] as const;
@@ -233,7 +233,11 @@ export interface MailCardCheck {
 }
 
 /** A conversation: its messages, oldest first. */
-export interface MailThread { id: string; subject: string; messages: MailMessage[] }
+export interface MailThread {
+  id: string; subject: string; messages: MailMessage[];
+  /** True when the provider returned every message in this conversation. */
+  historyComplete?: boolean;
+}
 
 /**
  * The workspace's record that a person may use a mailbox, with the credential the server keeps for it (MAIL-007). The

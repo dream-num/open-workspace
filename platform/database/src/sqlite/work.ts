@@ -186,23 +186,32 @@ export function sqliteIdempotency(database: SqliteDatabase): IdempotencyReposito
 
 export function sqliteRequests(database: SqliteDatabase): RequestRepository {
   const sql = (text: string) => database.prepare(text);
-  const add = sql(`INSERT INTO requests (${requestColumns}) VALUES (${requestColumns.split(",").map(() => "?").join(", ")}) ON CONFLICT DO NOTHING`);
-  const get = sql("SELECT * FROM requests WHERE id = ?");
-  const waiting = sql("SELECT * FROM requests WHERE workspace_id = ? AND key = ? AND state = 'waiting'");
-  const latest = sql("SELECT * FROM requests WHERE workspace_id = ? AND key = ? ORDER BY created_at DESC, id DESC LIMIT 1");
+  const add = sql(`INSERT INTO requests (${requestColumns}, review_input) VALUES (${requestColumns.split(",").map(() => "?").join(", ")}, ?) ON CONFLICT DO NOTHING`);
+  const get = sql(`SELECT ${requestColumns} FROM requests WHERE id = ?`);
+  const preview = sql("SELECT review_input FROM requests WHERE id = ?");
+  const waiting = sql(`SELECT ${requestColumns} FROM requests WHERE workspace_id = ? AND key = ? AND state = 'waiting'`);
+  const latest = sql(`SELECT ${requestColumns} FROM requests WHERE workspace_id = ? AND key = ? ORDER BY created_at DESC, id DESC LIMIT 1`);
   const end = sql("UPDATE requests SET state = ?, decided_at = ?, decided_by = ?, reason = ?, deciders = '' WHERE id = ? AND state = 'waiting'");
   const advance = sql("UPDATE requests SET stage = ?, expires_at = ?, deciders = ? WHERE id = ? AND state = 'waiting' AND stage = ?");
   const use = sql("UPDATE requests SET used_at = ? WHERE id = ? AND state = 'approved' AND used_at IS NULL");
-  const expired = sql("SELECT * FROM requests WHERE state = 'waiting' AND expires_at <= ? ORDER BY expires_at, id LIMIT ?");
-  const decidedSince = sql("SELECT * FROM requests WHERE task_id IS NOT NULL AND decided_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?");
+  const expired = sql(`SELECT ${requestColumns} FROM requests WHERE state = 'waiting' AND expires_at <= ? ORDER BY expires_at, id LIMIT ?`);
+  const decidedSince = sql(`SELECT ${requestColumns} FROM requests WHERE task_id IS NOT NULL AND decided_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?`);
   const one = (row: unknown) => row ? requestRow(row as RequestRow) : undefined;
   return repositoryOf<RequestRepository>(database, {
-    add: (request: RequestRecord) => add.run(...requestValues(request)).changes ? one(get.get(request.id))! : one(waiting.get(request.workspace, request.key))!,
+    add: (request: RequestRecord, reviewInput) => add.run(...requestValues(request), json(reviewInput)).changes ? one(get.get(request.id))! : one(waiting.get(request.workspace, request.key))!,
     get: (id) => one(get.get(id)),
+    reviewInput(id) {
+      const row = preview.get(id) as { review_input: string | null } | undefined;
+      return row?.review_input ? JSON.parse(row.review_input) : undefined;
+    },
     latest: (workspace, key) => one(latest.get(workspace, key)),
-    list: ({ workspace, asker, deciders, states, before, limit }) => {
+    list: ({ workspace, ids, asker, deciders, states, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
+      if (ids) {
+        if (!ids.length) return [];
+        where.push(`id IN (${ids.map(() => "?").join(", ")})`); values.push(...ids);
+      }
       if (asker) { where.push("asker_id = ?"); values.push(asker); }
       if (before) { where.push("(created_at, id) < (?, ?)"); values.push(before.createdAt, before.id); }
       if (deciders) {
@@ -211,7 +220,7 @@ export function sqliteRequests(database: SqliteDatabase): RequestRepository {
         values.push(...deciders.map(deciderNeedle));
       }
       if (states?.length) { where.push(`state IN (${states.map(() => "?").join(", ")})`); values.push(...states); }
-      return (sql(`SELECT * FROM requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values, limit) as RequestRow[]).map(requestRow);
+      return (sql(`SELECT ${requestColumns} FROM requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values, limit) as RequestRow[]).map(requestRow);
     },
     end: (id, change) => end.run(change.state, change.at, json(change.by), change.reason ?? null, id).changes ? one(get.get(id)) : undefined,
     advance: (id, from, expiresAt) => {

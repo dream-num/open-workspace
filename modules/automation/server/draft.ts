@@ -1,5 +1,6 @@
 import { addressedGoalPlan } from "./addressed-goals.ts";
 import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
+import { secretaryTemplates } from "./secretary-templates.ts";
 import { Ajv } from "ajv";
 import { FLOW_PERSONAL_EVENT_METADATA, FLOW_SCHEDULE_METADATA, flowDslVersion, flowFunctionName, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import {
@@ -210,7 +211,10 @@ export function startDrafts(options: DraftOptions) {
       const { plan: original, ...shown } = template;
       const plan = context.localization?.uiLocale === "zh-CN" ? chineseMeetingPlans.get(template.id) ?? original : original;
       const built = buildPlan(plan, catalog, context.workspace);
-      if (built.definition) return { ...shown, definition: built.definition };
+      if (built.definition) {
+        if (template.id === "meeting-report-delivery") built.definition.document.metadata = { ...built.definition.document.metadata, meetingReportDelivery: true };
+        return { ...shown, definition: built.definition };
+      }
       const missing = [...new Set(walkPlan(plan.steps).flatMap((step) => step.kind === "step" && !catalog.functions.has(step.function) ? [all.get(step.function)?.availability.reason ?? `${step.function} is not installed or not offered to flows here.`] : []))];
       if (plan.starter.kind === "event" && !catalog.events.has(plan.starter.event)) missing.push(`The event ${plan.starter.event} is not published here.`);
       return { ...shown, missing: missing.length ? missing : built.problems };
@@ -344,5 +348,16 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
       ],
     },
   },
+  {
+    id: "meeting-action-tasks", category: "files", name: "Propose tasks from meetings I organize",
+    description: "When your minutes contain new or edited actions, send pending tasks to the named employees. Unassigned actions come to you. Each employee decides whether to accept.",
+    steps: ["Your meeting minutes contain action items", "Propose each action once to its owner or to you"],
+    plan: { name: "Propose tasks from meetings I organize",
+      starter: { kind: "event", event: "minutes.actions.available", onlyRunnerEvents: true },
+      steps: [{ kind: "step", name: "propose", function: "minutes.summary.propose",
+        input: { summary: "${ $workflow.input[0].data.summary }", expectedRevision: "${ $workflow.input[0].data.revision }" } }],
+    },
+  },
   ...meetingTemplates,
+  ...secretaryTemplates,
 ];

@@ -5,7 +5,7 @@ import { blocks, mentionsFit, mentionsIn } from "./text.ts";
 
 test("a Chat link reopens the same conversation, thread and message, including reserved characters", () => {
   const conversation = "space/项目", thread = "$root:matrix.test", message = "answer?x=#1%";
-  for (const link of [{ conversation }, { conversation, message }, { conversation, thread }, { conversation, thread, message }]) {
+  for (const link of [{ conversation }, { conversation, message }, { conversation, thread }, { conversation, thread, message }, { conversation, ask: "signed+agent/?&" }]) {
     assert.deepEqual(chatPlace(chatRoute(link)), { view: "conversation", ...link });
   }
   assert.equal(chatRoute({ conversation: "sales", message: "a/b" }), "/chat/c/sales/m/a%2Fb");

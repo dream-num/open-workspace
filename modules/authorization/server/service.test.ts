@@ -94,6 +94,18 @@ test("a scoped authorization check requires the group lookup to succeed", async 
   assert.equal((await ownerCheck()).owner, true);
 });
 
+test("a refusal on a later source rolls back the earlier viewer grant", async () => {
+  const repository = { ...memoryAccess(), withTransactionReads: <T>(work: () => Promise<T>) => work() };
+  const authorization = setup({}, undefined, { repository });
+  const bob = { kind: "user" as const, id: "bob" };
+  assert.ok(authorization.withGrantChanges);
+  await assert.rejects(authorization.withGrantChanges(async () => {
+    await authorization.grant(as("ada"), file("budget"), bob, "viewer");
+    await authorization.grant(as("ada"), file("missing"), bob, "viewer");
+  }));
+  assert.deepEqual(await repository.grantsOf("acme", bob), []);
+});
+
 test("a scoped authorization check propagates failures from a conversation membership provider", async () => {
   const authorization = createAuthorization({
     repository: { ...memoryAccess(), withTransactionReads: (work) => work() },

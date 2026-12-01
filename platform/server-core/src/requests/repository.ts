@@ -28,6 +28,8 @@ export interface RequestRecord {
   shown?: ActShown;
   /** For a confirmation: the act's input, when it is short enough to read. */
   input?: Record<string, unknown>;
+  /** A complete displayable input is required to approve this act, even if its module is later disabled. */
+  requiresReviewInput?: boolean;
   /** For a plan: its acts as its administrator reviews them. Their fingerprints are in `payload`. */
   plan?: RequestPlan;
   rule?: { key: string; level: string };
@@ -53,6 +55,7 @@ export interface RequestRecord {
 
 export interface RequestFilter {
   workspace: string;
+  ids?: string[];
   /** Only the requests this identity made. */
   asker?: string;
   /** Only waiting requests whose stage in turn names one of these deciders. */
@@ -64,7 +67,9 @@ export interface RequestFilter {
 
 export interface RequestRepository {
   /** Adds a request. When one with its key waits in the organization, answers that one instead. */
-  add(request: RequestRecord): Promise<RequestRecord>;
+  add(request: RequestRecord, reviewInput?: Record<string, unknown>): Promise<RequestRecord>;
+  /** The full displayable input, kept apart from rows scanned for a list or a notification. */
+  reviewInput(id: string): Promise<Record<string, unknown> | undefined>;
   get(id: string): Promise<RequestRecord | undefined>;
   /** The newest request made with a key, whatever its state. */
   latest(workspace: string, key: string): Promise<RequestRecord | undefined>;

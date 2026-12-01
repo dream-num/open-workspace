@@ -206,4 +206,5 @@ export const appsMigrations: Migration[] = [
   // A terminal its person trusts (K1; requirements-agent-permissions.md, section 11, item 23): given on one device
   // sign-in, held by the tokens issued for it and their refreshes, never by the grant's other tokens.
   { id: 262, name: "a terminal its person trusts for a while", sqlite: terminalTrusts("INTEGER"), postgres: terminalTrusts("BIGINT") },
+  { id: 305, name: "organization agent profiles", sqlite: "ALTER TABLE service_accounts ADD COLUMN agent_profile TEXT;", postgres: "ALTER TABLE service_accounts ADD COLUMN agent_profile TEXT;" },
 ];

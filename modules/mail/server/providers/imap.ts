@@ -20,11 +20,12 @@ import { smtpCheck, smtpSend } from "./smtp-client.ts";
 
 export const imapAbilities: MailAbilities = {
   sharedMailboxes: false, sendAs: false, deliveryStatus: false, serverSearch: true, push: true, original: true, manageAccounts: false,
-  drafts: true, labels: false, archive: true, trash: true, counts: true,
+  drafts: true, labels: false, archive: true, trash: true, counts: true, threadHistory: false,
 };
 export const imapReasons: Partial<Record<keyof MailAbilities, string>> = {
   sharedMailboxes: "A server reached by IMAP has no shared mailboxes the workspace can find.",
   sendAs: "The SMTP server decides which addresses a mailbox sends as.",
+  threadHistory: "This IMAP connection reads individual messages and cannot verify whether a reply already exists.",
   deliveryStatus: "SMTP says only that the server took a message, not what became of it.",
   push: "This server does not advertise IMAP IDLE. Web Mail checks periodically.",
   manageAccounts: "The server's accounts are managed by whoever runs it.",
@@ -331,7 +332,7 @@ export function imapProvider(credentials: MailCredentials) {
       const place = placeOf(id);
       return within(workspace, access, async (session) => {
         const found = await read(session, place, rolesOf(await session.list()));
-        return found && { id, subject: found.message.subject, messages: [found.message] };
+        return found && { id, subject: found.message.subject, messages: [found.message], historyComplete: false };
       });
     },
     async mark(workspace, access, messages, seen) {

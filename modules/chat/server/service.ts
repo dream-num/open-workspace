@@ -19,6 +19,8 @@ import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
@@ -41,6 +43,7 @@ export interface ChatDeps {
   provider: ChatProvider;
   settings: ChatSettings;
   memberships?: Memberships;
+  serviceAccounts?: ServiceAccounts;
   documents?: Documents;
   authorization?: Authorization;
   events?: Events;
@@ -108,6 +111,25 @@ export function createChat(deps: ChatDeps) {
     }
     return found;
   }
+  /** The active recipients for one check. A queued response or a later delivery must read the roster again. */
+  async function appAudience(workspace: string, conversation: StoredConversation) {
+    const users = (await repository.members(workspace, conversation.id)).filter(member => member.state === "active").map(member => member.user);
+    const roles = await rolesOf(workspace, users);
+    return {
+      within(audience: "organization" | string[]) {
+        return users.every(user => audience === "organization" ? roles.has(user) && roles.get(user) !== "guest" : audience.includes(user));
+      },
+      async readable(file: string) {
+        for (const user of users) {
+          const role = roles.get(user);
+          if (!role || !documents) return false;
+          const theirs: ExecutionContext = { workspace, role, actor: { id: user, name: user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
+          if (!await documents.allowed(callerOf(theirs), file, "read")) return false;
+        }
+        return true;
+      },
+    };
+  }
   async function peopleOf(workspace: string, users: string[]): Promise<Map<string, ChatPerson>> {
     const ids = [...new Set(users.filter(Boolean))];
     if (!ids.length) return new Map();
@@ -125,8 +147,16 @@ export function createChat(deps: ChatDeps) {
   }
   const personOf = (people: Map<string, ChatPerson>, id: string): ChatPerson => people.get(id) ?? { id, name: id };
 
-  function authorOf(people: Map<string, ChatPerson>, message: StoredMessage): ChatAuthor {
-    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.organizationAgent && { organizationAgent: true }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+  async function organizationAuthors(workspace: string, messages: (StoredMessage | undefined)[]) {
+    const authors = new Map<string, { name: string; face: AgentFace }>();
+    for (const id of new Set(messages.flatMap(message => message?.app?.organizationAgent ? [message.sender] : []))) {
+      const account = await deps.serviceAccounts?.of(id);
+      if (account?.workspace === workspace) authors.set(id, { name: account.name, face: account.agentProfile?.face ?? firstFace(id) });
+    }
+    return authors;
+  }
+  function authorOf(people: Map<string, ChatPerson>, message: StoredMessage, organizations: Map<string, { name: string; face: AgentFace }>): ChatAuthor {
+    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
   }
 
   /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
@@ -205,13 +235,14 @@ export function createChat(deps: ChatDeps) {
       previews.push({ conversation, member, members, shown, last });
     }
     const people = await peopleOf(workspace, [...profileIds]);
+    const organizations = await organizationAuthors(workspace, previews.map(entry => entry.last));
     const views: ConversationView[] = [];
     for (const { conversation, member, members, shown, last } of previews) {
       const counts = unread.find((entry) => entry.conversation === conversation.id);
       let lastView: ConversationView["last"];
       if (last) {
         const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
-        lastView = { id: last.id, sender: authorOf(people, last), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+        lastView = { id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
       views.push({
@@ -278,15 +309,16 @@ export function createChat(deps: ChatDeps) {
     if (!sources.length) return quotes;
     const events = await provider.read(context.workspace, conversation.room, sources.map(source => source.editEvent ?? source.eventId)).catch(() => new Map<string, ProviderEvent>());
     const mentions = sources.flatMap(source => visibleMentions(source, contentOf(events.get(source.editEvent ?? source.eventId))));
-    const [people, names] = await Promise.all([
+    const [people, names, organizations] = await Promise.all([
       peopleOf(context.workspace, sources.flatMap(source => [source.sender, ...source.mentions])),
       referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined),
+      organizationAuthors(context.workspace, sources),
     ]);
     for (const source of sources) {
       const record = contentOf(events.get(source.editEvent ?? source.eventId));
       if (!record) continue;
       const { text } = displayMentions(record.text, visibleMentions(source, record), people, names);
-      quotes.set(source.eventId, quoteOf({ ...source, text, sender: authorOf(people, source) }));
+      quotes.set(source.eventId, quoteOf({ ...source, text, sender: authorOf(people, source, organizations) }));
     }
     return quotes;
   }
@@ -312,6 +344,7 @@ export function createChat(deps: ChatDeps) {
       ...stored.flatMap((message) => message.notice && "people" in message.notice ? message.notice.people : []),
     ]);
     const cards = await cardsFor(context, readable.flatMap((message) => message.files));
+    const organizations = await organizationAuthors(workspace, stored);
     const mentions = readable.flatMap(message => visibleMentions(message, contentOf(contents.get(message.editEvent ?? message.eventId))));
     const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined);
     const origins = await originalForwardReceipts(repository, workspace, readable.map(message => message.id));
@@ -340,7 +373,7 @@ export function createChat(deps: ChatDeps) {
       const removed = message.removedAt ? { at: message.removedAt, by: message.removedBy ?? "author" } : undefined;
       return {
         id: message.id, conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), position: message.position,
-        sender: authorOf(people, message), sentAt: message.sentAt,
+        sender: authorOf(people, message, organizations), sentAt: message.sentAt,
         ...(!removed && quote && { quote }),
         ...(!removed && forwardSources.has(message.id) && { forwarded: forwardSources.get(message.id) }),
         ...(removed || !record ? { text: "", mentions: [] } : displayMentions(record.text, visibleMentions(message, record), people, names)),
@@ -1514,20 +1547,13 @@ export function createChat(deps: ChatDeps) {
      * member who cannot open a file it was made from (CHAT-103). Nothing when every active member may read it.
      */
     async appOutside(workspace: string, conversation: StoredConversation, reach: { audience?: "organization" | string[]; files?: string[] }): Promise<{ kept: AnswerKept; message: string } | undefined> {
-      const members = (await repository.members(workspace, conversation.id)).filter((member) => member.state === "active");
-      const roles = await rolesOf(workspace, members.map((member) => member.user));
-      if (reach.audience !== undefined) {
-        const within = (user: string) => reach.audience === "organization" ? roles.has(user) && roles.get(user) !== "guest" : reach.audience!.includes(user);
-        if (members.some((member) => !within(member.user))) {
-          return { kept: "audience", message: reach.audience === "organization" ? "A guest is in this conversation, and the app may reply only to the organization's people."
-            : "Someone in this conversation is not among the people the app may reply to." };
-        }
+      const audience = await appAudience(workspace, conversation);
+      if (reach.audience !== undefined && !audience.within(reach.audience)) {
+        return { kept: "audience", message: reach.audience === "organization" ? "A guest is in this conversation, and the app may reply only to the organization's people."
+          : "Someone in this conversation is not among the people the app may reply to." };
       }
-      for (const file of [...new Set(reach.files ?? [])]) {
-        for (const member of members) {
-          const theirs: ExecutionContext = { workspace, role: roles.get(member.user), actor: { id: member.user, name: member.user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
-          if (!roles.has(member.user) || !documents || !await documents.allowed(callerOf(theirs), file, "read")) return { kept: "files", message: "Someone in this conversation cannot open a file the answer was made from." };
-        }
+      for (const file of new Set(reach.files)) {
+        if (!await audience.readable(file)) return { kept: "files", message: "Someone in this conversation cannot open a file the answer was made from." };
       }
     },
     async admitApp(input: ChatPostTarget) {
@@ -1545,6 +1571,7 @@ export function createChat(deps: ChatDeps) {
     projectSent,
     textOf,
     messageViews,
+    appAudience,
     within,
   };
   return service;

@@ -18,7 +18,9 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { LIST, TODO, todoEvents, todoOperations, type ListAccess, type PersonView, type TodoAccess, type TodoListView, type TodoView } from "./definitions.ts";
-import type { TodoCreator, TodoDue, TodoListRecord, TodoPlanned, TodoRecord, TodoRepeat, TodoRepository, TodoSource } from "./repository.ts";
+import { meetingTodos } from "./meeting-todos.ts";
+import { requireAccepted, type DelegateInput, type ReviewInput, type todoAgentWork } from "./agent-work.ts";
+import { primaryList, PRIMARY_TITLE, type TodoCreator, type TodoDue, type TodoListRecord, type TodoPlanned, type TodoRecord, type TodoRepeat, type TodoRepository, type TodoSource, type TodoStore } from "./repository.ts";
 
 /*
  * Lists and to-dos (L2): what the page and programs both call, under the same checks (CAL-001 to CAL-007, CAL-020 to
@@ -58,10 +60,7 @@ function invalid(message: string, guidance?: ConstructorParameters<typeof Worksp
 const notFound = () => new WorkspaceError("not_found", "There is no such to-do, or you cannot see it. todos.item.list lists the ones you can.", { hintCapabilities: ["todos.item.list"] });
 const listNotFound = () => new WorkspaceError("not_found", "There is no such list, or it is not shared with you. todos.list.list names yours.", { hintCapabilities: ["todos.list.list"] });
 
-/** A person's "My tasks": `primary:<id>`. It is there for every member, and kept once something about it changes. */
-export const primaryList = (person: string) => `primary:${person}`;
 const primaryOwner = (id: string) => id.startsWith("primary:") ? id.slice("primary:".length) : undefined;
-export const PRIMARY_TITLE = "My tasks";
 
 const rank = { read: 0, edit: 1, manage: 2 } as const;
 const higher = (left: TodoAccess | undefined, right: TodoAccess | undefined) => !left ? right : !right ? left : rank[left] >= rank[right] ? left : right;
@@ -70,6 +69,7 @@ const listLevelOf = (role: Role | undefined): ListAccess | undefined =>
 
 export interface TodoService {
   capabilities: Capability[];
+  meetingTodos: ReturnType<typeof meetingTodos>;
   /** The open planned blocks that make people busy, for the calendar's free and busy. */
   busy: BusySource;
   /** The people a person shares a to-do with, for the directory. */
@@ -80,6 +80,8 @@ export interface TodoService {
 
 export function todoService(options: {
   repository: TodoRepository; events: Events; time: ITimeService; authorization?: Authorization; memberships?: Memberships; notifications?: Notifications;
+  checkMinutes?: (context: ExecutionContext, id: string) => Promise<void>;
+  agentWork?: ReturnType<typeof todoAgentWork>;
   /** Asks for a reminder at an instant (milliseconds), as a task. Without tasks there are no reminders. */
   schedule?: (context: ExecutionContext, item: string, dueAt: number) => Promise<void>;
 }): TodoService {
@@ -187,7 +189,7 @@ export function todoService(options: {
     return { list, level };
   }
   /** A list kept once something is put in it or changed about it. */
-  async function keptList(store: TodoRepository, list: TodoListRecord): Promise<TodoListRecord> {
+  async function keptList(store: TodoStore, list: TodoListRecord): Promise<TodoListRecord> {
     if (list.version > 0) return list;
     const stamp = now();
     const kept = { ...list, version: 1, createdAt: stamp, updatedAt: stamp };
@@ -280,7 +282,7 @@ export function todoService(options: {
     const key = `${source.type}\n${source.id}`;
     let open = cache.get(key);
     if (open === undefined) {
-      open = authorization
+      open = source.type === "minutes.summary" ? !!options.checkMinutes && await options.checkMinutes(context, source.id).then(() => true, () => false) : authorization
         ? await authorization.check(context, ref(context.workspace, source.type, source.id), "read").then(() => true, () => false)
         : record.createdBy.for === context.actor.id || record.createdBy.id === context.actor.id;
       cache.set(key, open);
@@ -323,7 +325,9 @@ export function todoService(options: {
         steps: { total: own.length, done: own.filter((step) => step.state === "done").length },
         related: record.related.map((id) => personView(id, known)), membersCanEdit: record.membersCanEdit,
         ...(record.assignedTo ? { assignedTo: personView(record.assignedTo, known) } : {}), ...(record.assignedBy ? { assignedBy: personView(record.assignedBy, known) } : {}),
-        ...(source ? { source } : {}), createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
+        ...(source ? { source } : {}), ...(record.state === "pending" && record.meetingProposal?.changed && { sourceChanged: true }),
+        ...await options.agentWork?.view(context, record),
+        createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
         ...(record.completedAt !== undefined ? { completedAt: instant(record.completedAt) } : {}), ...(record.completedBy ? { completedBy: record.completedBy } : {}),
         version: record.version, access: level,
       });
@@ -337,7 +341,7 @@ export function todoService(options: {
   const publish = (context: ExecutionContext, type: string, record: TodoRecord, data: object = {}) =>
     events.publish(context, type, { item: record.id, list: record.list, ...data }, { subject: record.id });
   /** Related members are told when a to-do is done, opened again or its dates change, by whoever did it (CAL-007). */
-  async function tell(store: TodoRepository, context: ExecutionContext, record: TodoRecord, what: "done" | "reopened" | "dates") {
+  async function tell(store: TodoStore, context: ExecutionContext, record: TodoRecord, what: "done" | "reopened" | "dates") {
     const holder = record.parent ? await store.todo(record.workspace, record.parent) ?? record : record;
     const recipients = [...new Set([holder.owner, ...holder.related])].filter((id) => id !== context.actor.id);
     if (!notifications || !recipients.length) return;
@@ -364,7 +368,7 @@ export function todoService(options: {
   function checkVersion(record: TodoRecord, expected: number | undefined) {
     if (expected !== undefined && record.version !== expected) throw new WorkspaceError("conflict", `This to-do is at version ${record.version}. Read it again and make the change from there.`);
   }
-  async function positionIn(store: TodoRepository, record: Pick<TodoRecord, "workspace" | "list" | "owner" | "parent">): Promise<number> {
+  async function positionIn(store: TodoStore, record: Pick<TodoRecord, "workspace" | "list" | "owner" | "parent">): Promise<number> {
     if (record.parent) {
       const steps = await store.steps(record.workspace, record.parent);
       return steps.length ? Math.max(...steps.map((step) => step.position)) + 1 : 0;
@@ -406,9 +410,11 @@ export function todoService(options: {
     const result = await repository.atomically(async (store) => {
       const current = await store.todo(context.workspace, record.id);
       if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
+      requireAccepted(context, current);
       if (input.skip) {
         if (!next) invalid("This is the repetition's last occurrence: there is no next one to skip to.");
         const moved: TodoRecord = { ...current, due: next, ...shifted(current, current.due!, next), repeat: { ...current.repeat!, after: dueKey(current.due!) }, version: current.version + 1, updatedAt: stamp };
+        delete moved.agentWork;
         await store.putTodo(moved);
         await publish(context, todoEvents.completed.type, moved, { skipped: true });
         return { item: moved };
@@ -416,7 +422,10 @@ export function todoService(options: {
       const done: TodoRecord = { ...current, state: "done", completedAt: stamp, completedBy: context.actor.id, version: current.version + 1, updatedAt: stamp };
       await store.putTodo(done);
       if (input.steps === "complete") {
-        for (const step of open) await store.putTodo({ ...step, state: "done", completedAt: stamp, completedBy: context.actor.id, version: step.version + 1, updatedAt: stamp });
+        for (const step of (await store.steps(context.workspace, current.id)).filter(step => step.state === "open")) {
+          requireAccepted(context, step);
+          await store.putTodo({ ...step, state: "done", completedAt: stamp, completedBy: context.actor.id, version: step.version + 1, updatedAt: stamp });
+        }
       }
       let made: TodoRecord | undefined;
       if (next && current.due) {
@@ -427,6 +436,7 @@ export function todoService(options: {
         };
         delete made.completedAt;
         delete made.completedBy;
+        delete made.agentWork;
         await store.putTodo(made);
         // Its steps come along open, as titles to do again.
         let position = 0;
@@ -592,7 +602,7 @@ export function todoService(options: {
     return one(context, saved, level);
   }
 
-  async function confirm(context: ExecutionContext, input: { item: string; title?: string; due?: string | null; dueTimeZone?: TimeZoneId; list?: string }) {
+  async function confirm(context: ExecutionContext, input: { item: string; title?: string; due?: string | null; dueTimeZone?: TimeZoneId; list?: string; expectedVersion?: number }) {
     const record = await repository.todo(context.workspace, input.item);
     if (!record || record.state !== "pending") {
       if (record && (await levelOf(context, record))) throw new WorkspaceError("conflict", "This to-do is not pending: it was confirmed or declined already.");
@@ -603,6 +613,7 @@ export function todoService(options: {
       if (await levelOf(context, record)) throw new WorkspaceError("forbidden", record.assignedTo ? "Only the person it is assigned to confirms it." : "Only its owner confirms it.");
       throw notFound();
     }
+    checkVersion(record, input.expectedVersion);
     if (context.actor.agent && authorization) await authorization.check(context, ref(context.workspace, TODO, record.id), "edit");
     const owner = context.actor.id;
     const { list } = await requireList(context, input.list ?? (record.assignedTo ? primaryList(owner) : record.list), "write");
@@ -621,10 +632,15 @@ export function todoService(options: {
         version: current.version + 1, updatedAt: stamp,
       };
       if (input.due === null) delete next.due;
+      if (next.meetingProposal) next.meetingProposal = { ...next.meetingProposal, confirmed: true };
       delete next.assignedTo;
       if (list.id !== current.list) {
         next.position = await positionIn(store, next);
-        for (const step of await store.steps(context.workspace, current.id)) await store.putTodo({ ...step, list: list.id, owner, version: step.version + 1, updatedAt: stamp });
+        for (const step of await store.steps(context.workspace, current.id)) {
+          const nextStep = { ...step, list: list.id, owner, version: step.version + 1, updatedAt: stamp };
+          if (owner !== step.owner) delete nextStep.agentWork;
+          await store.putTodo(nextStep);
+        }
       }
       await store.putTodo(next);
       await publish(context, todoEvents.confirmed.type, next);
@@ -647,7 +663,10 @@ export function todoService(options: {
     const stamp = now();
     const saved = await repository.atomically(async (store) => {
       // Given back to whoever assigned it, open; or kept as dismissed so it is not proposed again (CAL-012).
-      const next: TodoRecord = record.assignedTo ? { ...record, state: "open", version: record.version + 1, updatedAt: stamp } : { ...record, state: "dismissed", version: record.version + 1, updatedAt: stamp };
+      const current = await store.todo(context.workspace, record.id);
+      if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
+      const giveBack = record.assignedTo && (!record.meetingProposal || record.meetingProposal.confirmed);
+      const next: TodoRecord = { ...record, state: giveBack ? "open" : "dismissed", version: record.version + 1, updatedAt: stamp };
       delete next.assignedTo;
       await store.putTodo(next);
       await publish(context, todoEvents.dismissed.type, next);
@@ -664,7 +683,10 @@ export function todoService(options: {
     if (record.state === "done" || record.state === "dismissed") throw new WorkspaceError("conflict", "Only an open or pending to-do is assigned.");
     const stamp = now();
     const saved = await repository.atomically(async (store) => {
+      const current = await store.todo(context.workspace, record.id);
+      if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
       const next: TodoRecord = { ...record, state: "pending", assignedTo: input.to, assignedBy: context.actor.id, related: record.related.filter((id) => id !== input.to), version: record.version + 1, updatedAt: stamp };
+      delete next.agentWork;
       await store.putTodo(next);
       await publish(context, todoEvents.assigned.type, next, { to: input.to });
       if (notifications) {
@@ -815,6 +837,10 @@ export function todoService(options: {
       return one(context, record, level, input.timeZone ? zoneOf(input.timeZone, context) : undefined);
     }),
     capability<ItemInput & { title: string }>(ops.createItem, (input, context) => create(context, input)),
+    ...([ops.delegateItem, ops.reviewItem].map(operation => capability<DelegateInput | ReviewInput>(operation, async (input, context) => {
+      if (!options.agentWork) throw new WorkspaceError("not_configured", "Your personal agent is unavailable.");
+      return one(context, await options.agentWork.decide(context, input), "manage");
+    }))),
     capability<ItemInput & { item: string }>(ops.updateItem, (input, context) => update(context, input)),
     capability<{ item: string; start: string; end: string; timeZone?: TimeZoneId; expectedVersion?: number }>(ops.scheduleItem, (input, context) => plan(context, input, false)),
     capability<{ item: string }>(ops.unscheduleItem, (input, context) => plan(context, input, true)),
@@ -859,6 +885,12 @@ export function todoService(options: {
 
   return {
     capabilities,
+    meetingTodos: meetingTodos({ repository, memberships, events, notifications, now, creatorOf, keptList, positionIn,
+      canRead: async (context, id) => {
+        const row = await repository.todo(context.workspace, id);
+        return !!row && row.state !== "dismissed" && !!await levelOf(context, row) &&
+          (!context.actor.agent || !!await authorization?.check(context, ref(context.workspace, TODO, id), "read").then(() => true, () => false));
+      } }),
     busy: {
       module: "todos",
       async busy(context, people, range) {

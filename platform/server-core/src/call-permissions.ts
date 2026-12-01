@@ -77,6 +77,8 @@ export interface ArtifactPermissions {
   register(type: ArtifactType, source: ArtifactAuthority): void;
   record(context: ExecutionContext, call: string, action: "recording.start" | "recording.stop"): Promise<void>;
   artifact(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;
+  /** Check the whole minutes source chain, then optionally grant or withdraw direct viewer access for one employee. */
+  shareEvidence?(context: ExecutionContext, summary: string, change?: { user: string; shared: boolean; expectedRevision: number }): Promise<void>;
   /** Workers receive this narrow grant with the durable task; the region decision is made for the current operation. */
   job(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;
 }
@@ -110,6 +112,8 @@ export interface RecordedMeeting {
   speechWindows?: RecordedMicrophone[];
 }
 export interface RecordingSpeechSource {
+  /** The organizer of this recorded occurrence, independent of the person requesting private minutes. */
+  organizer?(context: ExecutionContext, recording: string): Promise<string | undefined>;
   /** Reserve work for the selected live recording in the same transaction that checks its call and state. */
   duringCapture?<T>(workspace: string, call: string, recording: string, reserve: () => Promise<T>): Promise<T>;
   /** Optional recording lifecycle for personal automatic transcription. Media always uses the ordinary source checks. */
@@ -143,7 +147,26 @@ export const MEETING_TRANSCRIPT_SOURCE = token<MeetingTranscriptSource>("transcr
 
 /** Reads the literal Markdown export of an exact authorized draft for the Office editor. */
 export interface MeetingMinutesSource {
+  /** Recheck access to the entire chain before showing a source link. */
+  checkRead?(context: ExecutionContext, summary: string): Promise<void>;
   /** Automatic publication rechecks the original organizer and current policy at the point the file is stored. */
   read(context: ExecutionContext, request: MinutesDocumentRequest, automatic?: boolean): Promise<string>;
 }
 export const MEETING_MINUTES_SOURCE = token<MeetingMinutesSource>("minutes.source", "exact, authorized meeting minutes for a native document");
+
+export interface MeetingActionProposal {
+  id: string;
+  item: number;
+  at: number;
+  title: string;
+  owner?: string;
+  due?: string;
+}
+
+/** Minutes supplies the authorized original under the same write fence as the pending to-dos. */
+export interface MeetingTodos {
+  enabled(context: ExecutionContext): Promise<boolean>;
+  propose(context: ExecutionContext, summary: string, source: () => Promise<MeetingActionProposal[]>): Promise<number>;
+  visible(context: ExecutionContext, ids: string[]): Promise<Set<string>>;
+}
+export const MEETING_TODOS = token<MeetingTodos>("todos.meeting-actions", "pending to-dos from authorized meeting minutes", "on-use");

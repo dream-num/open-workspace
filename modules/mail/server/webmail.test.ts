@@ -117,6 +117,7 @@ test("a person reads a conversation, replies to all and forwards with its files,
   assert.equal(received.hasAttachment, true);
   const thread = await mail.thread(hedy, { mailbox: BOB, message: received.id });
   assert.equal(thread.messages.length, 1);
+  assert.equal(thread.historyComplete, true);
   const [message] = thread.messages;
   assert.equal(message.text, "Here is the plan.");
   assert.deepEqual(message.cc, ["carol@openworkspace.test"]);
@@ -130,7 +131,7 @@ test("a person reads a conversation, replies to all and forwards with its files,
   assert.equal((await mail.search(hedy, { mailbox: BOB })).messages[0].unread, false);
 
   // Replying to all goes to Alice with carol copied, Re: before the subject, in the same conversation.
-  const reply = await mail.reply(hedy, { mailbox: BOB, message: received.id, all: true, text: "Looks good." });
+  const reply = await mail.reply(hedy, { mailbox: BOB, message: received.id, all: true, text: "Looks good.", ifUnanswered: true });
   assert.deepEqual(reply.recipients.map((recipient) => recipient.address), [ALICE, "carol@openworkspace.test"]);
   const [answer] = (await mail.search(hedy, { mailbox: ALICE })).messages;
   assert.equal(answer.subject, "Re: Plan");

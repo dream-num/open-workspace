@@ -18,7 +18,7 @@ import { textOfHtml } from "../text.ts";
 
 export const microsoftAbilities: MailAbilities = {
   sharedMailboxes: true, sendAs: true, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
-  drafts: true, labels: false, archive: true, trash: true, counts: true,
+  drafts: true, labels: false, archive: true, trash: true, counts: true, threadHistory: true,
 };
 export const microsoftReasons: Partial<Record<keyof MailAbilities, string>> = {
   deliveryStatus: "Microsoft Graph does not say what became of a message after it took it.",
@@ -159,9 +159,9 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
       }
       const select = `${SELECT},ccRecipients,bccRecipients,replyTo,isDraft,parentFolderId,body,internetMessageHeaders`;
       const filter = first.conversationId ? `$filter=${encodeURIComponent(`conversationId eq '${first.conversationId.replace(/'/g, "''")}'`)}&` : "";
-      const listed = first.conversationId
-        ? (await json<{ value?: GraphMessage[] }>(workspace, access, `${root(access)}/messages?${filter}$select=${select}&$top=100`, { headers: { prefer: "outlook.body-content-type=\"text\"" } }, "read")).value ?? []
-        : [await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}?$select=${select}`, { headers: { prefer: "outlook.body-content-type=\"text\"" } }, "read")];
+      const page = first.conversationId ? await json<{ value: GraphMessage[]; "@odata.nextLink"?: string }>(workspace, access,
+        `${root(access)}/messages?${filter}$select=${select}&$top=100`, { headers: { prefer: "outlook.body-content-type=\"text\"" } }, "read") : undefined;
+      const listed = page ? page.value ?? [] : [await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}?$select=${select}`, { headers: { prefer: "outlook.body-content-type=\"text\"" } }, "read")];
       const folders = await folderIds(workspace, access);
       const messages: MailMessage[] = await Promise.all(listed.map(async (message) => {
         const files = message.hasAttachments
@@ -178,7 +178,7 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
         };
       }));
       messages.sort((left, right) => left.receivedAt - right.receivedAt);
-      return { id: first.conversationId ?? id, subject: messages[0]?.subject ?? "", messages };
+      return { id: first.conversationId ?? id, subject: messages[0]?.subject ?? "", messages, historyComplete: Boolean(page?.value && !page["@odata.nextLink"]) };
     },
     async mark(workspace, access, messages, seen) {
       for (const id of messages) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ isRead: seen }) }, "change mail in");

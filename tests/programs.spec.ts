@@ -171,6 +171,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
     "localization_catalog_texts",
     "copilot_context_resolve", "copilot_profile_read",
+    "copilot_meetingprep_settings", "copilot_meetingprep_configure", "copilot_meetingprep_get",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // Times in natural language read under an explicit frame (G8).

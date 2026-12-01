@@ -44,6 +44,8 @@ export function TodoDraftReview({ todo, onChange, onError }: { todo: Todo; onCha
     {agent && <h3>{Mark && <Mark {...face}/>} {agent.name}</h3>}
     {work && <p role="status">{t(`calendar.tasks.draft.${work.state}`)}</p>}
     {work?.file && <p><a href={`#/file/${encodeURIComponent(work.file)}`}>{t("calendar.tasks.draft.open")}</a></p>}
+    {work?.acceptedLink && work.file && work.acceptedDigest && appById("flows") && <p>
+      <a href={`#/flows/report/${encodeURIComponent(work.file)}/${work.acceptedDigest}`}>{t("calendar.tasks.draft.propose")}</a></p>}
     {work?.acceptedLink && <label className="cal-fields">{t("calendar.tasks.draft.acceptedLink")}<input type="url" readOnly
       value={new URL(work.acceptedLink, window.location.origin).href} onFocus={event => event.currentTarget.select()}/></label>}
     {work?.error && <p role="alert">{work.error}</p>}

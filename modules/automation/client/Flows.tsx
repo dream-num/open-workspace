@@ -8,6 +8,7 @@ import { api, useLoaded } from "./api";
 import { FlowEditor } from "./Editor";
 import { Activity, Discover, MyFlows, useCreateFlow } from "./Home";
 import { RunPage } from "./Run";
+import { ReportDeliveryPage } from "./ShareReport";
 import "./flows.css";
 
 /*
@@ -21,6 +22,9 @@ export default function Flows({ app, route }: AppPageProps) {
   const [problem, setProblem] = useState("");
   const { creating, create } = useCreateFlow(setProblem);
   const [, , place = "", id = ""] = route.split("/");
+  const digest = route.split("/")[4];
+  if (place === "report" && id && /^[a-f0-9]{64}$/.test(digest ?? "")) return <div className="ph fl-shell"><ProductBar app={app}/>
+    <ReportDeliveryPage key={id + digest} report={{ file: decodeURIComponent(id), digest }}/></div>;
   if (place === "f" && id) {
     return <div className="ph fl-shell"><ProductBar app={app}/><FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div>;
   }

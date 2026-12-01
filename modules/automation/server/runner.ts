@@ -241,8 +241,12 @@ export function startRunner(options: RunnerOptions) {
 
   async function start(run: DocumentRun, requester: ExecutionContext) {
     return repository.atomically(async (store) => {
-      if (run.mode === "live" && run.actor.kind === "service")
-        run = { ...run, reviewActivation: (await store.documentFlow(run.workspace, run.flow, "share"))?.service?.reviewActivation };
+      if (run.mode === "live" && run.actor.kind === "service") {
+        const active = await store.documentFlow(run.workspace, run.flow, "share");
+        if (run.reviewActivation && (!active?.enabled || active.activeRevision !== run.revision || active.enabledBy?.id !== run.actor.id || active.service?.reviewActivation !== run.reviewActivation))
+          throw new WorkspaceError("conflict", "The report delivery changed before the proposal was queued.");
+        run = { ...run, reviewActivation: active?.service?.reviewActivation };
+      }
       if (!await store.addDocumentRun(run)) throw new WorkspaceError("conflict", "That run was started already.");
       return queueIn(store, run, `${run.id}:start`, requester);
     });

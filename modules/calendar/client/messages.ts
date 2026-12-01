@@ -193,6 +193,7 @@ export default {
   "calendar.tasks.draft.in_review": "Draft ready for your review",
   "calendar.tasks.draft.accepted": "You accepted the draft",
   "calendar.tasks.draft.acceptedLink": "Link to the report you accepted",
+  "calendar.tasks.draft.propose": "Request delivery of this version",
   "calendar.tasks.draft.failed": "The draft could not be prepared",
   "calendar.tasks.draft.open": "Open editable draft",
   "calendar.tasks.draft.revise": "Request changes",

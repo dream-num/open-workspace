@@ -2,6 +2,7 @@ import { addressedGoalPlan } from "./addressed-goals.ts";
 import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
 import { secretaryTemplates } from "./secretary-templates.ts";
 import { Ajv } from "ajv";
+import { isDeepStrictEqual } from "node:util";
 import { FLOW_PERSONAL_EVENT_METADATA, FLOW_SCHEDULE_METADATA, flowDslVersion, flowFunctionName, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import {
   aiSteps, aiUses, draftOperations, flowPlanSchema, type FlowDiscover, type FlowDraft, type FlowPlan, type FlowPlanPath, type FlowPlanStep, type FlowTemplate,
@@ -117,6 +118,22 @@ export function buildPlan(plan: FlowPlan, catalog: PlanCatalog, namespace: strin
   if (count > catalog.steps) problems.push(`The plan has ${count} steps; a flow here has ${catalog.steps} at most.`);
   if (!count) problems.push("The plan has no steps.");
   return problems.length ? { problems } : { definition, problems };
+}
+
+// Members may propose this published operation under the service's authority. Editing an executable part
+// produces an ordinary administrator-run flow, even when its editable template marker was preserved.
+const reportTemplate = "meeting-report-delivery";
+const reportCatalog: PlanCatalog = {
+  functions: new Map(["office.doc.read", "mail.message.send"].map(id => [id, { id, version: 1 }])),
+  events: new Map(), steps: 2,
+};
+const reportPlans = [meetingTemplates.find(template => template.id === reportTemplate)!.plan, chineseMeetingPlans.get(reportTemplate)!]
+  .map(plan => buildPlan(plan, reportCatalog, "workspace").definition!);
+
+export function isReportDelivery(definition: FlowDocument) {
+  const { document, ...operation } = definition;
+  if (!isDeepStrictEqual(document.metadata, { meetingReportDelivery: true })) return false;
+  return reportPlans.some(({ do: steps, input }) => isDeepStrictEqual(operation, { do: steps, input }));
 }
 
 /** A schema's fields in a line each, for a model: their names, types and what they hold. */

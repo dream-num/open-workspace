@@ -195,6 +195,7 @@ export default {
   "calendar.tasks.draft.in_review": "草稿已交付，等你验收",
   "calendar.tasks.draft.accepted": "你已验收草稿",
   "calendar.tasks.draft.acceptedLink": "已验收报告链接",
+  "calendar.tasks.draft.propose": "申请发送这个版本",
   "calendar.tasks.draft.failed": "草稿未能生成",
   "calendar.tasks.draft.open": "打开可编辑草稿",
   "calendar.tasks.draft.revise": "要求修改",

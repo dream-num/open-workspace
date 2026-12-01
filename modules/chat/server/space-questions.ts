@@ -39,7 +39,7 @@ export function spaceAgentHome(chat: Pick<Chat, "within">, accounts: ServiceAcco
   };
 }
 
-export function spaceQuestions(chat: Pick<Chat, "within" | "appOutside">, repository: ChatRepository,
+export function spaceQuestions(chat: Pick<Chat, "within" | "appAudience">, repository: ChatRepository,
   goals: () => OrganizationGoals | undefined, answers: () => SharedFileAnswers | undefined): Capability<Question> {
   return {
     definition: {
@@ -70,16 +70,26 @@ export function spaceQuestions(chat: Pick<Chat, "within" | "appOutside">, reposi
         if (current.service.id !== service.id) throw new WorkspaceError("forbidden", "The space agent changed.");
         const wanted = candidates && new Set(candidates);
         const files = new Set<string>();
-        if (wanted?.size === 0) return files;
         let before: number | undefined;
-        do {
-          const page = await repository.withFiles(context.workspace, conversation, { from: current.member.firstPosition, before, limit: 100 });
-          for (const message of page) for (const id of message.files) if (!wanted || wanted.has(id)) files.add(id);
-          before = page.length === 100 && files.size !== wanted?.size ? page[page.length - 1].position : undefined;
-        } while (before !== undefined);
-        // A file card grants no rights. Check the audience independently of the service account's Drive grants.
-        for (const id of files) if (await chat.appOutside(context.workspace, current.conversation, { files: [id] })) files.delete(id);
-        return files;
+        if (wanted?.size !== 0) {
+          do {
+            const page = await repository.withFiles(context.workspace, conversation, { from: current.member.firstPosition, before, limit: 100 });
+            for (const message of page) for (const id of message.files) if (!wanted || wanted.has(id)) files.add(id);
+            before = page.length === 100 && files.size !== wanted?.size ? page[page.length - 1].position : undefined;
+          } while (before !== undefined);
+        }
+        // Rank visible cards first. Only matching files need a roster and Drive checks, once per file in this phase.
+        let audience: Awaited<ReturnType<Chat["appAudience"]>> | undefined;
+        const checked = new Map<string, boolean>();
+        return { files, async readable(id: string) {
+          if (!files.has(id)) return false;
+          const known = checked.get(id);
+          if (known !== undefined) return known;
+          audience ??= await chat.appAudience(context.workspace, current.conversation);
+          const allowed = await audience.readable(id);
+          checked.set(id, allowed);
+          return allowed;
+        } };
       }, signal, service.persona);
     },
   };

@@ -9,8 +9,9 @@ test("an employee enables meeting preparation and opens their private document f
   const model = await startModelStub();
   try {
     await page.goto(server.link); await makeAdministrator(page);
+    await expect.poll(async () => (await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.user?.name).toBe("Ada Lovelace");
     const call = async (id: string, input: object = {}) => {
-      const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input });
+      const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input, headers: { origin: server.origin } });
       expect(response.status(), id + " " + await response.text()).toBe(200);
       return response.json();
     };

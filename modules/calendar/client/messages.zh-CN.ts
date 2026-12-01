@@ -1,5 +1,6 @@
 // Calendar's messages in Simplified Chinese.
 export default {
+  "calendar.privateMeetingBrief": "打开我的会前准备文档",
   "calendar.suggestTime": "建议会议时间",
   "calendar.checkingTime": "正在查看双方日历…",
   "calendar.suggestedTime": "{start} 至 {end}",

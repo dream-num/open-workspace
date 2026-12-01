@@ -9,6 +9,7 @@ test("an employee enables meeting preparation and opens their private document f
   const model = await startModelStub();
   try {
     await page.goto(server.link); await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: /A model that works|Your workspace is ready/ })).toBeVisible({ timeout: 30_000 });
     await expect.poll(async () => (await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.user?.name).toBe("Ada Lovelace");
     const call = async (id: string, input: object = {}) => {
       const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input, headers: { origin: server.origin } });
@@ -29,7 +30,7 @@ test("an employee enables meeting preparation and opens their private document f
     const slot = occurrences.find((item: { event: string }) => item.event === event.id);
     await page.goto(server.origin + "/#/agent");
     const prepare = page.getByRole("checkbox", { name: "Prepare a private brief 30 minutes before my meetings" });
-    await expect(prepare).not.toBeChecked(); await prepare.check();
+    await expect(prepare).not.toBeChecked(); await prepare.click(); await expect(prepare).toBeChecked();
     let file = "";
     await expect.poll(async () => { file = (await call("copilot.meetingprep.get", { event: event.id, recurrenceId: slot.recurrenceId, start: slot.start })).file; return file; }, { timeout: 30000 }).toBeTruthy();
     const date = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(start));

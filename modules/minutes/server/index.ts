@@ -72,6 +72,12 @@ export const minutes: ServerModule = {
         if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
       }
       await service.get(context, id);
+    }, async currentAction(context, summary, item) {
+      if (context.delegation || context.actor.agent) {
+        const { refusal } = await registry.check("minutes.summary.get", { summary }, context);
+        if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+      }
+      return (await actions(context, { summary })).find(action => action.id === item);
     }, async read(context, { summary, expectedRevision }, automatic) {
       if (automatic) {
         const row = await services.get(MEETING_SUMMARIES).get(context.workspace, summary);
@@ -82,11 +88,11 @@ export const minutes: ServerModule = {
       if (draft.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before creating a document.");
       return draft.markdown;
     } });
-    async function actions(context: ExecutionContext, { summary, expectedRevision }: MinutesDocumentRequest) {
+    async function actions(context: ExecutionContext, { summary, expectedRevision }: { summary: string; expectedRevision?: number }) {
       if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
       await permissions.artifact(context, { workspace: context.workspace, type: "minutes.summary", id: summary }, "minutes.export");
       const minutes = await service.get(context, summary);
-      if (minutes.state !== "ready" || minutes.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before proposing tasks.");
+      if (minutes.state !== "ready" || expectedRevision !== undefined && minutes.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before proposing tasks.");
       const { transcript } = await reader.read(context, minutes.transcriptRef.id);
       if (transcript.revision !== minutes.sourceRevision) throw new WorkspaceError("conflict", "Generate minutes from the latest transcript before proposing tasks.");
       const organizer = await services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(context, transcript.recordingRef.id);

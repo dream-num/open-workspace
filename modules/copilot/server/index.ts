@@ -1,8 +1,9 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { copilotRunStarted, copilotSessionRemoved, runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE } from "@open-workspace/copilot-contracts";
-import { AGENT_RUNS, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
+import { AGENT_RUNS, PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -124,7 +125,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -277,6 +278,29 @@ export const copilot: ServerModule = {
     services.provide(FLOW_AGENTS, flows.provider);
     services.provide(PERSONAL_TODO_AGENT, flows.todoAgent);
     flows.define();
+    work.routine({ id: "personalTaskRules", due: async context => await services.find(PERSONAL_TASK_RULES)?.enabled(context) ?? false,
+      async run(context) {
+        const rules = services.find(PERSONAL_TASK_RULES);
+        if (rules) await rules.run(context, await work.routineActor(context));
+      } });
+    events?.subscribe({ name: "copilot.personal-task-rules", types: ["todos.rules.configured", "todos.item.created", "todos.item.changed", "calendar.event.created", "calendar.event.updated"],
+      async handle(event) {
+        const rules = services.find(PERSONAL_TASK_RULES);
+        if (!rules || event.actorkind !== "person") return;
+        const ctx = (person: string): ExecutionContext => ({ workspace: event.workspace, actor: { kind: "person", id: person, name: person }, scopes: ["read", "write"], requestId: event.id, channel: "automation" });
+        let people: string[] = [];
+        if (event.module === "calendar") {
+          const calendar = await registry.execute("calendar.event.get", { event: (event.data as { event: string }).event }, ctx(event.actorid)).catch(() => undefined) as
+            { createdBy: string; calendar: string; attendees: { id: string }[]; occurrences?: { attendees: { id: string }[] }[] } | undefined;
+          if (calendar) people = [calendar.createdBy, ...(calendar.calendar.startsWith("primary:") ? [calendar.calendar.slice(8)] : []),
+            ...calendar.attendees.map(member => member.id), ...(calendar.occurrences ?? []).flatMap(item => item.attendees.map(member => member.id))];
+        } else if (event.type === "todos.rules.configured") people = [event.actorid];
+        else {
+          const owner = await rules.owner(event.workspace, (event.data as { item: string }).item);
+          if (owner) people = [owner];
+        }
+        for (const person of new Set(people)) if (await rules.enabled(ctx(person))) await work.noticeChange(ctx(person));
+      } });
     // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
     events?.listen((event) => {
       // What a person undid in My agents is no longer among what their agent made: identity tells, Copilot never asks it.

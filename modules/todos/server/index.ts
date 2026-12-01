@@ -1,6 +1,7 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
-import { PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
+import { PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { BUSY_TIME } from "@open-workspace/server-core/busy";
@@ -16,6 +17,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
 import { todoEvents } from "./definitions.ts";
+import { personalTaskRules, taskRuleSettings } from "./task-rules.ts";
 import { todoAgentWork } from "./agent-work.ts";
 import { TODO_REPOSITORY } from "./repository.ts";
 import { DEFAULT_REMINDER_MINUTES, todoService } from "./service.ts";
@@ -30,7 +32,7 @@ import { DEFAULT_REMINDER_MINUTES, todoService } from "./service.ts";
  * through the same capabilities, which already hold an agent to its own rules.
  */
 
-const settings: ConfigDefinition[] = [{
+const settings: ConfigDefinition[] = [...taskRuleSettings, {
   key: "todos.reminderMinutes", version: 1, type: "integer", label: "Reminder before a due time",
   description: "How many minutes before a to-do's due time its owner is reminded, as Google Calendar's default notification is 30 minutes before. 0 reminds at the due time.",
   default: DEFAULT_REMINDER_MINUTES, minimum: 0, maximum: 10080, scopes: ["organization", "user"], effect: "live",
@@ -61,7 +63,7 @@ const texts = {
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS], optional: [TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
+    provides: [MEETING_TODOS, PERSONAL_TASK_RULES], optional: [TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
   },
   start(server, services) {
@@ -77,13 +79,25 @@ export const todos: ServerModule = {
       enabled: workspace => server.isOn(workspace, { fresh: true }), now: () => epochMilliseconds(time.now()),
       ...(registry && { registry }), ...(memberships && { memberships }), ...(notifications && { notifications }), ...(tasks && { tasks }) });
     agentWork.define();
-    const service = todoService({
-      repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), time, agentWork,
-      async checkMinutes(context, id) {
-        const source = services.find(MEETING_MINUTES_SOURCE);
-        if (!source?.checkRead) throw new WorkspaceError("not_configured", "Meeting minutes are unavailable.");
-        await source.checkRead(context, id);
+    const checkMinutes = async (context: ExecutionContext, id: string) => {
+      const source = services.find(MEETING_MINUTES_SOURCE);
+      if (!source?.checkRead) throw new WorkspaceError("not_configured", "Meeting minutes are unavailable.");
+      await source.checkRead(context, id);
+    };
+    const rules = registry && configuration ? personalTaskRules({ repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), time, registry, configuration,
+      busy: services.find(BUSY_TIME), agent: () => services.find(PERSONAL_TODO_AGENT), enabled: workspace => server.isOn(workspace, { fresh: true }),
+      currentAction: (context, summary, item) => services.find(MEETING_MINUTES_SOURCE)?.currentAction?.(context, summary, item) ?? Promise.resolve(undefined),
+      async checkEdit(context, record) {
+        if (context.actor.agent) {
+          const authorization = services.find(AUTHORIZATION);
+          if (!authorization) throw new WorkspaceError("not_configured", "Task authorization is unavailable.");
+          await authorization.check(context, { workspace: context.workspace, type: "todos.item", id: record.id }, "edit");
+        }
       },
+    }) : undefined;
+    services.provide(PERSONAL_TASK_RULES, rules?.worker ?? { enabled: async () => false, run: async () => {}, owner: async () => undefined });
+    const service = todoService({
+      repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), time, agentWork, checkMinutes,
       ...(services.find(AUTHORIZATION) ? { authorization: services.find(AUTHORIZATION)! } : {}),
       ...(services.find(MEMBERSHIPS) ? { memberships: services.find(MEMBERSHIPS)! } : {}),
       ...(notifications ? { notifications } : {}),
@@ -120,6 +134,6 @@ export const todos: ServerModule = {
     });
     services.find(BUSY_TIME)?.register(service.busy);
     services.find(DIRECTORY)?.registerPlaces(service.places);
-    return { capabilities: service.capabilities };
+    return { capabilities: [...service.capabilities, ...(rules?.capabilities ?? [])] };
   },
 };

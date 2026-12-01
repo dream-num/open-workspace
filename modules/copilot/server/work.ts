@@ -861,6 +861,7 @@ export function createWork(options: WorkOptions) {
       routines.set(routine.id, routine);
     },
     wake,
+    noticeChange: (context: ExecutionContext) => soon(context, "event"),
     plan,
     record,
     propose,

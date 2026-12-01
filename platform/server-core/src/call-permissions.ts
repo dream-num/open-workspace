@@ -149,6 +149,8 @@ export const MEETING_TRANSCRIPT_SOURCE = token<MeetingTranscriptSource>("transcr
 export interface MeetingMinutesSource {
   /** Recheck access to the entire chain before showing a source link. */
   checkRead?(context: ExecutionContext, summary: string): Promise<void>;
+  /** Read the organizer's current, cited action from the latest transcript and minutes. */
+  currentAction?(context: ExecutionContext, summary: string, item: string): Promise<MeetingActionProposal | undefined>;
   /** Automatic publication rechecks the original organizer and current policy at the point the file is stored. */
   read(context: ExecutionContext, request: MinutesDocumentRequest, automatic?: boolean): Promise<string>;
 }

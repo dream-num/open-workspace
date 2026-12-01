@@ -9,6 +9,7 @@ import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { CalendarRefusal } from "./api";
 import { dateText } from "./format";
 import { repeatChoices } from "./layout";
+import { TaskRuleActions } from "./PersonalTaskRules";
 import { TodoDraftReview } from "./TodoDraftReview";
 import { dueInput, sourceLink, todosApi, type Todo, type TodoChanges, type TodoList } from "./todos";
 
@@ -240,6 +241,7 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
         {link ? <a href={link}>{t("calendar.tasks.openSource")}</a>
           : <span className="cal-muted">{todo.source.available ? t("calendar.tasks.sourceElsewhere") : t("calendar.tasks.sourceUnavailable")}</span>}
       </div>}
+      {todo && <TaskRuleActions todo={todo} mine={todo.owner.id === me} zone={zone} onError={fail} onChanged={() => onChanged(t("calendar.tasks.ruleUpdated"))}/>}
       {todo && (todo.canDelegate || todo.agentWork) && <TodoDraftReview todo={todo} onChange={setTodo} onError={fail}/>}
       {todo && todo.createdBy.kind !== "person" && <div className="cal-row"><AtSign size={20} aria-hidden/>
         <span className="cal-muted">{t(`calendar.tasks.madeBy.${todo.createdBy.kind}`, { name: todo.createdBy.name ?? todo.createdBy.id })}</span>

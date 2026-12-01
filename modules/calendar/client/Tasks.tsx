@@ -6,6 +6,7 @@ import { ChevronDown, ChevronRight, Clock3, Link, ListChecks, Plus, Repeat, Tras
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { addDays, createTimeService, dateOf } from "@open-workspace/intl/time";
 import { dateText, timeText } from "./format";
+import { PersonalTaskRules } from "./PersonalTaskRules";
 import { positionBetween } from "./tasks-layout";
 import { TodoPanel, type TodoDraft } from "./TodoPanel";
 import { todosApi, type Todo, type TodoList, type TodoView } from "./todos";
@@ -117,6 +118,7 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
               if (key.key === "Enter" && newList.trim()) { const title = newList.trim(); setNewList(undefined); void todosApi.createList(title).then(() => load(), fail); }
             }}/>}
       </section>
+      <PersonalTaskRules/>
     </aside>
     <main className="cal-board" aria-label={t("calendar.tasks.title")}>
       {problem && <p className="cal-problem" role="alert">{problem}</p>}

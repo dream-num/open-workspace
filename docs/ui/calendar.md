@@ -106,6 +106,10 @@ The drag measurement covers moving an existing task chip within the calendar gri
 
 The desktop General controls for language, region and time zone are recorded in [Settings](settings.md). Their signed-in phone comparison, the other Calendar settings pages, the narrow layout, and the phone view of Google's appointment editor and public booking page remain unmeasured.
 
+## Personal task rules
+
+The Tasks sidebar holds a collapsed **My task rules** control with two employee-owned checkboxes. The existing task detail panel offers a preview for dated tasks and shows which agent made a planning or confirmation change, with an undo button for each rule. The sidebar and task panel retain the dimensions recorded above.
+
 ## Confirming a meeting action
 
 Meeting actions appear in the existing Pending list. Its task panel uses the same title, due date, list and assignment controls as other proposed tasks. **Open where it came from** opens the cited words in the recording reader. The same task returns to the existing Calendar grid after confirmation. The [desktop scenario](../../tests/meeting-action-todos.spec.ts) attaches the pending row and its cited passage at 1440 × 900. The shared row and panel use the Google Tasks measurements above.

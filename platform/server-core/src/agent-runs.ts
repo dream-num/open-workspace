@@ -49,6 +49,8 @@ export const AGENT_RUNS = token<AgentRuns>("workspace.agent-runs", "run a person
 export interface PersonalTodoAgent {
   /** The acting identity for reading and writing the private draft under the person's current agent rules. */
   author(context: ExecutionContext, item: string): Promise<ExecutionContext>;
+  /** A current, authorized personal agent for a task-planning suggestion the employee explicitly accepts. */
+  forTaskRules?(context: ExecutionContext): Promise<ExecutionContext>;
   /** Links the editable delivery and its run in the employee's existing private agent activity. */
   delivered(context: ExecutionContext, delivery: { item: string; run: string; attempt: string; file: string; title: string }): Promise<void>;
   draft(context: ExecutionContext, task: {
@@ -56,6 +58,14 @@ export interface PersonalTodoAgent {
   }, signal: AbortSignal, started: (run: string) => Promise<void>): Promise<{ run: string; text: string }>;
 }
 export const PERSONAL_TODO_AGENT = token<PersonalTodoAgent>("copilot.todo-agent", "a private draft by the employee's Workspace Agent", "on-use");
+
+/** Employee-owned Tasks rules evaluated by the person's existing scheduled agent. */
+export interface PersonalTaskRules {
+  owner(workspace: string, item: string): Promise<string | undefined>;
+  enabled(context: ExecutionContext): Promise<boolean>;
+  run(context: ExecutionContext, acting: ExecutionContext): Promise<void>;
+}
+export const PERSONAL_TASK_RULES = token<PersonalTaskRules>("todos.personal-rules", "employee-owned task planning and confirmation", "on-use");
 
 /**
  * Start a person's own agent for what they asked themselves, from inside the task of the app that carried the asking:

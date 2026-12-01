@@ -27,6 +27,8 @@ Open Workspace {{version}}. Use this when an administrator wants people reminded
 1. Change the default with `capability:admin.setting.change`: `setting:todos.reminderMinutes`, minutes before a to-do's due time (30 unless changed, as Google Calendar's default notification is; 0 reminds at the due time), from the version read.
 2. To fix it for everyone, give a `lock` with a reason: people then cannot choose their own. Without a lock a person's own value stays theirs.
 
+For automatic task work, `setting:todos.allowPersonalTaskRules` limits which rules an employee may enable at organization and group level. The effective ceiling is the intersection of these lists. Each employee starts with an empty `setting:todos.personalTaskRules` and chooses their own rules with `capability:todos.rules.configure`. Read `capability:todos.rules.settings` for their choice, revision and ceiling. A person can use `capability:todos.rules.suggest` and `capability:todos.rules.accept` for one task, and `capability:todos.rules.undo` to reverse a change.
+
 ## Outside the workspace
 
 Nothing. A reminder is a notification: it reaches phones and mail as the skill `admin-notifications` sets up.

@@ -2,7 +2,7 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { EventDefinition } from "@open-workspace/core/event";
 import { instantSchema, localDateTimeSchema, plainDateSchema, plainTimeSchema, timeZoneSchema, type Instant, type LocalDateTime, type PlainDate, type PlainTime, type TimeZoneId } from "@open-workspace/core/localization";
 import { mentionCreatedEvent } from "@open-workspace/core/mention";
-import type { TodoAgentWork, TodoCreator, TodoState } from "./repository.ts";
+import type { TodoAgentWork, TodoCreator, TodoState, TaskRule } from "./repository.ts";
 
 /*
  * The to-dos as programs and the page see them (L2; CAL-001 to CAL-007, CAL-020 to CAL-032, AGF-001). A to-do's due
@@ -50,6 +50,7 @@ export interface TodoView {
   assignedBy?: PersonView;
   source?: SourceView;
   sourceChanged?: boolean;
+  ruleChanges?: { rule: TaskRule; agent: PersonView; at: Instant; canUndo: boolean }[];
   canDelegate?: boolean;
   agentWork?: Pick<TodoAgentWork, "state" | "run" | "file" | "acceptedDigest"> & { error?: string; request?: string; acceptedLink?: string };
   createdBy: TodoCreator;
@@ -127,6 +128,7 @@ export const todoSchema: JsonSchema = {
       properties: { type: { type: "string" }, id: { type: "string" }, anchor: { type: "object", description: "The place in it." }, available: { type: "boolean" } },
     },
     sourceChanged: { type: "boolean", description: "The meeting action changed since it was first proposed. Review the pending task before confirming." },
+    ruleChanges: { type: "array", items: { type: "object", additionalProperties: false, required: ["rule", "agent", "at", "canUndo"], properties: { rule: { enum: ["weeklyPlan", "organizedMeeting"] }, agent: person, at: instantSchema, canUndo: { type: "boolean" } } } },
     canDelegate: { type: "boolean", description: "The owner may ask their personal agent for a private editable draft." },
     agentWork: { type: "object", additionalProperties: false, required: ["state"], properties: {
       state: { type: "string", enum: ["queued", "working", "in_review", "accepted", "failed"] }, run: { type: "string" }, file: { type: "string" }, error: { type: "string" }, request: { type: "string" },
@@ -375,6 +377,8 @@ const listData: JsonSchema & { type: "object" } = { type: "object", additionalPr
 
 /** Each change of a to-do is an event about it (CAL-031), carrying ids and the names of fields, never titles or dates. */
 export const todoEvents = {
+  rulesConfigured: { type: "todos.rules.configured", version: 1, resource: TODO, description: "An employee changed which task rules their personal agent can apply.",
+    data: { type: "object", additionalProperties: false, required: ["person"], properties: { person: { type: "string" } } } },
   created: changedItem("todos.item.created", "A to-do was made, by a person, their agent or an app, in a list or as a step; state says whether it waits in pending.",
     itemData({ state: { type: "string", enum: ["pending", "open"] }, parent: { type: "string" }, by: { type: "string", enum: ["person", "agent", "app"] } }, ["state"])),
   confirmed: changedItem("todos.item.confirmed", "A pending to-do was accepted by its owner, or by the one it was assigned to, who owns it now."),

@@ -29,6 +29,8 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect.poll(async () => (await session(bob))?.workspace?.id).toBe("default");
     const user = (await session(bob)).user.id;
     const { account } = await call(page, "identity.serviceaccount.create", { name: "Operations", responsible: user, purpose: "Send approved reports" });
+    const face = { shape: "sprout", color: "#1fbf68", eyes: "#202124" };
+    await call(page, "identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, agentProfile: { face, persona: "precise" } });
     const sender = "alice@openworkspace.test", recipient = "bob@openworkspace.test", subject = "Weekly report for review";
     for (const [key, value] of [["mode", "test"], ["url", mail.url], ["secret", mail.secret]]) {
       await call(page, "admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 });
@@ -70,6 +72,7 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect(share.getByText("Bob will review the recipient and message before sending.")).toBeVisible();
     await share.getByLabel("To", { exact: true }).fill(recipient);
     await share.getByLabel("Subject", { exact: true }).fill(subject);
+    await expect(share.locator("[data-shape]")).toHaveAttribute("data-shape", face.shape);
     await info.attach("employee-requests-report-delivery", { body: await share.screenshot(), contentType: "image/png" });
     await share.getByRole("button", { name: "Request delivery" }).click();
     await expect(bob).toHaveURL(/#\/flows\/r\//);
@@ -95,6 +98,9 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
     await expect(bob.getByText(sender, { exact: true })).toBeVisible();
     await expect(bob.getByRole("heading", { name: subject, exact: true })).toBeVisible();
+    const reviewerFace = bob.getByRole("img", { name: "Operations" });
+    await expect(reviewerFace).toHaveAttribute("data-shape", face.shape);
+    await expect(reviewerFace).toHaveAttribute("data-state", "waiting");
     await expect(bob.getByText("The checked number is 47.", { exact: true })).toBeVisible();
     await info.attach("report-delivery-review", { body: await bob.screenshot({ fullPage: true }), contentType: "image/png" });
     await bob.getByRole("button", { name: "Approve sending to " + recipient, exact: true }).click();

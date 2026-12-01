@@ -16,7 +16,7 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toHaveCount(0);
     await expect.poll(async () => Boolean((await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.workspace?.id)).toBe(true);
     const { principal } = await (await page.request.get(server.origin + "/workspace-api/session")).json();
-    const { id } = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    const { id } = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id);
     const capture = await db.recordings.get(principal.workspace.id, id);
     expect(capture).toBeTruthy();
     await db.recordings.atomically(store => store.put({ ...capture!, revision: capture!.revision + 1,
@@ -149,7 +149,7 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await generate.click();
     await expect(panel.getByText("Attendance report", { exact: true })).toBeVisible();
     await expect(panel.getByText("Send the revised budget", { exact: true })).toBeVisible();
-    await expect(panel.locator("summary")).toHaveCount(0);
+    await expect(panel.getByText(/^Uncited transcript passages/)).toHaveCount(0);
     await expect(openDoc).toHaveCount(0);
     expect(await generations()).toBe(2);
     await transcript.getByRole("button", { name: "Previous revision" }).click();

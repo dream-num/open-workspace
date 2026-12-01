@@ -107,6 +107,7 @@ export interface BackgroundTask {
   tools?: (entry: CatalogEntry) => boolean;
   /** The JSON Schema of the answer the run must give; left out, its text is its answer. */
   answer?: JsonSchema;
+  started?: (id: string) => Promise<void>;
   maxTurns?: number;
   timeoutMs?: number;
   /** Whether it waits for no other background run of the agent: work that only reads, or a flow's step, runs beside a wake. */
@@ -1136,8 +1137,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (turns.length && setup !== setupContext(firstContext && "providerId" in firstContext ? firstContext.providerId : undefined))
           throw new WorkspaceError("conflict", "Start a separate conversation for setup help.");
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
-        const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: privateChat ? "Workspace Agent" : prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
-        await store.putSession({ ...session, updatedAt: at });
+        const agentName = privateChat ? (await store.agent(context.workspace, context.actor.id))?.name : undefined;
+        const title = agentName ?? found?.title ?? prompt.replace(/\s+/g, " ").slice(0, 80);
+        const session: StoredSession = { id: sessionId, workspace: context.workspace, user: context.actor.id, title, createdAt: found?.createdAt ?? at, updatedAt: at };
+        await store.putSession(session);
         await store.putRun(record);
         await events?.publish(context, copilotRunStarted, {
           run: record.id, session: session.id, ...said, ...(target ? { target: target.resource } : {}),
@@ -1383,9 +1386,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     },
 
     async session(id: string, context: ExecutionContext): Promise<SessionView> {
-      if (id.startsWith(privateChatPrefix)) requirePrivateChat(context, id);
+      const privateChat = id.startsWith(privateChatPrefix);
+      if (privateChat) requirePrivateChat(context, id);
       const session = await repository.session(context.workspace, id);
-      if (!session && id === personalAgentSession(context.actor.id)) return { id, title: "Workspace Agent", createdAt: 0, updatedAt: 0, runs: 0, turns: [] };
+      const agentName = privateChat ? (await options.agents?.ensure(context))?.name : undefined;
+      if (!session && privateChat) {
+        if (!agentName) throw new WorkspaceError("unavailable", "Your Workspace Agent is unavailable.");
+        return { id, title: agentName, createdAt: 0, updatedAt: 0, runs: 0, turns: [] };
+      }
       if (!session || session.user !== context.actor.id || (id.startsWith("own-") && !inPersonOnly(context))) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
       const stored = await repository.runs(context.workspace, id, context.actor.id);
       if (id.startsWith("mention-")) {
@@ -1396,7 +1404,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const live = lives.get(runKey(run.workspace, run.id));
         return readView(live?.record ?? run, live, context);
       }));
-      return { id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: turns.length, turns };
+      return { id: session.id, title: agentName ?? session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: turns.length, turns };
     },
 
     async removeSession(id: string, context: ExecutionContext) {
@@ -1471,6 +1479,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const timer = input.timeoutMs ? setTimeout(() => { if (!live.record.error) live.record.error = `It took longer than the ${Math.round(input.timeoutMs! / 1000)} seconds it was given.`; stop(live); }, input.timeoutMs) : undefined;
       timer?.unref?.();
       try {
+        await input.started?.(record.id);
         const settings = await options.settings(context);
         const maxTurns = Math.min(settings.maxTurns, input.maxTurns ?? settings.maxTurns);
         const tools = await toolsFor(live, undefined, input.tools);

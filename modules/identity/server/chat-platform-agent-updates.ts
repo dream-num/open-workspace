@@ -4,7 +4,9 @@ import { platformTaskPage } from "@open-workspace/core/chat-platform-runs";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { finished } from "@open-workspace/core/task";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { formatMessage, loadMessageRuntime } from "@open-workspace/intl/messages";
 import { startOwnRun, type AgentRuns, type AgentRunStartReason, type AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
+import type { AgentAccounts } from "@open-workspace/server-core/agents";
 import { RetryLater, type TaskRun, type Tasks } from "@open-workspace/server-core/tasks";
 import { requireLiveReply } from "./chat-platform-deliveries.ts";
 import type { PlatformGrantRepository } from "./chat-platform-grants-repository.ts";
@@ -52,28 +54,35 @@ function ownContext({ delegation: _delegation, ...person }: ExecutionContext): E
 
 export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRun, tasks: Tasks, store: ChatPlatformRepository,
   grants: PlatformGrantRepository, now: () => number, installation: string, connector: ChatPlatformConnector, mention: PlatformMention, workspaceUrl: string | undefined,
-  waitLimitMs: number) {
+  waitLimitMs: number, agents?: Pick<AgentAccounts, "forPerson">) {
   const { context, signal, task } = run;
   const target = { conversation: mention.conversation, thread: mention.thread };
-  const catalog = context.localization?.uiLocale === "zh-CN" ? chinese : english;
+  const locale = context.localization?.uiLocale === "zh-CN" ? "zh-CN" : "en-US";
+  const catalog = locale === "zh-CN" ? chinese : english;
+  await loadMessageRuntime();
   const progress: Progress = run.checkpoint as Progress ?? { pending: [] };
 
-  function build(notice: Notice): PlatformRequest {
+  async function build(notice: Notice): Promise<PlatformRequest> {
     if ("answer" in notice) return platformAnswerRequest(connector, { ...target, text: notice.answer }, workspaceUrl);
+    const privateReply = "privately" in notice || notice.state === "no_model";
+    if (privateReply && !connector.supports.privateReplies) return { kind: "unsupported", feature: "privateReplies" };
+    if (!privateReply && !connector.supports.states) return { kind: "unsupported", feature: "states" };
+    // An unsigned shared thread may name another member. Only a message addressed to that member alone may use their profile there.
+    const mayName = connector.speakerSigned || privateReply || connector.ownConversation?.(mention);
+    const account = mayName ? await agents?.forPerson(context.workspace, context.actor.id) : undefined;
+    const name = account?.active ? account.name : undefined;
+    const params = { agent: name ?? catalog["identity.platformAgent.defaultName"], named: name ? "yes" : "no" };
+    let url = "";
+    if ("privately" in notice || notice.state === "waiting") {
+      if (!workspaceUrl) throw new WorkspaceError("not_configured", "The public workspace URL is missing.");
+      url = new URL(platformTaskPage(task.id), workspaceUrl).href;
+    }
     if ("privately" in notice) {
-      // The kept answer, to the person alone where the platform lets the bot write to them, with the way to post it.
-      if (!workspaceUrl) throw new WorkspaceError("not_configured", "The public workspace URL is missing.");
-      const text = catalog["identity.platformAgent.privateAnswer"].replace("{answer}", notice.privately)
-        .replace("{url}", new URL(platformTaskPage(task.id), workspaceUrl).href);
-      return connector.supports.privateReplies ? connector.private(target, mention.speaker, text) : { kind: "unsupported", feature: "privateReplies" };
+      const text = formatMessage(locale, catalog["identity.platformAgent.privateAnswer"], { ...params, answer: notice.privately, url });
+      return connector.private(target, mention.speaker, text);
     }
-    let text = catalog[`identity.platformAgent.${notice.state}`];
-    if (notice.state === "waiting") {
-      if (!workspaceUrl) throw new WorkspaceError("not_configured", "The public workspace URL is missing.");
-      text = text.replace("{url}", new URL(platformTaskPage(task.id), workspaceUrl).href);
-    }
+    const text = formatMessage(locale, catalog[`identity.platformAgent.${notice.state}`], { ...params, url });
     if (notice.state === "no_model") return connector.private(target, mention.speaker, text);
-    if (!connector.supports.states) return { kind: "unsupported", feature: "states" };
     return connector.state(target, { state: notice.state === "private" ? "done" : notice.state, text }, connector.supports.editAnswer ? progress.message : undefined);
   }
 
@@ -81,9 +90,10 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     for (const notice of progress.pending.slice()) {
       signal.throwIfAborted();
       if (!progress.sending) {
+        const request = await build(notice);
         await store.atomically(async tx => {
           await requireLiveReply(tx, grants, tasks, context, installation, mention.deliveryId, now(), true);
-          const child = await queuePlatformRequest(tasks, context, installation, build(notice), mention.deliveryId);
+          const child = await queuePlatformRequest(tasks, context, installation, request, mention.deliveryId);
           if ("id" in child) progress.sending = child.id;
           await run.saveCheckpoint(progress);
         });

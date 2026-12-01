@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AgentItemView, AgentList, AgentRuleView, AgentView } from "@open-workspace/core/agent-activity";
-import { useSession } from "@open-workspace/client-core/account";
-import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { agentProfileChanged, type AgentItemView, type AgentList, type AgentRuleView, type AgentView } from "@open-workspace/core/agent-activity";
+import { sessionScope, useSession } from "@open-workspace/client-core/account";
+import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { embedded, UserText } from "@open-workspace/client-core/text";
-import { Assistant, CirclePause, History, KeyRound, Lock, Play, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { CirclePause, History, KeyRound, Lock, Play, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
 import "./connect.css";
 import "./agents.css";
@@ -136,17 +137,21 @@ function AgentCard({ agent, here, onChange, attempt }: { agent: AgentView; here:
   const name = embedded(agent.name);
   const organization = agent.workspaceName ?? agent.workspace;
   const kind = agent.kind === "inside" ? "identity.agents.insideKind" : agent.signIn ? "identity.agents.signInKind" : "identity.agents.appKind";
-  const Icon = agent.kind === "inside" ? Assistant : KeyRound;
+  const Face = agent.face && appById("copilot")?.AgentFace;
   const elsewhere = !here && <p className="ma-note">{t("identity.agents.elsewhere", { organization })}</p>;
   // A token's coarse scopes, and for a sign-in app the details it was shared: who the person is, the name, the address, the groups.
   const signInScope: Record<string, string> = { openid: "workspace.appKnowsYou", profile: "workspace.appSeesProfile", email: "workspace.appSeesEmail", groups: "workspace.appSeesGroups" };
   const scope = (name: string) => t(signInScope[name] ?? (name === "read" ? "workspace.appCanRead" : name === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister"));
-  return <section className="ca-card ma-agent" aria-labelledby={title}>
+  return <section className="ca-card ma-agent" aria-labelledby={agent.kind === "inside" ? `${title} ${title}-organization` : title}>
     <header>
-      <Icon size={24}/>
+      {agent.kind !== "inside" ? <KeyRound size={24}/> : Face && agent.face
+        ? <Face face={agent.face} seed={agent.id} label={agent.name} size={32}
+          state={agent.state === "suspended" ? "blocked" : agent.state === "paused" ? "waiting" : agent.work?.state === "working" ? "working" : "idle"}
+          still={agent.state !== "active"}/>
+        : <span className="ma-monogram" aria-hidden>{Array.from(agent.name.trim())[0]}</span>}
       <div>
         <h2 id={title}><UserText>{agent.name}</UserText></h2>
-        <p>{t(kind)} · {t("identity.agents.inOrganization", { organization })}</p>
+        <p id={`${title}-organization`}>{t(kind)} · {t("identity.agents.inOrganization", { organization })}</p>
       </div>
       <span className="ma-chip" data-state={agent.state}>{t(`identity.agents.state.${agent.state}`)}</span>
     </header>
@@ -213,17 +218,27 @@ function Rules({ rules, organization }: { rules: AgentRuleView[]; organization: 
 export default function AgentsPage({ app, route }: AppPageProps) {
   const t = useT();
   const who = useSession();
+  const scope = sessionScope(who);
   const withAccounts = Boolean(who?.methods.some((method) => method.start));
   const current = who?.principal?.workspace;
   const [, , place = "", chosen = ""] = route.split("/");
   const tab = place === "activity" ? "activity" : "permissions";
   const agent = chosen ? decodeURIComponent(chosen) : "";
-  const [list, setList] = useState<AgentList>();
+  const [answer, setAnswer] = useState<{ scope: string; list: AgentList }>();
+  const list = answer?.scope === scope ? answer?.list : undefined;
+  const [revision, setRevision] = useState(0);
   const [failure, setFailure] = useState("");
-  const load = useCallback(() => {
-    callCapability<AgentList>("identity.agent.list").then((found) => { setList(found); setFailure(""); }, (error: unknown) => setFailure(errorText(error)));
-  }, []);
-  useEffect(load, [load]);
+  const load = useCallback(() => setRevision(value => value + 1), []);
+  useLiveEvents([agentProfileChanged], load, load);
+  useEffect(() => {
+    if (!scope) return;
+    let active = true;
+    callCapability<AgentList>("identity.agent.list").then(found => {
+      if (active) { setAnswer({ scope, list: found }); setFailure(""); }
+    }, (error: unknown) => { if (active) { setAnswer(undefined); setFailure(errorText(error)); } });
+    window.addEventListener("focus", load);
+    return () => { active = false; window.removeEventListener("focus", load); };
+  }, [scope, revision, load]);
   const attempt = (work: () => Promise<unknown>) => {
     setFailure("");
     void work().then(load, (error: unknown) => setFailure(errorText(error)));

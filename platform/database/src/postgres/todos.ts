@@ -1,9 +1,15 @@
-import type { TodoRepository } from "@open-workspace/todos-server/repository";
+import type { TodoRepository, TodoStore } from "@open-workspace/todos-server/repository";
 import { todoListRow, todoListValues, todoPeople, todoRow, todoValues, type TodoListRow, type TodoRow } from "../schema/todos.ts";
-import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 export function postgresTodos(database: PostgresDatabase): TodoRepository {
-  return repositoryOf<TodoRepository>(database, {
+  const store = todos(database, []);
+  const guarded = todos(database, ["access", "config", "drive", "identity", "meet", "minutes", "organization", "recording", "transcription"]);
+  return { ...store, proposeAtomically: change => guarded.atomically(inside => withTransactionReads(database, () => change(inside))) };
+}
+
+function todos(database: PostgresDatabase, reads: string[]) {
+  return repositoryOf<TodoStore>(database, {
     lists: async (on, workspace, owner) =>
       (await on.query<TodoListRow>("SELECT * FROM todo_lists WHERE workspace_id = $1 AND owner_id = $2 ORDER BY is_primary DESC, created_at, id", [workspace, owner])).rows.map(todoListRow),
     async list(on, workspace, id) {
@@ -46,5 +52,5 @@ export function postgresTodos(database: PostgresDatabase): TodoRepository {
       await on.query("DELETE FROM todo_people WHERE workspace_id = $1 AND todo_id = $2", [workspace, id]);
       await on.query("DELETE FROM todos WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
-  }, { lock: "todos", readJoins: ["planned"] });
+  }, { lock: "todos", reads, readJoins: ["planned"] });
 }

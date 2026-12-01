@@ -15,9 +15,11 @@ import { type AgentNotice, COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, dr
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro } from "./AgentIntro";
+import { useAgent } from "./agent-store";
 import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
+import { Followup } from "./Followup";
 import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { TimeNote } from "./TimeNote";
@@ -267,6 +269,8 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   const end = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const going = running(conversation);
+  const { agent } = useAgent();
+  const promptLabel = going ? t("copilot.steerPlaceholder") : agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.askPlaceholder");
   const last = conversation.turns.at(-1);
   useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.ask, conversation.turns.length, privateThread?.notices.at(-1)?.id]);
   const open = new Set(active.resolved?.resources.map((entry) => entry.ref.id) ?? []);
@@ -363,6 +367,9 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   if (privateThread) {
     for (const notice of privateThread.notices) entries.push({ at: notice.at, node: <article key={`notice-${notice.id}`} className="cp-agent-notice" aria-label={t("copilot.private.notice")}>
       <p><UserText>{notice.title}</UserText></p>
+      {notice.todo && <a href={`#/calendar/tasks/item/${encodeURIComponent(notice.todo.id)}`}><UserText>{notice.todo.title}</UserText></a>}
+      {notice.report && <a href={`#/file/${encodeURIComponent(notice.report.id)}`}><UserText>{notice.report.name}</UserText></a>}
+      {notice.followup && <Followup key={`${notice.id}-${notice.followup.recipients.join(",")}`} notice={notice.id} mail={notice.followup}/>}
       {notice.minutes && <>
         {notice.minutes.points.length > 0 && <ul>{notice.minutes.points.map((point, index) => <li key={index}><UserText>{point}</UserText></li>)}</ul>}
         <a href={`#/file/${encodeURIComponent(notice.minutes.recording)}`}>{t("copilot.private.meetingRecord")}</a>
@@ -406,8 +413,8 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     <SkillMenu mention={mention} onPick={write}/>
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
-      <textarea ref={field} rows={1} value={draft} disabled={blocked} aria-label={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")}
-        placeholder={t(going ? "copilot.steerPlaceholder" : "copilot.askPlaceholder")} onChange={(event) => write(event.target.value)} onKeyDown={keys} onSelect={mention.follow}/>
+      <textarea ref={field} rows={1} value={draft} disabled={blocked} aria-label={promptLabel}
+        placeholder={promptLabel} onChange={(event) => write(event.target.value)} onKeyDown={keys} onSelect={mention.follow}/>
       {!blocked && (privateThread ? privateThread.recorder : <Suspense fallback={null}><VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})}>
         {/* The person's choice of having each new answer read aloud, in the voice input's menu with their other voice choices. */}
         {reading.choice && <label className="cp-read-choice"><input type="checkbox" checked={reading.choice.readAloud} disabled={!reading.choice.may.readAloud}

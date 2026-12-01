@@ -1,0 +1,135 @@
+import { expect, test, type Page } from "@playwright/test";
+import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
+import { firstDayInbox } from "./support/first-day-inbox.ts";
+
+test("an employee shares a report with the named organization agent and reviews its exact recipient before delivery", async ({ page, browser }, info) => {
+  test.setTimeout(180_000);
+  const mail = await firstDayInbox();
+  const site = await freshServer(CORE + ",files,drive,office,automation,mail,notifications", "embedded").catch(async error => { await mail.stop(); throw error; });
+  const bob = await browser.newPage();
+  const session = async (who: Page) => (await (await who.request.get(site.origin + "/workspace-api/session")).json()).principal;
+  async function call(who: Page, id: string, data: object = {}) {
+    const res = await who.request.post(site.origin + "/workspace-api/capabilities/" + id, { data, headers: { origin: site.origin } });
+    expect(res.ok(), id + ": " + await res.text()).toBe(true);
+    return res.json();
+  }
+  try {
+    await page.goto(site.link);
+    await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: /A model that works|Your workspace is ready/ })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(async () => (await session(page))?.user?.name).toBe("Ada Lovelace");
+    const { link } = await call(page, "organization.invitation.create", { email: "bob@example.test", role: "member", link: true });
+    await bob.goto(link);
+    await bob.getByLabel("Your name").fill("Bob");
+    const password = bob.getByRole("button", { name: "Use a password instead" });
+    if (await password.isVisible()) await password.click();
+    await bob.getByLabel("Create a password").fill("bronze birch violet river");
+    await bob.getByLabel("Confirm", { exact: true }).fill("bronze birch violet river");
+    await bob.getByRole("button", { name: "Create account" }).click();
+    await expect.poll(async () => (await session(bob))?.workspace?.id).toBe("default");
+    const user = (await session(bob)).user.id;
+    const { account } = await call(page, "identity.serviceaccount.create", { name: "Operations", responsible: user, purpose: "Send approved reports" });
+    const sender = "alice@openworkspace.test", recipient = "bob@openworkspace.test", subject = "Weekly report for review";
+    for (const [key, value] of [["mode", "test"], ["url", mail.url], ["secret", mail.secret]]) {
+      await call(page, "admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 });
+    }
+    await call(page, "mail.admin.binding.set", { user, address: recipient, bound: true });
+    await call(page, "mail.admin.binding.set", { serviceAccount: account.id, address: sender, bound: true });
+    const report = await call(bob, "office.document.create", { kind: "smartdoc", name: "Bob's reviewed report", text: "The checked number is 47." });
+    const title = "Review delivery of a meeting report";
+    await page.goto(site.origin + "/#/flows");
+    await page.getByRole("button", { name: "Use the template " + title }).click();
+    await expect(page).toHaveURL(/#\/flows\/f\//);
+    const id = page.url().split("/").at(-1)!;
+    const toggle = page.getByRole("switch").first();
+    await expect(toggle).toBeEnabled();
+    await toggle.click();
+    const activation = page.getByRole("dialog");
+    await activation.getByRole("combobox").first().selectOption(account.id);
+    await activation.getByRole("combobox").last().fill("Bob");
+    await activation.getByRole("option", { name: /Bob/ }).click();
+    await activation.getByRole("button", { name: /Turn on|Enable/ }).click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await call(page, "drive.access.grant", { id, subject: { kind: "user", id: user }, role: "viewer" });
+
+    await bob.goto(site.origin + "/#/flows/mine");
+    await expect(bob.getByRole("button", { name: "Run " + title, exact: true })).toHaveCount(0);
+    await bob.getByRole("button", { name: "Share a report with Operations" }).click();
+    const share = bob.getByRole("dialog");
+    await share.getByLabel("Report to share").selectOption(report.id);
+    await expect(share.getByText("The checked number is 47.", { exact: true })).toBeVisible();
+    await share.getByRole("button", { name: "Confirm this version and give viewer access" }).click();
+    await expect(share.getByRole("status")).toHaveText("Operations can now read the selected report.");
+    const reviewedLink = await share.getByLabel("Reviewed version link for the sender").inputValue();
+    expect(reviewedLink).toMatch(/\?review=[a-f0-9]{64}$/);
+    await share.getByRole("button", { name: "Done" }).click();
+    await page.goto(site.origin + "/#/flows/mine");
+    await page.getByRole("button", { name: "Run " + title, exact: true }).click();
+    const form = page.getByRole("form", { name: "Run " + title });
+    for (const [field, value] of [["report", reviewedLink], ["sender", sender], ["recipient", recipient], ["subject", subject]]) {
+      await form.getByLabel(field + " *").fill(value);
+    }
+    await form.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page).toHaveURL(/#\/flows\/r\//);
+    await page.goto(site.origin + "/#/flows/activity");
+    const activity = page.getByRole("row").filter({ hasText: title });
+    await expect(activity).toContainText(/waiting/i, { timeout: 15000 });
+    const approval = async () => (await call(bob, "workspace.request.list", { role: "decider" })).find((entry: { capability: string; state: string }) => entry.capability === "mail.message.send" && entry.state === "waiting");
+    await expect.poll(approval).toBeTruthy();
+    const reviewUrl = site.origin + (await approval()).link;
+    // Old app confirmations could retain the confirmed recipients without the draft. The API test uses a stored legacy row.
+    const requestDetail = "**/workspace-api/capabilities/workspace.request.get";
+    await bob.route(requestDetail, async route => {
+      const response = await route.fetch();
+      const request = await response.json();
+      await route.fulfill({ response, json: { ...request, input: undefined, deciders: [{ kind: "person", id: user }] } });
+    });
+    await bob.goto(reviewUrl);
+    await expect(bob.getByRole("alert")).toContainText("The full email is unavailable");
+    await expect(bob.getByRole("button", { name: "Approve sending to " + recipient, exact: true })).toBeDisabled();
+    await expect(bob.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
+    await bob.unroute(requestDetail);
+    await bob.reload();
+    await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
+    await expect(bob.getByText(sender, { exact: true })).toBeVisible();
+    await expect(bob.getByRole("heading", { name: subject, exact: true })).toBeVisible();
+    await expect(bob.getByText("The checked number is 47.", { exact: true })).toBeVisible();
+    await info.attach("report-delivery-review", { body: await bob.screenshot({ fullPage: true }), contentType: "image/png" });
+    await bob.getByRole("button", { name: "Approve sending to " + recipient, exact: true }).click();
+    const delivered = async () => (await call(bob, "mail.message.search", { mailbox: recipient, folder: "inbox", subject })).messages;
+    await expect.poll(async () => (await delivered()).length).toBe(1);
+    const thread = await call(bob, "mail.thread.get", { mailbox: recipient, message: (await delivered())[0].id });
+    expect(thread.messages[0].text.trim()).toBe("The checked number is 47.");
+    await expect(activity).toContainText(/completed|done/i, { timeout: 15000 });
+    await call(page, "automation.flow.run", { id, mode: "live", input: { report: reviewedLink, sender, recipient, subject } });
+    await expect.poll(approval).toBeTruthy();
+    await bob.goto(site.origin + (await approval()).link);
+    await expect(bob.getByText(subject, { exact: true })).toBeVisible();
+    await page.bringToFront();
+    const current = await call(page, "automation.flow.get", { id });
+    await call(page, "automation.flow.taskowner.set", { id, serviceAccount: account.id, taskOwner: (await session(page)).user.id, expectedVersion: current.service.taskOwnerVersion });
+    await bob.bringToFront();
+    await expect(bob.getByRole("alert")).toBeVisible({ timeout: 12000 });
+    await expect(bob.getByText("The checked number is 47.", { exact: true })).toHaveCount(0);
+    await expect(bob.getByRole("button", { name: "Approve sending to " + recipient, exact: true })).toHaveCount(0);
+
+    // A request with copies keeps the approved audience readable without turning the primary button into an address list.
+    const copy = "editor@openworkspace.test", blind = "archive@openworkspace.test";
+    const envelope = { mailbox: sender, to: [recipient], cc: [copy], bcc: [blind], subject: "Report with copies", text: "Ready for review." };
+    const copies = await call(page, "automation.flow.create", { definition: {
+      document: { dsl: "1.0.0", namespace: "default", name: "report-copies", version: "1.0.0" },
+      do: [{ send: { call: "mail.message.send:1@default", with: envelope } }],
+    } });
+    await call(page, "automation.flow.turnon", { id: copies.id, revision: copies.draftRevision, serviceAccount: account.id, taskOwner: user });
+    await call(page, "automation.flow.run", { id: copies.id, mode: "live" });
+    await expect.poll(approval).toBeTruthy();
+    await bob.goto(site.origin + (await approval()).link);
+    for (const [label, address] of [["To", recipient], ["Cc", copy], ["Bcc", blind]]) {
+      await expect(bob.locator("dl > div").filter({ has: bob.getByText(label, { exact: true }) }).getByText(address, { exact: true })).toBeVisible();
+    }
+    await expect(bob.getByRole("button", { name: "Approve sending to 3 recipients" })).toBeEnabled();
+    await bob.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(bob.getByRole("status")).toHaveText("Declined.");
+    expect(await delivered()).toHaveLength(1);
+  } finally { await bob.close(); await site.stop(); await mail.stop(); }
+});

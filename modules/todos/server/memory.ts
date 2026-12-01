@@ -7,6 +7,7 @@ export function memoryTodos(): TodoRepository {
   const key = (workspace: string, id: string) => `${workspace}\n${id}`;
   const all = (workspace: string) => [...state.todos.values()].filter((todo) => todo.workspace === workspace);
   const store: TodoRepository = {
+    proposeAtomically: change => store.atomically(change),
     async lists(workspace, owner) {
       return [...state.lists.values()].filter((list) => list.workspace === workspace && list.owner === owner)
         .sort((left, right) => Number(right.primary) - Number(left.primary) || left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map(copy);

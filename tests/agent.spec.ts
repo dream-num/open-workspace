@@ -78,8 +78,10 @@ test("with proactive mode on, the launcher has an Agent entry under the agent's 
   const launcher = await openLauncher(page);
   const entry = launcher.getByRole("link", { name: agent.name, exact: true });
   await expect(entry).toBeVisible();
+  await expect(entry.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await entry.click();
   await expect(page).toHaveURL(/#\/agent$/);
+  await expect(page).toHaveTitle(`${agent.name} - Open Agent`);
   const main = agentPage(page);
   await expect(main.getByRole("heading", { level: 1, name: agent.label })).toBeVisible();
   for (const section of ["Now", "Waiting for you", "Activity", "Made by your agent", "Today's budget", "Settings"]) {
@@ -93,8 +95,14 @@ test("with proactive mode on, the launcher has an Agent entry under the agent's 
   await page.reload();
   await expect(main.getByText("Proactive mode off", { exact: true })).toBeVisible();
   const again = await openLauncher(page);
-  await expect(again.getByRole("link", { name: "Copilot", exact: true })).toBeVisible();
+  const chat = again.getByRole("link", { name: `Ask ${agent.name}`, exact: true });
+  await expect(chat.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await expect(again.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
+  await chat.click();
+  await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
+  const header = page.locator(".ph-logo");
+  await expect(header).toHaveAccessibleName(`Ask ${agent.name}`);
+  await expect(header.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await ownRule(request, "copilot.agentProactive", null);
 });
 
@@ -144,6 +152,10 @@ test("an administrator's agent asks once for a plan of administration acts; the 
   // The request's page shows the set as the administrator reviews it, and one button approves it whole.
   await page.goto(`/#/requests/${asked!.id}`);
   const card = page.getByRole("main");
+  const own = await agentOf(request);
+  await expect(card.locator("header")).toHaveText(own.name);
+  await expect(card.locator("header [role='img']")).toHaveAttribute("data-seed", own.id);
+  await expect(card.locator("header [role='img']")).toHaveAttribute("data-state", "waiting");
   await expect(card.getByRole("heading", { name: /asks you to approve a plan$/ })).toBeVisible();
   await expect(card.getByRole("heading", { name: "What it will do" })).toBeVisible();
   const act = card.locator("li[data-capability='admin.setting.change']");
@@ -162,8 +174,8 @@ test("the background work is shown above the conversation while Ada talks to the
   await script([{ text: "Working through the brief, part by part, slowly.", delayMs: 800 }]);
   expect((await capability(request, "copilot.agent.wake", { task: "Prepare the Acme brief." })).status).toBe(200);
   await page.goto("/");
-  await page.getByRole("button", { name: "Ask Copilot" }).click();
-  const panel = page.getByRole("complementary", { name: "Ask Copilot" });
+  await page.locator('button[data-panel="copilot"]').click();
+  const panel = page.getByRole("complementary", { name: /^Ask / });
   const line = panel.getByRole("status").filter({ hasText: `${agent.name} is working on: Prepare the Acme brief.` });
   await expect(line).toBeVisible({ timeout: 15_000 });
   await expect(line.getByRole("link")).toHaveAttribute("href", "#/agent");
@@ -178,7 +190,7 @@ test("the background work is shown above the conversation while Ada talks to the
 test("a person receives private agent messages and continues the same Chat conversation without a message server", async ({ page, request }) => {
   const api = ok(request);
   expect((await api("chat.status.get", {})).configured).toBe(false);
-  await agentOf(request);
+  const agent = await agentOf(request);
   await ownRule(request, "copilot.agentAutonomy", null);
   await script([
     { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Intake review", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" } } }] },
@@ -187,15 +199,18 @@ test("a person receives private agent messages and continues the same Chat conve
   await api("copilot.agent.wake", { task: "Propose an intake review on the calendar." });
 
   await page.goto("/#/chat");
-  await page.getByRole("link", { name: "Your agent" }).click();
-  const thread = page.getByRole("region", { name: "Your agent" });
-  await expect(thread.getByRole("heading", { name: "Your agent" })).toBeVisible();
+  const entry = page.getByRole("link", { name: agent.name, exact: true });
+  await expect(entry.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
+  await entry.click();
+  const thread = page.getByRole("region", { name: agent.name, exact: true });
+  await expect(thread.getByRole("heading", { name: agent.name, exact: true })).toBeVisible();
+  await expect(thread.getByRole("img", { name: agent.label }).locator("canvas")).toBeVisible();
   await expect(thread.getByRole("link", { name: "Open the request" }).first()).toBeVisible({ timeout: 15_000 });
   await script([
     { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Invoice intake" } }] },
     { text: "I created the Invoice intake folder." },
   ]);
-  const ask = thread.getByRole("textbox", { name: "Ask Copilot" });
+  const ask = thread.getByRole("textbox", { name: /^Ask / });
   await ask.fill("Make a folder for Invoice intake.");
   await ask.press("Enter");
   await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
@@ -232,7 +247,7 @@ test("a sent agent voice note can be replayed after reload and followed up in te
   try {
     await synthesizedMicrophone(page, new URL(baseURL!).origin);
     await page.goto("/#/chat/agent");
-    const thread = page.getByRole("region", { name: "Your agent" });
+    const thread = page.getByRole("region", { name: (await agentOf(request)).name, exact: true });
     const session = (await api("copilot.agent.conversation.get", {})).session;
     const recording = thread.locator(".ch-rec");
     const started = await api("copilot.session.read", { id: session });
@@ -266,7 +281,7 @@ test("a sent agent voice note can be replayed after reload and followed up in te
     expect(Buffer.from(note.audio, "base64").subarray(0, 4).toString()).toBe("RIFF");
 
     await script([{ text: "Your follow-up is in the same conversation." }]);
-    const ask = thread.getByRole("textbox", { name: "Ask Copilot" });
+    const ask = thread.getByRole("textbox", { name: /^Ask / });
     await ask.fill("Continue from my voice note.");
     await ask.press("Enter");
     await expect(thread.getByText("Your follow-up is in the same conversation.", { exact: true })).toBeVisible();

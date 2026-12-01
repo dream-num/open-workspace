@@ -7,6 +7,7 @@
   "exports": {
     "./access": "./src/access.ts",
     "./agent-activity": "./src/agent-activity.ts",
+    "./agent-face": "./src/agent-face.ts",
     "./grant": "./src/grant.ts",
     "./accounts": "./src/accounts.ts",
     "./api": "./src/api.ts",

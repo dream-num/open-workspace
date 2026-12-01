@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@open-workspace/core/api";
 import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
 import { adminPages, setupStepPages } from "../admin";
@@ -36,6 +36,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   const [current, setCurrent] = useState<string | undefined>(() => asked(route));
   const [alive, setAlive] = useState(false);
   const [turn, setTurn] = useState(0);
+  const latestTurn = useRef(0);
   const [helpOpen, setHelpOpen] = useState(false);
   const Help = adminPages().find(page => page.setupHelp)?.Page;
   const pages = useMemo(() => setupStepPages(), []);
@@ -55,17 +56,23 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     : steps.find((step) => step.state === "todo" && !step.waitingFor.length)?.id;
   const shown = steps.find((step) => step.id === open);
 
+  const openStep = useCallback((id: string) => {
+    setCurrent(id);
+    setTurn(++latestTurn.current);
+  }, []);
+
   /** Turns to the next step: the leaving one fades, the coming one follows (SET-027); at once with reduced motion. */
   const next = useCallback(async (after?: string) => {
     const fresh = await read();
     if (!fresh?.administrator) return;
     const listed = (await callCapability<SetupView>(setupCapabilities.get.id, {}).catch(() => null))?.steps ?? [];
+    // This step can finish saving after the administrator has already opened another one.
+    if (turn !== latestTurn.current) return;
     const from = listed.findIndex((step) => step.id === after);
     const coming = listed.slice(from + 1).find((step) => step.state === "todo" && !step.waitingFor.length);
-    setCurrent(coming?.id ?? "");
-    setTurn((value) => value + 1);
+    openStep(coming?.id ?? "");
     if (!stillness()) window.scrollTo({ top: 0 });
-  }, [read]);
+  }, [read, turn, openStep]);
   const finishAdministrator = useCallback(() => {
     // Signed in as the administrator now: the page starts over with the session, where the set-up goes on.
     window.location.replace(`${window.location.pathname}#/setup`);
@@ -141,7 +148,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
         <ol>
           {steps.map((step) => <li key={step.id} className={step.state === "done" ? "setup-done" : undefined} aria-current={step.id === open ? "step" : undefined}>
             {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
-              ? <button type="button" onClick={() => { setHelpOpen(false); setCurrent(step.id); setTurn((value) => value + 1); }}>{named(step)}</button>
+              ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
               : <span>{named(step)}</span>}
             <small>{label(step)}</small>
           </li>)}

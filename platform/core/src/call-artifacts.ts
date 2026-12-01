@@ -77,10 +77,17 @@ export interface Transcript {
 }
 /** A summary item cites the exact source revision and time span of the supporting speech. */
 export interface SummaryItem {
+  /** Stable occurrence among actions citing the same passages, including after proofreading. */
+  actionSlot?: number;
   kind: "topic" | "decision" | "disagreement" | "action";
   text: string;
   assigneeId?: string;
+  /** A literal name in the cited speech, resolved only when it identifies one current member. */
+  suggestedOwner?: { name: string; segmentId: string; user?: string };
   dueDate?: string;
+  dueCleared?: boolean;
+  /** Present in the reader's view only while they may open the proposed to-do. */
+  todo?: string;
   /** A deadline quoted from a cited passage. Only an editor can set the confirmed dueDate. */
   suggestedDue?: { phrase: string; segmentId: string; date?: string };
   edited?: { by: string; at: number };
@@ -94,7 +101,7 @@ export interface MeetingSummary {
   revision: number;
   structuredResult: SummaryItem[];
   documentRef?: ResourceRef;
-  you?: { edit: boolean; export: boolean; createDocument?: boolean };
+  you?: { edit: boolean; export: boolean; createDocument?: boolean; proposeTodos?: boolean; shareEvidence?: boolean };
 }
 
 const id = { type: "string", minLength: 1 };
@@ -110,6 +117,13 @@ export const minutesDocumentCommand = {
   output: object({ file: id }),
 } as const;
 export type MinutesDocumentRequest = { summary: string; expectedRevision: number };
+
+/** The source and revision are the complete input. The server derives every recipient and title. */
+export const proposeMinutesTodos = {
+  id: "minutes.summary.propose",
+  input: minutesDocumentCommand.input,
+  output: object({ summary: id, revision: { type: "integer" }, actions: { type: "integer", minimum: 0 } }),
+} as const;
 
 /** A one-time request for the organizer's notes from an existing, announced recording. */
 export const recordingNotesCommand = {
@@ -146,9 +160,11 @@ export const transcriptSchema = object({
   you: object({ export: { type: "boolean" }, edit: { type: "boolean" } }, ["export"]),
 }, ["id", "recordingRef", "sourceRevision", "state", "language", "revision", "segments"]);
 export const summarySchema = object({
-  id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" }, createDocument: { type: "boolean" } }, ["edit", "export"]),
+  id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" }, createDocument: { type: "boolean" }, proposeTodos: { type: "boolean" }, shareEvidence: { type: "boolean" } }, ["edit", "export"]),
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+    suggestedOwner: object({ name: id, segmentId: id, user: id }, ["name", "segmentId"]), dueCleared: { type: "boolean" }, todo: id,
+    actionSlot: { type: "integer", minimum: 0 },
     suggestedDue: object({ phrase: { type: "string", minLength: 1, maxLength: 160 }, segmentId: id, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["phrase", "segmentId"]),
     edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },

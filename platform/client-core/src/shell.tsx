@@ -6,7 +6,7 @@ import type { ModalProps, PopoverProps } from "./overlays";
 import { sessionScope, useSession } from "./account";
 import { useAdministeredGroups } from "./group-administration";
 import { administers } from "@open-workspace/core/organization";
-import { appFor, appName, apps, turnedOff, type AppManifest } from "./apps";
+import { appFor, appIdentityName, appName, apps, turnedOff, type AppManifest } from "./apps";
 import { useBrand, type BrandLink } from "./brand";
 import { useT } from "./i18n";
 import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
@@ -38,6 +38,12 @@ export function NewMark({ size }: { size: number }) {
 
 /** Where an app lives. The home app has the addresses no other app claims, starting with the bare one. */
 export const appPath = (app: AppManifest) => app.home ? "#/" : `#/${app.id}`;
+
+export function AppDisplayName({ app }: { app: AppManifest }) {
+  const Identity = app.Identity;
+  if (!Identity) return appName(app);
+  return <Identity>{identity => identity ? appIdentityName(app, identity) : appName(app)}</Identity>;
+}
 
 /**
  * An app's mark, named by the app or by a kind of file it makes: the app's own drawing when it has one,
@@ -137,7 +143,7 @@ function LauncherApps({ current }: { current: string }) {
   const tile = (entry: LauncherEntry) => entry.app
     ? <a key={entry.id} href={appPath(entry.app)} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
-      <ProductIcon kind={entry.app.id} size={40}/><span>{appName(entry.app)}</span>
+      <ProductIcon kind={entry.app.id} size={40}/><span><AppDisplayName app={entry.app}/></span>
       {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
     </a>
     : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>

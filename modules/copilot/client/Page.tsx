@@ -9,6 +9,7 @@ import { Conversation } from "./Conversation";
 import { History } from "./History";
 import { Profile } from "./Profile";
 import { Skills } from "./Skills";
+import { useAgent } from "./agent-store";
 import { startOver } from "./store";
 import "./copilot.css";
 
@@ -19,6 +20,8 @@ import "./copilot.css";
  */
 export default function Page({ app }: AppPageProps) {
   const t = useT();
+  const { agent } = useAgent();
+  const title = agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.pageTitle");
   const [tab, setTab] = useState<"history" | "profile" | "agent" | "skills">("history");
   return <div className="cp-page">
     <ProductBar app={app}/>
@@ -33,8 +36,8 @@ export default function Page({ app }: AppPageProps) {
         </div>
         <div className="cp-sources-body" role="tabpanel">{tab === "history" ? <History/> : tab === "profile" ? <Profile/> : tab === "skills" ? <Skills/> : <AgentSettings/>}</div>
       </aside>
-      <main className="cp-main" aria-label={t("copilot.pageTitle")}>
-        <h1 className="cp-page-title">{t("copilot.pageTitle")}</h1>
+      <main className="cp-main" aria-label={title}>
+        <h1 className="cp-page-title">{title}</h1>
         <BackgroundWork/>
         <Conversation wide onAgent={() => setTab("agent")}/>
       </main>

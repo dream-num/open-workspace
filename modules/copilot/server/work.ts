@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createConversation, personalAgentSession } from "./conversation.ts";
+import { createTimeService, type ITimeService } from "@open-workspace/intl/time";
+import { defineDueReminders } from "./due-reminders.ts";
 import { selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -27,8 +29,8 @@ import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstH
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { dayOf, isWorking, nextWorking, workingHours, workingToday } from "./hours.ts";
-import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredWork } from "./repository.ts";
+import { dayOf, effectiveWorkingHours, isWorking, nextWorking, workingToday } from "./hours.ts";
+import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredNotice, StoredWork } from "./repository.ts";
 import type { Agents } from "./workspace-agent.ts";
 
 /*
@@ -146,6 +148,7 @@ export interface WorkOptions {
   memberships?: Pick<Memberships, "of" | "partnerForWork">;
   documents?: Pick<Documents, "metadata">;
   localize?: LocalizationResolver;
+  time?: ITimeService;
   ensureConversationAgent?(context: ExecutionContext): Promise<{ id: string }>;
   now?: () => number;
 }
@@ -197,8 +200,9 @@ export function createWork(options: WorkOptions) {
   const { repository, registry, models, configuration, events, notifications, tasks } = options;
   const now = options.now ?? Date.now;
   const routines = new Map<string, Routine>();
+  const time = options.time ?? createTimeService();
   const conversation = createConversation({
-    repository, registry, models, events, tasks, notifications, now, contextFor: (workspace, person) => personContext(workspace, person),
+    repository, registry, models, events, tasks, notifications, documents: options.documents, now, time, contextFor: (workspace, person) => personContext(workspace, person),
     active: async (context, work) => !await idleBecause(context, work),
     waiting: async id => (await options.requests?.standing(id))?.state === "waiting",
     ensureAgent: async context => {
@@ -319,6 +323,7 @@ export function createWork(options: WorkOptions) {
     request?: string;
     /** The chain that call was made in, when it is not a run's: the audit names its task by it. */
     chain?: string;
+    notice?: Pick<StoredNotice, "report" | "followup">;
     rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"];
   }, delivery?: { task: string; firstHour: boolean }): Promise<StoredActivity | undefined> {
     const agent = await agentOf(context.workspace, context.actor.id);
@@ -351,10 +356,10 @@ export function createWork(options: WorkOptions) {
         const proposal = entry.outcome === "proposed";
         const event = made?.type === "calendar.event" ? made.id :
           entry.capability.startsWith("calendar.event.") && typeof input.event === "string" ? input.event : undefined;
-        await conversation.deliver(store, context, agent.id, {
+        await conversation.deliver(store, context, agent, {
           id: (proposal ? "proposal-" : "work-") + (entry.confirmation ?? entry.request ?? stored.id),
           at: stored.at, kind: proposal ? "proposal" : "work", ...(entry.run ? { sourceRun: entry.run } : {}), ...(proposal && entry.confirmation ? { request: entry.confirmation } : {}),
-          ...(event ? { calendarEvent: event } : {}),
+          ...(event ? { calendarEvent: event } : {}), ...entry.notice,
         }, proposal ? "proposal" : "work");
       }
       await events?.publish(context, "copilot.agent.acted", {
@@ -373,7 +378,7 @@ export function createWork(options: WorkOptions) {
    */
   async function propose(context: ExecutionContext, proposal: {
     capability: string; input: unknown; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title?: string;
-    sources?: StoredActivity["sources"];
+    sources?: StoredActivity["sources"]; operation?: string;
   }, delivery?: { run: TaskRun; issued?: string; partner?: PartnerWork }): Promise<{ request: string; task?: string }> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) throw new WorkspaceError("not_found", "The person has no agent.");
@@ -384,7 +389,7 @@ export function createWork(options: WorkOptions) {
     await options.agents.prepare(acting);
     // A proposal is one operation, by a key of its own: the asking and the act its task makes once approved are the
     // same call, one step in My agents, and confirmed for this proposal alone.
-    const key = `copilot.proposal:${delivery?.run.task.id ?? randomUUID()}`;
+    const key = `copilot.proposal:${delivery?.run.task.id ?? proposal.operation ?? randomUUID()}`;
     if (delivery && !delivery.partner && !delivery.issued && !withinFirstHour(agent.createdAt, agent.createdAt, now())) {
       throw new WorkspaceError("conflict", "The first hour ended before the proposal could be made.", { retryable: false });
     }
@@ -395,7 +400,7 @@ export function createWork(options: WorkOptions) {
     const qualified = delivery?.partner ? { partner: delivery.partner } : delivery ? { firstHour: true } : {};
     const task = asked.state === "waiting" || asked.state === "approved" ? await tasks?.enqueue(PROPOSAL, {
       capability: proposal.capability, input, effect: proposal.effect, why, ...(proposal.rule ? { rule: proposal.rule } : {}), source: proposal.source,
-      ...(proposal.run ? { run: proposal.run } : {}), title, request: asked.id, key, ...qualified,
+      ...(proposal.run ? { run: proposal.run } : {}), title, request: asked.id, key, ...qualified, ...(proposal.operation && { original: true }),
     }, acting, { idempotencyKey: `proposal:${asked.id}`, priority: "batch", maxAttempts: 3 }) : undefined;
     await record(context, {
       // The asking's request id, which the audit's records of the asking and of the task's waiting call carry too: one
@@ -412,7 +417,7 @@ export function createWork(options: WorkOptions) {
    * it with the waiting request and the queue keeps the task waiting; a request that ended otherwise fails it.
    */
   async function runProposal(input: unknown, run: TaskRun) {
-    const given = input as { capability: string; input: Values; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title: string; request: string; key?: string; firstHour?: boolean; partner?: PartnerWork };
+    const given = input as { capability: string; input: Values; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title: string; request: string; key?: string; firstHour?: boolean; partner?: PartnerWork; original?: boolean };
     // A request decided before the task first ran is its answer: declined, lapsed or taken back, nothing is done.
     const standing = await options.requests?.standing(given.request);
     if (standing && standing.state !== "waiting" && standing.state !== "approved") {
@@ -440,7 +445,7 @@ export function createWork(options: WorkOptions) {
           throw new WorkspaceError("conflict", "The current resource or agent settings no longer permit the first-hour proposal.");
         }
       }
-      output = await registry.execute(given.capability, given.input, askFirst(given.key ? { ...acting, idempotencyKey: given.key } : acting, given.why, given.rule, given.title, given.firstHour || given.partner ? given.request : undefined));
+      output = await registry.execute(given.capability, given.input, askFirst(given.key ? { ...acting, idempotencyKey: given.key } : acting, given.why, given.rule, given.title, given.original || given.firstHour || given.partner ? given.request : undefined));
     } catch (error) {
       if ((given.firstHour || given.partner) && standing?.state === "waiting" && isWorkspaceError(error) && (error.toBody().detail as { resolution?: string } | undefined)?.resolution === "original_confirmation_changed") {
         await options.requests?.cancel(acting, given.request);
@@ -471,25 +476,36 @@ export function createWork(options: WorkOptions) {
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(context.localization ? { localization: context.localization } : {}),
     };
   }
+  async function routineActor(context: ExecutionContext, correlation = context.correlationId ?? context.requestId) {
+    const acting = await actingFor(context, correlation);
+    await options.agents.prepare(acting);
+    return acting;
+  }
+
   /** Only a person asks their agent to look, or takes it on again: the agent never does it for them. */
   function personOnly(context: ExecutionContext) {
     if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only the agent's person does this; the agent never does it for them.");
   }
 
   // Planning the next wake: spread over the interval by the agent's own offset (WSA-057), inside working hours.
-  async function plan(context: ExecutionContext, from = now(), hoursKnown = false) {
+  async function plan(context: ExecutionContext, from = now(), afterWake = true) {
     if (!tasks) return undefined;
+    context.localization ??= await options.localize?.(subjectOf(context));
     const person = context.actor.id;
     const work = await workOf(context.workspace, person, zoneOf(context));
     if (work.stoppedAt !== undefined) return undefined;
     const interval = Math.max(5, await numberSetting(WAKE_MINUTES_SETTING, context, workDefaults.wakeMinutes)) * MINUTE;
     const offset = hash(`${context.workspace}\n${person}`) % interval;
     let slot = Math.floor((from - offset) / interval) * interval + offset + interval;
-    if (hoursKnown) {
-      const hours = await workingHours(registry, context, slot);
-      if (!isWorking(hours, slot)) {
-        const start = nextWorking(hours, slot);
-        slot = start === undefined ? from + DAY : start + (offset % Math.min(interval, 60 * MINUTE));
+    const hours = await effectiveWorkingHours(registry, context, from);
+    const openNow = isWorking(hours, from);
+    if (!openNow || !isWorking(hours, slot) || (!afterWake && dayOf(slot, hours.timeZone) !== dayOf(from, hours.timeZone))) {
+      // A short opening can both begin and end before the next ordinary wake. A startup sweep can still use the current opening.
+      const start = nextWorking(hours, openNow && afterWake ? slot : from, time);
+      if (start === undefined) slot = from + DAY;
+      else {
+        const spread = start + (offset % Math.min(interval, 60 * MINUTE));
+        slot = dayOf(start, hours.timeZone) === dayOf(spread, hours.timeZone) && isWorking(hours, spread) ? spread : start;
       }
     }
     await tasks.enqueue(WAKE, { person, reason: "schedule" }, context, { runAfter: slot, priority: "batch", idempotencyKey: `schedule:${person}:${slot}:${work.resumedAt ?? 0}`, maxAttempts: 24 });
@@ -508,12 +524,12 @@ export function createWork(options: WorkOptions) {
   }
 
   /** Why the agent does nothing on its own now, or nothing. */
-  async function idleBecause(context: ExecutionContext, work: StoredWork): Promise<{ state: WorkState; reason: string } | undefined> {
+  async function idleBecause(context: ExecutionContext, work: StoredWork, requestedByPerson = false): Promise<{ state: WorkState; reason: string } | undefined> {
     if (options.memberships && !(await options.memberships.of(context.actor.id)).some((entry) => entry.id === context.workspace)) {
       return { state: "suspended", reason: "Its person is not an active member of the organization." };
     }
     const mode = await proactive(context);
-    if (!mode.on) return { state: "off", reason: `Proactive mode is off (copilot.agentProactive, set by ${mode.level}).` };
+    if (!mode.on && !requestedByPerson) return { state: "off", reason: `Proactive mode is off (copilot.agentProactive, set by ${mode.level}).` };
     // Its person paused it in My agents (AGP-041): it does nothing until they resume it there.
     if (await options.agents.pausedAt(context.workspace, context.actor.id) !== undefined) return { state: "stopped", reason: "Paused by its person in My agents; it does nothing until it is resumed there." };
     if (work.stoppedAt !== undefined) return { state: "stopped", reason: `Stopped by ${work.stoppedBy === context.actor.id ? "its person" : "an administrator"}; it does nothing on its own until it is resumed.` };
@@ -648,9 +664,10 @@ export function createWork(options: WorkOptions) {
     if (person !== input.person) throw new WorkspaceError("forbidden", "A wake runs as the agent's own person.");
     const agent = await agentOf(workspace, person);
     if (!agent) return { skipped: "This person has no agent yet." };
+    context.localization ??= await options.localize?.(subjectOf(context));
     const work = await workOf(workspace, person, zoneOf(context));
     const scheduled = input.reason === "schedule";
-    const next = async (hours = true) => scheduled ? plan(context, now(), hours).catch(() => undefined) : undefined;
+    const next = async () => scheduled ? plan(context).catch(() => undefined) : undefined;
     const idle = await idleBecause(context, work);
     if (idle) {
       // Not set up is said on the Agent page, not told to everyone: an organization may leave the feature off. Its agents
@@ -663,9 +680,9 @@ export function createWork(options: WorkOptions) {
     }
     await resolve(workspace, person, "model:configuration");
     // Working hours are asked again now, not when the wake was planned (WSA-014).
-    const hours = await workingHours(registry, context, now());
-    if (input.reason !== "person" && !isWorking(hours, now())) {
-      await plan(context, now(), true).catch(() => undefined);
+    const at = now();
+    if (input.reason !== "person" && !isWorking(await effectiveWorkingHours(registry, context, at), at)) {
+      await plan(context).catch(() => undefined);
       return { skipped: "Outside its person's working hours." };
     }
     await changeWork(workspace, person, (current) => ({ ...current, lastWake: now() }), zoneOf(context));
@@ -692,7 +709,7 @@ export function createWork(options: WorkOptions) {
           const summary = item.source.resource;
           if (active && item.recording && summary?.type === "minutes.summary") {
             // The private reader resolves the current revision. Notifications and the queue carry no meeting text.
-            await conversation.deliver(store, context, agent.id, { id: "minutes-" + item.id, at: item.at, kind: "work",
+            await conversation.deliver(store, context, agent, { id: "minutes-" + item.id, at: item.at, kind: "work",
               minutes: { summary: summary.id, recording: item.recording } }, "work");
           }
           await store.takeInbox(workspace, person, [item.id]);
@@ -741,7 +758,7 @@ export function createWork(options: WorkOptions) {
               // A proposal or completed action already tells the person what this run did. Keep that as the latest context.
               const delivered = await store.notices(workspace, personalAgentSession(person), 50);
               if (!delivered.some(notice => notice.sourceRun === ended.id))
-                await conversation.deliver(store, context, agent.id, { id, at: now(), kind: "work", ...(event ? { calendarEvent: event.id } : {}) }, "work");
+                await conversation.deliver(store, context, agent, { id, at: now(), kind: "work", ...(event ? { calendarEvent: event.id } : {}) }, "work");
             }
             await store.takeInbox(workspace, person, prompt.items);
           });
@@ -814,7 +831,7 @@ export function createWork(options: WorkOptions) {
     const work = await workOf(context.workspace, context.actor.id, zoneOf(context));
     const mode = await proactive(context);
     const idle = await idleBecause(context, work);
-    const hours = await workingHours(registry, context, now());
+    const hours = await effectiveWorkingHours(registry, context, now());
     const current = runs?.current(context.workspace, context.actor.id) ?? [];
     const working = isWorking(hours, now());
     const state: WorkState = idle?.state ?? (current.length ? "working" : working ? "idle" : "outsideHours");
@@ -837,6 +854,7 @@ export function createWork(options: WorkOptions) {
 
   return {
     budgeted,
+    routineActor,
     attach(background: BackgroundRuns) { runs = background; },
     routine(routine: Routine) {
       if (routines.has(routine.id)) throw new Error(`The routine ${routine.id} is registered twice.`);
@@ -849,7 +867,9 @@ export function createWork(options: WorkOptions) {
     /** The requests the person's agent asked of them that wait for their decision. */
     asked: (context: ExecutionContext, agent: string) => waitingFor(context, agent),
     /** Why the person's agent does nothing on its own now, or nothing: for what flows ask of it (WA4). */
-    async idle(context: ExecutionContext) { return idleBecause(context, await workOf(context.workspace, context.actor.id, zoneOf(context))); },
+    async idle(context: ExecutionContext, requestedByPerson = false) {
+      return idleBecause(context, await workOf(context.workspace, context.actor.id, zoneOf(context)), requestedByPerson);
+    },
 
     /** Defines the queue and the wake on the task service, and listens for what concerns people (W14, WSA-014). */
     conversation,
@@ -858,6 +878,20 @@ export function createWork(options: WorkOptions) {
       // Batch work: conversations never wait behind it (WSA-055). One organization takes at most two at once.
       tasks.defineQueue({ name: QUEUE, concurrency: 4, timeoutMs: 10 * MINUTE, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2, breaker: { failures: 5, cooldownMs: MINUTE } });
       conversation.define();
+      const reminder = defineDueReminders({ registry, time, tasks, queue: QUEUE, now, active: conversation.active,
+        localized: async context => ({ ...context, localization: await options.localize?.(subjectOf(context)) ?? context.localization }),
+        acting: routineActor,
+        async deliver(context, due, id, discoveredAt) {
+          if (!await conversation.active(context)) return;
+          await repository.atomically(async store => {
+            const agent = await store.agent(context.workspace, context.actor.id);
+            const work = await store.work(context.workspace, context.actor.id);
+            if (!agent || work?.conversationClearedAt !== undefined && discoveredAt <= work.conversationClearedAt) return;
+            await conversation.deliver(store, context, agent, { id, at: now(), kind: "work", due }, "work");
+          });
+        },
+      });
+      routines.set(reminder.id, reminder);
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
       tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
       tasks.define({ kind: PARTNER_WORK, queue: QUEUE, description: "Offer the inviter a shared to-do after the accepted partner arrives.", run: partnerProposal });
@@ -1008,7 +1042,7 @@ export function createWork(options: WorkOptions) {
         return { ...rest, resumedAt: at };
       });
       await events?.publish(context, "copilot.agent.resumed", { agent: agent.id, person, by: context.actor.id }, { subject: agent.id });
-      if (person === context.actor.id) await plan(context, at, true).catch(() => undefined);
+      if (person === context.actor.id) await plan(context, at, false).catch(() => undefined);
       return { resumed: agent.id, at };
     },
 

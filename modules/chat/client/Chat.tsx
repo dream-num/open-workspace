@@ -6,8 +6,8 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { AppsLauncher, appPath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Assistant, AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AppDisplayName, AppsLauncher, appPath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -142,8 +142,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </div>
   </header>;
 
-  const agentLink = AgentPage && <a className="ch-nav-item" href="#/chat/agent" aria-current={place.view === "agent" ? "page" : undefined}>
-    <Assistant size={24}/><span className="ch-nav-name">{t("chat.privateAgent")}</span>
+  const agentLink = AgentPage && agentApp && <a className="ch-nav-item" href="#/chat/agent" aria-current={place.view === "agent" ? "page" : undefined}>
+    <ProductIcon kind={agentApp.id} size={24}/><span className="ch-nav-name"><AppDisplayName app={agentApp}/></span>
   </a>;
   const privateConversation = AgentPage && agentApp && storage && <AgentPage key={storage.scope} app={agentApp} route={route} files={files}/>;
 
@@ -209,7 +209,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       <div className="ch-content">
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
-          : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+          : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>

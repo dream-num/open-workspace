@@ -62,7 +62,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a reviewe
   assert.ok([403, 404].includes((await site.capability("mail.message.search", { mailbox: address }, reviewer)).status));
   const denied = (await site.mcp("tools/call", { name: "mail_message_search", arguments: { mailbox: address } }, raw)).body;
   assert.ok(denied.result?.isError || denied.error);
-  const message = { mailbox: address, to: [recipient], subject: "Internal organization update", text: "Approval-specific body" };
+  const message = { mailbox: address, to: [recipient], subject: "Internal organization update", text: "Reviewed report paragraph.\n".repeat(335) + "Final signed-off figure: 47." };
   const received = async () => (await ok("mail.message.search", { mailbox: recipient, folder: "inbox", subject: message.subject }, reviewer)).messages as { id: string; subject: string; from: string }[];
   assert.notEqual((await site.capability("mail.message.send", message, raw)).status, 200);
   const flow = await ok("automation.flow.create", { definition: { document: { dsl: "1.0.0", namespace: "default", name: "reviewed-mail", version: "1.0.0" },
@@ -82,7 +82,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a reviewe
   const first = await start();
   const request = (await until(first, "waiting")).steps[0].awaiting?.request;
   assert.ok(request);
-  assert.deepEqual((await ok("workspace.request.get", { id: request }, reviewer)).shown.recipients, [recipient]);
+  const review = await ok("workspace.request.get", { id: request }, reviewer);
+  assert.deepEqual(review.shown.recipients, [recipient]);
+  assert.deepEqual(review.input, message);
+  const list = await ok("workspace.request.list", { role: "decider" }, reviewer);
+  assert.equal(list.find((row: { id: string }) => row.id === request).input, undefined);
+  assert.equal((await site.capability("workspace.request.get", { id: request }, employee)).status, 404);
   assert.deepEqual(await received(), []);
   assert.notEqual((await site.capability("workspace.request.decide", { id: request, decision: "approve" }, employee)).status, 200);
   await ok("workspace.request.decide", { id: request, decision: "approve" }, reviewer);

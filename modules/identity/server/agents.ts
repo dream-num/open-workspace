@@ -58,11 +58,13 @@ export function agentAccounts(repository: AccountsRepository, memberships: Membe
       const found = await repository.agentAccountOf(workspace, person);
       return found && view(found);
     },
-    async rename(workspace, id, name) {
+    async rename(workspace, id, name, commit = write => write()) {
       const found = await repository.agentAccount(workspace, id);
       if (!found) throw new WorkspaceError("not_found", "There is no such agent in this organization.");
       const renamed = { ...found, name: await checkName(workspace, name), updatedAt: now() };
-      if (!await repository.putAgentAccount(renamed)) throw new WorkspaceError("conflict", "The agent changed meanwhile. Try again.");
+      await commit(async () => {
+        if (!await repository.putAgentAccount(renamed)) throw new WorkspaceError("conflict", "The agent changed meanwhile. Try again.");
+      });
       return view(renamed);
     },
     async pause(workspace, person, paused) {

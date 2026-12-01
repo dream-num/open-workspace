@@ -1,4 +1,5 @@
 import { NOTIFICATION_INBOX, noticeEvents, notificationEvents } from "@open-workspace/core/notification";
+import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -39,18 +40,20 @@ import { appOf, handleEvent, listenedTypes } from "./sources.ts";
 export const notifications: ServerModule = {
   manifest: {
     id: "notifications", version: "0.1.0", platform: PLATFORM_API,
-    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL, CAPABILITIES, REQUESTS],
+    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL, CAPABILITIES, REQUESTS, INSIDE_AGENT_FEED],
     provides: [NOTIFICATIONS], configuration: notificationSettings, events: [...notificationEvents, ...noticeEvents],
   },
   async start({ config, app, isOn, modules = [] }, services) {
     const configuration = services.get(CONFIGURATION);
     const events = services.find(EVENTS);
+    const requests = services.find(REQUESTS);
     await loadRenderer();
     const renderer = createRenderer();
     const providers = [createApns(), createFcm(), createHuawei(), createHonor(), createXiaomi(), createOppo(), createVivo()];
     const service = createNotifications({
       repository: services.get(NOTIFICATIONS_REPOSITORY), tasks: services.get(TASKS), renderer, configuration, providers, events,
       localization: services.find(LOCALIZATION), memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY), isOn,
+      requests, personalIdentity: async (workspace, person) => services.find(INSIDE_AGENT_FEED)?.identity?.(workspace, person),
       // Only a server run for the tests lets its fixture point the push services at a stand-in.
       ...(config.testing ? { endpoints: () => testEndpoints } : {}),
       // Notification mail goes through whatever sends the workspace's own mail; in a server for the tests whose fixture
@@ -64,7 +67,6 @@ export const notifications: ServerModule = {
     service.source(NOTICE_APP);
     services.provide(NOTIFICATIONS, service);
     // Requests are told to whoever may decide them and to whoever asked, under an app of their own (AP3).
-    const requests = services.find(REQUESTS);
     if (requests) {
       service.source(REQUEST_APP);
       requests.listen(async (news) => { await service.notify(requestContext(news.request.workspace), requestNotification(news)); });

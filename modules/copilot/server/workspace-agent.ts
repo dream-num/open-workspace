@@ -3,7 +3,7 @@ import type { AgentActor, ExecutionContext } from "@open-workspace/core/context"
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  AGENT_NAME_MAX, AGENT_NOTE_MAX, AGENT_NOTES_MAX, agentApps, agentPersonaIds, firstFace, firstName, isAgentFace, NAMES_SETTING, namesFor,
+  AGENT_NAME_MAX, AGENT_NOTE_MAX, AGENT_NOTES_MAX, agentApps, agentPersonaIds, agentProfileChanged, firstFace, firstName, isAgentFace, NAMES_SETTING, namesFor,
   type AgentChange, type AgentFace, type AgentNote, type AgentView, type FaceMood, type FaceState,
 } from "@open-workspace/copilot-contracts";
 import { agentLabel, type AgentAccounts, type AgentLimit } from "@open-workspace/server-core/agents";
@@ -169,12 +169,13 @@ export function createAgents(options: AgentsOptions) {
         if (JSON.stringify(face) !== JSON.stringify(current.face)) { next.face = face; changed.push("face"); }
       }
       if (!changed.length) return view(current, context.actor.name);
-      // The account's name first, which the accounts module checks against the members' again.
-      if (changed.includes("name")) await accounts?.rename(context.workspace, current.id, next.name);
-      await repository.atomically(async (store) => {
+      const commit = (rename?: () => Promise<void>) => repository.atomically(async (store) => {
         if (!await store.putAgent(next, current.version)) throw new WorkspaceError("conflict", "The agent was changed meanwhile. Read it again.");
-        await events?.publish(context, "copilot.agent.changed", { agent: current.id, changed }, { subject: current.id });
+        await rename?.();
+        await events?.publish(context, agentProfileChanged, { agent: current.id, changed }, { subject: current.id });
       });
+      if (changed.includes("name") && accounts) await accounts.rename(context.workspace, current.id, next.name, commit);
+      else await commit();
       return view(next, context.actor.name);
     },
 

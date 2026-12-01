@@ -34,8 +34,8 @@ test("a Slides author reviews a title suggestion before replacing the saved titl
     const sourceResponse = () => page.waitForResponse(async response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok() &&
       (await response.json()).contentRefs.some((ref: { input: { titleRevision?: number } }) => ref.input.titleRevision !== undefined));
     const resolving = sourceResponse();
-    await page.getByRole("button", { name: "Ask Copilot" }).click();
-    const side = page.getByRole("complementary", { name: "Ask Copilot" });
+    await page.locator('button[data-panel="copilot"]').click();
+    const side = page.getByRole("complementary", { name: /^Ask / });
     const resolved = await (await resolving).json();
     const source = resolved.contentRefs.find((ref: { input: { titleRevision?: number } }) => ref.input.titleRevision !== undefined).input;
     const selected = slides.find((slide: { id: string }) => slide.id === source.slideId);
@@ -76,7 +76,7 @@ test("a Slides author reviews a title suggestion before replacing the saved titl
     await page.reload();
     await saved(page);
     const nextSource = sourceResponse();
-    await page.getByRole("button", { name: "Ask Copilot" }).click();
+    await page.locator('button[data-panel="copilot"]').click();
     const next = (await (await nextSource).json()).contentRefs.find((ref: { input: { titleRevision?: number } }) => ref.input.titleRevision !== undefined).input;
     expect(next.titleRevision).toBeGreaterThan(source.titleRevision);
     await side.getByRole("button", { name: "New conversation" }).click();
@@ -124,9 +124,9 @@ test("a Slides author reviews the selected body text and applies its exact parag
     await menu(page, "Edit", "Select all");
     const resolved = page.waitForResponse(async response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok() &&
       (await response.json()).contentRefs.some((ref: { input: { element?: string } }) => ref.input.element === slides[0].elements[0].id));
-    await page.getByRole("button", { name: "Ask Copilot" }).click();
+    await page.locator('button[data-panel="copilot"]').click();
     const source = (await (await resolved).json()).contentRefs.find((ref: { input: { element?: string } }) => ref.input.element).input;
-    const side = page.getByRole("complementary", { name: "Ask Copilot" });
+    const side = page.getByRole("complementary", { name: /^Ask / });
     const paragraphs = [["Gates open Monday"], ["Meet at the entrance 🚀"]];
     await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [
       { toolCalls: [{ name: "office_slide_read", arguments: source }] }, { text: JSON.stringify({ paragraphs }) },

@@ -26,6 +26,7 @@ import "./meet.css";
  */
 
 const Room = lazy(() => import("./Room"));
+const MinutesSource = lazy(() => import("./RecordingFile").then(module => ({ default: module.MinutesSource })));
 
 /** The parts of the address after `#/meet`. */
 const partsOf = (route: string) => route.replace(/^\/+/, "").split("/").slice(1).filter(Boolean);
@@ -36,10 +37,11 @@ export default function Meet(props: AppPageProps & { phone?: boolean }) {
   const factor = useFormFactor();
   const phone = props.phone ?? factor === "mobile";
   // `?answer=1` follows the call's id when the person accepted it from the ringing card.
-  const [first, second] = partsOf(props.route.split("?")[0]);
+  const [first, second, third] = partsOf(props.route.split("?")[0]);
   const code = first ? meetingCodeOf(first) : undefined;
   let page;
-  if (first === "call" && second) page = <Room key={second} kind="call" id={second} answer={new URLSearchParams(location.hash.split("?")[1] ?? "").get("answer") === "1"} phone={phone}/>;
+  if (first === "minutes" && second && third && /^\d+$/.test(third)) page = <MinutesSource key={second + "/" + third} summary={second} item={Number(third)}/>;
+  else if (first === "call" && second) page = <Room key={second} kind="call" id={second} answer={new URLSearchParams(location.hash.split("?")[1] ?? "").get("answer") === "1"} phone={phone}/>;
   else if (code && first !== "calls") page = <Room key={code} kind="meeting" id={code} phone={phone}/>;
   else page = <Home key={session} tab={first === "calls" ? "calls" : "meetings"} phone={phone} app={props.app}/>;
   return <div className={`meet ${phone ? "meet-phone" : ""}`}>

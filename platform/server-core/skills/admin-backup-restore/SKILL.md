@@ -61,7 +61,7 @@ Ask first, every time: a restore replaces what people see with the state of the 
 
 At least every quarter, into a separate environment under another address:
 
-1. On another machine, or with another data directory and database, `WORKSPACE_URL` set to the drill's address.
+1. Set `WORKSPACE_URL` to the drill's address. Give the restore command and the drill server their own data directory and empty database. For S3, use an empty bucket or an unused `WORKSPACE_S3_PREFIX` within the shared bucket.
 2. `open-workspace restore <the set> --key-file <file> --journal <the journal> --apart --address <the drill's address>`.
 3. Start it. Besides being held, a copy restored apart pauses every outside subscription and never writes the production journal.
 4. Check people and their files, shares and shared drives; open a few files; time it. Releasing the hold lets the drill's people sign in; outside subscriptions stay paused.

@@ -7,6 +7,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { contentDigest } from "@open-workspace/server-core/requests";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
@@ -206,14 +207,17 @@ export const office: ServerModule = {
         output: { type: "object", properties: { sheets: sheetView.properties.sheets }, required: ["sheets"] },
       }, ({ id: given, sheet: name, change, at, count, name: title }, context) => inWorkbook(context, given, "office.sheet.reshape",
         (api, workbook) => reshape(api, workbook, present(name), change, { at, count, name: present(title) }))),
-      capability<{ id: string; range?: DocumentRange; summaryRevision?: number }>({
+      capability<{ id: string; range?: DocumentRange; summaryRevision?: number; expectedDigest?: string }>({
         ...query, id: "office.doc.read",
         acts: [{ act: "read", resource: "drive.file", target: "id" }],
         description: "Reads a doc or smart doc. With an editor selection, returns only its plain text at the given revision. Without one, returns the whole document, a paragraph per line, headings starting with #, and lists and tables as lines. With summaryRevision, returns the main body at that revision, excluding the previously accepted inline summary.",
-        input: { type: "object", required: ["id"], properties: { id, range: documentRange, summaryRevision } },
+        input: { type: "object", required: ["id"], properties: { id, range: documentRange, summaryRevision,
+          expectedDigest: { type: "string", description: "Require the whole document's displayed UTF-8 text to match this reviewed SHA-256 digest." } } },
         output: { type: "string" },
-      }, async ({ id: given, range, summaryRevision }, context) => {
+      }, async ({ id: given, range, summaryRevision, expectedDigest }, context) => {
         const file = await fileOf(context, given, "doc", "smartdoc");
+        if (expectedDigest !== undefined && (range || summaryRevision !== undefined || !/^[a-f0-9]{64}$/.test(expectedDigest)))
+          throw new ToolInputError("Use the reviewed version link for the whole report from Tasks or Share a report.");
         const { snapshot, revision } = await (collaboration ?? documents).read(callerOf(context), file.id);
         if (summaryRevision !== undefined) {
           if (range) throw new ToolInputError("Choose either a passage or a document summary.");
@@ -226,7 +230,10 @@ export const office: ServerModule = {
         }
         const text = snapshot === undefined ? "" : textOf(snapshot);
         // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
-        return text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
+        const body = text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
+        if (expectedDigest !== undefined && contentDigest(body) !== expectedDigest)
+          throw new WorkspaceError("precondition_failed", "The report has changed since it was reviewed. Ask its owner to review the new text and share a new version link.");
+        return body;
       }),
       capability<{ id: string; text: string; mode?: "append" | "replace" | "selection" | "summary"; range?: DocumentRange; summaryRevision?: number; beforeParagraph?: string }>({
         ...command, id: "office.doc.write", idempotent: false,

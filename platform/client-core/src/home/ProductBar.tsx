@@ -1,11 +1,11 @@
 import { useRef, type ReactNode } from "react";
 import { AccountMenu } from "../AccountMenu";
-import { appName, type AppManifest } from "../apps";
+import type { AppManifest } from "../apps";
 import { useBrand } from "../brand";
 import { useLocale, useT } from "../i18n";
 import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { AppPanels } from "../panels";
-import { AppsLauncher, appPath, ProductIcon } from "../shell";
+import { AppDisplayName, AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
 import { shellBarFrame } from "../frames/own";
 
@@ -39,7 +39,7 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
   return <Bar drawer={drawer} variant={brand ? "branded" : undefined}
     mark={<a className="ph-logo" href={appPath(app)}>
       {logo ? <img className="ph-brand-logo" src={logo} alt=""/> : <ProductIcon kind={app.id} size={40}/>}
-      <span>{brand?.name ?? appName(app, locale)}</span>
+      <span>{brand?.name ?? <AppDisplayName app={app}/>}</span>
     </a>}
     navigation={navigation}
     search={search && <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>

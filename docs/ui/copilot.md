@@ -74,7 +74,7 @@ At 1440×900, light theme. Where a value is Gemini's, it is the measure above; w
 
 | Part | Copilot | From |
 | --- | --- | --- |
-| Header button | 40×40 round icon button before the apps launcher, in every app's header and the editor's; `#444746` on hover `rgb(68 71 70 / 8%)`, pressed `#c2e7ff` with `#004a77` | Google's header buttons; the glyph is Material Symbols' `smart_toy`, not Gemini's spark, which is Google's mark |
+| Header button | The employee's 24 px face in a 40×40 round button before the apps launcher, in every app's header and the editor's. `#444746` on hover `rgb(68 71 70 / 8%)`, pressed `#c2e7ff` with `#004a77`. | Google's header buttons and decision 0061 |
 | Panel | 360 px wide, the full height on the right, `#ffffff`, a 1 px `#e0e3e7` border on its left; the page narrows by its width | Chosen for the shared layout before the desktop Docs comparison. Google publishes 300 px for add-on sidebars, and Gemini's is visibly wider |
 | Panel header | 64 px high, the title 16px/24px/500 Google Sans, icon buttons 40 px | Gemini's page's heading row (16px/24px/500) |
 | What Copilot sees | A chip 12px/16px, 1 px border, radius 8 px, dashed where the app gives no context | Chosen |
@@ -110,6 +110,8 @@ What differs on purpose: Copilot shows every call it makes with how it ended, an
 
 ## The agent
 
+The desktop Chat entry and its private thread use the person's chosen name and Open Bot Avatar. The Chat entry and panel button show a 24 px face, the private conversation and incoming call show a 32 px face, and the Meet microphone button shows a 22 px face. A body and eye color change reaches the same open surfaces. The system's reduced-motion setting keeps the matching still image. While Meet is listening, a rename discards the old wake-name window and continues with the new name.
+
 The person's Workspace Agent (WA1): its face and label above the greeting, its settings, its rules and its memory, and Admin › Apps › Workspace Agent. **Not measured.** The brief asks for the Gemini app's settings ("Saved info", Gems) and the Admin console's Gemini settings, captured at 1440x900 and 390x844; the batch that built WA1 had no browser and no access to Google's products, so nothing below is a measure of Google's. Every value is the interface pack's token or one already measured above; a reviewer with access compares and records the measures here, with the date and the window width.
 
 | Part | Copilot | From |
@@ -120,7 +122,7 @@ The person's Workspace Agent (WA1): its face and label above the greeting, its s
 | Rules | "What your agent may do": each rule a group with its value to choose, "As set above" first, the values a level above leaves out disabled with the reason; under it "In effect: …, set by …", the lock with its reason, and "Your choice, …, is overridden" in the error color | WSA-063, WSA-064 |
 | Memory | Each note with Remove, a field "Add a note", and "Clear all" | WSA-004; Gemini's "Saved info" is not compared |
 | Admin › Apps › Workspace Agent | A table of the organization's agents: the face 32×32 still and the label, the persona, Active or Suspended; a link to the organization's settings of Copilot, where the rules are set with their locks | WSA-041 |
-| The face | Open Bot Avatar 0.4.0 in a square box of the size above (24, 32, 40, 56, 64 or 96 px), named by the agent's label as one picture, carrying its shape, state and mood as data. The package's still SVG first; where it may move, its canvas takes the still's place once loaded, at the package's own depth (6) and flat finish, following the pointer, 30 frames a second under 128 px, stopped off screen. Still with less motion asked, for a suspended agent, in the launcher's tile and in Admin's table. Body colors are the package's eleven: White `#f4f4f4`, Brown `#a8693f`, Red `#f2384b`, Orange `#ff6a1a`, Amber `#f8a01c`, Green `#1fbf68`, Teal `#14b3a5`, Blue `#1f7cf2`, Purple `#8b5cf6`, Pink `#ec4899`, Gray `#7a7a7a`, each swatch read by its name; the eyes `#202124` or `#ffffff` | Decision 0061; the colors are the swatches of the package's editor at 0.4.0, not measured from Google. The ribbons of `working` and `done` reach a little outside the box, as the package draws them; turning the face by dragging is not built, since the package has no such option of its own |
+| The face | Open Bot Avatar 0.4.0 in a square box of the size above (24, 32, 40, 56, 64 or 96 px), named by the agent's label as one picture, carrying its shape, state and mood as data. The package's still SVG first; where it may move, its canvas takes the still's place once loaded, at the package's own depth (6) and flat finish, following the pointer, 30 frames a second under 128 px, stopped off screen. Still with less motion asked, for a suspended agent and in Admin's table. Body colors are the package's eleven: White `#f4f4f4`, Brown `#a8693f`, Red `#f2384b`, Orange `#ff6a1a`, Amber `#f8a01c`, Green `#1fbf68`, Teal `#14b3a5`, Blue `#1f7cf2`, Purple `#8b5cf6`, Pink `#ec4899`, Gray `#7a7a7a`, each swatch read by its name; the eyes `#202124` or `#ffffff` | Decision 0061; the colors are the swatches of the package's editor at 0.4.0, not measured from Google. The ribbons of `working` and `done` reach a little outside the box, as the package draws them; turning the face by dragging is not built, since the package has no such option of its own |
 
 Held by `tests/workspace-agent.spec.ts`, written and not run in the batch that built it.
 
@@ -130,7 +132,8 @@ There is no Google page to follow for the Agent page; its lists follow Workspace
 
 | Part | Copilot | From |
 | --- | --- | --- |
-| The launcher's entry | "Agent" at `#/agent`, under the agent's own name, its face 40×40 still as the tile, offered only while proactive mode is on, gone when it is off | WSA-016, WAT-19 |
+| The launcher's entries | “Ask Mochi” opens the employee's conversation page at `#/copilot`. “Mochi” opens proactive work at `#/agent` while it is enabled. Both 40×40 tiles show the chosen face. The product header and browser tab follow a rename. | WSA-016, WAT-19 |
+| My agents | Each of the person's organization cards shows its own 32×32 face. The card's accessible name includes the organization. A paused secretary shows the still waiting face. Reduced motion uses the still image. | AGP-040, WSA-001 |
 | The page | Under the product bar, one column at most 840 px wide with 24 px around it (16 px and 12 px at 600 px and below) | The interface pack's spacing |
 | Its head | The face 56×56, its state following the work; the label 22px/28px/400 in the display family; a chip 24 px high, radius 8 px, 12px/16px/500, filled with the secondary container while working and the error container while stopped, out of budget or not set up, outlined otherwise; the reason in 14px/20px; "Check now", "Stop" or "Resume", and the settings as a 40×40 icon button | Copilot's own chips above |
 | Each section | A heading 16px/24px/500 over rows at least 48 px high, padding 8 px 12 px, radius 8 px, the hover color of the pack, a 1 px divider in the outline variant under the section: Now, Waiting for you (with the count as a 20 px pill in the primary color), Needs your attention, Activity, Made by your agent, Today's budget, Settings | Workspace Studio's Activity, not compared |
@@ -141,6 +144,12 @@ There is no Google page to follow for the Agent page; its lists follow Workspace
 | Above the conversation | While the agent works on its own: a line on the secondary container, radius 8 px, 16 px from the panel's sides, "Mochi is working on: …" 13px/20px/500 as a link to the Agent page, and a 40×40 Stop | WSA-003, WAT-02 |
 
 Held by `tests/agent.spec.ts`, written and not run in the batch that built it.
+
+### Weekly reports and mail follow-ups (WA3)
+
+Mail follow-ups check conversations in Stalwart, Gmail and Microsoft 365. The secretary skips individual IMAP messages and partial conversations because they cannot establish whether the employee already replied.
+
+Both appear in the existing private Chat timeline, inside its 16 px rounded surface. The weekly report opens as an editable Doc. A mail follow-up shows the source thread and exact quotation, a link to its pending task, and the recipients above the editable reply. **Review before sending** opens the employee's approval request. The [desktop scenario](../../tests/agent-secretary.spec.ts) captures the report and mail follow-up together. The conversation uses the [existing Google Chat comparison](chat.md).
 
 ### Skills (WA6)
 

@@ -86,6 +86,8 @@ export interface Authorization {
   register(resolver: ResourceResolver): void;
   /** Checks may join an existing workspace transaction through this scope when the provider supports it. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
+  /** Check the sources and apply a related set of grant and revoke operations in one access transaction. */
+  withGrantChanges?<T>(work: () => Promise<T>): Promise<T>;
   /**
    * Lets the module that keeps people's Workspace Agents narrow them (decision 0032): a context whose actor names an
    * agent is decided as its person, then held to what this says the agent may do in the resource's module. Without

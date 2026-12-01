@@ -38,7 +38,7 @@ const STALWART = "urn:stalwart:jmap";
 /** What Stalwart can do, as the workspace uses it (MAIL-001). Delivery status and push come with E4 and K2. */
 export const stalwartAbilities: MailAbilities = {
   sharedMailboxes: true, sendAs: true, deliveryStatus: true, serverSearch: true, push: true, original: true, manageAccounts: true,
-  drafts: true, labels: true, archive: true, trash: true, counts: true,
+  drafts: true, labels: true, archive: true, trash: true, counts: true, threadHistory: true,
 };
 
 type Invocation = [string, Record<string, unknown>, string];
@@ -564,7 +564,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const { roleOf, isLabel } = await folders(where);
       const messages = (result(responses, "g", "Email/get").list as JmapEmail[]).map((email) => message(email, roleOf, isLabel)).sort((left, right) => left.receivedAt - right.receivedAt);
       if (!messages.length) return undefined;
-      return { id: threadId, subject: messages[0].subject, messages };
+      const [thread] = result(responses, "t", "Thread/get").list as { emailIds: string[] }[];
+      return { id: threadId, subject: messages[0].subject, messages, historyComplete: thread?.emailIds?.length === messages.length };
     },
     async mark(access: MailboxAccess, ids: string[], seen: boolean) {
       const where = await reach(access);

@@ -194,9 +194,9 @@ test("FAT-09: in Copilot, Ada types @ and a flow's name; Copilot asks for the va
   } });
   await capability(request, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
   await page.goto("/#/flows/mine");
-  await page.getByRole("button", { name: "Ask Copilot" }).click();
-  const panel = page.getByRole("complementary", { name: "Ask Copilot" });
-  const composer = panel.getByRole("textbox", { name: "Ask Copilot" });
+  await page.locator('button[data-panel="copilot"]').click();
+  const panel = page.getByRole("complementary", { name: /^Ask / });
+  const composer = panel.getByRole("textbox", { name: /^Ask / });
 
   await script([{ toolCalls: [{ name: "automation_flow_list", arguments: { format: "document", starter: "manual" } }] }, { say: "Weekly digest needs a topic. What should it be about?" }]);
   await composer.fill("@Weekly digest");

@@ -1,6 +1,6 @@
 # Copilot: technical design
 
-How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). The whole design is [docs/design/copilot.md](../../docs/design/copilot.md); C1 is built as this page says, and so are voice input in the composer (V2, [docs/design/voice-input.md](../../docs/design/voice-input.md#7-copilot)), tidied transcripts and answers read aloud (V5), the Workspace Agent's identity and rules (WA1), its work on its own (WA2), its work with flows (WA4), and the skills a person writes (WA6); its routines (WA3) and the organization's own agent (WA5) are not.
+How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). The whole design is [docs/design/copilot.md](../../docs/design/copilot.md); C1 is built as this page says, and so are voice input in the composer (V2, [docs/design/voice-input.md](../../docs/design/voice-input.md#7-copilot)), tidied transcripts and answers read aloud (V5), the Workspace Agent's identity and rules (WA1), its work on its own (WA2), its work with flows (WA4), and the skills a person writes (WA6). Its first routine (WA3) reminds the employee in their private Chat about open tasks due tomorrow. The organization's own agent (WA5) is planned.
 
 When drafting a Chat reply, the provider reads the selected conversation through the ordinary permission checks, then asks for only the reply body. The resulting text belongs to the person until they send it from Chat.
 

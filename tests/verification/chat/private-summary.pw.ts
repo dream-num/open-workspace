@@ -75,8 +75,8 @@ test("an invited member summarizes the current Chat room with private Qwen after
     await page.goto(site.origin + "/#/chat/c/" + room.id);
     const draft = page.getByRole("textbox", { name: "Message", exact: true });
     await draft.fill("My unfinished note");
-    await page.getByRole("button", { name: "Ask Copilot" }).click();
-    const panel = page.getByRole("complementary", { name: "Ask Copilot" });
+    await page.locator('button[data-panel="copilot"]').click();
+    const panel = page.getByRole("complementary", { name: /^Ask / });
     const started = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/capabilities/copilot.run.start"));
     await panel.getByText("Summarize this Chat conversation", { exact: true }).click();
     const response = await started;

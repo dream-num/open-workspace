@@ -6,8 +6,8 @@ import { useOpenPanel, togglePanel } from "@open-workspace/client-core/panels";
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
-import { errorText } from "@open-workspace/client-core/shell";
-import { Assistant, MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
+import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState, type FormEvent } from "react";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
@@ -44,7 +44,7 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
       </span>
     </a>
     {onUnread && <button type="button" className="ch-icon-button ch-row-summary" aria-label={t("chat.askUnread", { name })} title={t("chat.askUnread", { name })}
-      onClick={onUnread}><Assistant size={20}/></button>}
+      onClick={onUnread}><ProductIcon kind="agent" size={20}/></button>}
   </li>;
 }
 

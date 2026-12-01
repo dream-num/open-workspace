@@ -28,7 +28,8 @@ const deployment = { role: "member" as const, scopes: ["read" as const, "admin" 
 
 test("parts add their skills, each with the server's version, and no list is kept anywhere else", (context) => {
   const skills = serverSkills("2.0.0");
-  skills.add("mcp", folder(context, { core: skill("core", "everyone", "Open Workspace {{version}}.") }));
+  const windowsFile = skill("core", "everyone", "Open Workspace {{version}}.").replaceAll("\n", "\r\n");
+  skills.add("mcp", folder(context, { core: windowsFile }));
   skills.add("slack", folder(context, { "admin-slack": skill("admin-slack", "administrators") }));
   assert.deepEqual(skills.all().map((each) => [each.name, each.part, each.audience]), [["admin-slack", "slack", "administrators"], ["core", "mcp", "everyone"]]);
   const core = skills.find("core", member)!;

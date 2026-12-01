@@ -29,10 +29,36 @@ The same rule applies to a goal addressed to the organization agent in a shared 
 
 To give an **organization agent** a task, open **In-call messages → Open workspace Chat**. Meet stays open in its tab. Choose the shared space, type `@` and select the **Organization’s agent** offered there. Check the space name and your instruction, then send. Only the message you compose in the space is shared. The assigned task owner or, when no one is assigned, an organization administrator reviews the proposed announcement before publication.
 
+## Ask the organization agent about shared files
+
+In **Admin → Workspace Agent → Organization agents**, select the service account to give it a name, face and writing style. Selecting a Chat space adds a link on the company home for employees who can ask that agent in its approved space. Select **No company home link** to remove the entry. The space's mention picker, question dialog, announcements and approval requests show its chosen face. Reopening a request shows the current name and face.
+
+To ask a question in the shared space, open **More options → Ask [agent name] about shared files**. The answer is private to you and links to the source files with quoted passages. Share a Drive file in that space and grant its service account read access before asking. The current members must also be able to open it. Removing a share takes effect on the next question and on an answer still being prepared.
+
 ## Find the result after the meeting
+
+To let a task owner follow a meeting action back to the original words, open the finished minutes and select **Share meeting evidence**. Choose the employee, check their name and select **Share with**. This shares the whole recording, transcript and minutes. The task owner can then choose **Open where it came from** in Tasks and play the cited passage. To withdraw the direct viewer grants, return to the same control, choose the employee and select **Remove viewer access**.
 
 When private minutes finish and the organizer's proactive agent is enabled, the agent delivers a notice to its private Chat during working hours. Open the notice to see current decisions and actions and follow **Open recording, transcript and minutes** back to the source. Current access is checked again. The private Chat fetches the existing minutes without another summarization call.
 
 In the transcript, select a passage's time to hear the original audio. Speaker evidence comes from the recorded microphone tracks and corrections recorded by an editor. A shared microphone can leave a speaker uncertain. Keep unknown owners and deadlines open until confirmed. In the minutes reader, expand **Uncited transcript passages** to review other spoken passages and select their times to listen. **Create private Doc** opens the cited output as an editable Smart Doc.
 
 For a decision tracker, presentation or diagram, ask for the desired file and audience. An agent can create a Sheet with owners and dates, a slide deck with source notes, or a Board with linked decisions and actions. Ask it to include transcript times and link the saved file. The employee's Drive permissions govern delivery and later access.
+
+## Decide what happens to a meeting commitment
+
+Suppose Bob promises a report by Friday. With the meeting action Flow enabled, Bob gets one proposal in Tasks. He can check the cited words, change the title, pass it to a colleague or dismiss it. An action with no named owner goes to the organizer for a decision. Bob can confirm the report and reserve Thursday afternoon to work on it. Friday remains the deadline.
+
+Bob can ask his personal agent to prepare a draft from the confirmed task. He opens the editable document from the task, checks the figures and can edit the document or return it with specific feedback. Once satisfied, he accepts the result and marks the task complete.
+
+In **Flows › Discover**, an administrator chooses **Review delivery of a meeting report**, enables it with the organization agent and a reviewer, and shares the flow with Bob as a viewer. In **My flows**, Bob chooses **Share a report with** the named agent, selects his document, checks the text and grants viewer access. He can give the sender the reviewed version link from that dialog or from his accepted task.
+
+The administrator selects **Run**, pastes the reviewed version link and enters the internal sender, recipient and subject. If the document text has changed, Bob needs to review the new wording and share its version link. Once a proposal is open, the reviewer sees the sender, recipients, subject and full text that will be delivered. Later edits to the document do not change that proposal. Reassigning the reviewer before delivery requires a fresh decision. An assignment left open goes to the current organization administrators.
+
+| When you ask your secretary for help | A decision you can keep for yourself |
+| --- | --- |
+| Before a meeting | Choose when to prepare a brief, which shared material to use and whether to send the brief to attendees. |
+| When time is short | Decide which commitment takes priority, whether to move a private work block and whether other attendees should receive an invitation. |
+| When a report cites a meeting | Choose who may see the finished report and whether anyone also needs the recording, transcript and minutes. |
+| When a decision creates more work | Ask for the next action, proposed owner and deadline. Confirm those details before assigning it to another person. |
+| When someone owes a reply | Review the latest message and choose whether to wait, send a private reminder or contact another person. |

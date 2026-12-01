@@ -9,6 +9,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
+import type { CalendarException } from "@open-workspace/intl/business";
+import { createTimeService, instant } from "@open-workspace/intl/time";
 import { DAILY_BUDGET_SETTING, type ProfileInEffect } from "@open-workspace/copilot-contracts";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createRequests } from "@open-workspace/server-core/requests";
@@ -29,6 +31,7 @@ import { memoryCopilot } from "./memory.ts";
 import { createPolicy, policySettings } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
+import { secretaryRoutines } from "./secretary.ts";
 import { BURST_MS, concerned, createWork, PROPOSAL, QUEUE, WAKE, WorkFailure, workSettings } from "./work.ts";
 import { createAgents } from "./workspace-agent.ts";
 
@@ -64,7 +67,7 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; exceptions?: CalendarException[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
 
 async function world(options: Options = {}) {
   let clock = options.start ?? TUESDAY_10;
@@ -101,7 +104,7 @@ async function world(options: Options = {}) {
     async run(input, context) {
       const { id } = definition;
       if (id === "calendar.freebusy.query") return { calendars: [{ person: context.actor.id, workingHours: { calendar: "c", version: 1, ...options.calendar } }] };
-      if (id === "calendar.businesscalendar.get") return { rules: { ...options.calendar, holidays: options.holidays, exceptions: [] } };
+      if (id === "calendar.businesscalendar.get") return { rules: { ...options.calendar, holidays: options.holidays, exceptions: options.exceptions ?? [] } };
       if (id === "drive.file.update") options.star?.();
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
       if (context.actor.agent?.onItsOwn) ownWork.push(id);
@@ -194,6 +197,20 @@ async function world(options: Options = {}) {
   };
 }
 
+test("private work delivered by agent id resolves the current employee's name", async () => {
+  const { work, repository, agent, now } = await world();
+  const stored = await repository.agent(ada.workspace, ada.actor.id);
+  assert.ok(stored);
+  assert.ok(await repository.putAgent({ ...stored, name: "Orion", version: stored.version + 1 }, stored.version));
+  const entry = { id: "scheduled-update", at: now, kind: "work" as const };
+  await work.conversation.deliver(repository, ada, "another-agent", entry, "work");
+  assert.equal((await work.conversation.read(ada)).notices.length, 0);
+  await work.conversation.deliver(repository, ada, agent.id, entry, "work");
+  const thread = await work.conversation.read(ada);
+  assert.deepEqual(thread.notices.map(notice => notice.id), [entry.id]);
+  assert.equal((await repository.session(ada.workspace, thread.session))?.title, "Orion");
+});
+
 test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050)", async () => {
   const world_ = await world();
   for (let wake = 0; wake < 30; wake++) {
@@ -206,6 +223,88 @@ test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050
   await world_.work.wake({ person: "ada", reason: "event" }, wakeOf(ada));
   assert.deepEqual(world_.calls, ["copilot.triage", "copilot.autonomous"]);
   assert.deepEqual(await world_.repository.inbox("acme", "ada", 10), [], "what was dealt with is let go");
+});
+
+test("a tomorrow reminder follows the employee's local day and working hours and checks the task again on delivery (WAT-03)", async (t) => {
+  const zone = "Pacific/Auckland";
+  const w = await world({ start: Date.parse("2026-11-24T17:00:00Z"), timeZone: zone,
+    calendar: { timeZone: zone, workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "12:00" }] }, holidays: [],
+    exceptions: [{ date: "2026-11-25", working: true, hours: [{ start: "09:00", end: "10:01" }, { start: "10:04", end: "10:05" }] }] });
+  const person = { ...ada, localization: { ...utc, timeZone: zone } };
+  const task = (id: string) => ({ id, title: id, owner: { id: "ada" }, state: "open", due: { date: "2026-11-26", at: undefined as string | undefined } });
+  const tasks = [task("Report"), task("Moved"), task("Finished"), task("Reassigned"), task("Shared")];
+  tasks[0].due = { date: "2026-11-25", at: "2026-11-25T16:00:00Z" }; // Thursday in Auckland.
+  tasks[4].owner.id = "bob";
+  w.registry.register([
+    { definition: definitionOf("todos.item.list", "none"), run: async (_input, context) => {
+      assert.equal(context.actor.agent?.id, w.agent.id);
+      return { items: tasks };
+    } },
+    { definition: definitionOf("todos.item.get", "none"), run: async input => tasks.find(todo => todo.id === (input as { item: string }).item) },
+  ]);
+  const wake = () => w.work.wake({ person: "ada", reason: "person" }, wakeOf(person));
+  const read = () => w.work.conversation.read(person);
+  const waiting = async () => (await w.waiting()).filter(next => next.kind === "copilot.agent.dueReminder");
+  await wake();
+  assert.equal((await waiting()).length, 0, "a manual wake at 06:00 does not interrupt");
+  w.at("2026-11-24T21:00:00Z");
+  await Promise.all([wake(), wake()]);
+  assert.equal((await waiting()).length, 4, "concurrent wakes enqueue each owned task once");
+  tasks[1].due.date = "2026-11-27";
+  tasks[2].state = "done";
+  tasks[3].owner.id = "bob";
+  w.at("2026-11-24T21:02:00Z");
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.deepEqual((await waiting()).map(job => job.runAfter), Array(4).fill(Date.parse("2026-11-24T21:04:00Z")));
+  });
+  assert.deepEqual((await read()).notices, [], "a queued reminder waits through the calendar exception's break");
+  w.at("2026-11-24T21:04:00Z");
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.equal((await waiting()).length, 0);
+  });
+  const thread = await read();
+  assert.deepEqual(thread.notices.map(entry => entry.todo), [{ id: "Report", title: "Report" }]);
+  assert.equal(thread.invitation, undefined, "a private reminder does not ring");
+  assert.deepEqual(w.told.map(entry => [entry.recipients, entry.link, entry.title]), [[["ada"], "/#/chat/agent", { id: "copilot.notify.conversation.due" }]]);
+  await w.runs.removeSession(thread.session, person);
+  w.at(w.now + 1000);
+  await wake();
+  await w.turn();
+  assert.deepEqual((await read()).notices, [], "clearing the chat and retrying never restores an old reminder");
+  tasks.push(task("While paused"));
+  await wake();
+  await w.choose("copilot.agentProactive", false);
+  await w.turn();
+  assert.deepEqual((await read()).notices, [], "the delivery honors a change to the proactive rule");
+  assert.equal(w.told.length, 1);
+  assert.deepEqual(w.calls, []);
+});
+
+for (const [entry, start] of [
+  ["scheduled wake", "2026-11-27T18:00:00Z"], ["scheduled wake", "2026-11-28T10:03:00Z"],
+  ["startup sweep", "2026-11-28T10:03:00Z"], ["startup sweep", "2026-11-28T10:04:30Z"],
+] as const) test(`a ${entry} at ${start} discovers tomorrow's to-do on an exceptional working Saturday`, async t => {
+  const w = await world({ start: Date.parse(start), holidays: [],
+    calendar: { timeZone: "UTC", workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }] },
+    exceptions: [{ date: "2026-11-28", working: true, hours: [{ start: "10:04", end: "10:05" }] }] });
+  const todo = { id: "report", title: "Report", owner: { id: "ada" }, state: "open", due: { date: "2026-11-29" } };
+  w.registry.register([
+    { definition: definitionOf("todos.item.list", "none"), run: async () => ({ items: [todo] }) },
+    { definition: definitionOf("todos.item.get", "none"), run: async () => todo },
+  ]);
+  const opening = Date.parse("2026-11-28T10:04:00Z");
+  if (entry === "startup sweep") assert.equal(await w.work.sweep(), 1);
+  else await w.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  const planned = (await w.waiting()).find(job => job.kind === WAKE)?.runAfter;
+  assert.ok(planned !== undefined && planned >= Math.max(opening, w.now) && planned < opening + 60_000, `next wake at ${planned && new Date(planned).toISOString()}`);
+  w.at(planned);
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.deepEqual((await w.work.conversation.read(ada)).notices.map(entry => entry.todo), [{ id: todo.id, title: todo.title }]);
+  });
+  assert.equal(w.told.length, 1);
 });
 
 test("wakes keep to working hours, asked of the calendar when it is there, and are spread over the hour (WSA-014, WSA-057)", async () => {
@@ -234,6 +333,35 @@ test("wakes keep to working hours, asked of the calendar when it is there, and a
     minutes.add(new Date(at!).getUTCMinutes());
   }
   assert.ok(minutes.size >= 20, `40 agents wake at ${minutes.size} different minutes`);
+});
+
+test("a weekly Flow triggered during Friday's break delivers one report when work resumes", async t => {
+  const documents: Pick<Documents, "metadata"> = { metadata: async (_caller, id) => ({ id, kind: id === "weekly-flow" ? "flow" : "doc", name: id, mine: true }) };
+  const w = await world({ documents, start: Date.parse("2026-11-27T15:00:00Z"), holidays: [],
+    calendar: { timeZone: "UTC", workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }] },
+    exceptions: [{ date: "2026-11-27", working: true, hours: [{ start: "09:00", end: "14:45" }, { start: "15:15", end: "17:00" }] }] });
+  const time = createTimeService({ clock: { now: () => instant(w.now) } });
+  let documentsMade = 0;
+  w.registry.register([
+    { definition: definitionOf("automation.flow.get", "none"), run: async () => ({ enabled: true, enabledBy: { id: "ada" }, activeRevision: 1 }) },
+    { definition: definitionOf("office.document.create", "write"), run: async () => { documentsMade++; return { id: "weekly-report" }; } },
+    ...secretaryRoutines({ registry: w.registry, repository: w.repository, work: w.work, tasks: w.tasks, documents, time }),
+  ]);
+  const trigger = () => w.registry.execute("copilot.routine.weekly", {}, { ...ada, channel: "automation", flowStep: { file: "weekly-flow" } });
+  assert.deepEqual(await trigger(), { scheduled: true });
+  await trigger();
+  await w.turn();
+  const opening = Date.parse("2026-11-27T15:15:00Z");
+  assert.deepEqual((await w.waiting()).filter(job => job.kind === "copilot.routine.prepare").map(job => job.runAfter), [opening]);
+  assert.equal(documentsMade, 0);
+  w.at(opening);
+  await t.waitFor(async () => {
+    await w.turn();
+    assert.deepEqual((await w.work.conversation.read(ada)).notices.map(note => note.report?.id), ["weekly-report"]);
+  });
+  assert.equal(documentsMade, 1);
+  w.at("2026-11-27T18:00:00Z");
+  assert.deepEqual(await trigger(), { scheduled: false });
 });
 
 test("a burst of events on one source is taken in one wake, and nobody's agent wakes for what it did itself (WSA-057)", async () => {

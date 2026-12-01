@@ -135,9 +135,15 @@ export function myAgents(options: MyAgentsOptions) {
     return undefined;
   }
 
-  function insideView(account: AgentAccount, workspaceName: string | undefined): AgentView {
+  async function faceOf(workspace: string, person: string, id: string) {
+    const profile = await options.feed()?.identity?.(workspace, person).catch(() => undefined);
+    return profile?.id === id ? profile.face : undefined;
+  }
+
+  async function insideView(account: AgentAccount, workspaceName: string | undefined): Promise<AgentView> {
+    const face = await faceOf(account.workspace, account.person, account.id);
     return {
-      kind: "inside", id: account.id, name: account.name, workspace: account.workspace, ...(workspaceName ? { workspaceName } : {}),
+      kind: "inside", id: account.id, name: account.name, ...(face && { face }), workspace: account.workspace, ...(workspaceName ? { workspaceName } : {}),
       state: account.pausedAt !== undefined ? "paused" : account.active ? "active" : "suspended", ...(account.pausedAt !== undefined ? { pausedAt: account.pausedAt } : {}), pausable: true, items: [],
     };
   }
@@ -153,14 +159,15 @@ export function myAgents(options: MyAgentsOptions) {
     for (const organization of organizations) {
       const account = await agents.forPerson(organization.id, person);
       if (!account) continue;
-      const view = insideView(account, organization.name);
+      const view = await insideView(account, organization.name);
       found.push(work && organization.id === context.workspace ? { ...view, work } : view);
     }
     // A workspace without accounts keeps none of the agent's either: whoever runs it says it is there. It cannot be
     // paused here, since there is no account to keep the pause.
     if (working?.agent && !found.some((entry) => entry.workspace === context.workspace)) {
       const organization = organizations.find((entry) => entry.id === context.workspace);
-      found.push({ kind: "inside", id: working.agent.id, name: working.agent.name, workspace: context.workspace, ...(organization ? { workspaceName: organization.name } : {}), state: "active", items: [], work: work! });
+      const face = await faceOf(context.workspace, person, working.agent.id);
+      found.push({ kind: "inside", id: working.agent.id, name: working.agent.name, ...(face && { face }), workspace: context.workspace, ...(organization ? { workspaceName: organization.name } : {}), state: "active", items: [], work: work! });
     }
     const granted = apps ? await apps.grantsOf(person) : [];
     const items = new Map<string, AgentItemView[]>();

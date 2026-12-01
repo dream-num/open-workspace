@@ -1,3 +1,4 @@
+import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
 import type { CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 
@@ -187,6 +188,13 @@ export interface RequestPlan {
 /** The longest input, as JSON text, a confirmation keeps to be read; a longer one is bound and not shown. */
 export const REQUEST_INPUT_MAX = 8_000;
 
+/** A personal mail reply's exact plain text, null when it cannot be reviewed, or undefined for another request. */
+export function personalReplyPreview(request: Pick<WorkspaceRequest, "kind" | "capability" | "app" | "input">): string | null | undefined {
+  if (request.kind !== "confirmation" || request.capability !== "mail.message.reply" || !request.app?.client.startsWith("agent:")) return;
+  const text = request.input?.text;
+  return typeof text === "string" && text.trim() ? text : null;
+}
+
 /** The most acts one plan holds: a runbook's steps, with room. */
 export const PLAN_ACTS_MAX = 50;
 
@@ -206,7 +214,7 @@ export interface WorkspaceRequest {
   kind: RequestKind;
   state: RequestState;
   /** Who asks: the acting identity the request was made under. */
-  asker: { id: string; name: string; kind: string };
+  asker: { id: string; name: string; kind: string; face?: AgentFace };
   /** The agent or app the asking came through, when it came through one. */
   app?: { client: string; name: string };
   /** The capability about to run, for a confirmation, or the one that was refused. */
@@ -220,7 +228,9 @@ export interface WorkspaceRequest {
   shown?: ActShown;
   /**
    * For a confirmation: the act's input as its call named it, for whoever decides to read besides what is shown, as
-   * long as it is short enough to read (`REQUEST_INPUT_MAX`). The fingerprint binds it whether or not it is kept here.
+   * long as it is short enough to keep (`REQUEST_INPUT_MAX`). A capability can provide its full displayable
+   * fields separately for an individual reviewer. A governed flow can also supply them from its pending step.
+   * The fingerprint binds the complete act.
    */
   input?: Record<string, unknown>;
   /** For a plan: the acts it asks for, in the order they run. */
@@ -292,7 +302,7 @@ export const requestSchema: JsonSchema = {
   required: ["id", "workspace", "kind", "state", "asker", "deciders", "stage", "stages", "createdAt", "expiresAt", "link", "mayDecide"],
   properties: {
     id, workspace: { type: "string" }, kind: { enum: [...requestKinds] }, state: { enum: [...requestStates] },
-    asker: { type: "object", required: ["id", "name", "kind"], properties: { id, name: { type: "string" }, kind: { type: "string" } } },
+    asker: { type: "object", required: ["id", "name", "kind"], properties: { id, name: { type: "string" }, kind: { type: "string" }, face: agentFaceSchema } },
     app: { type: "object", required: ["client", "name"], properties: { client: { type: "string" }, name: { type: "string" } } },
     capability: { type: "string" }, description: { type: "string" }, action: { type: "string" },
     resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id, name: { type: "string" } } },

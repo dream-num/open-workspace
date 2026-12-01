@@ -25,6 +25,7 @@ In Admin › Apps › Mail, a signed-in administrator can reserve a dedicated St
 
 - `mail.*` capabilities and events for flows. Each capability declares its grantable acts and resources. Downloading a complete message as an `.eml` file requires `export` on the message. Sending as a mailbox and forwarding a message both reach recipients and their mail systems (AGP-024, AGP-025).
 - Sending as a person or a shared mailbox, checked as the caller
+- Mailboxes advertise `threadHistory` when the provider supports conversations. `mail.thread.get` reports whether it returned the whole conversation. A reply using `ifUnanswered` requires that complete history.
 - The organization's Stalwart as its own mail server for the workspace's own mail, registered with `OUTBOUND_MAIL` ([guides/workspace-mail.md](../../docs/guides/workspace-mail.md))
 
 ## Plan

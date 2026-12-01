@@ -144,10 +144,12 @@ test("Grace sees what her agent may do and what it did, undoes an act, narrows a
 
   // Her own Workspace Agent is listed too, and she pauses and resumes it; what the app did stays in Activity.
   // Her agent's account is made at her first use of it: the page, opened again, lists it.
-  const own = await call<{ name: string }>(grace, "copilot.agent.get");
+  const own = await call<{ id: string; name: string; face: { shape: string } }>(grace, "copilot.agent.get");
   await visit(grace, "#/agents");
-  const inside = grace.getByRole("region", { name: own.name, exact: true });
-  await expect(inside.getByText("Your Workspace Agent", { exact: false })).toBeVisible();
+  const inside = grace.getByRole("region", { name: `${own.name} Your Workspace Agent · In ${organization}`, exact: true });
+  const face = inside.getByRole("img", { name: own.name, exact: true });
+  await expect(face).toHaveAttribute("data-seed", own.id);
+  await expect(face).toHaveAttribute("data-shape", own.face.shape);
   await inside.getByRole("button", { name: `Pause ${own.name}`, exact: true }).click();
   await expect(inside.locator(".ma-chip")).toHaveText("Paused");
   await inside.getByRole("button", { name: `Resume ${own.name}`, exact: true }).click();

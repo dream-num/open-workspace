@@ -96,7 +96,7 @@ What the restore cannot undo: a copy of a file already downloaded or printed sta
 
 A drill restores the latest backup into a separate environment, under another address, without touching any of the company's systems.
 
-1. On another machine, or with another data directory and database, set `WORKSPACE_URL` to the drill's address and leave the company's identity provider settings as they are, or point them at a test client.
+1. Give the drill its own data directory, an empty database and its own `WORKSPACE_URL`. With S3, select an empty `WORKSPACE_S3_BUCKET` or an unused `WORKSPACE_S3_PREFIX` in the shared bucket. Use these settings for both the restore command and the drill server. The drill can use the company's identity provider settings or a test client.
 2. Restore with `--apart`:
 
    ```sh
@@ -246,6 +246,8 @@ People notice at most a retry: a request in flight on a machine that stops is fi
 3. Within ten seconds the gateway sends it requests, or `open-workspace lb nginx --out … --watch` writes it into your balancer's configuration. People stay signed in: sessions are in the database, and every machine reads them.
 4. Watch `sum(rate(workspace_http_requests_total[1m]))` rise with the machines, and the latency fall.
 5. To take a machine away: `open-workspace leave` on it, which drains it first, or remove it from Admin › Account › Cluster.
+
+To check pending approvals during a node outage, start with one API member behind the gateway and a test mailbox. Have the organization agent propose a message to that mailbox and let the named reviewer inspect its recipient. Join a second API and worker, wait until the gateway lists both API members, then stop the first. From the same gateway address and reviewer session, open the pending request and approve it. Check the delivered message and the recorded reviewer. Repeating the approval should leave one message in the mailbox. The PostgreSQL regression for this drill is in [the cluster tests](../../apps/api/src/upgrade.test.ts).
 
 ## 10. Backing up a cluster
 

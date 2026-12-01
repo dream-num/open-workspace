@@ -76,6 +76,13 @@ export const recording: ServerModule = {
     } });
     services.provide(RECORDING_SPEECH_SOURCE, {
       ...recordingSpeechSource(services.get(RECORDING_REPOSITORY), permissions, stores?.area("recording")), automatic: recordings.automatic,
+      async organizer(context, id) {
+        await permissions.artifact(context, { workspace: context.workspace, type: "recording.recording", id }, "recording.read");
+        const row = await services.get(RECORDING_REPOSITORY).get(context.workspace, id);
+        if (!row || row.deletedAt !== undefined) return;
+        const schedule = await schedules.of(context.workspace, row.origin, row.startedAt ?? row.requestedAt);
+        return schedule?.organizer ?? row.drive?.owner ?? (row.origin.type === "meet.meeting" ? undefined : row.startedBy.id);
+      },
       duringCapture(workspace, call, recording, reserve) {
         return services.get(RECORDING_REPOSITORY).atomically(async store => {
           const current = await store.current(workspace, call);

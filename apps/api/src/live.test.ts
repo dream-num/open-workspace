@@ -145,13 +145,14 @@ test("a member who is suspended is cut off within 5 seconds (AUTH-08)", async (c
 });
 
 test("private agent conversation changes reach only the employee, including when an organization administrator is listening", async (context) => {
-  const { url, capability, person } = await listening(context, { WORKSPACE_MODULES: "organization,authorization,models,copilot" });
+  const { url, capability, person, database } = await listening(context, { WORKSPACE_MODULES: "organization,authorization,models,copilot" });
   const employee = await person("grace", "member");
   const administrator = await person("ada", "owner");
   const ownerChannel = await client(context, url, employee);
   const adminChannel = await client(context, url, administrator);
   const change = "copilot.agent.conversation.changed";
-  for (const channel of [ownerChannel, adminChannel]) channel.say({ type: "subscribe", types: [change] });
+  const profile = "copilot.agent.changed";
+  for (const channel of [ownerChannel, adminChannel]) channel.say({ type: "subscribe", types: [change, profile] });
   const grace = (await capability("copilot.agent.get", {}, employee)).body.id;
   const ada = (await capability("copilot.agent.get", {}, administrator)).body.id;
   const configure = (who: Headers) => capability("copilot.agent.call.configure", { enabled: true, onProposal: true, expectedVersion: 0 }, who);
@@ -161,4 +162,19 @@ test("private agent conversation changes reach only the employee, including when
   await adminChannel.until(() => adminChannel.events().some(event => event.type === change));
   assert.deepEqual(ownerChannel.events().map(event => [event.subject, event.data]), [[grace, { agent: grace }]]);
   assert.deepEqual(adminChannel.events().map(event => [event.subject, event.data]), [[ada, { agent: ada }]]);
+  const rename = async (who: Headers, current: { name: string; version: number }) => {
+    const name = current.name + " Two";
+    const changed = await capability("copilot.agent.update", { name, expectedVersion: current.version }, who);
+    assert.deepEqual([changed.status, changed.body.name, changed.body.version], [200, name, current.version + 1]);
+  };
+  const before = (await capability("copilot.agent.get", {}, employee)).body;
+  const same = await capability("copilot.agent.update", { name: before.name, expectedVersion: before.version }, employee);
+  assert.deepEqual([same.status, same.body.version], [200, before.version]);
+  assert.deepEqual(await database.work.outbox.list({ workspace: "default", type: profile, limit: 10 }), []);
+  await rename(employee, before);
+  await ownerChannel.until(() => ownerChannel.events().some(event => event.type === profile));
+  await rename(administrator, (await capability("copilot.agent.get", {}, administrator)).body);
+  await adminChannel.until(() => adminChannel.events().some(event => event.type === profile));
+  assert.deepEqual(ownerChannel.events().filter(event => event.type === profile).map(event => event.subject), [grace]);
+  assert.deepEqual(adminChannel.events().filter(event => event.type === profile).map(event => event.subject), [ada]);
 });

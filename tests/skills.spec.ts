@@ -86,7 +86,7 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
 
   // In Copilot, @ offers it; chosen, its name goes into the prompt, and the answer names the skill.
   await page.getByRole("tab", { name: "Conversations" }).click();
-  const composer = page.getByRole("textbox", { name: "Ask Copilot" });
+  const composer = page.getByRole("textbox", { name: /^Ask / });
   await composer.fill("@Weekly");
   const offered = page.getByRole("listbox", { name: "Skills" });
   await expect(offered.getByRole("option", { name: new RegExp(name) })).toBeVisible();

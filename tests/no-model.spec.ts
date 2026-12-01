@@ -66,14 +66,14 @@ test("an outside agent makes a sheet where no model is configured; Copilot says 
 
     // Copilot needs a model: it says so once, plainly, and the rest of the page goes on.
     await visit(hedy, "#/files");
-    await hedy.getByRole("button", { name: "Ask Copilot" }).click();
-    const side = hedy.getByRole("complementary", { name: "Ask Copilot" });
+    await hedy.locator('button[data-panel="copilot"]').click();
+    const side = hedy.getByRole("complementary", { name: /^Ask / });
     const unavailable = side.getByRole("alert").filter({ hasText: "Copilot can't answer yet." });
     await expect(unavailable).toHaveCount(1);
     await expect(unavailable).toContainText("Admin");
-    await expect(side.getByRole("textbox", { name: "Ask Copilot" })).toBeDisabled();
+    await expect(side.getByRole("textbox", { name: /^Ask / })).toBeDisabled();
     await test.info().attach("no-model-copilot-1440.png", { body: await hedy.screenshot(), contentType: "image/png" });
-    await hedy.getByRole("button", { name: "Ask Copilot" }).click();
+    await hedy.locator('button[data-panel="copilot"]').click();
 
     // Admin › AI models: no call was made, and this month's cost is nothing on every line (AGP-073).
     await visit(hedy, "#/admin");

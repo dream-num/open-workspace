@@ -77,6 +77,25 @@ async function workspace(context: TestContext, db: Record<string, string>, varia
   return { ...server, ada, ok, tool, until, ended, rule, setting };
 }
 
+copilotScenario("My agents only shows the signed-in person's face and pauses only their own same-named agent", async (context, db) => {
+  const { ada, person, ok } = await workspace(context, db);
+  const grace = await person("grace", "member");
+  const configure = async (who: Headers, shape: string) => {
+    const current = await ok<{ version: number }>("copilot.agent.get", {}, who);
+    const face = { shape, color: "#14b3a5", eyes: "#202124" };
+    return ok<{ id: string; face: typeof face }>("copilot.agent.update", { name: "Juniper", face, expectedVersion: current.version }, who);
+  };
+  const list = async (who: Headers) => (await ok<{ agents: { kind: string; id: string; face?: object; state: string }[] }>("identity.agent.list", {}, who))
+    .agents.filter(agent => agent.kind === "inside").map(agent => [agent.id, agent.face, agent.state]);
+  const first = await configure(ada, "book"), second = await configure(grace, "bunny");
+  assert.notEqual(first.id, second.id);
+  assert.deepEqual(await list(ada), [[first.id, first.face, "active"]]);
+  assert.deepEqual(await list(grace), [[second.id, second.face, "active"]]);
+  await ok("identity.agent.pause", {}, grace);
+  assert.deepEqual(await list(ada), [[first.id, first.face, "active"]]);
+  assert.deepEqual(await list(grace), [[second.id, second.face, "paused"]]);
+});
+
 copilotScenario("each person is offered an agent of their own with a name from their language's list, a persona and a face; Ada renames it Mochi and changes its face within the set, and Copilot answers as Mochi (WAT-01, WAT-26)", async (context, db) => {
   const server = await workspace(context, db);
   const { ok, tool, ada, capability, database, app } = server;

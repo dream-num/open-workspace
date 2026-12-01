@@ -271,6 +271,29 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }]);
   });
 
+  test(`${engine}: private platform notices resolve two same-named agents by their linked members after a rename`, async t => {
+    const ws = await fixture(t, engine, async () => ({ reason: "no_model" }));
+    const ada = await ws.member("ada"), grace = await ws.member("grace");
+    async function rename(who: Headers, name: string) {
+      const profile = await ws.capability("copilot.agent.get", {}, who);
+      assert.equal(profile.status, 200);
+      const changed = await ws.capability("copilot.agent.update", { expectedVersion: profile.body.version, name }, who);
+      assert.equal(changed.status, 200);
+      return changed.body.id;
+    }
+    assert.notEqual(await rename(ada, "Juniper"), await rename(grace, "Juniper"));
+    assert.equal((await ws.capability("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: 0 } } }, ada)).status, 200);
+    await ws.handOver("ada", "first-owner");
+    await ws.handOver("grace", "second-owner");
+    await rename(ada, "Clover $$ {url}");
+    await ws.dispatch();
+    await ws.done(2);
+    assert.deepEqual(ws.messages.map(m => [m.user, m.method, m.text]).sort(), [
+      ["ada-speaker", "/api/chat.postEphemeral", "Clover $$ {url}暂时不可用。"],
+      ["grace-speaker", "/api/chat.postEphemeral", "Juniper is unavailable."],
+    ]);
+  });
+
   test(`${engine}: a delivery needs its delegation and the reply grant must still stand when the worker starts`, async t => {
     const ws = await fixture(t, engine, async () => assert.fail("A revoked delegation started a run."));
     await ws.post("unlinked", "without-delegation");

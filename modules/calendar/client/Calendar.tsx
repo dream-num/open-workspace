@@ -240,7 +240,10 @@ function CalendarGrid({ app, route }: AppPageProps) {
   if (tasks) {
     return <div className="cal-page">
       <ProductBar app={app} navigation={navigation}/>
-      <Tasks me={me} zone={zone} item={tasks.item} onOpenItem={(id) => { location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks"; }}/>
+      <Tasks me={me} zone={zone} item={tasks.item} onOpenItem={(id) => {
+        // The employee may already have left the task while a confirmation was saving.
+        if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
+      }}/>
     </div>;
   }
 

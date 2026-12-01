@@ -1,7 +1,8 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { appFor, appName } from "@open-workspace/client-core/apps";
+import { appFor, appName, StaticIdentity, type AppIdentity } from "@open-workspace/client-core/apps";
 import { translate, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
+import { UserText } from "@open-workspace/client-core/text";
 import { Check, Mail, X } from "@open-workspace/client-core/ui/icons";
 import type { NotificationView } from "@open-workspace/core/notification";
 import { addressOf, mark, readPage, refresh, removeNotifications, setUnread, useVersion } from "./data";
@@ -31,7 +32,14 @@ export function ago(at: number, locale: string, now = Date.now()) {
   return format.format(-Math.floor(seconds / size), unit);
 }
 
-export function NotificationList({ unreadOnly = false, limit, more = false }: { unreadOnly?: boolean; limit: number; more?: boolean }) {
+interface ListProps { unreadOnly?: boolean; limit: number; more?: boolean }
+
+export function NotificationList(props: ListProps) {
+  const Identity = appFor("agent")?.Identity ?? StaticIdentity;
+  return <Identity>{identity => <Rows {...props} identity={identity}/>}</Identity>;
+}
+
+function Rows({ unreadOnly = false, limit, more = false, identity }: ListProps & { identity?: AppIdentity }) {
   const t = useT();
   const locale = useLocale();
   const version = useVersion();
@@ -49,7 +57,7 @@ export function NotificationList({ unreadOnly = false, limit, more = false }: { 
       setFailure("");
     }, (error: Error) => { if (current) setFailure(error.message); });
     return () => { current = false; };
-  }, [version, unreadOnly, limit]);
+  }, [version, unreadOnly, limit, identity?.id, identity?.name]);
 
   const act = (event: MouseEvent, work: () => Promise<unknown>) => {
     // The list stays open: the bell's panel closes on a click of anything else it holds.
@@ -66,18 +74,20 @@ export function NotificationList({ unreadOnly = false, limit, more = false }: { 
   if (failure) return <p className="nt-empty" role="alert">{failure}</p>;
   if (!entries) return <p className="nt-empty" role="status">{t("notifications.loading")}</p>;
   if (!entries.length) return <p className="nt-empty">{t(unreadOnly ? "notifications.noneUnread" : "notifications.none")}</p>;
+  const AgentMark = appFor("agent")?.Mark;
   return <>
     <ul className="nt-list" aria-label={t("notifications.title")}>
       {entries.map((entry) => <li key={entry.id} className={`nt-item ${entry.readAt === undefined ? "unread" : ""}`}>
         <a href={addressOf(entry)} onClick={() => { if (entry.readAt === undefined) void mark({ ids: [entry.id] }).then(refresh, refresh); }}>
           <span className="nt-mark" aria-hidden>
-            {entry.actor?.picture ? <img src={entry.actor.picture} alt=""/>
+            {entry.personalAgent && entry.personalAgent.id === identity?.id && AgentMark ? <AgentMark size={40} state={entry.personalAgent.state}/>
+              : entry.actor?.picture ? <img src={entry.actor.picture} alt=""/>
               : entry.actor ? <span className="nt-initial">{[...entry.actor.name][0]?.toUpperCase()}</span> : <ProductIcon kind={entry.app} size={40}/>}
           </span>
           <span className="nt-text">
             <span className="nt-title">{entry.title}</span>
             {entry.body && <span className="nt-body">{entry.body}</span>}
-            <span className="nt-meta">{sourceName(entry.app, locale)} · <time dateTime={new Date(entry.at).toISOString()}>{ago(entry.at, locale)}</time></span>
+            <span className="nt-meta">{entry.personalAgent ? <UserText>{entry.personalAgent.id === identity?.id ? identity.name : entry.personalAgent.name}</UserText> : sourceName(entry.app, locale)} · <time dateTime={new Date(entry.at).toISOString()}>{ago(entry.at, locale)}</time></span>
           </span>
           {entry.readAt === undefined && <span className="nt-dot" role="img" aria-label={t("notifications.unread")}/>}
         </a>

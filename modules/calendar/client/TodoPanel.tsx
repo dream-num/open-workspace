@@ -9,6 +9,7 @@ import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { CalendarRefusal } from "./api";
 import { dateText } from "./format";
 import { repeatChoices } from "./layout";
+import { TodoDraftReview } from "./TodoDraftReview";
 import { dueInput, sourceLink, todosApi, type Todo, type TodoChanges, type TodoList } from "./todos";
 
 /*
@@ -137,14 +138,18 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
       <h2 id={heading} className="cal-visually-hidden">{todo ? t("calendar.tasks.editTask") : t("calendar.tasks.newTask")}</h2>
       <div className="cal-details-title">
         <span className="cal-swatch cal-task-swatch" aria-hidden/>
-        <input className="cal-title-field cal-todo-title" aria-label={t("calendar.tasks.title")} placeholder={t("calendar.tasks.addTitle")} value={title} disabled={!editable}
+        <input className="cal-title-field cal-todo-title" aria-label={t("calendar.tasks.title")} placeholder={t("calendar.tasks.addTitle")} value={title} disabled={!editable && !waitsForMe}
           onChange={(change) => setTitle(change.target.value)} autoFocus={!todo}/>
       </div>
       {pending && <div className="cal-todo-pending" role="status">
+        {todo?.sourceChanged && <span>{t("calendar.tasks.minutesChanged")}</span>}
         <span>{waitsForMe ? (todo?.assignedBy ? t("calendar.tasks.assignedBy", { name: todo.assignedBy.name ?? todo.assignedBy.id }) : t("calendar.tasks.waitsForYou")) : t("calendar.tasks.waitsFor", { name: todo?.assignedTo?.name ?? todo?.assignedTo?.id ?? "" })}</span>
         {waitsForMe && todo && <span>
           <button type="button" className="cal-text-button" onClick={act(() => todosApi.dismiss(todo.id), t("calendar.tasks.dismissed"))}>{t("calendar.tasks.dismiss")}</button>
-          <button type="button" className="cal-tonal" onClick={act(() => todosApi.confirm(todo.id), t("calendar.tasks.confirmed"))}>{t("calendar.tasks.confirm")}</button>
+          <button type="button" className="cal-tonal" disabled={!title.trim()} onClick={act(() => todosApi.confirm(todo.id, {
+            title: title.trim(), ...(list !== todo.list && { list }), due: dueDate ? dueInput(dueDate as PlainDate, dueTime || undefined) : null,
+            ...(dueDate && dueTime && { dueTimeZone: dueZone }), expectedVersion: todo.version,
+          }), t("calendar.tasks.confirmed"))}>{t("calendar.tasks.confirm")}</button>
         </span>}
       </div>}
       <div className="cal-row"><AlignLeft size={20} aria-hidden/>
@@ -156,8 +161,8 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
       <div className="cal-row"><CalendarDays size={20} aria-hidden/>
         <div className="cal-fields">
           <span className="cal-field-label">{t("calendar.tasks.due")}</span>
-          <input type="date" aria-label={t("calendar.tasks.dueDate")} value={dueDate} disabled={!editable} onChange={(change) => setDueDate(change.target.value)}/>
-          <input type="time" aria-label={t("calendar.tasks.dueTime")} value={dueTime} disabled={!editable || !dueDate} onChange={(change) => setDueTime(change.target.value)}/>
+          <input type="date" aria-label={t("calendar.tasks.dueDate")} value={dueDate} disabled={!editable && !waitsForMe} onChange={(change) => setDueDate(change.target.value)}/>
+          <input type="time" aria-label={t("calendar.tasks.dueTime")} value={dueTime} disabled={(!editable && !waitsForMe) || !dueDate} onChange={(change) => setDueTime(change.target.value)}/>
           {dueDate && editable && <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.clearDue")} title={t("calendar.tasks.clearDue")} onClick={() => { setDueDate(""); setDueTime(""); setRepeat(""); }}><X size={16}/></button>}
           {dueTime && <span className="cal-muted">{dueZone}</span>}
         </div>
@@ -235,6 +240,7 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
         {link ? <a href={link}>{t("calendar.tasks.openSource")}</a>
           : <span className="cal-muted">{todo.source.available ? t("calendar.tasks.sourceElsewhere") : t("calendar.tasks.sourceUnavailable")}</span>}
       </div>}
+      {todo && (todo.canDelegate || todo.agentWork) && <TodoDraftReview todo={todo} onChange={setTodo} onError={fail}/>}
       {todo && todo.createdBy.kind !== "person" && <div className="cal-row"><AtSign size={20} aria-hidden/>
         <span className="cal-muted">{t(`calendar.tasks.madeBy.${todo.createdBy.kind}`, { name: todo.createdBy.name ?? todo.createdBy.id })}</span>
       </div>}
@@ -248,7 +254,8 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
         </div>
       </div>}
       <div className="cal-dialog-actions">
-        {todo && editable && (todo.state === "open" || todo.state === "done") && <button type="button" className="cal-tonal" onClick={() => void complete()}>
+        {todo && editable && (todo.state === "open" || todo.state === "done") && <button type="button" className="cal-tonal"
+          disabled={todo.state === "open" && Boolean(todo.agentWork && todo.agentWork.state !== "accepted")} onClick={() => void complete()}>
           {todo.state === "done" ? t("calendar.tasks.markUncompleted") : t("calendar.tasks.markCompleted")}</button>}
         {editable && <button type="submit" className="cal-filled">{todo ? t("calendar.save") : t("calendar.tasks.create")}</button>}
       </div>

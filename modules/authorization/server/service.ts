@@ -116,6 +116,11 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const now = options.now ?? Date.now;
   const resolvers = new Map<string, ResourceResolver>();
   const transactionReads = new AsyncLocalStorage<true>();
+  const grantChanges = new AsyncLocalStorage<AccessRepository>();
+  function changeGrant(work: (store: AccessRepository) => Promise<void>) {
+    const store = grantChanges.getStore();
+    return store ? work(store) : repository.atomically(work);
+  }
   const readInTransaction = repository.withTransactionReads?.bind(repository);
   const subjectProviders = new Map<string, SubjectProvider>();
   let agentLimits: AgentLimits | undefined;
@@ -420,6 +425,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   return {
     withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
+    withGrantChanges: readInTransaction && (work => repository.atomically(store =>
+      readInTransaction(() => transactionReads.run(true, () => grantChanges.run(store, work))))),
     async grantCovers(context, item, workspace, act, target) {
       if (context.workspace !== workspace || target.workspace !== workspace || !item.acts.includes(act)) return false;
       if (item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= now())) return false;
@@ -527,7 +534,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       const there = grantsAt(resource.id, placement, data).find((grant) => sameSubject(grant.subject, subject));
       // Adding people is sharing; changing someone who is there already is managing.
       if (there && there.role !== role && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!, data);
-      await repository.atomically(async (store) => {
+      await changeGrant(async (store) => {
         await store.putGrant(context.workspace, { type: resource.type, resource: resource.id, subject, role, grantedBy: context.actor.id, grantedAt: now() });
         await options.changed?.(context, resource, { subject, role });
       });
@@ -539,7 +546,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (data.agent && data.agent.access !== "change") throw agentRefusal(verbs.manage_access ?? "That", data.agent);
       const leaving = subject.kind === "user" && subject.id === context.actor.id;
       if (!leaving && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!, data);
-      await repository.atomically(async (store) => {
+      await changeGrant(async (store) => {
         await removeGrant(store, context, resource, subject, placement);
         await options.changed?.(context, resource, { subject, removed: true });
       });

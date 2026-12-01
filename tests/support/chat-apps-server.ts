@@ -92,9 +92,9 @@ const port = (probe.address() as AddressInfo).port;
 await new Promise<void>(done => probe.close(() => done()));
 const origin = "http://127.0.0.1:" + port;
 const config = readConfig({
-  WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: "sqlite",
+  WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_SITES_ORIGIN: "http://localhost:" + port, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: "sqlite",
   WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
-  WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,chat,rtc,meet,automation,models,copilot,mentionfixture",
+  WORKSPACE_MODULES: "files,drive,office,exchange,knowledge,organization,authorization,admin,chat,rtc,meet,automation,models,copilot,sites,mentionfixture",
   WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
   WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + matrixPort, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
 });
@@ -105,7 +105,7 @@ tasks.define({ kind: "mentionfixture.queue.wait", queue: "automation", descripti
 
 async function call(id: string, input: object, user = "owner") {
   const reply = await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/" + id,
-    headers: { cookie: "ow_session=" + sessions[user], origin }, payload: input });
+    headers: { host: new URL(origin).host, cookie: "ow_session=" + sessions[user], origin }, payload: input });
   assert.equal(reply.statusCode, 200, id + " " + reply.json().message);
   return reply.json();
 }
@@ -127,7 +127,7 @@ async function configureModel(feature: string, responses: object[]) {
 }
 
 let externalPolicyVersion = 0;
-process.on("message", async (command: { externalActions: "allowed" | "forbidden" } | { checkCancel: string } | { started: string } | { draftAnnouncement: string } | "holdQueue" | "releaseQueue" | "enableTool" | "modelPrompts" | "calls" | "stop") => {
+process.on("message", async (command: { externalActions: "allowed" | "forbidden" } | { checkCancel: string } | { started: string } | { draftAnnouncement: string } | { sharedAnswer: string } | "reviewGuests" | "holdQueue" | "releaseQueue" | "enableTool" | "modelPrompts" | "calls" | "stop") => {
   try {
     if (command === "stop") {
       releaseQueue.resolve();
@@ -165,6 +165,12 @@ process.on("message", async (command: { externalActions: "allowed" | "forbidden"
       process.send!({ calls: calls.map(call => [call.user, call.tool]) });
     } else if ("draftAnnouncement" in command) {
       await configureModel("automation.aiSteps", [{ text: JSON.stringify({ text: command.draftAnnouncement }) }]);
+      process.send!({ ok: true });
+    } else if ("sharedAnswer" in command) {
+      await turnOnWithDefaults(async (id, input) => ({ status: 200, body: await call(id, input) }), ["knowledge.answers"]);
+      const response = await fetch("http://127.0.0.1:" + model.port + "/stub/script", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ found: true, answer: command.sharedAnswer, used: [1] }) }] }) });
+      assert.ok(response.ok);
       process.send!({ ok: true });
     } else if ("externalActions" in command) {
       await call("admin.setting.change", { key: "copilot.agentExternalActions", value: command.externalActions, expectedVersion: externalPolicyVersion });

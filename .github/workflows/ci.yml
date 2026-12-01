@@ -464,6 +464,13 @@ jobs:
         with:
           name: e2e-dist-render
           path: dist-render
+      - name: Install the CJK system font for offline Drive rendering
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: |
+          if ! dpkg -s fonts-wqy-zenhei 2>/dev/null | grep -qx 'Status: install ok installed'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
+          fi
       - if: matrix.storage == 'local'
         # The PR matrix has only local storage. Nightly and manual runs have three shards per storage type.
         run: pnpm test:e2e --shard=${{ matrix.shard }}/${{ github.event_name == 'pull_request' && strategy.job-total || 3 }}

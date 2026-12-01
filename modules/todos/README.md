@@ -27,7 +27,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | L2 | The module's place; lists, to-dos with a source, a due date with or without a time and a planned time, repeating to-dos, steps, related members and assigning with @; the capabilities, events and commands; the port for busy time | done |
-| L3 | Pending to-dos from minutes: each action item proposed once to its owner or the organizer, confirmed, edited, given to someone or dismissed; the link back to the minutes at the action item | in progress ([#892](https://github.com/dream-num/open-workspace/pull/892)) |
+| L3 | Pending to-dos from minutes: each action item proposed once to its owner or the organizer, confirmed, edited, given to someone or dismissed; the link back to the minutes at the action item | done ([#892](https://github.com/dream-num/open-workspace/pull/892)) |
 | L4 | A person hands an open to-do to their private agent, reviews the editable draft and marks the task complete (LAT-20). List management and confirmation by rule are later. | in progress ([#899](https://github.com/dream-num/open-workspace/pull/899)) |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

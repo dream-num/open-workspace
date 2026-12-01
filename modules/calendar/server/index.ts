@@ -394,7 +394,7 @@ export const calendar: ServerModule = {
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, personalTime, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createTimeService, fixedClock } from "@open-workspace/automation-server/flows";
-import { PERSONAL_TASK_RULES } from "@open-workspace/server-core/agent-runs";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { TIME } from "@open-workspace/server-core/time";
 import { MODELS } from "@open-workspace/server-core/models";
 import type { ServerModule } from "@open-workspace/server-core/module";
@@ -10,13 +13,17 @@ import { accountsServer, type Headers } from "./testing.ts";
 import { finishedRecording } from "./transcription.testing.ts";
 
 copilotScenario("LAT-21 and LAT-22 respect employee rules, calendar conflicts, organizer evidence and undo", async (t, db) => {
-  let observeRuns!: () => void, successfulRuns = 0;
-  const fixture: ServerModule = { manifest: { id: "taskrulesfixture", version: "1", platform: 1, testing: true, requires: [MODELS], optional: [PERSONAL_TASK_RULES], provides: [TIME] }, start(_, services) {
+  let observeRuns!: () => void, successfulRuns = 0, bobRuns = 0;
+  let catalog!: CapabilityRegistry, asAgent!: (context: ExecutionContext) => Promise<ExecutionContext>;
+  const fixture: ServerModule = { manifest: { id: "taskrulesfixture", version: "1", platform: 1, testing: true, requires: [MODELS, CAPABILITIES], optional: [PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT, LOCALIZATION], provides: [TIME] }, start(_, services) {
     services.provide(TIME, createTimeService({ clock: fixedClock("2026-11-23T08:00:00Z") }));
     t.mock.method(services.get(MODELS), "available", async () => ({ state: "ready" }));
+    catalog = services.get(CAPABILITIES);
+    asAgent = async context => services.find(PERSONAL_TODO_AGENT)!.forTaskRules!({ ...context,
+      localization: await services.find(LOCALIZATION)?.resolve({ workspace: context.workspace, user: context.actor.id }) });
     observeRuns = () => {
       const worker = services.find(PERSONAL_TASK_RULES)!, run = worker.run;
-      t.mock.method(worker, "run", async (...args: Parameters<typeof run>) => { await run(...args); if (args[0].actor.id === "ada") successfulRuns++; });
+      t.mock.method(worker, "run", async (...args: Parameters<typeof run>) => { await run(...args); if (args[0].actor.id === "ada") successfulRuns++; else if (args[0].actor.id === "bob") bobRuns++; });
     };
     return {};
   } };
@@ -98,6 +105,42 @@ copilotScenario("LAT-21 and LAT-22 respect employee rules, calendar conflicts, o
   await t.waitFor(() => assert.ok(successfulRuns > before), { timeout: 20000 });
   assert.equal((await get(dated)).state, "pending");
   assert.equal((await get(task.id)).planned.startAt, suggestion.start);
+
+  // A member once approved and actually used this exact scheduling operation. They later removed
+  // the block by hand. Its spent receipt still answers a registry preflight, but gives a rule no authority.
+  await call(bob, "localization.preferences.update", { changes: { timeZone: { value: "UTC", expectedVersion: 0 } } });
+  const restricted = await call(bob, "todos.item.create", { title: "My reviewed appointment", due: "2026-11-23" });
+  const reschedule = (await call(bob, "todos.rules.suggest", { item: restricted.id })).proposal;
+  const fields = { item: restricted.id, start: reschedule.start.slice(0, 19), end: reschedule.end.slice(0, 19), timeZone: "UTC" };
+  await call(bob, "copilot.policy.update", { key: "copilot.agentWriteActions", value: "ask", expectedVersion: 0 });
+  const acting = await asAgent({ workspace: "default", actor: { kind: "person", id: "bob", name: "bob" }, role: "member", channel: "http", scopes: ["read", "write"], requestId: "bob-reviews-his-block" });
+  const request = await catalog.ask("todos.item.schedule", fields, acting);
+  assert.ok(request);
+  await call(bob, "workspace.request.decide", { id: request.id, decision: "approve" });
+  await catalog.execute("todos.item.schedule", fields, acting);
+  await call(bob, "todos.item.unschedule", { item: restricted.id });
+  assert.equal((await catalog.check("todos.item.schedule", fields, acting)).refusal, undefined);
+  const ownRules = await call(bob, "todos.rules.settings");
+  await call(bob, "todos.rules.configure", { enabled: ["weeklyPlan"], expectedVersion: ownRules.version });
+  const beforeBob = bobRuns;
+  await call(bob, "copilot.agent.wake");
+  await t.waitFor(() => assert.ok(bobRuns > beforeBob), { timeout: 20000 });
+  assert.equal((await call(bob, "todos.item.get", { item: restricted.id })).planned, undefined);
+
+  // The independent read rule also needs direct permission for the task and its source calendar.
+  await call(bob, "copilot.policy.update", { key: "copilot.agentWriteActions", value: "allowed", expectedVersion: 1 });
+  await call(bob, "copilot.policy.update", { key: "copilot.agentReadActions", value: "ask", expectedVersion: 0 });
+  for (const [operation, input] of [["todos.item.get", { item: restricted.id }], ["calendar.scheduling.personal", { date: "2026-11-23", durationMinutes: 30 }]] as const) {
+    const readRequest = await catalog.ask(operation, input, acting);
+    assert.ok(readRequest);
+    await call(bob, "workspace.request.decide", { id: readRequest.id, decision: "approve" });
+    await catalog.execute(operation, input, acting);
+    assert.equal((await catalog.check(operation, input, acting)).refusal, undefined);
+  }
+  const beforeReads = bobRuns;
+  await call(bob, "copilot.agent.wake");
+  await t.waitFor(() => assert.ok(bobRuns > beforeReads), { timeout: 20000 });
+  assert.equal((await call(bob, "todos.item.get", { item: restricted.id })).planned, undefined);
 
   await call(ada, "admin.setting.change", { key: "todos.allowPersonalTaskRules", expectedVersion: 0, value: ["organizedMeeting"] });
   const limited = await call(ada, "todos.rules.settings");

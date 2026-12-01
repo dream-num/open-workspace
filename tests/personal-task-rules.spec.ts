@@ -7,7 +7,7 @@ import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 test("an employee previews, accepts and undoes a working-hours plan in Tasks (LAT-21, LAT-22)", async ({ page }, info) => {
   test.setTimeout(150_000);
   const model = await startModelStub();
-  const site = await freshServer(CORE + ",files,drive,calendar,todos,models,copilot").catch(async error => { await model.close(); throw error; });
+  const site = await freshServer(CORE + ",files,drive,calendar,todos,models,copilot", "embedded").catch(async error => { await model.close(); throw error; });
   try {
     await page.goto(site.link); await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: /A model that works|Your workspace is ready/ })).toBeVisible({ timeout: 30_000 });
@@ -31,8 +31,9 @@ test("an employee previews, accepts and undoes a working-hours plan in Tasks (LA
     await page.getByText("My task rules", { exact: true }).click();
     const planning = page.getByRole("checkbox", { name: "Plan tasks due this week in my working hours" });
     const confirm = page.getByRole("checkbox", { name: "Confirm dated actions from meetings I organized" });
+    await expect(planning).toBeVisible(); await expect(confirm).toBeVisible();
     await expect(planning).not.toBeChecked(); await expect(confirm).not.toBeChecked();
-    await confirm.click(); await expect(confirm).toBeChecked();
+    await page.getByText("Confirm dated actions from meetings I organized", { exact: true }).click(); await expect(confirm).toBeChecked();
     await expect.poll(async () => (await call("todos.rules.settings")).enabled).toEqual(["organizedMeeting"]);
     await page.getByRole("button", { name: item.title, exact: true }).click();
     await page.getByRole("button", { name: "Preview agent suggestion" }).click();

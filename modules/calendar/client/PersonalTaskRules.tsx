@@ -16,8 +16,8 @@ export function PersonalTaskRules() {
     catch (error) { setError(error instanceof Error ? error.message : String(error)); }
     finally { setSaving(false); }
   }
-  return <details className="cal-list"><summary>{t("calendar.tasks.ruleSettings")}</summary>
-    {rules.map(rule => <label className="cal-row" key={rule}><input type="checkbox" checked={settings.enabled.includes(rule)}
+  return <details className="cal-list cal-task-rules"><summary>{t("calendar.tasks.ruleSettings")}</summary>
+    {rules.map(rule => <label key={rule}><input type="checkbox" checked={settings.enabled.includes(rule)}
       disabled={saving || !settings.allowed.includes(rule) && !settings.enabled.includes(rule)} onChange={e => void toggle(rule, e.currentTarget.checked)}/>
       <span>{t(`calendar.tasks.rule.${rule}`)}{!settings.allowed.includes(rule) && <small> · {t("calendar.tasks.ruleLimited")}</small>}</span></label>)}
     {error && <p role="alert">{error}</p>}

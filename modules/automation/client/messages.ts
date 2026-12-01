@@ -276,7 +276,7 @@ export default {
   "flows.report.shared": "{name} can now read the selected report.",
   "flows.report.done": "Done",
   "flows.report.propose": "Request delivery",
-  "flows.report.deliveryOf": "Send {name} for review",
+  "flows.report.deliveryOf": "Request delivery of {name}",
   "flows.report.deliveryFlow": "Delivery workflow",
   "flows.report.chooseFlow": "Select a workflow",
   "flows.report.noFlow": "No active report delivery workflow has been shared with you.",

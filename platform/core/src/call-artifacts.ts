@@ -82,6 +82,8 @@ export interface SummaryItem {
   kind: "topic" | "decision" | "disagreement" | "action";
   text: string;
   assigneeId?: string;
+  /** An editor explicitly left this action unassigned. */
+  ownerCleared?: boolean;
   /** A literal name in the cited speech, resolved only when it identifies one current member. */
   suggestedOwner?: { name: string; segmentId: string; user?: string };
   dueDate?: string;
@@ -163,7 +165,7 @@ export const summarySchema = object({
   id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" }, createDocument: { type: "boolean" }, proposeTodos: { type: "boolean" }, shareEvidence: { type: "boolean" } }, ["edit", "export"]),
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
-    suggestedOwner: object({ name: id, segmentId: id, user: id }, ["name", "segmentId"]), dueCleared: { type: "boolean" }, todo: id,
+    suggestedOwner: object({ name: id, segmentId: id, user: id }, ["name", "segmentId"]), ownerCleared: { type: "boolean" }, dueCleared: { type: "boolean" }, todo: id,
     actionSlot: { type: "integer", minimum: 0 },
     suggestedDue: object({ phrase: { type: "string", minLength: 1, maxLength: 160 }, segmentId: id, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, ["phrase", "segmentId"]),
     edited: object({ by: id, at: number }),

@@ -71,7 +71,7 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     await expect(panel.getByText("Owner to be confirmed.")).toBeVisible();
     await expect(panel.getByText("Due date to be confirmed.")).toBeVisible();
     await expect(panel.getByText("2026-03-08")).toBeVisible();
-    await panel.getByRole("button", { name: "Edit point" }).click();
+    await panel.getByRole("button", { name: "Choose an owner" }).click();
     await panel.getByRole("button", { name: "Use suggested date" }).click();
     await expect(panel.getByLabel("Due date", { exact: true })).toHaveValue("2026-03-08");
     await panel.getByRole("combobox", { name: "Choose an owner" }).fill(principal.user.name);

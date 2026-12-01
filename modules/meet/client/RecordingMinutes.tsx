@@ -152,8 +152,8 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
             <label>{t("meet.minutes.editText")}<textarea value={draft.text} disabled={pending} onChange={event => setDraft({ ...draft, text: event.target.value })}/></label>
             {item.kind === "action" && <>
               <PeoplePicker kinds={["person"]} disabled={pending} label={t("meet.minutes.chooseOwner")} onPick={person => setDraft({ ...draft, assigneeId: person.id })}/>
-              {(draft.assigneeId === undefined ? item.assigneeId : draft.assigneeId) && <>
-                <PersonName id={(draft.assigneeId ?? item.assigneeId)!}/>
+              {(draft.assigneeId === undefined ? item.assigneeId ?? item.suggestedOwner?.user : draft.assigneeId) && <>
+                <PersonName id={(draft.assigneeId ?? item.assigneeId ?? item.suggestedOwner?.user)!}/>
                 <button type="button" disabled={pending} onClick={() => setDraft({ ...draft, assigneeId: null })}>{t("meet.minutes.clearOwner")}</button>
               </>}
               <label>{t("meet.minutes.dueDate")}<input type="date" disabled={pending} value={(draft.dueDate === undefined ? item.dueDate : draft.dueDate) ?? ""}
@@ -162,7 +162,8 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
             </>}
             <button type="button" disabled={pending || !draft.text.trim() || draft.revision !== minutes.revision} onClick={() => void save()}>{t("meet.minutes.save")}</button>
             <button type="button" disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</button>
-          </div> : <button type="button" disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>{t("meet.minutes.edit")}</button>)}
+          </div> : <button type="button" disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>
+            {t(item.kind === "action" && !item.assigneeId && !item.suggestedOwner?.user ? "meet.minutes.chooseOwner" : "meet.minutes.edit")}</button>)}
           {passages?.cited[index].map(segment =>
             <span key={segment.segmentId}><RecordingTime segment={segment} recording={recording} play={play}/>
               {target?.item === index && <q lang={segment.language}>{segment.text}</q>}</span>)}

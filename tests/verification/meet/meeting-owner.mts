@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { test } from "node:test";
+import { accountsServer } from "../../../apps/api/src/testing.ts";
+import { configureMinutes } from "../../../apps/api/src/minutes.testing.ts";
+import { configureSpeech } from "../../../apps/api/src/transcription.testing.ts";
+import { whisper } from "../../../services/speech/recognizer.ts";
+import { serveSpeech } from "../../../services/speech/server.ts";
+import { startModelStub } from "../../support/model-stub.mjs";
+import { weeklyReportActions } from "../../support/weekly-report-actions.ts";
+
+test("a missed spoken name can be corrected once from the original recording (LAT-07)", { timeout: 120_000 }, async t => {
+  const directory = process.env.WORKSPACE_SPEECH_MODEL_DIRECTORY;
+  assert.ok(directory, "Set WORKSPACE_SPEECH_MODEL_DIRECTORY to the installed tiny.en model.");
+  const key = randomBytes(32).toString("hex");
+  const service = serveSpeech(key, await whisper(directory, process.env.WORKSPACE_FFMPEG || "ffmpeg", "tiny.en"), "sherpa-whisper-tiny.en");
+  service.listen(0, "127.0.0.1");
+  await once(service, "listening");
+  t.after(() => new Promise<void>(resolve => { service.close(() => resolve()); service.closeAllConnections(); }));
+  const address = service.address();
+  assert.ok(address && typeof address === "object");
+  const stub = await startModelStub();
+  t.after(() => stub.close());
+  const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,rtc,meet,recording,transcription,models,minutes,todos" });
+  const ada = await app.person("ada", "owner"), bob = await app.person("bob", "member");
+  await app.database.accounts.addAdministrator("ada@example.com", Date.now());
+  await app.database.accounts.claimAdministrator("ada@example.com", "ada");
+  const call = (name: string, input: object) => app.capability(name, input, ada);
+  const ok = async (name: string, input: object, person = ada) => {
+    const result = await app.capability(name, input, person);
+    assert.equal(result.status, 200, name + " " + JSON.stringify(result.body));
+    return result.body;
+  };
+  await configureMinutes(call, stub);
+  await configureSpeech(call, { url: "http://127.0.0.1:" + address.port + "/v1", key, model: "sherpa-whisper-tiny.en", private: true });
+  const { recording, notes, script } = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port);
+  assert.ok((await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" })).ok);
+  const source = await ok("transcription.transcript.create", { recording });
+  await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", source)).state, "ready"), { timeout: 60_000 });
+  const transcript = await ok("transcription.transcript.get", source);
+  const passage = transcript.segments[0];
+  assert.match(passage.text, /weekly reports? by Friday/i);
+  assert.doesNotMatch(passage.text, /\bBob\b/i);
+  assert.equal(passage.speaker.confirmedUserId, undefined);
+  // The structured fixture deliberately nominates Bob. Neither its nomination nor the organizer's microphone proves the owner.
+  const action = [notes.items[0]];
+  const generate = async () => {
+    await script("gpt-4.1", { text: JSON.stringify({ items: action }) });
+    const created = await ok("minutes.summary.generate", source);
+    await t.waitFor(async () => assert.equal((await ok("minutes.summary.get", created)).state, "ready"), { timeout: 15000 });
+    return ok("minutes.summary.get", created);
+  };
+  const minutes = await generate();
+  const propose = (id: string, revision: number) => ok("minutes.summary.propose", { summary: id, expectedRevision: revision });
+  const pending = async (who: typeof ada) => (await ok("todos.item.list", { view: "pending" }, who)).items;
+  assert.equal(minutes.structuredResult[0].suggestedOwner, undefined);
+  await propose(minutes.id, minutes.revision);
+  const [task] = await pending(ada);
+  assert.deepEqual([task.title, task.due?.date, (await pending(bob)).length], ["Deliver the weekly report", "2026-12-04", 0], JSON.stringify({ passage, action: minutes.structuredResult[0] }));
+  const edited = await ok("minutes.summary.edit", { summary: minutes.id, expectedRevision: minutes.revision, item: 0, text: task.title, assigneeId: "bob" });
+  await propose(minutes.id, edited.revision);
+  const other = transcript.segments[1];
+  await ok("transcription.transcript.edit", { ...source, expectedRevision: transcript.revision, segmentId: other.segmentId, text: other.text + " (reviewed)" });
+  const next = await generate();
+  assert.equal(next.structuredResult[0].assigneeId, "bob");
+  await propose(next.id, next.revision);
+  await propose(next.id, next.revision);
+  assert.deepEqual((await pending(bob)).map((item: typeof task) => [item.id, item.due.date]), [[task.id, task.due.date]]);
+  assert.deepEqual(await pending(ada), []);
+  t.diagnostic(JSON.stringify({ heard: passage.text, sourceMs: passage.startMs, ownerAfterReview: "bob", pending: 1, sameTask: true, due: task.due.date }));
+});

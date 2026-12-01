@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { authorizationDetailType } from "@open-workspace/core/grant";
+import type { WorkspaceRequest } from "@open-workspace/core/request";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -77,11 +78,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
       await t.test(`${channel}: a mail to members is covered, one with an outsider is not`, async () => {
         // To members only: the item covers it, and as a send it is asked first of Ada, who approves; it goes once.
-        const covered = await send(["bob@example.com", "ADA@example.com"], { send: `inside-${channel}` });
+        const to = ["bob@example.com", "ADA@example.com"];
+        const text = "Reviewed paragraph.\n".repeat(480) + "Final figure: 47.";
+        const draft = { send: `inside-${channel}`, text, attachments: [{ name: "figures.txt", content: Buffer.from("47").toString("base64") }] };
+        const covered = await send(to, draft);
         const asked = covered.value as Refusal;
         assert.deepEqual([covered.ok, asked.code, asked.detail?.resolution, asked.detail?.request?.state], [false, "forbidden", "approve_yourself", "waiting"], JSON.stringify(asked));
-        await ok("workspace.request.decide", { id: asked.detail!.request!.id, decision: "approve" }, ada);
-        const sent = await send(["bob@example.com", "ADA@example.com"], { send: `inside-${channel}` });
+        const id = asked.detail!.request!.id;
+        const detail = await ok<WorkspaceRequest>("workspace.request.get", { id }, ada);
+        assert.deepEqual(detail.input, { mailbox: ALICE, to, subject: `Note ${channel}`, text });
+        assert.equal(detail.shown?.attachments?.[0]?.name, "figures.txt");
+        assert.equal((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, ada)).find(row => row.id === id)?.input, undefined);
+        assert.equal((await capability("workspace.request.get", { id }, hedy)).status, 404);
+        // A historical oversized send retained only its fingerprint. Even a direct human decision must wait for a readable request.
+        const original = await database.work.requests.get(id);
+        assert.ok(original);
+        const legacy = await database.work.requests.add({ ...original, id: "legacy-" + id, key: "legacy-" + original.key, requiresReviewInput: undefined });
+        assert.equal((await capability("workspace.request.decide", { id: legacy.id, decision: "approve" }, ada)).status, 412);
+        assert.equal((await ok<WorkspaceRequest>("workspace.request.decide", { id: legacy.id, decision: "decline" }, ada)).state, "declined");
+        const short = await database.work.requests.add({ ...legacy, id: "short-" + id, key: "short-" + original.key,
+          input: { mailbox: ALICE, to, text: "Short draft", attachments: draft.attachments } });
+        assert.deepEqual((await ok<WorkspaceRequest>("workspace.request.get", { id: short.id }, ada)).input, { mailbox: ALICE, to, text: "Short draft" });
+        assert.equal((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, ada)).find(row => row.id === short.id)?.input, undefined);
+        await ok("workspace.request.decide", { id: short.id, decision: "decline" }, ada);
+        await ok("workspace.request.decide", { id, decision: "approve" }, ada);
+        const sent = await send(to, draft);
         assert.equal(sent.ok, true, JSON.stringify(sent.value));
         assert.deepEqual((sent.value.recipients as { address: string }[]).map((entry) => entry.address.toLowerCase()).sort(), ["ada@example.com", "bob@example.com"]);
 

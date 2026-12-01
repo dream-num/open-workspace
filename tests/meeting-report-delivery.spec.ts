@@ -76,7 +76,20 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect(activity).toContainText(/waiting/i, { timeout: 15000 });
     const approval = async () => (await call(bob, "workspace.request.list", { role: "decider" })).find((entry: { capability: string; state: string }) => entry.capability === "mail.message.send" && entry.state === "waiting");
     await expect.poll(approval).toBeTruthy();
-    await bob.goto(site.origin + (await approval()).link);
+    const reviewUrl = site.origin + (await approval()).link;
+    // Old app confirmations could retain the confirmed recipients without the draft. The API test uses a stored legacy row.
+    const requestDetail = "**/workspace-api/capabilities/workspace.request.get";
+    await bob.route(requestDetail, async route => {
+      const response = await route.fetch();
+      const request = await response.json();
+      await route.fulfill({ response, json: { ...request, input: undefined, deciders: [{ kind: "person", id: user }] } });
+    });
+    await bob.goto(reviewUrl);
+    await expect(bob.getByRole("alert")).toContainText("The full email is unavailable");
+    await expect(bob.getByRole("button", { name: "Approve sending to " + recipient, exact: true })).toBeDisabled();
+    await expect(bob.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
+    await bob.unroute(requestDetail);
+    await bob.reload();
     await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
     await expect(bob.getByText(sender, { exact: true })).toBeVisible();
     await expect(bob.getByRole("heading", { name: subject, exact: true })).toBeVisible();

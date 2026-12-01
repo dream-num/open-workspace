@@ -3,15 +3,18 @@ import { decidersNow, type RequestRecord, type RequestRepository } from "./repos
 /* Requests kept in memory: the repository's second implementation, for tests and for a server without a database. */
 export function memoryRequests(): RequestRepository {
   let requests = new Map<string, RequestRecord>();
+  let reviewInputs = new Map<string, Record<string, unknown>>();
   const copy = (request: RequestRecord): RequestRecord => structuredClone(request);
   const newest = (left: RequestRecord, right: RequestRecord) => right.createdAt - left.createdAt || right.id.localeCompare(left.id);
   const store: RequestRepository = {
-    async add(request) {
+    async add(request, reviewInput) {
       const there = [...requests.values()].find((entry) => entry.workspace === request.workspace && entry.key === request.key && entry.state === "waiting");
       if (there) return copy(there);
       requests.set(request.id, copy(request));
+      if (reviewInput) reviewInputs.set(request.id, structuredClone(reviewInput));
       return copy(request);
     },
+    async reviewInput(id) { return structuredClone(reviewInputs.get(id)); },
     async get(id) { const found = requests.get(id); return found && copy(found); },
     async latest(workspace, key) {
       const found = [...requests.values()].filter((entry) => entry.workspace === workspace && entry.key === key).sort(newest)[0];
@@ -51,11 +54,15 @@ export function memoryRequests(): RequestRepository {
         .sort(newest).slice(0, limit).map(copy);
     },
     async purge(endedBefore) {
-      for (const [id, entry] of requests) if (entry.decidedAt !== undefined && entry.decidedAt < endedBefore) requests.delete(id);
+      for (const [id, entry] of requests) if (entry.decidedAt !== undefined && entry.decidedAt < endedBefore) {
+        requests.delete(id);
+        reviewInputs.delete(id);
+      }
     },
     async atomically(change) {
       const before = structuredClone(requests);
-      try { return await change(store); } catch (error) { requests = before; throw error; }
+      const previousInputs = new Map(reviewInputs);
+      try { return await change(store); } catch (error) { requests = before; reviewInputs = previousInputs; throw error; }
     },
   };
   return store;

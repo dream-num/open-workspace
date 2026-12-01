@@ -63,11 +63,12 @@ function PlanActs({ request }: { request: WorkspaceRequest }) {
   </li>)}</ol>;
 }
 
-export function RequestPreview({ request, mail, governedMail }: {
-  request: WorkspaceRequest; mail?: WorkspaceRequest["input"]; governedMail: boolean;
+export function RequestPreview({ request, mail, reviewingMail }: {
+  request: WorkspaceRequest; mail?: WorkspaceRequest["input"]; reviewingMail: boolean;
 }) {
   const t = useT();
   const { resource, shown } = request;
+  const governedMail = reviewingMail && request.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
   const access = request.kind === "access";
   const calendar = /^calendar\.event\./.test(request.capability ?? "");
   const { icon: Icon, label } = calendar ? { icon: CalendarDays, label: "identity.request.type.calendar" } : previewTypes[request.kind];
@@ -88,7 +89,7 @@ export function RequestPreview({ request, mail, governedMail }: {
     {request.description && !access && !mail && <p><UserText>{request.description}</UserText></p>}
     <FactList rows={rows}/>
     {request.message && !governedMail && <section className="rq-prose"><h3>{t("identity.request.message")}</h3><p><UserText>{request.message}</UserText></p></section>}
-    {governedMail && !mail && <p role="alert">{t("identity.request.mail.unavailable")}</p>}
+    {reviewingMail && !mail && <p role="alert">{t("identity.request.mail.unavailable")}</p>}
     {request.kind === "plan" && <PlanActs request={request}/>}
     {request.mayDecide && <ReplyBody request={request}/>}
   </section>;

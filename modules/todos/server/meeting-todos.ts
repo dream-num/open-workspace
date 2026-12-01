@@ -33,7 +33,7 @@ export function meetingTodos(options: {
           const owner = action.owner && roles.has(action.owner) && roles.get(action.owner) !== "guest" ? action.owner : organizer;
           const title = action.title.trim().slice(0, 1024);
           const due = action.due as NonNullable<TodoRecord["due"]>["date"] | undefined;
-          const proposal = { owner, title, ...(due && { due }) };
+          const proposal = { owner, organizer, title, ...(due && { due }) };
           const link = { type: "minutes.summary", id: summary, anchor: { kind: "action", id: String(action.item), at: action.at } };
           const old = previous?.meetingProposal;
           const changed = !!old && (old.title !== title || old.owner !== owner || old.due !== due);

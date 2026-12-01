@@ -68,6 +68,14 @@ export interface TodoAgentWork {
   acceptedDigest?: string;
 }
 
+export type TaskRule = "weeklyPlan" | "organizedMeeting";
+export interface TaskRuleChange {
+  rule: TaskRule;
+  agent: { id: string; name: string };
+  at: number;
+  previous?: { planned: TodoPlanned; from: number; to: number };
+}
+
 export interface TodoRecord {
   id: string;
   workspace: string;
@@ -102,8 +110,11 @@ export interface TodoRecord {
   assignedBy?: string;
   source?: TodoSource;
   /** The last proposal seen at this meeting action; a person's later edits stay theirs. */
-  meetingProposal?: { title: string; owner: string; due?: string; changed?: boolean; confirmed?: boolean };
+  meetingProposal?: { title: string; owner: string; organizer?: string; due?: string; changed?: boolean; confirmed?: boolean };
   agentWork?: TodoAgentWork;
+  /** Decisions on this occurrence. Undo restores one change and keeps the employee's choice on later wakes. */
+  ruleChanges?: TaskRuleChange[];
+  heldRules?: TaskRule[];
   createdBy: TodoCreator;
   completedAt?: number;
   completedBy?: string;

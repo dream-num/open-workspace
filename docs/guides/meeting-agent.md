@@ -51,9 +51,11 @@ Suppose Bob promises a report by Friday. With the meeting action Flow enabled, B
 
 Bob can ask his personal agent to prepare a draft from the confirmed task. He opens the editable document from the task, checks the figures and can edit the document or return it with specific feedback. Once satisfied, he accepts the result and marks the task complete.
 
-In **Flows › Discover**, an administrator chooses **Review delivery of a meeting report**, enables it with the organization agent and a reviewer, and shares the flow with Bob as a viewer. In **My flows**, Bob chooses **Share a report with** the named agent, selects his document, checks the text and grants viewer access. He can give the sender the reviewed version link from that dialog or from his accepted task.
+In **Flows › Discover**, an administrator chooses **Review delivery of a meeting report**, enables it with the organization agent and reviewer, and shares the flow with Bob as a viewer. From his accepted task, Bob selects **Request delivery of this version**. He can also choose **Share a report with** the named agent in **My flows**. He checks the report text and grants viewer access to that agent.
 
-The administrator selects **Run**, pastes the reviewed version link and enters the internal sender, recipient and subject. If the document text has changed, Bob needs to review the new wording and share its version link. Once a proposal is open, the reviewer sees the sender, recipients, subject and full text that will be delivered. Later edits to the document do not change that proposal. Reassigning the reviewer before delivery requires a fresh decision. An assignment left open goes to the current organization administrators.
+Bob selects the authorized sending address, enters the recipient and subject, and chooses **Request delivery**. The page names the reviewer. If the text has changed since Bob accepted it, he must review the new version. The reviewer sees the sender, recipients, subject and full text. Approval binds that exact message. A new assignment before delivery requires a fresh decision. The current organization administrators take over when the reviewer position is vacant.
+
+Releasing the report requires Bob's own session and permission to share the document. For a connected application sending from an employee's mailbox, a policy exception goes to the administrator named by the rule. The mailbox holder then reviews the actual email in Requests.
 
 | When you ask your secretary for help | A decision you can keep for yourself |
 | --- | --- |

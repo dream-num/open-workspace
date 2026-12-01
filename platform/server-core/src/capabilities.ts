@@ -212,7 +212,7 @@ export interface RegistryOptions {
    * confirmation and runs once that is approved (AGP-031), and an act the caller's own access falls short of is
    * refused with a request to whoever may grant it (AGP-033). Without it such an act is refused, and nobody is asked.
    */
-  requests?: Pick<Requests, "confirmation" | "access" | "used" | "planStep"> & Partial<Pick<Requests, "registerActs">>;
+  requests?: Pick<Requests, "confirmation" | "access" | "used" | "planStep"> & Partial<Pick<Requests, "registerActs" | "requiresReviewInput">>;
   /**
    * The modules the organization turned off (EXT-11). A module that is off has its capabilities in the catalog as
    * `not_enabled`, out of MCP's list, and refused. Asked once per catalog and once per call.
@@ -940,27 +940,28 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
       await foresee();
       const act = foreseen ? { ...called, resolved: foreseen } : called;
-      const resolution = asks.decision === "forbidden" || context.actor.kind === "service" ? "ask_admin" : "approve_yourself";
+      const confirmationRoute = context.actor.kind !== "service" ? "approve_yourself" : context.flowStep?.organizationReviewRun ? "ask_resource_owner" : "ask_admin";
+      const resolution = asks.decision === "forbidden" ? "ask_admin" : confirmationRoute;
       const caller = context;
-      const refused = (found: RequestRecord | undefined) => found ? refusalWith(found, resolution, asks.because)
+      const refused = (found: RequestRecord | undefined) => found ? refusalWith(found, found.kind === "exception" ? "ask_admin" : confirmationRoute, found.message ?? asks.because)
         : new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution } });
       const forced = (caller as GrantContext)[forcedAsk];
       const findApproval = async (concrete: Act, make: boolean, renew = false) => {
         const lookup = { make, ...(unresolved !== undefined && { unresolved: true }) };
         let ruling = asks;
         let policyException: string | undefined;
-        if (ruling.decision === "forbidden" && forced && caller.actor.kind === "service" && caller.flowStep?.organizationReviewRun) {
+        if (ruling.decision === "forbidden" && ((forced && caller.actor.kind === "service" && caller.flowStep?.organizationReviewRun) || requests.requiresReviewInput?.(id))) {
           const exception = await requests.confirmation(caller, definition, concrete, ruling, { ...lookup, message: ruling.because });
           if (exception?.state !== "approved") return exception;
           if (renew && exception.usedAt !== undefined) {
             return requests.confirmation(caller, definition, concrete, ruling, { ...lookup, renew, message: ruling.because });
           }
-          // The administrator excepts this act from policy. Its task owner still decides the concrete action.
+          // A policy exception grants access. The person responsible for the action still decides its contents.
           policyException = exception.id;
-          ruling = { decision: "ask", rule: forced.rule ?? ruling.rule, because: forced.because };
+          ruling = { decision: "ask", rule: forced?.rule ?? ruling.rule, because: forced?.because ?? "The person responsible must review this action before it runs." };
         }
         return requests.confirmation(caller, definition, concrete, ruling, { ...lookup, renew, policyException,
-          ...(forced && { message: forced.because, title: forced.title }) });
+          ...(forced ? { message: forced.because, title: forced.title } : policyException ? { message: ruling.because } : {}) });
       };
       const found = await findApproval(act, !pinned && !checking && !caller.preview);
       const stale = () => new WorkspaceError("conflict", "This act no longer matches its original confirmation.", { retryable: false, detail: { resolution: "original_confirmation_changed" } });

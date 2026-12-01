@@ -36,5 +36,10 @@ export interface FlowTaskReviewers {
 }
 export const FLOW_TASK_REVIEWERS = token<FlowTaskReviewers>("workspace.flow-task-reviewers", "current human reviewers of a governed service flow run", "on-use");
 
+/** Mail returns only the dedicated addresses from which this service is currently allowed to send. */
+export const ORGANIZATION_SENDERS = token<{ addresses(workspace: string, service: string): Promise<string[]> }>(
+  "workspace.organization-senders", "sending addresses assigned to an organization service", "on-use",
+);
+
 /** The accounts module provides it when the deployment has accounts. */
 export const SERVICE_ACCOUNTS = token<ServiceAccounts>("workspace.service-accounts", "which callers are service accounts of an organization");

@@ -10,7 +10,7 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
-import { FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { FLOW_TASK_REVIEWERS, ORGANIZATION_SENDERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -33,7 +33,7 @@ import { microsoftProvider } from "./providers/microsoft.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
 import { MAIL_REPOSITORY } from "./repository.ts";
 import { mailRegions } from "./residency.ts";
-import { createMail } from "./service.ts";
+import { activeOrganizationSender, createMail } from "./service.ts";
 import { mailSettings, mailSettingsOf } from "./settings.ts";
 
 /*
@@ -54,7 +54,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
  */
 export const mail: ServerModule = {
   manifest: {
-    id: "mail", version: "0.3.0", platform: PLATFORM_API,
+    id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
     requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
     models: [{ id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
       description: "Proposes email wording from the writer’s instructions or proofreads the draft body they submit." }],
@@ -69,6 +69,9 @@ export const mail: ServerModule = {
     const provider = stalwartProvider((workspace) => settings.connection(workspace));
     const memberships = services.find(MEMBERSHIPS);
     const repository = services.get(MAIL_REPOSITORY);
+    services.provide(ORGANIZATION_SENDERS, { async addresses(workspace, service) {
+      return (await repository.bindings(workspace, service)).filter(activeOrganizationSender).map(binding => binding.address);
+    } });
     const events = services.find(EVENTS);
     const audit = services.find(AUDIT_LOG);
     // The providers reach a person's mailbox only with that person's sealed credential, which accounts opens.

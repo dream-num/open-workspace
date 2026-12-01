@@ -51,6 +51,10 @@
 .cal-list li:hover { background: var(--ow-color-state-hover, rgba(31, 31, 31, .08)); }
 .cal-list label { display: flex; flex: 1; align-items: center; min-width: 0; gap: 4px; cursor: pointer; }
 .cal-list label span:first-of-type { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cal-task-rules { padding: 0 12px; }
+.cal-task-rules summary { cursor: pointer; padding: 8px 0; }
+.cal-task-rules label > input[type="checkbox"] { flex: 0 0 18px; }
+.cal-task-rules label span:first-of-type { white-space: normal; }
 .cal-list input[type="checkbox"] { width: 18px; height: 18px; margin: 7px; accent-color: var(--calendar); }
 
 /* The grid's panel: white, radius 28px, 8px on the left. */

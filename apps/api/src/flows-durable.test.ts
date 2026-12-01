@@ -215,6 +215,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("automation.run.resume", { id: second.run }, hedy);
     await settled(second.run, hedy, "done");
     assert.equal((await capability("automation.run.resume", { id: second.run }, ada)).status, 404);
+    await ok("drive.access.grant", { id: flow.id, subject: { kind: "user", id: "ada" }, role: "viewer" }, hedy);
+    const denied = await capability("automation.flow.run", { id: flow.id, mode: "live" }, ada);
+    assert.deepEqual([denied.status, denied.body.message], [403, "Ledger is an organization's flow that runs as Invoices robot: its administrators run it."]);
     void run;
   });
 

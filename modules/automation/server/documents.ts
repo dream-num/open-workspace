@@ -444,8 +444,11 @@ export function documentCapabilities(options: DocumentOptions) {
         if (!await documents().allowed(serviceCaller, id, "read"))
           throw new WorkspaceError("forbidden", "Give this organization agent viewer access to the report before requesting delivery.");
         reportProposer = context.actor.id;
-      } else if (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id)
-        throw new WorkspaceError("forbidden", `You do not have permission to start ${file.name} as ${flow.enabledBy.name}.`);
+      } else if (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id) {
+        throw new WorkspaceError("forbidden", flow.enabledBy.kind === "service"
+          ? `${file.name} is an organization's flow that runs as ${flow.enabledBy.name}: its administrators run it.`
+          : `${file.name} runs as ${flow.enabledBy.name}, so only they can run it. Make a copy to run it as yourself.`);
+      }
     } else {
       revision = input.revision!;
       definition = await at(context, flow, revision);

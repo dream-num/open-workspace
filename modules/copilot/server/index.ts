@@ -26,6 +26,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SETUP } from "@open-workspace/server-core/setup";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentStep, finishAgentSetup } from "./setup.ts";
+import { registerFaceImages } from "./face-image.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { mailHistory } from "./mail-history.ts";
 import { secretaryRoutines } from "./secretary.ts";
@@ -168,6 +169,7 @@ export const copilot: ServerModule = {
     }],
   },
   async start({ app, allow, config, isOn }, services) {
+    registerFaceImages(app);
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("copilot", new URL("../skills/", import.meta.url));
     const repository = services.get(COPILOT_REPOSITORY);

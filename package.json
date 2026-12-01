@@ -52,6 +52,7 @@
     "@formatjs/icu-messageformat-parser": "3.5.23",
     "@kenjiuno/msgreader": "1.29.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@resvg/resvg-wasm": "2.6.2",
     "@univer-cli/doc-markdown-facade": "1.6.0",
     "@univer-cli/headless-univer": "1.6.0",
     "@univerjs-pro/bases": "1.6.0",

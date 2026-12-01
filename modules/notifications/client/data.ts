@@ -62,7 +62,7 @@ export async function showOnDesktop(notification: NotificationView) {
   if (desktopState() !== "on") return;
   let icon: string | undefined;
   if (notification.personalAgent) {
-    const face = await callCapability<{ svg: string }>("copilot.agent.face", { state: notification.personalAgent.state, size: 96 }).catch(() => undefined);
+    const face = await callCapability<{ svg: string }>("copilot.agent.face", { face: notification.personalAgent.face, state: notification.personalAgent.state, size: 96 }).catch(() => undefined);
     if (face?.svg) icon = URL.createObjectURL(new Blob([face.svg], { type: "image/svg+xml" }));
   }
   const { title, body } = notificationAlert(notification);

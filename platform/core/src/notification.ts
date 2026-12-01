@@ -1,4 +1,5 @@
 import type { JsonSchema } from "./capability.ts";
+import type { AgentFace } from "./agent-face.ts";
 import type { EventDefinition } from "./event.ts";
 import { instantSchema, timeZoneSchema, type Instant, type TimeZoneId } from "./localization.ts";
 
@@ -100,7 +101,7 @@ export interface NotificationView {
   resource?: { type: string; id: string };
   actor?: { id: string; name: string; picture?: string };
   /** The reader's own agent sent this. Its current name and the state of its face when shown. */
-  personalAgent?: { id: string; name: string; state: "waiting" | "done" | "blocked" };
+  personalAgent?: { id: string; name: string; face?: AgentFace; state: "waiting" | "done" | "blocked" };
   /** When it happened, in milliseconds since the epoch. */
   at: number;
   /** When its reader read it, or absent while it is unread. */
@@ -199,6 +200,8 @@ export interface PushPayload {
   unread: number;
   /** For `kind: "call"`: only what ringing needs (RTC-056). */
   call?: { id: string; state: "ringing" | "stopped"; expiresAt?: number; video?: boolean; caller?: { id: string; name: string } };
+  /** The recipient's own agent; image is its publicly fetchable static drawing when the workspace has an HTTPS origin. */
+  personalAgent?: NonNullable<NotificationView["personalAgent"]> & { image?: string };
 }
 
 const notificationData = (properties: Record<string, JsonSchema>, required: string[]): JsonSchema & { type: "object" } => ({ type: "object", required, properties });

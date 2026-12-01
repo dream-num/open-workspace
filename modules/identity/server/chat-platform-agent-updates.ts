@@ -1,4 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
+import { agentArtworkUrl } from "@open-workspace/core/agent-face";
+import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { ChatPlatformConnector, PlatformMention, PlatformRequest, PlatformSent } from "@open-workspace/core/chat-platform";
 import { platformTaskPage } from "@open-workspace/core/chat-platform-runs";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -18,6 +20,7 @@ import chinese from "./messages.zh-CN.ts";
 const noModel: AgentRunStartReason = "no_model";
 
 type Notice = { state: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled" | "no_model" | "private" } | { answer: string } | { privately: string };
+const poses = { queued: "thinking", running: "working", waiting: "waiting", done: "done", failed: "blocked", cancelled: "idle", no_model: "blocked", private: "done" } as const;
 
 interface Progress {
   pending: Notice[];
@@ -54,23 +57,25 @@ function ownContext({ delegation: _delegation, ...person }: ExecutionContext): E
 
 export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRun, tasks: Tasks, store: ChatPlatformRepository,
   grants: PlatformGrantRepository, now: () => number, installation: string, connector: ChatPlatformConnector, mention: PlatformMention, workspaceUrl: string | undefined,
-  waitLimitMs: number, agents?: Pick<AgentAccounts, "forPerson">) {
+  waitLimitMs: number, agents?: Pick<AgentAccounts, "forPerson">, identity?: InsideAgentFeed["identity"]) {
   const { context, signal, task } = run;
-  const target = { conversation: mention.conversation, thread: mention.thread };
   const locale = context.localization?.uiLocale === "zh-CN" ? "zh-CN" : "en-US";
   const catalog = locale === "zh-CN" ? chinese : english;
   await loadMessageRuntime();
   const progress: Progress = run.checkpoint as Progress ?? { pending: [] };
 
   async function build(notice: Notice): Promise<PlatformRequest> {
-    if ("answer" in notice) return platformAnswerRequest(connector, { ...target, text: notice.answer }, workspaceUrl);
-    const privateReply = "privately" in notice || notice.state === "no_model";
+    const privateReply = "privately" in notice || ("state" in notice && notice.state === "no_model");
     if (privateReply && !connector.supports.privateReplies) return { kind: "unsupported", feature: "privateReplies" };
-    if (!privateReply && !connector.supports.states) return { kind: "unsupported", feature: "states" };
-    // An unsigned shared thread may name another member. Only a message addressed to that member alone may use their profile there.
-    const mayName = connector.speakerSigned || privateReply || connector.ownConversation?.(mention);
-    const account = mayName ? await agents?.forPerson(context.workspace, context.actor.id) : undefined;
-    const name = account?.active ? account.name : undefined;
+    if ("state" in notice && !privateReply && !connector.supports.states) return { kind: "unsupported", feature: "states" };
+    const alone = privateReply || (connector.speakerSigned && mention.directMessage) || connector.ownConversation?.(mention);
+    const account = alone ? await agents?.forPerson(context.workspace, context.actor.id) : undefined;
+    const current = account?.active ? await identity?.(context.workspace, context.actor.id) : undefined;
+    const profile = current?.id === account?.id ? current : undefined;
+    const name = profile?.name ?? (account?.active ? account.name : undefined);
+    const image = profile?.face && agentArtworkUrl(workspaceUrl, profile.face, "state" in notice ? poses[notice.state] : "done");
+    const target = { conversation: mention.conversation, thread: mention.thread, ...(name && { personalAgent: { name, ...(image && { image }) } }) };
+    if ("answer" in notice) return platformAnswerRequest(connector, { ...target, text: notice.answer }, workspaceUrl);
     const params = { agent: name ?? catalog["identity.platformAgent.defaultName"], named: name ? "yes" : "no" };
     let url = "";
     if ("privately" in notice || notice.state === "waiting") {

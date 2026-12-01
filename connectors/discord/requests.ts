@@ -33,8 +33,13 @@ function content(text: string, links: PlatformAnswer["links"] = []) {
   return within(text, Math.max(1, contentLimit - tail.length)) + tail;
 }
 
+function messageContent(target: PlatformReplyTarget, text: string, links?: PlatformAnswer["links"]) {
+  return { content: content(text, links), allowed_mentions: quiet,
+    ...(target.personalAgent && { embeds: [{ author: { name: target.personalAgent.name, icon_url: target.personalAgent.image } }] }) };
+}
+
 function message(target: PlatformReplyTarget, text: string, messageId?: string, links?: PlatformAnswer["links"]): Request {
-  const body = { content: content(text, links), allowed_mentions: quiet };
+  const body = messageContent(target, text, links);
   if (messageId !== undefined) return request("PATCH", `/channels/${segment(target.conversation)}/messages/${segment(messageId)}`, body);
   // A reply to the message that asked, in its channel or thread; sent as a plain message if that one was removed.
   return request("POST", `/channels/${segment(target.conversation)}/messages`,
@@ -44,8 +49,8 @@ function message(target: PlatformReplyTarget, text: string, messageId?: string, 
 export const discordRequests = {
   identify: () => request("GET", "/users/@me"),
   /** A message to the speaker alone: the conversation with them is opened first, and the message is sent there (`next`). */
-  private: (_target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string) =>
-    request("POST", "/users/@me/channels", { recipient_id: speaker.user }, JSON.stringify({ content: content(text), allowed_mentions: quiet })),
+  private: (target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string) =>
+    request("POST", "/users/@me/channels", { recipient_id: speaker.user }, JSON.stringify(messageContent(target, text))),
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
     if (reply.files?.length) return { kind: "unsupported", feature: "files" };
     for (const link of reply.links ?? []) {

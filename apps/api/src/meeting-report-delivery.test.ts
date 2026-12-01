@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { FlowRunView } from "@open-workspace/automation-server/flows";
 import type { NotificationView } from "@open-workspace/core/notification";
+import { authorizationDetailType } from "@open-workspace/core/grant";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -91,6 +93,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   const activation = { id: delivery.id, revision: delivery.draftRevision };
   assert.equal((await app.capability("automation.flow.turnon", activation, ada)).status, 403);
   const live = await ok("automation.flow.turnon", { ...activation, serviceAccount: account.id, taskOwner: "bob" });
+  const custom = structuredClone(mailTemplate.definition);
+  custom.do[1].send.with.subject = "A custom workflow subject";
+  const edited = await ok("automation.flow.update", { id: delivery.id, expectedRevision: delivery.draftRevision, definition: custom });
+  for (const user of ["bob", "grace"]) await ok("drive.access.grant", { id: delivery.id, subject: { kind: "user", id: user }, role: "viewer" });
+  assert.deepEqual((await ok("automation.flow.get", { id: delivery.id }, bob)).reportDelivery, { senders: [sender], reviewer: { id: "bob", name: "bob" } });
 
   await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", toolCalls: [{ name: "give_answer", arguments: { text: "# Weekly report\nThe forecast review moved to noon." } }] });
   await script("gpt-4.1", { promptIncludes: "Prepare a private editable draft for", text: "The report is ready for review." });
@@ -123,7 +130,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   const pendingMail = async () => (await ok("workspace.request.list", { role: "decider" }, bob)).filter((request: { capability?: string }) => request.capability === "mail.message.send");
   assert.deepEqual(await pendingMail(), []);
   assert.deepEqual(await received(), []);
-  const start = async (report = reviewedLink) => (await ok("automation.flow.run", { id: delivery.id, mode: "live", input: { report, sender, recipient, subject } })).run as string;
+  const legacy = { id: delivery.id, mode: "live", input: { report: reviewedLink, sender, recipient, subject } };
+  const proposal = { id: delivery.id, mode: "live", reportProposal: { service: account.id, revision: live.activeRevision }, input: { report: reviewedLink, sender, recipient, subject } };
   async function deliveryState(id: string, state: string, previous?: string) {
     const deadline = Date.now() + 30_000;
     for (;;) {
@@ -145,17 +153,30 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
     return request;
   }
   const decide = (id: string, decision: "approve" | "decline", who: typeof ada) => ok("workspace.request.decide", { id, decision }, who);
-  const unshared = await start();
-  await deliveryState(unshared, "failed");
+  assert.equal((await app.capability("automation.flow.run", legacy, ada)).status, 403);
+  assert.equal((await app.capability("automation.flow.run", proposal, bob)).status, 403);
   assert.deepEqual(await received(), []);
   await ok("drive.access.grant", { ...file, subject: { kind: "user", id: account.id }, role: "viewer" }, bob);
+  await ok("drive.access.grant", { ...file, subject: { kind: "user", id: "grace" }, role: "viewer" }, bob);
+  const reader = await app.app("Bob's report reader", bob, { items: [
+    { type: authorizationDetailType, actions: ["run_once"], resource: { kind: "automation.flow", id: delivery.id } },
+    { type: authorizationDetailType, actions: ["read"], resource: { kind: "drive.file", id: file.id } },
+  ] });
+  const http = await app.capability("automation.flow.run", proposal, reader.headers);
+  assert.equal(http.status, 403);
+  const mcp = (await app.mcp("tools/call", { name: "automation_flow_run", arguments: proposal }, reader.headers)).body.result;
+  assert.equal(mcp.isError, true);
+  assert.match(mcp.structuredContent.message, /employee must release/);
+  assert.equal((await app.capability("automation.flow.run", proposal, grace)).status, 403);
+  assert.equal((await app.capability("automation.flow.run", { ...proposal, input: { ...proposal.input, sender: recipient } }, bob)).status, 403);
+  assert.equal((await app.capability("automation.flow.run", { ...proposal, reportProposal: { ...proposal.reportProposal, revision: live.activeRevision + 1 } }, bob)).status, 412);
   await tick(); await tasks.idle();
-  assert.equal((await ok("automation.flow.get", { id: delivery.id })).lastRun.id, unshared);
+  assert.equal((await ok("automation.flow.get", { id: delivery.id })).lastRun, undefined);
   assert.deepEqual(await pendingMail(), []);
   assert.deepEqual(await received(), []);
-  await deliveryState(await start("/d/" + file.id), "failed");
+  assert.equal((await app.capability("automation.flow.run", { ...legacy, input: { ...legacy.input, report: "/d/" + file.id } }, bob)).status, 400);
   const reassign = async (taskOwner: string | null, expectedVersion: number) => ok("automation.flow.taskowner.set", { id: delivery.id, serviceAccount: account.id, taskOwner, expectedVersion });
-  const changed = await start();
+  const changed = (await ok("automation.flow.run", proposal, bob)).run;
   const old = await requestFor(changed, bob);
   await decide(old, "approve", bob);
   const reassigned = await reassign("grace", live.service.taskOwnerVersion);
@@ -165,19 +186,23 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   await decide(fresh, "decline", grace);
   await deliveryState(changed, "failed");
   const vacant = await reassign(null, reassigned.service.taskOwnerVersion);
-  const unassigned = await start();
+  const unassigned = (await ok("automation.flow.run", legacy, bob)).run;
   const adminDecision = await requestFor(unassigned, ada);
   assert.equal((await app.capability("workspace.request.decide", { id: adminDecision, decision: "approve" }, grace)).status, 404);
   await decide(adminDecision, "decline", ada);
   await deliveryState(unassigned, "failed");
   await reassign("bob", vacant.service.taskOwnerVersion);
-  const first = await start();
+  const keyed = { ...bob, "idempotency-key": "bob-requests-accepted-report" };
+  const first = (await ok("automation.flow.run", proposal, keyed)).run;
+  assert.equal((await ok("automation.flow.run", proposal, keyed)).run, first);
   const approved = await requestFor(first, bob);
   // The reviewer changes have been exercised. Resume the worker for the employee's queued Office edit.
   tasks.start();
+  await ok("admin.setting.change", { key: "automation.pauseAfterFailedRuns", value: 1, expectedVersion: 0 });
   await ok("office.doc.write", { ...file, mode: "append", text: "New figures that Bob has not accepted." }, bob);
-  const stale = await deliveryState(await start(), "failed");
+  const stale = await deliveryState((await ok("automation.flow.run", proposal, bob)).run, "failed");
   assert.match(stale.error?.message ?? "", /changed since it was reviewed/);
+  assert.equal((await ok("automation.flow.get", { id: delivery.id }, bob)).enabled, true);
   assert.deepEqual((await pendingMail()).map((request: { id: string }) => request.id), [approved]);
   assert.equal((await ok("workspace.request.get", { id: approved }, bob)).input.text.trim(), acceptedText.trim());
   assert.deepEqual(await received(), []);
@@ -189,7 +214,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   const thread = await ok("mail.thread.get", { mailbox: recipient, message: message.id }, grace);
   assert.deepEqual([message.from, thread.messages[0].to, thread.messages[0].text.trim()], [sender, [recipient], acceptedText.trim()]);
 
+  const nextText: string = JSON.parse(await ok("office.doc.read", file, bob));
+  const reportLink = "/d/" + file.id + "?review=" + createHash("sha256").update(nextText).digest("hex");
+  const next = await ok("automation.flow.run", { ...proposal, input: { ...proposal.input, report: reportLink } }, bob);
+  const nextRequest = (await deliveryState(next.run, "waiting")).steps.at(-1)?.awaiting?.request;
+  assert.ok(nextRequest);
+  assert.equal((await ok("workspace.request.get", { id: nextRequest }, bob)).input.text.trim(), nextText.trim());
+  await decide(nextRequest, "decline", bob);
+  await deliveryState(next.run, "failed");
+  assert.equal((await ok("automation.flow.get", { id: delivery.id }, bob)).enabled, true);
   assert.equal((await received()).length, 1);
   const audit = await ok("admin.audit.list", { capability: "mail.message.send" }) as { outcome: string; actor: { id: string }; operation?: { confirmedBy?: string } }[];
   assert.deepEqual(audit.filter(entry => entry.outcome === "done").map(entry => [entry.actor.id, entry.operation?.confirmedBy]), [[account.id, approved]]);
+  await ok("automation.flow.turnon", { id: delivery.id, revision: edited.draftRevision, serviceAccount: account.id, taskOwner: "bob" });
+  assert.equal((await ok("automation.flow.get", { id: delivery.id }, bob)).reportDelivery, undefined);
+  assert.equal((await app.capability("automation.flow.run", { ...proposal, reportProposal: { service: account.id, revision: edited.draftRevision } }, bob)).status, 412);
 });

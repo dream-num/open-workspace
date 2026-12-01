@@ -160,7 +160,7 @@ export async function startPushServices({ port = 0, apnsPort = 0 } = {}) {
         if (next?.gone) return json(response, 404, { error: { status: "NOT_FOUND", details: [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "UNREGISTERED" }] } });
         if (next?.busy) return busy(next);
         received({
-          service: "fcm", token: message.token, title: message.notification?.title ?? "", body: message.notification?.body, payload: parsed(message.data?.ow),
+          service: "fcm", token: message.token, title: message.notification?.title ?? "", body: message.notification?.body, image: message.notification?.image, payload: parsed(message.data?.ow),
           silent: !message.notification, priority: message.android?.priority, ttl: message.android?.ttl, collapse: message.android?.collapse_key,
         });
         return json(response, 200, { name: `projects/${credentials.fcm.project}/messages/${secret()}` });

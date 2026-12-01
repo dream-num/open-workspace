@@ -89,6 +89,13 @@ export function taskOwners(repository: AutomationRepository, memberships?: Membe
       return flow ? (await effective(flow))?.approvers ?? [] : [];
     },
   };
-  return { appointable, effective, managers, forRun, inputForReview, affected };
+  async function reportReviewer(flow: DocumentFlow) {
+    const review = await effective(flow);
+    if (!review?.approvers.length) return;
+    if (!review.owner) return {};
+    const [person] = await memberships!.people(flow.workspace, [review.owner]);
+    return { reviewer: { id: review.owner, name: person?.name ?? review.owner } };
+  }
+  return { appointable, effective, managers, forRun, inputForReview, affected, reportReviewer };
 }
 export type TaskOwners = ReturnType<typeof taskOwners>;

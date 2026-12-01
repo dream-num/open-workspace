@@ -32,6 +32,20 @@ function MeetingAttachment({ id }: { id: string }) {
     : <span>{t(code === undefined ? "calendar.meetingLoading" : "calendar.meetingUnavailable")}</span>;
 }
 
+function PersonalBrief({ occurrence }: { occurrence: Occurrence }) {
+  const t = useT();
+  const { event, recurrenceId, start } = occurrence;
+  const [file, setFile] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    void callCapability<{ file?: string }>("copilot.meetingprep.get", { event, recurrenceId, start })
+      .then(answer => { if (active) setFile(answer.file); }, () => {});
+    return () => { active = false; };
+  }, [event, recurrenceId, start]);
+  return file ? <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
+    <a href={`#/file/${encodeURIComponent(file)}`}>{t("calendar.privateMeetingBrief")}</a></div> : null;
+}
+
 export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onDeleted }: {
   occurrence: Occurrence; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
 }) {
@@ -85,6 +99,7 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
         {occurrence.applied && occurrence.applied !== "exact" && <p className="cal-muted">{t(`calendar.applied.${occurrence.applied}`)}</p>}
       </div>
     </div>
+    {!occurrence.hidden && <PersonalBrief key={occurrence.id} occurrence={occurrence}/>}
     {event?.location && <div className="cal-details-row"><Building size={20} aria-hidden/><span>{event.location}</span></div>}
     {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
     {guests.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>

@@ -37,6 +37,12 @@ test("a state without a thread starts the conversation's next message, and a lat
 });
 
 test("a private reply opens the speaker's personal chat with the bot by their Entra object id, then sends the message to it", () => {
+  const agent = { name: "Clover", image: "https://workspace.example.test/rocket.png" };
+  const marked = connector.private({ conversation, personalAgent: agent }, { platform: "teams", workspace: tenantId, user: speaker }, "Done");
+  assert.ok(marked.kind === "request" && marked.pending);
+  const blocks = JSON.parse(marked.pending).activity.attachments[0].content.body;
+  assert.deepEqual(blocks[0], { type: "Image", url: agent.image, altText: agent.name, size: "Small" });
+  assert.equal(blocks[1].inlines[0].text, agent.name);
   const first = connector.private({ conversation }, { platform: "teams", workspace: tenantId, user: speaker }, "Link your account");
   assert.ok(first.kind === "request");
   assert.deepEqual([first.method, first.url], ["POST", "https://smba.trafficmanager.net/amer/v3/conversations"]);

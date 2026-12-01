@@ -6,7 +6,7 @@ import { copilotScenario } from "./copilot-testing.ts";
 import { accountsServer } from "./testing.ts";
 
 copilotScenario("the inbox resolves its agent after a rename, including old requests, without attributing another sender's work to it", async (context, db) => {
-  const { capability, database, person } = await accountsServer(context, { ...db,
+  const { capability, database, person, server } = await accountsServer(context, { ...db,
     WORKSPACE_MODULES: "files,drive,admin,organization,authorization,localization,calendar,todos,models,copilot,notifications" });
   const bob = await person("bob", "owner");
   const grace = await person("grace", "member");
@@ -44,14 +44,23 @@ copilotScenario("the inbox resolves its agent after a rename, including old requ
     title: { id: "todos.notify.assigned", params: { actor: { person: "grace" }, title: "Report" } } });
   await inbox("chat", { app: "chat", category: "message", key: "chat:human", actor: { id: "grace", name: agent.name }, title: { id: "notifications.test.title" } });
 
-  const name = "Juniper";
-  await read("copilot.agent.update", { expectedVersion: agent.version, name });
+  const name = "Juniper", face = { shape: "mug", color: "#a14ed1", eyes: "#122334" };
+  await read("copilot.agent.update", { expectedVersion: agent.version, name, face });
   const page = await read<NotificationPage>("notifications.notification.list", { limit: 25 });
   const notice = (id: string) => page.notifications.find(row => row.id === id)!;
   for (const [id, state] of [["own", "waiting"], ["recorded", "waiting"], ["draft", "waiting"], ["due", "waiting"], ["work", "done"], ["failed", "blocked"]]) {
-    assert.deepEqual(notice(id).personalAgent, { id: agent.id, name, state }, id);
+    assert.deepEqual(notice(id).personalAgent, { id: agent.id, name, face, state }, id);
   }
   assert.equal(notice("own").title, "Juniper asks you to confirm an act");
+  const image = (color: string) => server.app.inject({ method: "GET", url: "/workspace-api/agent-faces/v1/mug/" + color + "/122334/waiting.png" });
+  const still = await image("a14ed1");
+  assert.equal(still.statusCode, 200);
+  assert.equal(still.headers["content-type"], "image/png");
+  assert.deepEqual([...still.rawPayload.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.deepEqual([still.rawPayload.readUInt32BE(16), still.rawPayload.readUInt32BE(20)], [96, 96]);
+  assert.deepEqual((await image("a14ed1")).rawPayload, still.rawPayload);
+  assert.notDeepEqual((await image("ff0011")).rawPayload, still.rawPayload);
+  assert.equal((await image("bob")).statusCode, 400);
   assert.equal(notice("failed").title, "Juniper could not read Budget");
   for (const id of ["other", "company", "foreign", "assigned", "chat"]) assert.equal(notice(id).personalAgent, undefined, id);
   assert.equal(notice("company").title, agent.name + " asks you to confirm an act");

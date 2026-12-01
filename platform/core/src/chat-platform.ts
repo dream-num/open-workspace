@@ -67,6 +67,8 @@ export interface PlatformReplyTarget {
   conversation: string;
   thread?: string;
   directMessage?: boolean;
+  /** In a recipient-only message, this identifies the person's agent within the installing app's message. */
+  personalAgent?: { name: string; image?: string };
 }
 
 export interface PlatformAnswer extends PlatformReplyTarget {
@@ -286,7 +288,7 @@ export const platformEventSchema: JsonSchema = {
 };
 const features = { identify: flag, privateReplies: flag, threads: flag, editAnswer: flag, states: flag, directMessages: flag, files: flag, links: flag } satisfies Record<keyof PlatformSupport, JsonSchema>;
 export const platformSupportSchema = object(features);
-const target = { conversation: id, thread: id, directMessage: flag };
+const target = { conversation: id, thread: id, directMessage: flag, personalAgent: object({ name: id, image: id }, ["name"]) };
 export const platformReplyTargetSchema = object(target, ["conversation"]);
 export const platformAnswerLinksSchema = { type: "array", items: object({ text, url: id }) };
 export const platformAnswerSchema = object({ ...target, text, links: platformAnswerLinksSchema, files: { type: "array", items: id } }, ["conversation", "text"]);

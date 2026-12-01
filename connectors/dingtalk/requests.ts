@@ -72,7 +72,7 @@ export function dingtalkRequests(robotCode?: string) {
       if (reply.thread !== undefined) return { kind: "unsupported", feature: "threads" };
       if (reply.files?.length) return { kind: "unsupported", feature: "files" };
       if (reply.links?.length) return { kind: "unsupported", feature: "links" };
-      return message(reply, reply.text);
+      return message(reply, reply.personalAgent ? reply.personalAgent.name + "\n" + reply.text : reply.text);
     },
 
     /** Each state is a message of its own, since a robot's message cannot be changed. */

@@ -31,6 +31,10 @@ function linkCards(links: PlatformAnswer["links"] = []) {
   return [{ cardId: "links", card: { sections: [{ widgets: [{ buttonList: { buttons } }] }] } }];
 }
 
+function authorCard(agent: PlatformReplyTarget["personalAgent"]) {
+  return agent ? [{ cardId: "agent", card: { header: { title: agent.name, ...(agent.image && { imageUrl: agent.image, imageAltText: agent.name }) } } }] : [];
+}
+
 /** `spaces.messages.create` in the space, replying in the thread where there is one: the thread's name and the option to start one when it is gone. */
 function create(space: string, thread: string | undefined, body: Record<string, unknown>): Sendable {
   const query = thread === undefined ? "" : "?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD";
@@ -48,7 +52,7 @@ function placed(target: PlatformReplyTarget): { space: string; thread?: string }
 function message(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"], messageId?: string): PlatformRequest {
   const at = placed(target);
   if (!at) return { kind: "unsupported", feature: target?.thread === undefined ? "states" : "threads" };
-  const cardsV2 = linkCards(links);
+  const cardsV2 = [...authorCard(target.personalAgent), ...linkCards(links)];
   if (messageId !== undefined) {
     // `spaces.messages.patch` changes a message the app made: its text, and its buttons, which an earlier state did not have.
     if (!within(at.space, "messages", messageId)) return { kind: "unsupported", feature: "editAnswer" };
@@ -114,7 +118,8 @@ export function googleChatRequests(now: () => number = Date.now) {
     private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
       const at = placed(target);
       if (!at || speaker?.platform !== googleChatPlatform || !userName.test(speaker.user)) return { kind: "unsupported", feature: "privateReplies" };
-      return create(at.space, at.thread, { text: plain(text), ...chatSyntax, privateMessageViewer: { name: speaker.user } });
+      return create(at.space, at.thread, { text: plain(text), ...chatSyntax, privateMessageViewer: { name: speaker.user },
+        ...(target.personalAgent && { cardsV2: authorCard(target.personalAgent) }) });
     },
 
     /** `spaces.members.get` for the speaker in the space, as the app. */

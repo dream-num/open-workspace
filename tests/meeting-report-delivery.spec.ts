@@ -29,6 +29,8 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect.poll(async () => (await session(bob))?.workspace?.id).toBe("default");
     const user = (await session(bob)).user.id;
     const { account } = await call(page, "identity.serviceaccount.create", { name: "Operations", responsible: user, purpose: "Send approved reports" });
+    const face = { shape: "sprout", color: "#1fbf68", eyes: "#202124" };
+    await call(page, "identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, agentProfile: { face, persona: "precise" } });
     const sender = "alice@openworkspace.test", recipient = "bob@openworkspace.test", subject = "Weekly report for review";
     for (const [key, value] of [["mode", "test"], ["url", mail.url], ["secret", mail.secret]]) {
       await call(page, "admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 });
@@ -62,15 +64,18 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect(share.getByRole("status")).toHaveText("Operations can now read the selected report.");
     const reviewedLink = await share.getByLabel("Reviewed version link for the sender").inputValue();
     expect(reviewedLink).toMatch(/\?review=[a-f0-9]{64}$/);
-    await share.getByRole("button", { name: "Done" }).click();
-    await page.goto(site.origin + "/#/flows/mine");
-    await page.getByRole("button", { name: "Run " + title, exact: true }).click();
-    const form = page.getByRole("form", { name: "Run " + title });
-    for (const [field, value] of [["report", reviewedLink], ["sender", sender], ["recipient", recipient], ["subject", subject]]) {
-      await form.getByLabel(field + " *").fill(value);
-    }
-    await form.getByRole("button", { name: "Run", exact: true }).click();
-    await expect(page).toHaveURL(/#\/flows\/r\//);
+    await bob.goto(site.origin + "/#/flows/report/" + report.id + "/" + new URL(reviewedLink).searchParams.get("review"));
+    await expect(share.getByLabel("Report to share")).toBeDisabled();
+    await expect(share.getByText("The checked number is 47.", { exact: true })).toBeVisible();
+    await share.getByRole("button", { name: "Confirm this version and give viewer access" }).click();
+    await expect(share.getByLabel("From", { exact: true })).toHaveValue(sender);
+    await expect(share.getByText("Bob will review the recipient and message before sending.")).toBeVisible();
+    await share.getByLabel("To", { exact: true }).fill(recipient);
+    await share.getByLabel("Subject", { exact: true }).fill(subject);
+    await expect(share.locator("[data-shape]")).toHaveAttribute("data-shape", face.shape);
+    await info.attach("employee-requests-report-delivery", { body: await share.screenshot(), contentType: "image/png" });
+    await share.getByRole("button", { name: "Request delivery" }).click();
+    await expect(bob).toHaveURL(/#\/flows\/r\//);
     await page.goto(site.origin + "/#/flows/activity");
     const activity = page.getByRole("row").filter({ hasText: title });
     await expect(activity).toContainText(/waiting/i, { timeout: 15000 });
@@ -93,6 +98,9 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
     await expect(bob.getByText(sender, { exact: true })).toBeVisible();
     await expect(bob.getByRole("heading", { name: subject, exact: true })).toBeVisible();
+    const reviewerFace = bob.getByRole("img", { name: "Operations" });
+    await expect(reviewerFace).toHaveAttribute("data-shape", face.shape);
+    await expect(reviewerFace).toHaveAttribute("data-state", "waiting");
     await expect(bob.getByText("The checked number is 47.", { exact: true })).toBeVisible();
     await info.attach("report-delivery-review", { body: await bob.screenshot({ fullPage: true }), contentType: "image/png" });
     await bob.getByRole("button", { name: "Approve sending to " + recipient, exact: true }).click();
@@ -101,7 +109,7 @@ test("an employee shares a report with the named organization agent and reviews 
     const thread = await call(bob, "mail.thread.get", { mailbox: recipient, message: (await delivered())[0].id });
     expect(thread.messages[0].text.trim()).toBe("The checked number is 47.");
     await expect(activity).toContainText(/completed|done/i, { timeout: 15000 });
-    await call(page, "automation.flow.run", { id, mode: "live", input: { report: reviewedLink, sender, recipient, subject } });
+    await call(bob, "automation.flow.run", { id, mode: "live", input: { report: reviewedLink, sender, recipient, subject } });
     await expect.poll(approval).toBeTruthy();
     await bob.goto(site.origin + (await approval()).link);
     await expect(bob.getByText(subject, { exact: true })).toBeVisible();

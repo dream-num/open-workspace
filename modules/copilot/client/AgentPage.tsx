@@ -79,6 +79,26 @@ function ApprovalRule() {
 
 const PrivateConversation = lazy(() => import("./PrivateConversation"));
 
+function MeetingPreparation() {
+  const t = useT();
+  type Setting = { enabled: boolean; allowed: boolean; version: number };
+  const [setting, setSetting] = useState<Setting>();
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState("");
+  useEffect(() => { void callCapability<Setting>("copilot.meetingprep.settings").then(setSetting, () => {}); }, []);
+  if (!setting) return null;
+  async function choose(enabled: boolean) {
+    setSaving(true); setProblem("");
+    try { setSetting(await callCapability<Setting>("copilot.meetingprep.configure", { enabled, expectedVersion: setting!.version })); }
+    catch (error) { setProblem(error instanceof Error ? error.message : String(error)); }
+    finally { setSaving(false); }
+  }
+  return <div><label className="ag-check"><input type="checkbox" checked={setting.enabled} disabled={saving || !setting.allowed && !setting.enabled}
+    onChange={event => void choose(event.target.checked)}/>{t("copilot.work.prepareMeetings")}</label>
+    {!setting.allowed && <p className="ag-detail">{t("copilot.work.preparationDisabled")}</p>}
+    {problem && <p className="cp-error" role="alert">{problem}</p>}</div>;
+}
+
 export default function AgentPage(props: AppPageProps) {
   return props.route.split("?")[0] === "/chat/agent" ? <PrivateConversation/> : <WorkPage {...props}/>;
 }
@@ -177,6 +197,7 @@ function WorkPage({ app }: AppPageProps) {
           <p className="ag-text">{t(status.hours.source === "calendar" ? "copilot.work.hoursCalendar" : "copilot.work.hoursDefault", {
             hours: status.hours.hours.map((segment) => `${segment.start}–${segment.end}`).join(", "), zone: status.hours.timeZone,
           })}</p>
+          <MeetingPreparation/>
           <ApprovalRule/>
           <a className="ag-link" href="#/copilot">{t("copilot.work.settings")}</a>
         </section>

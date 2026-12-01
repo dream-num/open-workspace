@@ -21,8 +21,10 @@ test("only an addressed final from the employee's meeting microphone creates a p
   const media = serveMedia({ service: createMediaService({ engine, nodeId: "desktop-test" }), secret });
   const mediaPort = await media.listen(0, "127.0.0.1");
   t.after(() => media.close());
+  const webRoot = process.env.WORKSPACE_WEB_ROOT;
   const app = await accountsServer(t, {
     WORKSPACE_URL: pageUrl, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "150",
+    ...(webRoot && { WORKSPACE_WEB_ROOT: webRoot }),
     WORKSPACE_MODULES: "files,drive,office,organization,authorization,localization,admin,models,copilot,calendar,rtc,meet,chat",
     WORKSPACE_RTC_MEDIA_URL: "http://127.0.0.1:" + mediaPort, WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"),
   });
@@ -63,10 +65,10 @@ test("only an addressed final from the employee's meeting microphone creates a p
   await call("copilot.policy.update", { key: "copilot.agentWriteActions", value: "ask", expectedVersion: 0 });
   const { session } = await call("copilot.agent.conversation.get", { includeNotices: false });
   const { meeting } = await call("meet.meeting.create");
-  process.env.WORKSPACE_SERVER = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
-  const dependencies = await realpath("node_modules/.pnpm");
-  const client = await createServer({ server: { host: "127.0.0.1", port, strictPort: true, fs: { allow: [process.cwd(), dependencies] } }, logLevel: "error" });
-  await client.listen();
+  process.env.WORKSPACE_SERVER = await app.server.app.listen({ host: "127.0.0.1", port: webRoot ? port : 0 });
+  const client = webRoot ? undefined : await createServer({ server: { host: "127.0.0.1", port, strictPort: true,
+    fs: { allow: [process.cwd(), await realpath("node_modules/.pnpm")] } }, logLevel: "error" });
+  await client?.listen();
   const browser = await chromium.launch({ channel: "chrome", args: ["--autoplay-policy=no-user-gesture-required"] });
   try {
     const context = await browser.newContext({ locale: "en-US", viewport: { width: 1440, height: 900 } });
@@ -191,6 +193,6 @@ test("only an addressed final from the employee's meeting microphone creates a p
     assert.deepEqual(await microphone.tracks(), ["ended"]);
   } finally {
     await browser.close();
-    await client.close();
+    await client?.close();
   }
 });

@@ -47,6 +47,8 @@ export interface AccessProvider {
    * resource's rules let nobody grant it.
    */
   route(context: ExecutionContext, resource: { type: string; id: string }, action: string): Promise<{ route: RequestRoute; name?: string; payload?: unknown } | undefined>;
+  /** Holds the current resource authority and its grants through the request's decision. */
+  withDecision?<T>(request: RequestRecord, decider: ExecutionContext, decision: "approve" | "decline", change: () => Promise<T>): Promise<T>;
   /** Gives what was asked, as the decider, by the resource's own sharing. A refusal leaves the request waiting. */
   approve(request: RequestRecord, decider: ExecutionContext): Promise<void>;
 }
@@ -91,6 +93,7 @@ export interface Requests {
   registerAccess(provider: AccessProvider): void;
   /** This capability requires its displayable input to be available before a person can approve it. */
   registerReviewInput(capability: string, project: (input: Record<string, unknown>) => Record<string, unknown> | undefined): void;
+  requiresReviewInput(capability: string): boolean;
   /** Told of every request made, passed on and ended, after it is kept. A failure to tell fails nothing. */
   listen(listener: (news: RequestNews) => Promise<void>): void;
   /** Makes a request as the context's actor, or answers the waiting one with the same key. A task that asks waits for it. */
@@ -184,7 +187,7 @@ export const refOf = (request: Pick<RequestRecord, "id" | "state" | "expiresAt">
  * A waiting request says where to decide it; one that ended says how, so that a task waiting for it fails with the reason.
  */
 export function refusalWith(request: RequestRecord, resolution: Resolution, because: string): WorkspaceError {
-  const detail = { resolution, request: { ...refOf(request) } } as const;
+  const detail = { resolution, request: { ...refOf(request), kind: request.kind } } as const;
   if (request.state === "waiting") {
     return new WorkspaceError("forbidden", `${because ? `${because} ` : ""}Request ${request.id} waits for a decision.`.trim(), {
       detail, hint: "Have it decided at the request's link, then make the same call again with the same input: it runs once.", retryable: true,
@@ -253,11 +256,12 @@ export function createRequests(options: RequestsOptions): Requests {
     return inPerson(context) && !context.flowStep && !context.taskId && context.channel !== "automation" && current.approvers.includes(context.actor.id);
   }
 
+  /** Deciding is its person's own act, signed in: never an app's, an agent's or a flow's (AGP-033, AGP-035). */
+  const inPerson = (context: ExecutionContext) => context.actor.kind === "person" && !context.delegation && !context.actor.agent;
+
   /** The deciders the caller is now: themselves, the administrators when they are one, and what they manage. */
   async function keysOf(context: ExecutionContext): Promise<string[]> {
-    // Only a person decides: a service account, an agent's own account and the workspace itself are never asked. Nor
-    // is an app acting for a person, or a task's credential: what their person may decide is not theirs to read.
-    if (context.actor.kind !== "person" || context.delegation) return [];
+    if (!inPerson(context)) return [];
     const keys = [deciderKey({ kind: "person", id: context.actor.id })];
     if (administers(context.role) || context.scopes.includes("admin")) keys.push(deciderKey({ kind: "administrators" }));
     for (const provider of managers.values()) {
@@ -265,8 +269,6 @@ export function createRequests(options: RequestsOptions): Requests {
     }
     return keys;
   }
-  /** Deciding is its person's own act, signed in: never an app's, an agent's or a flow's (AGP-033, AGP-035). */
-  const inPerson = (context: ExecutionContext) => context.actor.kind === "person" && !context.delegation && !context.actor.agent;
 
   /**
    * Whether the request is the context's own asking for something only someone else may give: access it lacks, or an
@@ -308,7 +310,7 @@ export function createRequests(options: RequestsOptions): Requests {
     && (!context.delegation || request.app?.client === context.delegation.client)
     && (!context.actor.agent || request.app?.client === agentClient(context.actor.agent.id));
   const sees = (request: RequestRecord, keys: string[], context: ExecutionContext) => request.workspace === context.workspace
-    && (askedBy(request, context) || (!context.delegation && request.decidedBy?.id === context.actor.id)
+    && (askedBy(request, context) || (inPerson(context) && request.decidedBy?.id === context.actor.id)
       || (request.state === "waiting" && decidersNow(request).some((key) => keys.includes(key))));
   const unknown = () => new WorkspaceError("not_found", "There is no such request of yours, or to decide.");
   /**
@@ -420,6 +422,7 @@ export function createRequests(options: RequestsOptions): Requests {
       if (accesses.has(provider.type)) throw new Error(`Two modules answer requests for access to ${provider.type}.`);
       accesses.set(provider.type, provider);
     },
+    requiresReviewInput: capability => reviewInputs.has(capability),
     registerReviewInput(capability, project) {
       if (reviewInputs.has(capability)) throw new Error(`Two modules provide the approval preview for ${capability}.`);
       reviewInputs.set(capability, project);
@@ -485,6 +488,10 @@ export function createRequests(options: RequestsOptions): Requests {
       if (run) principal = `flow:${JSON.stringify(policyException ? [context.actor.id, run, policyException] : [context.actor.id, run])}`;
       else if (kind === "exception" && context.actor.kind === "service" && context.flowStep?.organizationReviewRun) {
         principal = `flow-exception:${JSON.stringify([context.flowStep.organizationReviewRun, ruling.rule.level, ruling.rule.key, ruling.exception?.administrator ?? null])}`;
+      } else if (policyException) {
+        principal = `confirmation-with-exception:${policyException}`;
+      } else if (kind === "exception" && reviewInputs.has(definition.id)) {
+        principal = `policy-exception:${JSON.stringify([ruling.rule.level, ruling.rule.key, ruling.exception?.administrator ?? null])}`;
       }
       const key = `${principal}:${context.actor.id}:${context.delegation?.grant ?? ""}:${called}:${context.idempotencyKey ?? ""}`;
       const review = run ? await options.taskReviewers?.()?.forRun(context.workspace, run, context.actor.id) : undefined;
@@ -528,7 +535,7 @@ export function createRequests(options: RequestsOptions): Requests {
       const readable = kind === "confirmation" && !project && JSON.stringify(act.input).length <= REQUEST_INPUT_MAX;
       const reviewCall = !readable && !project && run ? context.idempotencyKey : undefined;
       return service.ask(context, {
-        kind, key, route, fingerprint, ...(run ? { payload: { organizationReviewRun: run, ...(reviewCall && { reviewCall }), ...(policyException && { policyException }) } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
+        kind, key, route, fingerprint, ...(run || policyException ? { payload: { ...(run && { organizationReviewRun: run }), ...(reviewCall && { reviewCall }), ...(policyException && { policyException }) } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
         ...(message?.trim() ? { message: message.trim().slice(0, 1000) } : {}), ...(readable ? { input: act.input } : {}),
         ...(project ? { requiresReviewInput: true, reviewInput: project(act.input) } : {}),
         ...(first ? { resource: { type: first.type, id: first.id } } : {}), ...(Object.keys(shown).length ? { shown } : {}),
@@ -583,7 +590,7 @@ export function createRequests(options: RequestsOptions): Requests {
           if (!request || request.state !== "approved" || request.usedAt !== undefined || !await canUseApproval(request, true)) return false;
           const at = now();
           const data = request.payload;
-          if (reviewRun(request) && data && typeof data === "object" && "policyException" in data) {
+          if (request.kind === "confirmation" && data && typeof data === "object" && "policyException" in data) {
             const exception = typeof data.policyException === "string" ? await store.get(data.policyException) : undefined;
             if (exception?.kind !== "exception" || exception.workspace !== request.workspace || exception.asker.id !== request.asker.id
               || exception.fingerprint !== request.fingerprint || !await store.use(exception.id, at)) return false;
@@ -656,26 +663,28 @@ export function createRequests(options: RequestsOptions): Requests {
           detail: { resolution: request.kind === "exception" ? "ask_admin" : "ask_resource_owner", request: { ...refOf(request) } }, retryable: false,
         });
       }
-      if (wanted === "approved" && request.kind === "access" && request.resource) {
-        const provider = accesses.get(request.resource.type);
-        if (!provider) throw new WorkspaceError("not_enabled", "The app that keeps this resource is not installed any more.");
-        await provider.approve(request, context);
-      }
+      const access = request.kind === "access" && request.resource ? accesses.get(request.resource.type) : undefined;
+      if (wanted === "approved" && request.kind === "access" && !access) throw new WorkspaceError("not_enabled", "The app that keeps this resource is not installed any more.");
       if (wanted === "approved" && personalReplyPreview(request) === null) {
         throw new WorkspaceError("precondition_failed", "The reply cannot be displayed in full. Open private Chat to shorten it and request approval again.");
       }
       if (wanted === "approved" && requiresReviewInput(request) && !await inputForDecision(request)) {
         throw new WorkspaceError("precondition_failed", "The full proposed action is unavailable. Open the request again, or ask the sender to submit a new request.");
       }
-      const ended = await repository.atomically(async (store) => {
+      const commit = () => repository.atomically(async (store) => {
         const run = reviewRun(request);
         const review = run ? await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id, true) : undefined;
         if (run && (!review || !review.approvers.includes(context.actor.id))) throw unknown();
         const by = { id: context.actor.id, name: context.actor.name, ...(review ? { taskReview: reviewBinding(review) } : {}) };
         const after = await store.end(id, { state: wanted, at: now(), by, ...(wanted === "declined" && reason?.trim() ? { reason: reason.trim() } : {}) });
-        if (after) await publish(context, wanted, after);
+        if (after) {
+          if (after.stage !== request.stage) throw unknown();
+          if (wanted === "approved") await access?.approve(after, context);
+          await publish(context, wanted, after);
+        }
         return after;
       });
+      const ended = access?.withDecision ? await access.withDecision(request, context, decision, commit) : await commit();
       if (!ended) {
         // Only the same person repeating the same decision receives their earlier success.
         const now = (await repository.get(id))!;

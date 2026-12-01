@@ -13,7 +13,7 @@ import { addDays, createTimeService, dateOf, epochMilliseconds, explainResolutio
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { BUSY_TIME, type BusySource } from "@open-workspace/server-core/busy";
+import { BUSY_TIME, type BusySource, type BusyTime } from "@open-workspace/server-core/busy";
 import { APPOINTMENT_MEETINGS, CALL_EVENTS } from "@open-workspace/server-core/calls";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MODELS } from "@open-workspace/server-core/models";
@@ -376,7 +376,8 @@ export const calendar: ServerModule = {
       addresses: () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ? services.find(ACCOUNT_ADDRESSES) : undefined,
       meetings: () => services.find(APPOINTMENT_MEETINGS), mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) });
     publicBookingRoutes(context, publishedBookings);
-    services.provide(BUSY_TIME, { register: (source) => { busySources.push(source); } });
+    const personalTime: BusyTime = { register: source => { busySources.push(source); } };
+    services.provide(BUSY_TIME, personalTime);
     // A meeting's recording is attached to the events the meeting is held at, as Google Meet attaches it (R5).
     services.provide(CALL_EVENTS, originEvents({ repository, events: services.get(EVENTS), time, now: () => epochMilliseconds(time.now()) }));
     // Invitees are told through the notifications module, each in their own language and zone (G7, GLB-025).
@@ -393,7 +394,7 @@ export const calendar: ServerModule = {
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

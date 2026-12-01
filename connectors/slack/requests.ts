@@ -21,7 +21,10 @@ function content(target: PlatformReplyTarget, text: string, links: PlatformAnswe
   return {
     channel: target.conversation,
     text: slackText(fallback.join("\n")),
-    blocks: [{ type: "rich_text", ...(marker && { block_id: marker }), elements: [{ type: "rich_text_section", elements }] }],
+    blocks: [...(target.personalAgent ? [{ type: "context", elements: [
+      ...(target.personalAgent.image ? [{ type: "image", image_url: target.personalAgent.image, alt_text: target.personalAgent.name }] : []),
+      { type: "plain_text", text: target.personalAgent.name },
+    ] }] : []), { type: "rich_text", ...(marker && { block_id: marker }), elements: [{ type: "rich_text_section", elements }] }],
     parse: "none", link_names: false,
   };
 }

@@ -114,6 +114,8 @@ export interface RunActor { id: string; name: string; kind?: "person" | "agent" 
 
 /** One run of a flow kept as a file. Its state is its own: a run waits, fails and is resumed apart from its tasks. */
 export interface DocumentRun {
+  /** The employee who proposed a particular report delivery under the organization's configured rule. */
+  reportProposer?: string;
   /** The organization task activation under which this service run was admitted. */
   reviewActivation?: string;
   /** Personal opt-in under which this occurrence was admitted. */

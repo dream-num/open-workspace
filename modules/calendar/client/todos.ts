@@ -20,6 +20,7 @@ export interface Todo {
   related: PersonRef[]; membersCanEdit: boolean; assignedTo?: PersonRef; assignedBy?: PersonRef;
   source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number }; available: boolean };
   sourceChanged?: boolean;
+  ruleChanges?: { rule: TaskRule; agent: { id: string; name: string }; at: Instant; canUndo: boolean }[];
   canDelegate?: boolean;
   agentWork?: { state: "queued" | "working" | "in_review" | "accepted" | "failed"; run?: string; file?: string; acceptedDigest?: string; acceptedLink?: string; error?: string; request?: string };
   createdBy: { kind: "person" | "agent" | "app"; id: string; name?: string; for?: string }; version: number; access: "manage" | "edit" | "read";
@@ -30,7 +31,16 @@ export interface TodoChanges {
   related?: string[]; membersCanEdit?: boolean; parent?: string | null; expectedVersion?: number;
 }
 
+export type TaskRule = "weeklyPlan" | "organizedMeeting";
+export interface RuleSettings { enabled: TaskRule[]; allowed: TaskRule[]; version: number }
+export interface RuleProposal { item: string; expectedVersion: number; rule: TaskRule; start?: string; end?: string }
+
 export const todosApi = {
+  rules: () => callCapability<RuleSettings>("todos.rules.settings"),
+  configureRules: (enabled: TaskRule[], expectedVersion: number) => callCapability<RuleSettings>("todos.rules.configure", { enabled, expectedVersion }),
+  suggest: (item: string) => callCapability<{ proposal?: RuleProposal }>("todos.rules.suggest", { item }),
+  acceptRule: (proposal: RuleProposal) => callCapability<{ applied: boolean }>("todos.rules.accept", { ...proposal }),
+  undoRule: (item: string, expectedVersion: number, rule: TaskRule) => callCapability<{ undone: boolean }>("todos.rules.undo", { item, expectedVersion, rule }),
   lists: () => callCapability<TodoList[]>("todos.list.list"),
   createList: (title: string) => callCapability<TodoList>("todos.list.create", { title }),
   deleteList: (list: string) => callCapability<{ deleted: boolean }>("todos.list.delete", { list }),

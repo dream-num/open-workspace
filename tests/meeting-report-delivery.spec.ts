@@ -70,6 +70,7 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect(share.getByText("Bob will review the recipient and message before sending.")).toBeVisible();
     await share.getByLabel("To", { exact: true }).fill(recipient);
     await share.getByLabel("Subject", { exact: true }).fill(subject);
+    await info.attach("employee-requests-report-delivery", { body: await share.screenshot(), contentType: "image/png" });
     await share.getByRole("button", { name: "Request delivery" }).click();
     await expect(bob).toHaveURL(/#\/flows\/r\//);
     await page.goto(site.origin + "/#/flows/activity");
@@ -102,7 +103,7 @@ test("an employee shares a report with the named organization agent and reviews 
     const thread = await call(bob, "mail.thread.get", { mailbox: recipient, message: (await delivered())[0].id });
     expect(thread.messages[0].text.trim()).toBe("The checked number is 47.");
     await expect(activity).toContainText(/completed|done/i, { timeout: 15000 });
-    await call(page, "automation.flow.run", { id, mode: "live", input: { report: reviewedLink, sender, recipient, subject } });
+    await call(bob, "automation.flow.run", { id, mode: "live", input: { report: reviewedLink, sender, recipient, subject } });
     await expect.poll(approval).toBeTruthy();
     await bob.goto(site.origin + (await approval()).link);
     await expect(bob.getByText(subject, { exact: true })).toBeVisible();

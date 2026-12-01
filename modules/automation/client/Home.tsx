@@ -171,7 +171,7 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
             {!compact && <td>{flow.lastRun ? <a href={`#/flows/r/${flow.lastRun.id}`} className={`fl-badge ${flow.lastRun.state}`}>{t(`flows.state.${flow.lastRun.state}`)} · {formatWhen(flow.lastRun.at, locale)}</a> : "—"}</td>}
             <td className="fl-row-actions">
               {flow.reportDelivery && flow.service && <button type="button" className="fl-text-button" onClick={() => setSharing(flow)}>{t("flows.report.share", { name: flow.service.name })}</button>}
-              {manual && flow.enabled && (flow.service ? administrator : flow.enabledBy?.id === me) && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={18}/></button>}
+              {manual && flow.enabled && !flow.reportDelivery && (flow.service ? administrator : flow.enabledBy?.id === me) && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={18}/></button>}
               <button type="button" role="switch" aria-checked={flow.enabled} aria-label={t("flows.mine.toggle", { name: flow.name })} className={`fl-switch small ${flow.enabled ? "on" : ""}`}
                 disabled={!flow.canEdit || (!administrator && Boolean(flow.service || requiresOrganizationReview(flow.definition)))} onClick={() => toggle(flow)}><span aria-hidden/></button>
             </td>

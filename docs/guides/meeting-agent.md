@@ -55,6 +55,8 @@ In **Flows › Discover**, an administrator chooses **Review delivery of a meeti
 
 Bob selects the authorized sending address, enters the recipient and subject, and chooses **Request delivery**. The page names the reviewer. If the text has changed since Bob accepted it, he must review the new version. The reviewer sees the sender, recipients, subject and full text. Approval binds that exact message. A new assignment before delivery requires a fresh decision. The current organization administrators take over when the reviewer position is vacant.
 
+Releasing the report requires Bob's own session and permission to share the document. For a connected application sending from an employee's mailbox, a policy exception goes to the administrator named by the rule. The mailbox holder then reviews the actual email in Requests.
+
 | When you ask your secretary for help | A decision you can keep for yourself |
 | --- | --- |
 | Before a meeting | Choose when to prepare a brief, which shared material to use and whether to send the brief to attendees. |

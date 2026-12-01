@@ -176,6 +176,14 @@ const threadNotices = (big: string) => `
   CREATE INDEX copilot_thread_notices_recent ON copilot_thread_notices (workspace_id, session_id, at, id);
 `;
 
+// Before renames shared a transaction, a rejected profile edit could still change its identity account's name.
+const reconcileAgentNames = `
+  UPDATE agent_accounts AS account SET name = profile.name
+  FROM copilot_agents AS profile
+  WHERE account.workspace_id = profile.workspace_id AND account.person_id = profile.person_id
+    AND account.id = profile.id AND account.name <> profile.name;
+`;
+
 export const copilotMigrations: Migration[] = [
   { id: 300, name: "private notices in a person's agent conversation", sqlite: threadNotices("INTEGER"), postgres: threadNotices("BIGINT") },
   { id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
@@ -189,6 +197,7 @@ export const copilotMigrations: Migration[] = [
   // Runs kept before this step have none, which is what a run that names no time is.
   { id: 206, name: "the time a Copilot run reads its prompt in", sqlite: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;" },
   { id: 301, name: "original recordings of private agent messages", sqlite: "ALTER TABLE copilot_runs ADD COLUMN voice_blob TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN voice_blob TEXT;" },
+  { id: 306, name: "restore each personal agent account's committed profile name", sqlite: reconcileAgentNames, postgres: reconcileAgentNames },
   // AP3, step 6: what a person's agent proposes is a request of the request service, with a task that waits for it
   // (migration 250). Its own store goes, with what it held: nothing is kept for compatibility before the first release.
   {

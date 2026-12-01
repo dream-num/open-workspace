@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { apps, homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
+import { apps, type AppPageProps, type RequestIdentityProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { ProductIcon } from "@open-workspace/client-core/shell";
+import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
 import { UserText } from "@open-workspace/client-core/text";
 import { requestEvents, requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
-import { personalReplyPreview, ReplyBody } from "./RequestReply.tsx";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Layers, MessageSquareText, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
+import { personalReplyPreview } from "./RequestReply.tsx";
+import { FactList, RequestPreview } from "./RequestPreview";
+import "./requests.css";
 
 /*
- * The page a request is decided on (AP3; AGP-030, AGP-033). It is the sign-in card, which is one column at a phone's
- * width: what is asked, by whom and through which app, what approving does, and two buttons whose text says what
- * each does. Whoever asked sees where it stands and may take it back. Everything shown comes from the request as the
+ * The page a request is decided on (AP3; AGP-030, AGP-033). One place to read the proposed action and decide, whether a person, an app or an
+ * agent asked. Whoever asked sees where it stands and may take it back. Everything shown comes from the request as the
  * server answers it to this person: a request that is not theirs to see is not there.
  */
 
@@ -41,61 +43,43 @@ function approveText(request: WorkspaceRequest, t: Translate) {
   if (request.kind === "access") return t("identity.request.approve.access", { who: request.asker.name, access: accessOf(request.action) });
   if (request.kind === "plan") return t("identity.request.approve.plan", { count: request.plan?.acts.length ?? 0 });
   const recipients = request.shown?.recipients ?? request.shown?.guests ?? [];
+  if (request.capability === "mail.message.send" && recipients.length) return t("identity.request.approve.mail", { count: recipients.length, recipient: recipients[0] });
   return recipients.length ? t("identity.request.approve.once.to", { recipients: recipients.join(", "), count: recipients.length }) : t("identity.request.approve.once");
 }
 
-function Facts({ request, mail }: { request: WorkspaceRequest; mail?: WorkspaceRequest["input"] }) {
+function RequestDetails({ request }: { request: WorkspaceRequest }) {
   const t = useT();
   const locale = useLocale();
-  const when = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(value);
-  const { shown, resource } = request;
-  const rows: [string, string][] = [];
-  if (request.app) rows.push([t("identity.request.fact.app"), request.app.name]);
-  rows.push([t("identity.request.fact.for"), request.asker.name]);
-  if (mail) {
-    rows.push([t("identity.request.mail.from"), resource?.id ?? String(mail.mailbox)]);
-    for (const header of ["to", "cc", "bcc"] as const) {
-      const listed = mail[header];
-      if (!Array.isArray(listed)) continue;
-      const addresses = new Set(listed.filter((entry): entry is string => typeof entry === "string").map(entry => entry.trim().toLowerCase()));
-      const confirmed = shown?.recipients?.filter(entry => addresses.has(entry));
-      if (confirmed?.length) rows.push([t(`identity.request.mail.${header}`), confirmed.join(", ")]);
-    }
-    rows.push([t("identity.request.mail.subject"), typeof mail.subject === "string" && mail.subject.trim() || t("identity.request.mail.noSubject")]);
-  } else {
-    if (resource) rows.push([t("identity.request.fact.resource"), resource.name ?? resource.id]);
-    if (shown?.recipients?.length) rows.push([t("identity.request.fact.recipients"), shown.recipients.join(", ")]);
-  }
-  if (shown?.guests?.length) rows.push([t("identity.request.fact.guests"), shown.guests.join(", ")]);
-  if (shown?.attachments?.length) {
-    rows.push([t("identity.request.fact.attachments"), shown.attachments.map((file) => file.version
-      ? t("identity.request.fact.attachmentVersion", { name: file.name ?? file.id, version: file.version }) : file.name ?? file.id).join(", ")]);
-  }
-  if (shown?.audience) rows.push([t("identity.request.fact.audience"), shown.audience]);
-  if (shown?.targetVersion) rows.push([t("identity.request.fact.targetVersion"), shown.targetVersion]);
-  if (request.rule) rows.push([t("identity.request.fact.rule"), t("identity.request.fact.ruleLevel", { rule: request.rule.key, level: request.rule.level })]);
+  const rows: [string, ReactNode][] = [];
+  if (request.app) rows.push([t("identity.request.fact.for"), <UserText>{request.asker.name}</UserText>]);
+  if (request.kind === "access" && request.resource && !request.resource.name) rows.push([t("identity.request.fact.resource"), <UserText>{request.resource.id}</UserText>]);
   if (request.state === "waiting") {
-    rows.push([t("identity.request.fact.deciders"), request.deciders.map((decider) => deciderText(decider, t)).join(", ")]);
-    rows.push([t("identity.request.fact.until"), when(request.expiresAt)]);
+    rows.push([t("identity.request.fact.deciders"), request.deciders.map(decider => deciderText(decider, t)).join(", ")]);
+    rows.push([t("identity.request.fact.until"), <time dateTime={new Date(request.expiresAt).toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(request.expiresAt)}</time>]);
   }
-  if (request.decidedBy) rows.push([t("identity.request.fact.decidedBy"), request.decidedBy.name]);
-  return <dl className="consent-organization">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><UserText>{value}</UserText></dd></div>)}</dl>;
+  if (request.decidedBy) rows.push([t("identity.request.fact.decidedBy"), <UserText>{request.decidedBy.name}</UserText>]);
+  if (request.rule) rows.push([t("identity.request.fact.rule"), <UserText>{t("identity.request.fact.ruleLevel", { rule: request.rule.key, level: request.rule.level })}</UserText>]);
+  return rows.length > 0 && <details className="rq-details"><summary><ShieldCheck size={18}/>{t("identity.request.details")}<ChevronDown size={18}/></summary><FactList rows={rows}/></details>;
 }
 
-/**
- * The acts of a plan an administrator's own agent asks for (section 13.1 of the agent permissions), in the order they
- * run: each as its capability says it, with what it acts on, its input and the agent's reason, which is data.
- */
-function PlanActs({ request }: { request: WorkspaceRequest }) {
+function WithRequestIdentity({ request, children }: RequestIdentityProps) {
+  const Identity = apps().map(app => app.requestIdentity?.(request)).find(Boolean);
+  return Identity ? <Identity request={request}>{children}</Identity> : children(request);
+}
+
+function RequestActor({ request, identity }: { request: WorkspaceRequest; identity?: ReactNode }) {
+  if (identity) return <>{identity}</>;
+  const name = request.app?.name ?? request.asker.name;
+  return <>{request.app || request.asker.kind === "service"
+    ? <span className="rq-app-mark"><Layers size={18}/></span> : <Avatar entry={{ kind: "person", name }}/>}<UserText>{name}</UserText></>;
+}
+
+function RequestState({ request, live }: { request: WorkspaceRequest; live?: boolean }) {
   const t = useT();
-  if (!request.plan) return null;
-  return <><h2>{t("identity.request.plan.acts")}</h2>
-    <ol className="consent-plan">{request.plan.acts.map((act, index) => <li key={index} data-capability={act.capability}>
-      <strong><UserText>{act.description}</UserText></strong> <code>{act.capability}</code>
-      {act.target && <div><UserText>{t("identity.request.plan.on", { type: act.target.type, id: act.target.id })}</UserText></div>}
-      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><UserText>{JSON.stringify(act.input, null, 2)}</UserText></pre>
-      {act.why && <div><UserText>{t("identity.request.plan.why", { why: act.why })}</UserText></div>}
-    </li>)}</ol></>;
+  const Icon = request.state === "approved" ? CircleCheck : request.state === "waiting" || request.state === "lapsed" ? Clock3 : X;
+  return <div className="rq-state" role={live ? "status" : undefined}><span className="rq-badge" data-state={request.state}>
+    <Icon size={15}/>{t(`identity.request.state.${request.state}`)}</span>
+    {live && request.state === "declined" && request.reason && <span className="rq-decline-note"> <UserText>{request.reason}</UserText></span>}</div>;
 }
 
 function One({ id }: { id: string }) {
@@ -134,8 +118,7 @@ function One({ id }: { id: string }) {
 
   const show = (request?: WorkspaceRequest, identity?: ReactNode) =>
     <Decision id={id} request={request} identity={identity} error={error} setRequest={setRequest} setError={setError}/>;
-  const Identity = found && apps().map(app => app.requestIdentity?.(found)).find(Boolean);
-  return found && Identity ? <Identity request={found}>{show}</Identity> : show(found);
+  return found ? <WithRequestIdentity request={found}>{show}</WithRequestIdentity> : show();
 }
 
 function Decision({ id, request, identity, error, setRequest, setError }: {
@@ -164,43 +147,34 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
 
   const reviewingMail = request?.mayDecide && request.kind === "confirmation" && request.capability === "mail.message.send";
   const mail = reviewingMail ? request.input : undefined;
-  const governedMail = reviewingMail && request.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
-  return <main className="sign-in"><div className="sign-in-card consent consent-grants">
-    <header>{identity ?? <><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</>}</header>
-    <div>
-      <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>
-      {request?.description && request.kind !== "access" && !mail && <p><UserText>{request.description}</UserText></p>}
-      {request?.message && !governedMail && <><h2>{t("identity.request.message")}</h2><p><UserText>{request.message}</UserText></p></>}
-      {request && <Facts request={request} mail={mail}/>}
-      {mail && <><h2>{t("identity.request.mail.body")}</h2>
-        <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><UserText>{typeof mail.text === "string" && mail.text || t("identity.request.mail.empty")}</UserText></p></>}
-      {governedMail && !mail && <p role="alert">{t("identity.request.mail.unavailable")}</p>}
-      {request?.kind === "plan" && <PlanActs request={request}/>}
-      {request?.kind === "access" && request.resource && request.mayDecide && <p><a href={`/d/${encodeURIComponent(request.resource.id)}`}>{t("identity.request.openFile")}</a></p>}
-      {request?.mayDecide && <ReplyBody request={request}/>}
-    </div>
-    <div className="sign-in-ways">
-      {request ? <>
-        <p role="status">{t(`identity.request.state.${request.state}`)}{request.state === "declined" && request.reason ? <> <UserText>{request.reason}</UserText></> : null}</p>
-        {request.mayDecide && personalReplyPreview(request) === null ? <div className="consent-actions">
-          <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.request.decline")}</button>
-          <button type="button" className="primary" disabled><UserText>{approveText(request, t)}</UserText></button>
-        </div> : request.mayDecide && <>
-          <p>{t(`identity.request.effect.${request.kind}`)}</p>
-          <label className="sign-in-field"><span>{t("identity.request.reason")}</span>
-            <input value={reason} disabled={busy} maxLength={1000} autoComplete="off" onChange={(event) => setReason(event.target.value)}/></label>
-          <div className="consent-actions">
-            <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.request.decline")}</button>
-            <button type="button" className="primary" disabled={busy || !!governedMail && !mail} onClick={() => void act("approve")}><UserText>{approveText(request, t)}</UserText></button>
+  const missingReply = !!request && personalReplyPreview(request) === null;
+  return <main className="rq-page"><div className="rq-column">
+    <a className="rq-back" href="#/requests"><ArrowLeft size={18}/>{t("identity.request.all")}</a>
+    <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>
+    {request && <>
+      <div className="rq-byline"><div className="rq-source"><span className="rq-caption">{t("identity.request.from")}</span>
+        <header className="rq-actor"><RequestActor request={request} identity={identity}/></header></div><RequestState request={request} live/></div>
+      <div className="rq-paper">
+        <RequestPreview request={request} mail={mail} reviewingMail={!!reviewingMail}/>
+        <RequestDetails request={request}/>
+      </div>
+      {request.mayDecide && <section className="rq-decision" aria-label={t("identity.request.decision")}>
+        <h2>{t("identity.request.decision")}</h2>
+        <p>{t(mail ? "identity.request.effect.mail" : `identity.request.effect.${request.kind}`)}</p>
+        <div className="rq-controls">{!missingReply && <details className="rq-reason">
+          <summary><MessageSquareText size={17}/>{t("identity.request.addReason")}</summary>
+          <input aria-label={t("identity.request.reason")} value={reason} disabled={busy} maxLength={1000} autoComplete="off" onChange={event => setReason(event.target.value)}/>
+        </details>}
+          <div className="rq-actions">
+            <button type="button" className="rq-secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.request.decline")}</button>
+            <button type="button" className="rq-primary" disabled={busy || missingReply || !!reviewingMail && !mail} onClick={() => void act("approve")}><Check size={18}/><UserText>{approveText(request, t)}</UserText></button>
           </div>
-        </>}
-        {!request.mayDecide && request.state === "waiting" && <div className="consent-actions">
-          <button type="button" className="secondary" disabled={busy} onClick={() => void act("cancel")}>{t("identity.request.cancel")}</button>
-        </div>}
-      </> : !error && <p role="status">{t("identity.request.loading")}</p>}
-      {error && <p role="alert">{error.startsWith(":") ? <UserText>{error.slice(1)}</UserText> : t(`identity.request.${error}`)}</p>}
-      <p><a href="#/requests">{t("identity.request.all")}</a></p>
-    </div>
+        </div>
+      </section>}
+      {!request.mayDecide && request.state === "waiting" && <div className="rq-actions"><button type="button" className="rq-secondary" disabled={busy} onClick={() => void act("cancel")}>{t("identity.request.cancel")}</button></div>}
+    </>}
+    {!request && !error && <p role="status">{t("identity.request.loading")}</p>}
+    {error && <p className="rq-alert" role="alert">{error.startsWith(":") ? <UserText>{error.slice(1)}</UserText> : t(`identity.request.${error}`)}</p>}
   </div></main>;
 }
 
@@ -213,20 +187,23 @@ function All() {
       .then(([decide, asked]) => setLists({ decide, asked }), () => setFailed(true));
   }, []);
   useEffect(load, [load]);
-  const row = (request: WorkspaceRequest) => <li key={request.id}>
-    <a href={`#/requests/${encodeURIComponent(request.id)}`}><UserText>{titleOf(request, t)}</UserText></a> <span>{t(`identity.request.state.${request.state}`)}</span>
-  </li>;
-  return <main className="sign-in"><div className="sign-in-card consent consent-grants">
-    <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
-    <div><h1>{t("identity.request.heading")}</h1></div>
-    <div className="sign-in-ways">
-      {failed ? <p role="alert">{t("identity.request.loadFailed")}</p> : !lists ? <p role="status">{t("identity.request.loading")}</p> : <>
-        <h2>{t("identity.request.toDecide")}</h2>
-        {lists.decide.length ? <ul aria-label={t("identity.request.toDecide")}>{lists.decide.map(row)}</ul> : <p>{t("identity.request.noneToDecide")}</p>}
-        <h2>{t("identity.request.asked")}</h2>
-        {lists.asked.length ? <ul aria-label={t("identity.request.asked")}>{lists.asked.map(row)}</ul> : <p>{t("identity.request.noneAsked")}</p>}
-      </>}
-    </div>
+  const group = (requests: WorkspaceRequest[], heading: string, empty: string) => <section className="rq-group rq-paper">
+    <h2>{heading}</h2>
+    {requests.length ? <ul aria-label={heading}>{requests.map(item => <li key={item.id}>
+      <WithRequestIdentity request={item}>{(request, identity) => <>
+        <div className="rq-row-main"><a href={`#/requests/${encodeURIComponent(request.id)}`}><UserText>{titleOf(request, t)}</UserText></a>
+          <div className="rq-actor"><RequestActor request={request} identity={identity}/></div></div>
+        <RequestState request={request}/><ChevronRight className="rq-forward" size={18}/>
+      </>}</WithRequestIdentity>
+    </li>)}</ul> : <p>{empty}</p>}
+  </section>;
+  return <main className="rq-page"><div className="rq-column rq-inbox">
+    <a className="rq-back" href="#/"><ArrowLeft size={18}/>{t("identity.request.workspaceHome")}</a>
+    <h1>{t("identity.request.heading")}</h1>
+    {failed ? <p className="rq-alert" role="alert">{t("identity.request.loadFailed")}</p> : !lists ? <p role="status">{t("identity.request.loading")}</p> : <>
+      {group(lists.decide, t("identity.request.toDecide"), t("identity.request.noneToDecide"))}
+      {group(lists.asked, t("identity.request.asked"), t("identity.request.noneAsked"))}
+    </>}
   </div></main>;
 }
 

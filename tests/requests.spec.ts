@@ -60,11 +60,17 @@ for (const viewport of chatViewports) {
       await ada.getByRole("link", { name: "Ada Lovelace", exact: true }).click();
       await expect(card(ada).getByRole("heading", { name: `Grace Hopper asks to edit Budget ${size}` })).toBeVisible();
       await expect(card(ada).getByRole("status")).toHaveText("Waiting for a decision");
-      for (const text of ["For the review on Friday", "Grace Hopper", "One person", "Approving shares the file with them at this access."]) await expect(card(ada)).toContainText(text);
+      await expect(card(ada).locator("header").getByText("Grace Hopper", { exact: true })).toBeVisible();
+      await expect(card(ada).getByRole("heading", { name: `Budget ${size}`, exact: true })).toBeVisible();
+      for (const text of ["For the review on Friday", "Approving shares the file with them at this access."]) await expect(card(ada).getByText(text, { exact: true })).toBeVisible();
+      const details = card(ada).getByText("Approval details", { exact: true });
+      await details.click();
+      await expect(card(ada).getByText("One person", { exact: true })).toBeVisible();
+      await details.click();
       await expect(card(ada).getByRole("link", { name: "Open the file" })).toHaveAttribute("href", `/d/${budget}`);
       await expect(button(ada, "Decline")).toBeEnabled();
       await screen(ada, "deciding");
-      // At a phone's width the card is one column: the buttons are as wide as the screen allows and nothing scrolls sideways.
+      // A long request wraps in the reading column at either width.
       expect(await ada.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
       // Someone the request is not for finds nothing at its address.
@@ -92,8 +98,10 @@ for (const viewport of chatViewports) {
       const second = (await call<WorkspaceRequest[]>(ada, "workspace.request.list", { role: "decider" })).find((request) => request.resource?.id === plan)!;
       await visit(ada, `#/requests`);
       await expect(card(ada).getByRole("heading", { name: "Waiting for your decision" })).toBeVisible();
+      await screen(ada, "inbox");
       await card(ada).getByRole("list", { name: "Waiting for your decision" }).getByRole("link", { name: `Grace Hopper asks to open Plan ${size}` }).click();
       await expect(button(ada, "Let Grace Hopper open it")).toBeVisible();
+      await card(ada).getByText("Add a reason for declining", { exact: true }).click();
       await card(ada).getByRole("textbox", { name: "Reason, if you decline" }).fill("It is not ready to be read.");
       await button(ada, "Decline").click();
       await expect(card(ada).getByRole("status")).toContainText("Declined.");

@@ -228,8 +228,9 @@ export interface WorkspaceRequest {
   shown?: ActShown;
   /**
    * For a confirmation: the act's input as its call named it, for whoever decides to read besides what is shown, as
-   * long as it is short enough to keep (`REQUEST_INPUT_MAX`). A current reviewer opening a governed flow's request
-   * can also read displayable fields from its pending step. The fingerprint binds the complete act.
+   * long as it is short enough to keep (`REQUEST_INPUT_MAX`). A capability can provide its full displayable
+   * fields separately for an individual reviewer. A governed flow can also supply them from its pending step.
+   * The fingerprint binds the complete act.
    */
   input?: Record<string, unknown>;
   /** For a plan: the acts it asks for, in the order they run. */

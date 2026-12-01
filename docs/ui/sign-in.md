@@ -48,6 +48,20 @@ The device and sign-in flows keep the sign-in card's measures.
 | A tool that signs the person in (K8) | "Sign in to {app}" with the account chip, "Choose an account" before it, and what Google will share with the app: name, email address, language preference and profile picture; Continue | "Sign in to {app}", the account chip, "Use another account", the organization the app was added by, which cannot be changed, "Open Workspace will share with {app}:" and a row per detail the administrators allowed (who you are, name and picture, email address, groups), then "Cancel" and "Allow". Allowed once, the page says "Signing you in to {app}…" and asks nothing. A tool that wants a newer sign-in: "{app} asks you to sign in again", Cancel and Next, which signs out and comes back. Not compared side by side |
 | A tool signing the person out (K8) | Not seen: Google signs out of its own account chooser | "Sign out of Open Workspace?", the account chip, a 12px/16px note that only this browser's session ends, "Stay signed in" as a text button and "Sign out" filled ([EndSession.tsx](../../platform/client-core/src/EndSession.tsx)). Shown only when the tool's request did not carry an ID token the workspace issued for the person |
 
+## Reviewing a workspace request
+
+After signing in, the link from a notification opens the proposed action and the controls for the current reviewer. The review follows the content-first arrangement in Google's [Drive file access review](https://workspaceupdates.googleblog.com/2023/06/respond-to-access-requests-for-google-workspace-files-efficiently.html) and its [Drive activity list](https://workspaceupdates.googleblog.com/2023/10/new-view-in-google-drive-shows-recent-activity.html). The dimensions below belong to Open Workspace.
+
+| At 1440 × 900 | At 390 × 844 |
+| --- | --- |
+| A 784 px reading column with a 36 px title. The requester and status sit above the preview. | A 358 px column with 16 px side margins and a 26 px title. Names, recipient addresses, and actions wrap. |
+| The preview has 28 px side padding. Mail shows its envelope and full text. A file shows its name, the requester's message and the link available to the reviewer. | The same content has 18 px side padding. The decision follows it in reading order. |
+| One filled action states what approval does. The rule, reviewer and expiry are in **Approval details**. Declining takes one click, with an optional reason. | Controls are at least 44 px high for the two decisions. Returning to all requests is a text link above the title. |
+
+An email from a connected app goes through the same review as an email from an agent. When an older request has lost its full draft, the page explains how to request a fresh copy and keeps approval disabled. The reviewer can still decline.
+
+The [file access scenario](../../tests/requests.spec.ts) captures the list and review at both widths. The [mail scenario](../../tests/meeting-report-delivery.spec.ts) captures a pending send, exercises To, Cc and Bcc and checks the old reviewer's page after reassignment. The [organization identity scenario](../../tests/organization-request-identity.spec.ts) captures the configured agent on a calendar request.
+
 ## My agents
 
 The account menu opens My agents ([AgentsPage.tsx](../../modules/identity/client/AgentsPage.tsx), AGP-040 to AGP-042), where Google's account page has "Your connections to third-party apps & services". It replaces the menu's dialog "Apps with access to your account": the apps a person connected are listed there with every other agent of theirs, and "Remove access" is "Disconnect".

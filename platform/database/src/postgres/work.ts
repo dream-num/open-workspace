@@ -241,16 +241,20 @@ export function postgresIdempotency(database: PostgresDatabase): IdempotencyRepo
 /** Requests (AP3). Every statement is safe on its own: a request ends, moves on and is used by one conditional update each. */
 export function postgresRequests(database: PostgresDatabase): RequestRepository {
   const rows = async (on: Queryable, text: string, values: unknown[]) => (await on.query<RequestRow>(text, values)).rows.map(requestRow);
-  const one = async (on: Queryable, id: string) => (await rows(on, "SELECT * FROM requests WHERE id = $1", [id]))[0];
+  const one = async (on: Queryable, id: string) => (await rows(on, `SELECT ${requestColumns} FROM requests WHERE id = $1`, [id]))[0];
   return repositoryOf<RequestRepository>(database, {
-    async add(on, request) {
-      const put = await on.query(`INSERT INTO requests (${requestColumns}) VALUES (${placeholders(18)}) ON CONFLICT DO NOTHING`, requestValues(request));
+    async add(on, request, reviewInput) {
+      const put = await on.query(`INSERT INTO requests (${requestColumns}, review_input) VALUES (${placeholders(19)}) ON CONFLICT DO NOTHING`, [...requestValues(request), json(reviewInput)]);
       if (put.rowCount) return (await one(on, request.id))!;
-      return (await rows(on, "SELECT * FROM requests WHERE workspace_id = $1 AND key = $2 AND state = 'waiting'", [request.workspace, request.key]))[0];
+      return (await rows(on, `SELECT ${requestColumns} FROM requests WHERE workspace_id = $1 AND key = $2 AND state = 'waiting'`, [request.workspace, request.key]))[0];
     },
     get: (on, id) => one(on, id),
+    async reviewInput(on, id) {
+      const { rows } = await on.query<{ review_input: string | null }>("SELECT review_input FROM requests WHERE id = $1", [id]);
+      return rows[0]?.review_input ? JSON.parse(rows[0].review_input) : undefined;
+    },
     async latest(on, workspace, key) {
-      return (await rows(on, "SELECT * FROM requests WHERE workspace_id = $1 AND key = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [workspace, key]))[0];
+      return (await rows(on, `SELECT ${requestColumns} FROM requests WHERE workspace_id = $1 AND key = $2 ORDER BY created_at DESC, id DESC LIMIT 1`, [workspace, key]))[0];
     },
     async list(on, { workspace, ids, asker, deciders, states, before, limit }) {
       const where: string[] = [];
@@ -270,10 +274,10 @@ export function postgresRequests(database: PostgresDatabase): RequestRepository 
       }
       if (states?.length) add((at) => `state = ANY(${at})`, states);
       values.push(limit);
-      return rows(on, `SELECT * FROM requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values);
+      return rows(on, `SELECT ${requestColumns} FROM requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values);
     },
     async end(on, id, change) {
-      return (await rows(on, "UPDATE requests SET state = $1, decided_at = $2, decided_by = $3, reason = $4, deciders = '' WHERE id = $5 AND state = 'waiting' RETURNING *",
+      return (await rows(on, `UPDATE requests SET state = $1, decided_at = $2, decided_by = $3, reason = $4, deciders = '' WHERE id = $5 AND state = 'waiting' RETURNING ${requestColumns}`,
         [change.state, change.at, json(change.by), change.reason ?? null, id]))[0];
     },
     async advance(on, id, from, expiresAt) {
@@ -286,8 +290,8 @@ export function postgresRequests(database: PostgresDatabase): RequestRepository 
     async use(on, id, at) {
       return ((await on.query("UPDATE requests SET used_at = $1 WHERE id = $2 AND state = 'approved' AND used_at IS NULL", [at, id])).rowCount ?? 0) > 0;
     },
-    expired: (on, now, limit) => rows(on, "SELECT * FROM requests WHERE state = 'waiting' AND expires_at <= $1 ORDER BY expires_at, id LIMIT $2", [now, limit]),
-    decidedSince: (on, since, limit) => rows(on, "SELECT * FROM requests WHERE task_id IS NOT NULL AND decided_at >= $1 ORDER BY created_at DESC, id DESC LIMIT $2", [since, limit]),
+    expired: (on, now, limit) => rows(on, `SELECT ${requestColumns} FROM requests WHERE state = 'waiting' AND expires_at <= $1 ORDER BY expires_at, id LIMIT $2`, [now, limit]),
+    decidedSince: (on, since, limit) => rows(on, `SELECT ${requestColumns} FROM requests WHERE task_id IS NOT NULL AND decided_at >= $1 ORDER BY created_at DESC, id DESC LIMIT $2`, [since, limit]),
     async purge(on, before) { await on.query("DELETE FROM requests WHERE decided_at IS NOT NULL AND decided_at < $1", [before]); },
   }, { lock: "requests", joined: "none", joins: true });
 }

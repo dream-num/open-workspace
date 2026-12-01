@@ -91,6 +91,7 @@ export interface Requests {
   registerAccess(provider: AccessProvider): void;
   /** This capability requires its displayable input to be available before a person can approve it. */
   registerReviewInput(capability: string, project: (input: Record<string, unknown>) => Record<string, unknown> | undefined): void;
+  requiresReviewInput(capability: string): boolean;
   /** Told of every request made, passed on and ended, after it is kept. A failure to tell fails nothing. */
   listen(listener: (news: RequestNews) => Promise<void>): void;
   /** Makes a request as the context's actor, or answers the waiting one with the same key. A task that asks waits for it. */
@@ -420,6 +421,7 @@ export function createRequests(options: RequestsOptions): Requests {
       if (accesses.has(provider.type)) throw new Error(`Two modules answer requests for access to ${provider.type}.`);
       accesses.set(provider.type, provider);
     },
+    requiresReviewInput: capability => reviewInputs.has(capability),
     registerReviewInput(capability, project) {
       if (reviewInputs.has(capability)) throw new Error(`Two modules provide the approval preview for ${capability}.`);
       reviewInputs.set(capability, project);
@@ -485,6 +487,10 @@ export function createRequests(options: RequestsOptions): Requests {
       if (run) principal = `flow:${JSON.stringify(policyException ? [context.actor.id, run, policyException] : [context.actor.id, run])}`;
       else if (kind === "exception" && context.actor.kind === "service" && context.flowStep?.organizationReviewRun) {
         principal = `flow-exception:${JSON.stringify([context.flowStep.organizationReviewRun, ruling.rule.level, ruling.rule.key, ruling.exception?.administrator ?? null])}`;
+      } else if (policyException) {
+        principal = `confirmation-with-exception:${policyException}`;
+      } else if (kind === "exception" && reviewInputs.has(definition.id)) {
+        principal = `policy-exception:${JSON.stringify([ruling.rule.level, ruling.rule.key, ruling.exception?.administrator ?? null])}`;
       }
       const key = `${principal}:${context.actor.id}:${context.delegation?.grant ?? ""}:${called}:${context.idempotencyKey ?? ""}`;
       const review = run ? await options.taskReviewers?.()?.forRun(context.workspace, run, context.actor.id) : undefined;
@@ -528,7 +534,7 @@ export function createRequests(options: RequestsOptions): Requests {
       const readable = kind === "confirmation" && !project && JSON.stringify(act.input).length <= REQUEST_INPUT_MAX;
       const reviewCall = !readable && !project && run ? context.idempotencyKey : undefined;
       return service.ask(context, {
-        kind, key, route, fingerprint, ...(run ? { payload: { organizationReviewRun: run, ...(reviewCall && { reviewCall }), ...(policyException && { policyException }) } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
+        kind, key, route, fingerprint, ...(run || policyException ? { payload: { ...(run && { organizationReviewRun: run }), ...(reviewCall && { reviewCall }), ...(policyException && { policyException }) } } : {}), capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
         ...(message?.trim() ? { message: message.trim().slice(0, 1000) } : {}), ...(readable ? { input: act.input } : {}),
         ...(project ? { requiresReviewInput: true, reviewInput: project(act.input) } : {}),
         ...(first ? { resource: { type: first.type, id: first.id } } : {}), ...(Object.keys(shown).length ? { shown } : {}),
@@ -583,7 +589,7 @@ export function createRequests(options: RequestsOptions): Requests {
           if (!request || request.state !== "approved" || request.usedAt !== undefined || !await canUseApproval(request, true)) return false;
           const at = now();
           const data = request.payload;
-          if (reviewRun(request) && data && typeof data === "object" && "policyException" in data) {
+          if (request.kind === "confirmation" && data && typeof data === "object" && "policyException" in data) {
             const exception = typeof data.policyException === "string" ? await store.get(data.policyException) : undefined;
             if (exception?.kind !== "exception" || exception.workspace !== request.workspace || exception.asker.id !== request.asker.id
               || exception.fingerprint !== request.fingerprint || !await store.use(exception.id, at)) return false;

@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { authorizationDetailType } from "@open-workspace/core/grant";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { installed } from "./modules.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
@@ -36,10 +39,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: an item limited to the organization covers a mail to members only`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const url = await launch(t);
+    let registry!: CapabilityRegistry;
+    let exceptionRequired = false;
+    const modules = installed.map(module => module.manifest.id !== "mail" ? module : { ...module, start(...args: Parameters<typeof module.start>) {
+      registry = args[1].get(CAPABILITIES);
+      return module.start(...args);
+    } });
     const made = await accountsServer(t, {
       WORKSPACE_MODULES: "organization,admin,authorization,notifications,mail",
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    }, modules).finally(() => { if (pg) t.after(() => pg.stop()); });
+    registry.registerAgentPolicy({ decide: (context, definition) => exceptionRequired && definition.id === "mail.message.send"
+      ? Promise.resolve({ decision: "forbidden", rule: { level: "organization", key: "mail.external" }, because: "The organization requires an exception.", exception: { administrator: "hedy" } })
+      : defaultAgentPolicy.decide(context, definition) });
     const { capability, mcp, person, app, database } = made;
     const hedy = await person("hedy", "owner");
     const ada = await person("ada", "member");
@@ -116,6 +128,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
         // A hidden copy is a recipient too.
         const hidden = await send(["bob@example.com"], { bcc: [OUTSIDE] });
         assert.deepEqual([hidden.ok, (hidden.value as Refusal).detail?.act], [false, "send_as"], JSON.stringify(hidden.value));
+      });
+      await t.test(`${channel}: the policy administrator and the mailbox holder decide separately`, async () => {
+        exceptionRequired = true;
+        try {
+          const letter = () => send(["bob@example.com"], { send: "exception-" + channel, text: "The employee reviews this exact paragraph." });
+          const first = (await letter()).value as Refusal;
+          const exception = first.detail!.request!.id;
+          assert.equal(first.detail?.resolution, "ask_admin");
+          const policy = await ok<WorkspaceRequest>("workspace.request.get", { id: exception }, hedy);
+          assert.deepEqual([policy.kind, policy.input], ["exception", undefined]);
+          await ok("workspace.request.decide", { id: exception, decision: "approve" }, hedy);
+          const second = (await letter()).value as Refusal;
+          assert.equal(second.detail?.resolution, "approve_yourself");
+          const confirmation = second.detail!.request!.id;
+          assert.notEqual(confirmation, exception);
+          const detail = await ok<WorkspaceRequest>("workspace.request.get", { id: confirmation }, ada);
+          assert.deepEqual([detail.kind, detail.input?.to, detail.input?.text], ["confirmation", ["bob@example.com"], "The employee reviews this exact paragraph."]);
+          assert.equal((await capability("workspace.request.decide", { id: confirmation, decision: "approve" }, hedy)).status, 404);
+          assert.equal((await database.work.requests.get(exception))?.usedAt, undefined);
+          await ok("workspace.request.decide", { id: confirmation, decision: "approve" }, ada);
+          assert.equal((await letter()).ok, true);
+          const spent = (await database.work.requests.get(confirmation))?.usedAt;
+          assert.ok(spent);
+          assert.equal((await database.work.requests.get(exception))?.usedAt, spent);
+        } finally { exceptionRequired = false; }
       });
     }
   });

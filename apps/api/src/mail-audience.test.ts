@@ -36,13 +36,13 @@ async function launch(context: TestContext) {
 interface Refusal { code: string; message: string; detail?: { resolution?: string; act?: string; request?: { id: string; state: string } } }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: an item limited to the organization covers a mail to members only`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
+  test(`${engine}: an item limited to the organization covers a mail to members only`, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const url = await launch(t);
     let registry!: CapabilityRegistry;
     let exceptionRequired = false;
     const modules = installed.map(module => module.manifest.id !== "mail" ? module : { ...module, start(...args: Parameters<typeof module.start>) {
-      registry = args[1].get(CAPABILITIES);
+      registry = args[1].find(CAPABILITIES)!;
       return module.start(...args);
     } });
     const made = await accountsServer(t, {

@@ -133,11 +133,12 @@ export type EngineStep = (step: EngineStepInput) => Promise<EngineStepResult>;
  * answer for a service account (AGP-034): what a flow's run waits for. A request for access is someone else's to
  * grant and the step fails with it, as it says how to ask.
  */
-function confirmationOf(problem: unknown): { request: RequestRef; resolution: "approve_yourself" | "ask_admin" } | undefined {
+function confirmationOf(problem: unknown): { request: RequestRef; resolution: "approve_yourself" | "ask_admin" | "ask_resource_owner" } | undefined {
   if (!isWorkspaceError(problem) || problem.code !== "forbidden") return undefined;
   const detail = problem.toBody().detail as { resolution?: string; request?: Partial<RequestRef> } | undefined;
   const request = detail?.request;
-  if ((detail?.resolution !== "approve_yourself" && detail?.resolution !== "ask_admin") || !request || typeof request.id !== "string" || request.state !== "waiting") return undefined;
+  if (!request || typeof request.id !== "string" || request.state !== "waiting") return undefined;
+  if (detail?.resolution !== "approve_yourself" && detail?.resolution !== "ask_admin" && !(detail?.resolution === "ask_resource_owner" && request.kind === "confirmation")) return undefined;
   return { request: { id: request.id, state: "waiting", link: typeof request.link === "string" ? request.link : requestPage(request.id), ...(typeof request.expiresAt === "number" ? { expiresAt: request.expiresAt } : {}) }, resolution: detail.resolution };
 }
 
@@ -254,7 +255,8 @@ export function startRunner(options: RunnerOptions) {
 
   /** Records how a run of a live flow ended, for the flow's failing and pausing (FLW-032). */
   async function settle(run: DocumentRun) {
-    if (run.mode !== "live") return;
+    // A declined, withdrawn or outdated employee proposal affects that delivery alone.
+    if (run.mode !== "live" || run.reportProposer) return;
     const limits = await options.limits(run.workspace);
     await repository.atomically(async (store) => {
       const flow = await store.documentFlow(run.workspace, run.flow, "update");
@@ -750,7 +752,7 @@ export function startRunner(options: RunnerOptions) {
             const { request, resolution } = asked;
             const awaiting: FlowStepAwait = {
               for: "request", request: request.id, link: request.link, ...(request.expiresAt !== undefined ? { until: request.expiresAt } : {}),
-              reason: resolution === "ask_admin" ? `Waiting for an administrator to approve ${name} (request ${request.id}).` : `Waiting for ${run.actor.name} to approve ${name} (request ${request.id}).`,
+              reason: `Waiting for ${resolution === "ask_admin" ? "an administrator" : resolution === "ask_resource_owner" ? "the assigned reviewer" : run.actor.name} to approve ${name} (request ${request.id}).`,
             };
             await record({ ...base, state: "waiting", attempt, startedAt: started, input, awaiting });
             // Kept by the request it waits for, so that its decision finds the run without looking through others.

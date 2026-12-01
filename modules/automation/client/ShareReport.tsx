@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import type { FlowView } from "@open-workspace/automation-contracts";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { appById } from "@open-workspace/client-core/apps";
+import { firstFace } from "@open-workspace/core/agent-face";
+import { CapabilityRefusal, callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { isTrashed } from "@open-workspace/client-core/model";
 import { sha256Of } from "@open-workspace/client-core/sha256";
@@ -13,7 +15,13 @@ type ReviewedReport = { file: string; digest: string };
 
 export function ReportDeliveryPage({ report }: { report: ReviewedReport }) {
   const t = useT();
-  const flows = useLoaded(() => api.flows(), []);
+  const flows = useLoaded(async () => {
+    try { return await api.flows(); }
+    catch (cause) {
+      if (cause instanceof CapabilityRefusal && (cause.code === "not_found" || cause.code === "not_enabled")) return [];
+      throw cause;
+    }
+  }, []);
   const choices = (flows.value ?? []).filter(flow => flow.reportDelivery && flow.service);
   const [chosen, setChosen] = useState("");
   const flow = choices.find(item => item.id === chosen) ?? (choices.length === 1 ? choices[0] : undefined);
@@ -81,11 +89,14 @@ export function ShareReport({ flow, service, accepted, onClose }: { flow: FlowVi
     finally { setBusy(false); }
   }
   const title = t("flows.report.share", { name: service.name });
-  return <Modal className="file-dialog fl-conn-dialog" labelledBy="fl-share-report" onClose={() => { if (!busy) onClose(); }}>
-    <h2 id="fl-share-report">{title}</h2>
+  const Face = appById("copilot")?.AgentFace;
+  return <Modal className="file-dialog fl-conn-dialog fl-report-dialog" labelledBy="fl-share-report" onClose={() => { if (!busy) onClose(); }}>
+    <header className="fl-report-heading">{Face && <span aria-hidden><Face face={service.face ?? firstFace(service.id)} seed={service.id}
+      label={service.name} size={40} state={busy ? "working" : "waiting"}/></span>}
+      <h2 id="fl-share-report">{link ? t("flows.report.deliveryOf", { name: documents.find(file => file.id === id)?.name ?? service.name }) : title}</h2></header>
     {link ? <><p role="status">{t("flows.report.shared", { name: service.name })}</p>
       <form id="fl-propose-report" onSubmit={event => { event.preventDefault(); void propose(); }}>
-        <label className="fl-conn-field">{t("flows.report.from")}<select value={sender} required disabled={busy} onChange={event => setSender(event.target.value)}>
+        <label className="fl-conn-field">{t("flows.report.from")}<select aria-label={t("flows.report.from")} value={sender} required disabled={busy} onChange={event => setSender(event.target.value)}>
           {senders.length !== 1 && <option value="">{t("flows.report.chooseSender")}</option>}
           {senders.map(address => <option key={address}>{address}</option>)}</select></label>
         {!senders.length && <p>{t("flows.report.noSender")}</p>}
@@ -94,8 +105,7 @@ export function ShareReport({ flow, service, accepted, onClose }: { flow: FlowVi
         <p>{flow.reportDelivery?.reviewer ? t("flows.report.reviewer", { name: flow.reportDelivery.reviewer.name }) : t("flows.report.fallback")}</p>
       </form>
       <details><summary>{t("flows.report.versionLink")}</summary>
-      <label className="fl-conn-field">{t("flows.report.versionLink")}
-        <input value={link} readOnly onFocus={event => event.currentTarget.select()}/></label></details></> : <>
+        <input aria-label={t("flows.report.versionLink")} value={link} readOnly onFocus={event => event.currentTarget.select()}/></details></> : <>
       <label className="fl-conn-field">{t("flows.report.document")}
         <select value={id} disabled={busy || !!accepted} onChange={event => setId(event.target.value)}>
           <option value="">{t("flows.report.choose")}</option>
@@ -112,7 +122,7 @@ export function ShareReport({ flow, service, accepted, onClose }: { flow: FlowVi
     <div className="dialog-actions">
       <button className="text-button" type="button" disabled={busy} onClick={onClose}>{t(link ? "flows.report.done" : "flows.cancel")}</button>
       {link ? <button className="fl-button primary" type="submit" form="fl-propose-report" disabled={busy || !sender || !recipient.trim() || !subject.trim()}>{t("flows.report.propose")}</button>
-        : <button className="fl-button primary" type="button" disabled={!selected || busy} onClick={() => void share()}>{t("flows.report.giveView")}</button>}
+        : <button className="fl-button primary" type="button" disabled={!selected || !documents.some(file => file.id === id) || busy} onClick={() => void share()}>{t("flows.report.giveView")}</button>}
     </div>
   </Modal>;
 }

@@ -62,6 +62,10 @@ test("an employee shares a report with the named organization agent and reviews 
     await expect(share.getByRole("status")).toHaveText("Operations can now read the selected report.");
     const reviewedLink = await share.getByLabel("Reviewed version link for the sender").inputValue();
     expect(reviewedLink).toMatch(/\?review=[a-f0-9]{64}$/);
+    await bob.goto(site.origin + "/#/flows/report/" + report.id + "/" + new URL(reviewedLink).searchParams.get("review"));
+    await expect(share.getByLabel("Report to share")).toBeDisabled();
+    await expect(share.getByText("The checked number is 47.", { exact: true })).toBeVisible();
+    await share.getByRole("button", { name: "Confirm this version and give viewer access" }).click();
     await expect(share.getByLabel("From", { exact: true })).toHaveValue(sender);
     await expect(share.getByText("Bob will review the recipient and message before sending.")).toBeVisible();
     await share.getByLabel("To", { exact: true }).fill(recipient);

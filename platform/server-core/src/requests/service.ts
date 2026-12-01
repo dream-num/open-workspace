@@ -185,7 +185,7 @@ export const refOf = (request: Pick<RequestRecord, "id" | "state" | "expiresAt">
  * A waiting request says where to decide it; one that ended says how, so that a task waiting for it fails with the reason.
  */
 export function refusalWith(request: RequestRecord, resolution: Resolution, because: string): WorkspaceError {
-  const detail = { resolution, request: { ...refOf(request) } } as const;
+  const detail = { resolution, request: { ...refOf(request), kind: request.kind } } as const;
   if (request.state === "waiting") {
     return new WorkspaceError("forbidden", `${because ? `${because} ` : ""}Request ${request.id} waits for a decision.`.trim(), {
       detail, hint: "Have it decided at the request's link, then make the same call again with the same input: it runs once.", retryable: true,

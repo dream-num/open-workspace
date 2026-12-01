@@ -1,4 +1,5 @@
 import { CAPABILITY_ID, type CapabilityDefinition, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
+import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
 import { errorCodes, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { dstPolicySchema, instantSchema, localDateTimeSchema, timeZoneSchema, type DstPolicy, type Instant, type LocalDateTime, type TimeZoneId } from "@open-workspace/core/localization";
@@ -147,7 +148,7 @@ export interface FlowView {
    * An organization's flow (F3): it runs as this service account of the organization, which an administrator chose
    * when turning it on. `enabledBy` names the account; `by` is the administrator, recorded apart.
    */
-  service?: { id: string; name: string; by: { id: string; name: string }; at: number; taskOwner?: string; taskOwnerVersion: number };
+  service?: { id: string; name: string; face?: AgentFace; by: { id: string; name: string }; at: number; taskOwner?: string; taskOwnerVersion: number };
   /** Present when this caller may propose a delivery using the active, governed report template. */
   reportDelivery?: { senders: string[]; reviewer?: { id: string; name: string } };
 }
@@ -298,7 +299,7 @@ const flowView = shape({
   canEdit: { type: "boolean" }, shared: { type: "boolean" },
   lastRun: shape({ id, state: { enum: [...taskStates, "suppressed"] }, at: time }, ["id", "state", "at"]),
   schedule: flowSchedule,
-  service: shape({ id, name: text, by: person, at: time, taskOwner: id, taskOwnerVersion: integer }, ["id", "name", "by", "at", "taskOwnerVersion"]),
+  service: shape({ id, name: text, face: agentFaceSchema, by: person, at: time, taskOwner: id, taskOwnerVersion: integer }, ["id", "name", "by", "at", "taskOwnerVersion"]),
   reportDelivery: shape({ senders: { type: "array", items: text }, reviewer: person }, ["senders"]),
 }, ["id", "name", "owner", "createdAt", "enabled", "definition", "draftRevision"]);
 

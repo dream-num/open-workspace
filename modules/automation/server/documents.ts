@@ -166,7 +166,7 @@ export function documentCapabilities(options: DocumentOptions) {
     return {
       id: flow.id, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: flow.enabled, definition, draftRevision: current.revision,
       ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(actor ? { enabledBy: shownActor(actor) } : {}),
-      ...(actor?.kind === "service" && flow.service ? { service: { id: actor.id, name: actor.name, by: flow.service.by, at: flow.service.at, taskOwnerVersion: flow.service.taskOwnerVersion ?? 0, ...(flow.service.taskOwner && { taskOwner: flow.service.taskOwner }) } } : {}),
+      ...(actor?.kind === "service" && flow.service ? { service: { id: actor.id, name: actor.name, ...(service?.workspace === context.workspace && service.agentProfile && { face: service.agentProfile.face }), by: flow.service.by, at: flow.service.at, taskOwnerVersion: flow.service.taskOwnerVersion ?? 0, ...(flow.service.taskOwner && { taskOwner: flow.service.taskOwner }) } } : {}),
       ...(flow.paused ? { paused: flow.paused } : {}), ...(flow.failing ? { failing: flow.failing } : {}),
       canEdit, shared: flow.owner.id !== context.actor.id, ...(reportDelivery && { reportDelivery }),
       ...(last ? { lastRun: { id: last.id, state: last.state, at: last.at } } : {}),
@@ -433,8 +433,11 @@ export function documentCapabilities(options: DocumentOptions) {
         const addresses = await options.senderAddresses?.(context.workspace, flow.enabledBy.id);
         if (typeof values?.sender !== "string" || !addresses?.includes(values.sender.trim().toLowerCase()))
           throw new WorkspaceError("forbidden", "Choose a sending address currently assigned to this organization agent.");
-        await registry.execute("office.doc.read", { id, expectedDigest }, context);
-        if (!await documents().allowed({ workspace: context.workspace, user: flow.enabledBy.id }, id, "read"))
+        const { refusal } = await registry.check("office.doc.read", { id, expectedDigest }, context);
+        if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
+        const serviceCaller = callerOf({ workspace: context.workspace, requestId: context.requestId, channel: "automation",
+          actor: { id: flow.enabledBy.id, name: flow.enabledBy.name, kind: "service" }, role: "guest", scopes: ["read"] });
+        if (!await documents().allowed(serviceCaller, id, "read"))
           throw new WorkspaceError("forbidden", "Give this organization agent viewer access to the report before requesting delivery.");
       } else if (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id)
         throw new WorkspaceError("forbidden", `You do not have permission to start ${file.name} as ${flow.enabledBy.name}.`);
@@ -461,7 +464,7 @@ export function documentCapabilities(options: DocumentOptions) {
     const kept: DocumentRun = {
       id: randomUUID(), flow: flow.id, workspace: context.workspace, revision, mode: input.mode, state: "queued", at: Date.now(),
       correlationId: context.correlationId ?? context.requestId, actor: input.mode === "live" ? flow.enabledBy! : { id: context.actor.id, name: context.actor.name },
-      ...(input.reportProposal && { reviewActivation: flow.service!.reviewActivation }), ...(workflowInput !== undefined ? { input: workflowInput } : {}), ...(input.confirmedTasks?.length ? { confirmed: input.confirmedTasks } : {}),
+      ...(input.reportProposal && { reviewActivation: flow.service!.reviewActivation, reportProposer: context.actor.id }), ...(workflowInput !== undefined ? { input: workflowInput } : {}), ...(input.confirmedTasks?.length ? { confirmed: input.confirmedTasks } : {}),
     };
     const { run: started, task } = await runner.start(kept, context);
     return { run: started.id, task: task.id, state: task.state, ...(task.position !== undefined ? { position: task.position } : {}) };

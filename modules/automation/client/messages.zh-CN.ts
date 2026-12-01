@@ -258,6 +258,7 @@ export default {
   "flows.report.shared": "{name}现在可以查看选中的报告。",
   "flows.report.done": "完成",
   "flows.report.propose": "申请发送",
+  "flows.report.deliveryOf": "申请发送《{name}》",
   "flows.report.deliveryFlow": "发送流程",
   "flows.report.chooseFlow": "选择流程",
   "flows.report.noFlow": "当前没有已启用并向你共享的报告发送流程。",

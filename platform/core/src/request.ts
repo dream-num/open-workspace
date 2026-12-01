@@ -201,6 +201,7 @@ export const PLAN_ACTS_MAX = 50;
 /** A request as a refusal carries it in `detail.request` (AGP-034): enough to follow it and to send a person to decide. */
 export interface RequestRef {
   id: string;
+  kind?: RequestKind;
   state: RequestState;
   link: string;
   /** While it waits: when its deciders' turn ends, in milliseconds since the epoch. */

@@ -33,7 +33,7 @@ const object = (properties: Record<string, object>, required = Object.keys(prope
 const base = { module: "copilot", version: 1, channels: ["http", "mcp", "cli"], leftOut: { automation: "Only an employee can choose personal meeting preparation or open their private event link." }, execution: "inline", openWorld: false } as const;
 const state = object({ enabled: bool, allowed: bool, version });
 const slotSchema = object({ event: id, recurrenceId: id, start: instantSchema });
-const keyOf = (context: ExecutionContext, slot: Slot) => "brief-" + createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, slot.event, slot.recurrenceId])).digest("hex");
+const keyOf = (context: ExecutionContext, slot: Slot) => "brief-" + createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, slot.event, slot.recurrenceId, Date.parse(slot.start)])).digest("hex");
 
 export function meetingPreparation(options: { registry: Pick<CapabilityRegistry, "execute" | "check" | "definitions">; repository: CopilotRepository; work: Work;
   configuration: ConfigurationService; time: ITimeService; tasks?: Tasks; documents?: Pick<Documents, "metadata">; events?: Events; origin?: string; localize?: LocalizationResolver }): Capability[] {

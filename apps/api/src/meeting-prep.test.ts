@@ -27,7 +27,7 @@ copilotScenario("WAT-07 links a sourced private brief only from its attendee's o
   await call(bob, "todos.item.create", { title: "Acme confidential acquisition" });
   const hidden = await call(bob, "office.document.create", { kind: "doc", name: "Private Acme budget" });
   const start = new Date(Date.now() + 15 * 60_000).toISOString(), end = new Date(Date.parse(start) + 45 * 60_000).toISOString();
-  const event = await call(bob, "calendar.event.create", { title: "Acme", time: { kind: "instant", start, end }, attendees: ["ada"], attachments: [{ type: "drive.file", id: hidden.id }] });
+  const event = await call(bob, "calendar.event.create", { title: "Acme", recurrence: "FREQ=DAILY;COUNT=2", time: { kind: "instant", start, end }, attendees: ["ada"], attachments: [{ type: "drive.file", id: hidden.id }] });
   const listed = await call(ada, "calendar.event.list", { from: start, to: end });
   const occurrence = listed.occurrences.find((item: { event: string }) => item.event === event.id);
   const slot = { event: event.id, start: occurrence.start, recurrenceId: occurrence.recurrenceId };
@@ -46,4 +46,19 @@ copilotScenario("WAT-07 links a sourced private brief only from its attendee's o
   assert.deepEqual(await call(bob, "copilot.meetingprep.get", slot), {});
   assert.notEqual((await api.capability("office.doc.read", { id: file! }, bob)).status, 200);
   assert.ok(!JSON.stringify((await call(bob, "calendar.event.get", { event: event.id })).attachments).includes(file!));
+
+  const movedStart = new Date(Date.parse(slot.start) + 4 * 60_000).toISOString();
+  const movedEnd = new Date(Date.parse(movedStart) + 45 * 60_000).toISOString();
+  await call(bob, "calendar.event.update", { event: event.id, expectedVersion: event.version, scope: "this", recurrenceId: slot.recurrenceId,
+    time: { kind: "instant", start: movedStart, end: movedEnd } });
+  const moved = (await call(ada, "calendar.event.list", { from: movedStart, to: movedEnd })).occurrences.find((item: { event: string }) => item.event === event.id);
+  assert.equal(moved.recurrenceId, slot.recurrenceId);
+  const nextSlot = { ...slot, start: moved.start };
+  assert.deepEqual(await call(ada, "copilot.meetingprep.get", slot), {});
+  assert.notEqual((await call(ada, "copilot.meetingprep.get", nextSlot)).file, file!);
+  await t.waitFor(async () => {
+    const current = (await call(ada, "copilot.meetingprep.get", nextSlot)).file;
+    assert.ok(current && current !== file!);
+    assert.ok((await call(ada, "drive.file.read", { id: current })).includes(encodeURIComponent(moved.start)));
+  }, { timeout: 20000 });
 });

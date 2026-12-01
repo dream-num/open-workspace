@@ -10,7 +10,7 @@ import type { MeetingActionProposal } from "@open-workspace/server-core/call-per
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
-import { todoEvents } from "./definitions.ts";
+import { todoEvents, todoOperations } from "./definitions.ts";
 import type { TaskRule, TaskRuleChange, TodoRecord, TodoRepository } from "./repository.ts";
 
 const choices = "todos.personalTaskRules", limit = "todos.allowPersonalTaskRules";
@@ -41,7 +41,7 @@ function employee(ctx: ExecutionContext) {
 export function personalTaskRules(options: {
   repository: TodoRepository; time: ITimeService; events: Events; configuration: ConfigurationService;
   registry: CapabilityRegistry; busy?: BusyTime; agent(): PersonalTodoAgent | undefined;
-  enabled(workspace: string): Promise<boolean>;
+  enabled(context: ExecutionContext): Promise<boolean>;
   checkEdit(ctx: ExecutionContext, record: TodoRecord): Promise<void>;
   currentAction(ctx: ExecutionContext, summary: string, item: string): Promise<MeetingActionProposal | undefined>;
 }): { capabilities: Capability[]; worker: PersonalTaskRules } {
@@ -77,7 +77,16 @@ export function personalTaskRules(options: {
       throw error;
     }
   }
+  async function directlyAllowed(acting: ExecutionContext, kind: TaskRule) {
+    const source = { id: kind === "weeklyPlan" ? "calendar.scheduling.personal" : "minutes.summary.get", effect: "none" as const };
+    const operation = kind === "weeklyPlan" ? todoOperations.scheduleItem : todoOperations.confirmItem;
+    for (const capability of [todoOperations.getItem, source, operation]) {
+      if ((await registry.agentDecision(acting, capability)).decision !== "allowed") return false;
+    }
+    return true;
+  }
   async function permitted(acting: ExecutionContext, item: TodoRecord, kind: TaskRule) {
+    if (acting.actor.agent && !await directlyAllowed(acting, kind)) return false;
     const input = { item: item.id };
     if ((await registry.check("todos.item.get", input, acting)).refusal) return false;
     try {
@@ -132,7 +141,10 @@ export function personalTaskRules(options: {
     }
     return repository.proposeAtomically(async store => {
       const current = await store.todo(ctx.workspace, record.id);
-      if (!current || current.version !== proposed.expectedVersion || candidate(ctx, current) !== proposed.rule || !await options.enabled(ctx.workspace)) return false;
+      if (!current || current.version !== proposed.expectedVersion || candidate(ctx, current) !== proposed.rule || !await options.enabled(ctx)) return false;
+      // The registry's read-only check can recognize an already-spent receipt. A standing task rule
+      // only acts under direct permission and must never reuse or consume a one-time approval.
+      if (!await directlyAllowed(acting, proposed.rule)) return false;
       const config = await settings(ctx);
       if (!config.allowed.includes(proposed.rule) || automatic && (!config.enabled.includes(proposed.rule) || current.heldRules?.includes(proposed.rule))) return false;
       const offer = await suggest(acting, current, proposed.rule, proposed);
@@ -161,7 +173,7 @@ export function personalTaskRules(options: {
   const worker: PersonalTaskRules = {
     owner: async (workspace, item) => (await repository.todo(workspace, item))?.owner,
     async enabled(ctx) {
-      if (!await options.enabled(ctx.workspace)) return false;
+      if (!await options.enabled(ctx)) return false;
       const state = await settings(ctx);
       return state.enabled.some(rule => state.allowed.includes(rule));
     },

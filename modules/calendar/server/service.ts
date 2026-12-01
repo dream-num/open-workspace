@@ -81,6 +81,7 @@ export function eventCapabilities(options: {
   /** Other modules' busy time, such as to-dos' planned blocks, asked for a person once their free and busy may be read. */
   busySources?: BusySource[];
   personalTime?: BusyTime;
+  enabled?(workspace: string): Promise<boolean>;
   models?: () => ModelService | undefined;
   registry?: () => CapabilityRegistry | undefined;
   /** Telling invitees, each in their own language and zone (G7), where the notifications module is installed. */
@@ -410,6 +411,7 @@ export function eventCapabilities(options: {
     return { busy, hours, rules };
   }
   if (options.personalTime) options.personalTime.taskOpenings = async (ctx, { from, to, zone, item, duration }) => {
+    if (options.enabled && !await options.enabled(ctx.workspace)) return;
     if (ctx.actor.kind !== "person" || !memberships || !(await memberships.of(ctx.actor.id)).some(row => row.id === ctx.workspace)) return;
     time.assertAuthoritative();
     const data = await availabilityData(repository, ctx, primaryId(ctx.actor.id), from, to, zone, true, item);

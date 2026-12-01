@@ -85,7 +85,11 @@ export const todos: ServerModule = {
       await source.checkRead(context, id);
     };
     const rules = registry && configuration ? personalTaskRules({ repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), time, registry, configuration,
-      busy: services.find(BUSY_TIME), agent: () => services.find(PERSONAL_TODO_AGENT), enabled: workspace => server.isOn(workspace, { fresh: true }),
+      busy: services.find(BUSY_TIME), agent: () => services.find(PERSONAL_TODO_AGENT),
+      async enabled(context) {
+        const role = (await memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
+        return !!role && role !== "guest" && await server.isOn(context.workspace, { fresh: true });
+      },
       currentAction: (context, summary, item) => services.find(MEETING_MINUTES_SOURCE)?.currentAction?.(context, summary, item) ?? Promise.resolve(undefined),
       async checkEdit(context, record) {
         if (context.actor.agent) {

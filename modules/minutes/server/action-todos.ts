@@ -84,8 +84,10 @@ export function retainOwners(items: SummaryItem[], previous: SummaryItem[], befo
   }
   const earlier = unique(previous);
   for (const [key, point] of unique(items)) {
-    const owner = earlier.get(key)?.assigneeId;
-    if (point && owner && point.evidence.every(cite => unchanged.has(cite.segmentId))) point.assigneeId = owner;
+    const prior = earlier.get(key);
+    if (!point || !prior || !point.evidence.every(cite => unchanged.has(cite.segmentId))) continue;
+    if (prior.ownerCleared) point.ownerCleared = true;
+    else if (prior.assigneeId) point.assigneeId = prior.assigneeId;
   }
 }
 

@@ -152,8 +152,8 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
             <label>{t("meet.minutes.editText")}<textarea value={draft.text} disabled={pending} onChange={event => setDraft({ ...draft, text: event.target.value })}/></label>
             {item.kind === "action" && <>
               <PeoplePicker kinds={["person"]} disabled={pending} label={t("meet.minutes.chooseOwner")} onPick={person => setDraft({ ...draft, assigneeId: person.id })}/>
-              {(draft.assigneeId === undefined ? item.assigneeId : draft.assigneeId) && <>
-                <PersonName id={(draft.assigneeId ?? item.assigneeId)!}/>
+              {(draft.assigneeId === undefined ? item.assigneeId ?? item.suggestedOwner?.user : draft.assigneeId) && <>
+                <PersonName id={(draft.assigneeId ?? item.assigneeId ?? item.suggestedOwner?.user)!}/>
                 <button type="button" disabled={pending} onClick={() => setDraft({ ...draft, assigneeId: null })}>{t("meet.minutes.clearOwner")}</button>
               </>}
               <label>{t("meet.minutes.dueDate")}<input type="date" disabled={pending} value={(draft.dueDate === undefined ? item.dueDate : draft.dueDate) ?? ""}

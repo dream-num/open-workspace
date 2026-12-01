@@ -136,12 +136,13 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
           point.dueDate = details.dueDate;
           delete point.dueCleared;
         }
-        if (details.assigneeId === null) { delete point.assigneeId; delete point.suggestedOwner; }
+        if (details.assigneeId === null) { delete point.assigneeId; delete point.suggestedOwner; point.ownerCleared = true; }
         else if (details.assigneeId !== undefined) {
           const roles = await memberships?.roles?.(context.workspace, [details.assigneeId]);
           const role = roles?.get(details.assigneeId);
           if (!role || role === "guest") throw new WorkspaceError("invalid_input", "Choose a current employee of this organization.");
           point.assigneeId = details.assigneeId;
+          delete point.ownerCleared;
         }
       }
       points[item] = point;
@@ -193,7 +194,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       items = cite(draft, transcript, day, locale);
       const previous = await store.previousSource(context.workspace, row.owner, resource.id, sourceRevision);
       actionHistory = anchorActions(items, previous);
-      if (previous?.structuredResult.some(item => item.assigneeId)) {
+      if (previous?.structuredResult.some(item => item.assigneeId || item.ownerCleared)) {
         const original = await reader.read(context, resource.id, previous.sourceRevision);
         retainOwners(items, previous.structuredResult, original.transcript.segments, transcript.segments);
       }
@@ -202,7 +203,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
         const segments = new Map(transcript.segments.map(segment => [segment.segmentId, segment]));
         for (const [index, point] of items.entries()) {
           const quote = draft.items[index].owner;
-          if (point.kind !== "action" || !quote) continue;
+          if (point.kind !== "action" || point.ownerCleared || !quote) continue;
           const owner = await suggestedOwner(quote, point.evidence.map(cite => segments.get(cite.segmentId)!), async name => {
             if (!found.has(name)) found.set(name, await search(context, name));
             return found.get(name)!;

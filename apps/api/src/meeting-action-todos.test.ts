@@ -153,6 +153,27 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the organ
   await ok("minutes.summary.propose", { ...changedSource, expectedRevision: changed.revision });
   assert.deepEqual(await pending(grace), []);
   assert.equal((await pending(ada)).filter((item: { id: string }) => item.id === unassigned.todo).length, 1);
+  // The editor can also reject a model's literal name. Repeating that suggestion after unrelated proofreading cannot reassign it.
+  const thirdMeeting = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port);
+  const third = await ok("transcription.transcript.create", { recording: thirdMeeting.recording });
+  await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", third)).state, "ready"), { timeout: 15000 });
+  const initial = await ok("minutes.summary.generate", third);
+  await t.waitFor(async () => assert.equal((await pending(bob)).length, 1), { timeout: 15000 });
+  const suggested = await ok("minutes.summary.get", initial);
+  const action = suggested.structuredResult[0];
+  assert.deepEqual([action.assigneeId, action.suggestedOwner.user], [undefined, "bob"]);
+  await ok("minutes.summary.edit", { ...initial, expectedRevision: suggested.revision, item: 0, text: action.text, assigneeId: null });
+  await t.waitFor(async () => assert.deepEqual(await pending(bob), []));
+  const text = await ok("transcription.transcript.get", third);
+  await ok("transcription.transcript.edit", { ...third, expectedRevision: text.revision, segmentId: "mic-1:2", confirmedUserId: "grace" });
+  await thirdMeeting.script("gpt-4.1", { text: JSON.stringify(thirdMeeting.notes) });
+  const final = await ok("minutes.summary.generate", third);
+  await t.waitFor(async () => assert.equal((await ok("minutes.summary.get", final)).state, "ready"), { timeout: 15000 });
+  const result = await ok("minutes.summary.get", final);
+  assert.deepEqual([result.structuredResult[0].ownerCleared, result.structuredResult[0].suggestedOwner], [true, undefined]);
+  await ok("minutes.summary.propose", { ...final, expectedRevision: result.revision });
+  assert.deepEqual(await pending(bob), []);
+  assert.equal((await pending(ada)).filter((item: { id: string }) => item.id === action.todo).length, 1);
   await ok("recording.recording.delete", { recording });
   assert.notEqual((await app.capability("minutes.summary.get", { summary }, bob)).status, 200);
 });

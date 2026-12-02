@@ -173,6 +173,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "localization_catalog_texts",
     "copilot_context_resolve", "copilot_profile_read",
     "copilot_meetingprep_settings", "copilot_meetingprep_configure", "copilot_meetingprep_get", "copilot_meetingprep_format", "copilot_meetingprep_expand",
+    "copilot_meeting_reviewdistribution", "copilot_meeting_distribute",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // Times in natural language read under an explicit frame (G8).

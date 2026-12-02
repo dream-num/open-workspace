@@ -46,6 +46,7 @@ export const signalingProtocols = [
   { version: SIGNALING_VERSION, protocol: SIGNALING_PROTOCOL },
 ] as const;
 export type SignalingVersion = (typeof signalingProtocols)[number]["version"];
+export const signalingVersionOf = (protocol: string | undefined): SignalingVersion => signalingProtocols.find(entry => entry.protocol === protocol)?.version ?? SIGNALING_VERSION;
 
 /**
  * What one connection may send. A message of more than `messageBytes` ends the connection (close code 1009). The

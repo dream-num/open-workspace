@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import { TLSSocket } from "node:tls";
 import { Ajv, type ValidateFunction } from "ajv";
 import {
-  SIGNALING_LIMITS, SIGNALING_ROUTE, SIGNALING_VERSION, signalingEnvelopeSchema, signalingMethods, signalingPayloadSchemas, signalingProtocols,
+  SIGNALING_LIMITS, SIGNALING_ROUTE, signalingEnvelopeSchema, signalingMethods, signalingPayloadSchemas, signalingProtocols, signalingVersionOf,
   type SignalingChange, type SignalingError, type SignalingMethod, type SignalingPayloads, type SignalingRequest, type SignalingServerMessage,
 } from "@open-workspace/core/call-signaling";
 import { isWorkspaceError } from "@open-workspace/core/errors";
@@ -63,7 +63,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
   const sockets = new Set<WebSocketConnection>();
   const watches = new Map<string, Watch>();
   const protocols = signalingProtocols.map(entry => entry.protocol);
-  const versionOf = (websocket: WebSocketConnection) => signalingProtocols.find(entry => entry.protocol === websocket.protocol)?.version ?? SIGNALING_VERSION;
+  const versionOf = (websocket: WebSocketConnection) => signalingVersionOf(websocket.protocol);
 
   const say = (websocket: WebSocketConnection, message: SignalingServerMessage) => websocket.send(JSON.stringify(message));
   function end(websocket: WebSocketConnection, error: SignalingError, code: number = closeCodes.policy) {

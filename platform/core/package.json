@@ -11,6 +11,7 @@
     "./grant": "./src/grant.ts",
     "./accounts": "./src/accounts.ts",
     "./api": "./src/api.ts",
+    "./calendar-occurrence": "./src/calendar-occurrence.ts",
     "./call": "./src/call.ts",
     "./call-artifacts": "./src/call-artifacts.ts",
     "./call-attendance": "./src/call-attendance.ts",

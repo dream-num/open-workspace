@@ -7,6 +7,8 @@ import { sheetSubscriptions } from "./sheet-ranges.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
+import { calendarOffsets } from "./calendar-offsets.ts";
 import { createTimeService, epochMilliseconds, fixedClock } from "@open-workspace/intl/time";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createEvents } from "@open-workspace/server-core/events";
@@ -148,6 +150,61 @@ test("a committed worksheet subscription admits one revision after activation an
   assert.deepEqual(at.calls, ["changed"]);
   assert.equal((await runs()).length, 2);
   assert.ok((await runs()).some((run) => run.error?.code === "forbidden"));
+});
+
+test("Calendar offsets follow moved occurrences across a restart, skip cancelled meetings and fire once", async () => {
+  const at = world();
+  const date = (clock: string) => `2026-03-06T${clock}:00.000Z`;
+  const rows = [
+    { calendar: "primary:ada", event: "weekly", recurrenceId: "first", recurring: true, start: date("16:00"), end: date("17:00") },
+    { calendar: "primary:ada", event: "weekly", recurrenceId: "second", recurring: true, start: date("18:00"), end: date("19:00") },
+  ];
+  let mayRead = true;
+  const setup = () => {
+    const on = at.server();
+    on.events.declare("calendar", [calendarOccurrenceDue, ...["created", "updated", "deleted"].map((verb): EventDefinition => ({
+      type: `calendar.event.${verb}`, version: 1, description: "A calendar event changed.", data: { type: "object" },
+    }))]);
+    on.registry.register([{ definition: {
+      id: "calendar.event.list", module: "calendar", version: 1, description: "List visible occurrences.", kind: "query", input: { type: "object" }, output: { type: "object" },
+      channels: ["automation"], requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "calendar.event" }], effect: "none", execution: "inline", openWorld: false, idempotent: true,
+    }, run: async (input: { from: string; to: string }, context) => {
+      assert.equal(context.actor.id, ada.id);
+      return { occurrences: rows.filter(row => row.start < input.to && row.end > input.from).map(row => ({ ...row, hidden: !mayRead })) };
+    } }]);
+    calendarOffsets({ ...on, repository: at.repository, now: at.now, blocked: async () => [], runsPerDay: async () => 100 });
+    return on;
+  };
+  const first = setup();
+  for (const [name, anchor, minutes] of [["before", "start", -15], ["after", "end", 10]] as const) {
+    const definition: FlowDocument = { document: { dsl: flowDslVersion, namespace: "default", name, version: "1.0.0", metadata: { calendarOffset: { calendar: "primary:ada", anchor, minutes } } },
+      schedule: { on: { one: { with: { type: calendarOccurrenceDue.type } } } }, do: [{ record: note(name) }] };
+    const enabled = await first.events.publish(person(ada), flowEvents.enabled.type, { id: name, revision: 1 }, { subject: name });
+    await at.repository.putRevision({ workspace: "default", flow: name, revision: 1, definition, savedAt: at.now(), verified: true });
+    await at.repository.putDocumentFlow({ id: name, workspace: "default", name, owner: ada, enabledBy: ada, enabled: true, activeRevision: 1, createdAt: at.now(),
+      starterEvent: calendarOccurrenceDue.type, personalActivation: await first.events.position("default", enabled.id) });
+  }
+  await first.work();
+  const second = setup();
+  rows[0].start = date("16:30");
+  for (const verb of ["updated", "updated"]) await second.events.publish(person(bob), `calendar.event.${verb}`, { calendar: "primary:ada", event: "weekly" });
+  await second.work();
+  at.clock.set(date("15:45")); await second.work();
+  assert.deepEqual(at.calls, []);
+  at.clock.set(date("16:15")); await second.work();
+  assert.deepEqual(at.calls, ["before"]);
+  at.clock.set(date("17:10")); await second.work();
+  assert.deepEqual(at.calls, ["before", "after"]);
+  rows.pop();
+  await second.events.publish(person(ada), "calendar.event.deleted", { calendar: "primary:ada", event: "weekly" });
+  at.clock.set(date("19:10")); await second.work();
+  assert.deepEqual(at.calls, ["before", "after"]);
+  rows.push({ calendar: "primary:ada", event: "new", recurrenceId: "last", recurring: false, start: date("21:00"), end: date("22:00") });
+  await second.events.publish(person(ada), "calendar.event.created", { calendar: "primary:ada", event: "new" });
+  await second.work();
+  mayRead = false;
+  at.clock.set(date("20:45")); await second.work();
+  assert.deepEqual(at.calls, ["before", "after"], "a private busy slot does not fire when details were revoked after scheduling");
 });
 
 test("a duration's days are natural days in the flow's zone, the rest exact time (GLB-032)", () => {

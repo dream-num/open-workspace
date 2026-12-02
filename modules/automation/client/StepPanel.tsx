@@ -10,11 +10,13 @@ import { connectionStepIds } from "@open-workspace/automation-contracts/connecti
 import { durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { isSheetRangeEvent, sheetWatch, type SheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
+import type { CalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
 import { chatMessageCreated, chatStarter, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
-import { Popover } from "@open-workspace/client-core/shell";
+import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { ChatSendAction } from "./ChatSendAction";
@@ -778,6 +780,34 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
   </>;
 }
 
+function CalendarOffsetFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
+  const t = useT();
+  const calendars = useLoaded(api.calendars, []);
+  const value = { calendar: "", anchor: "start", minutes: -15, ...(definition.document.metadata?.calendarOffset as Partial<CalendarOffset> | undefined) };
+  const change = (fields: Partial<CalendarOffset>) => onChange({ ...definition, document: { ...definition.document, metadata: { ...definition.document.metadata, calendarOffset: { ...value, ...fields } } } });
+  return <div className="fl-object">
+    <label className="fl-field">{t("flows.offset.calendar")}<select value={value.calendar} onChange={(event) => change({ calendar: event.target.value })}>
+      <option value="">{t("flows.panel.choose")}</option>
+      {calendars.value?.filter(calendar => calendar.access !== "freeBusy").map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
+    </select></label>
+    {Boolean(calendars.error) && <p className="fl-field-problem" role="note">{errorText(calendars.error)}</p>}
+    <label className="fl-field">{t("flows.offset.event")}<input value={String(definition.schedule?.on?.one?.with.subject ?? "")} onChange={(event) => {
+      const subject = event.target.value.trim();
+      onChange({ ...definition, schedule: { on: { one: { with: { type: calendarOccurrenceDue.type, ...(subject && { subject }) } } } } });
+    }}/></label>
+    <label className="fl-field">{t("flows.offset.anchor")}<select value={value.anchor} onChange={(event) => change({ anchor: event.target.value as CalendarOffset["anchor"] })}>
+      <option value="start">{t("flows.offset.start")}</option><option value="end">{t("flows.offset.end")}</option>
+    </select></label>
+    <label className="fl-field">{t("flows.offset.direction")}<select value={value.minutes <= 0 ? "before" : "after"} onChange={(event) => change({ minutes: (event.target.value === "before" ? -1 : 1) * (Math.abs(value.minutes) || 1) })}>
+      <option value="before">{t("flows.offset.before")}</option><option value="after">{t("flows.offset.after")}</option>
+    </select></label>
+    <label className="fl-field">{t("flows.offset.minutes")}<input type="number" min={0} step={1} value={Math.abs(value.minutes)} onChange={(event) => {
+      const minutes = Number(event.target.value);
+      if (Number.isSafeInteger(minutes) && minutes >= 0) change({ minutes: (value.minutes > 0 ? 1 : -1) * minutes });
+    }}/></label>
+  </div>;
+}
+
 function MentionStarterFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
   const t = useT(), id = useId();
   const sources = useLoaded(api.mentionSources, []);
@@ -825,7 +855,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         <select id="fl-starter" value={type ?? ""} onChange={(event) => {
           const next = { ...definition };
           // Only the agent starter keeps a condition beside the events it watches.
-          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, sheetRange: _range, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
+          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
           next.document = { ...definition.document, metadata };
           if (event.target.value === JUDGED) {
             next.schedule = { on: { any: [] } };
@@ -857,7 +887,8 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
       {type === chatMessageCreated && <ChatStarterFields definition={definition} onChange={onChange}/>}
       {type === ownMentionReceived && <MentionStarterFields definition={definition} onChange={onChange}/>}
       {isSheetRangeEvent(type) && <SheetRangeFields definition={definition} onChange={onChange}/>}
-      {starter && type !== TABLE_RECORD_ADDED && !isSheetRangeEvent(type) && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
+      {type === calendarOccurrenceDue.type && <CalendarOffsetFields definition={definition} onChange={onChange}/>}
+      {starter && type !== TABLE_RECORD_ADDED && !isSheetRangeEvent(type) && type !== calendarOccurrenceDue.type && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.panel.filterLead")}</p>
         {Object.entries(((starter.data as Schema).properties ?? {}) as Record<string, Schema>).filter(([, schema]) => ["string", "number", "boolean"].some((kind) => typesOf(schema).includes(kind))).map(([field]) => {
           const data = (filter?.data ?? {}) as Record<string, unknown>;

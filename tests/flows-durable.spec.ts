@@ -19,6 +19,25 @@ const head = (name: string, title: string) => ({ dsl: "1.0.0", namespace: "defau
 
 test.describe("Durable runs in Flows", () => {
   test.beforeEach(startEmpty);
+
+  test("a meeting offset keeps the selected calendar, end time and minutes after reloading", async ({ page, request }) => {
+    const calendar = (await capability<{ id: string }[]>(request, "calendar.calendar.list"))[0].id;
+    const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: { document: head("after-meeting", "After a meeting"), do: [{ recorded: { set: { seen: true } } }] } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    await page.locator('[data-pointer="starter"]').click();
+    const panel = page.getByRole("complementary", { name: "Step" });
+    await panel.getByRole("combobox", { name: "Starts" }).selectOption("calendar.occurrence.due");
+    await panel.getByLabel("Calendar", { exact: true }).selectOption(calendar);
+    await panel.getByLabel("Meeting time").selectOption("end");
+    await panel.getByLabel("When to run").selectOption("after");
+    await panel.getByLabel("Minutes", { exact: true }).fill("10");
+    await expect.poll(async () => (await capability<{ definition: { document: { metadata?: { calendarOffset?: unknown } } } }>(request, "automation.flow.get", { id: flow.id })).definition.document.metadata?.calendarOffset)
+      .toEqual({ calendar, anchor: "end", minutes: 10 });
+    await page.reload();
+    await page.locator('[data-pointer="starter"]').click();
+    await expect(panel.getByLabel("Meeting time")).toHaveValue("end");
+    await expect(panel.getByLabel("Minutes", { exact: true })).toHaveValue("10");
+  });
   test.afterEach(async ({ request }) => {
     for (const flow of await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })) await request.post(`${SERVER}/workspace-api/capabilities/automation.flow.delete`, { data: { id: flow.id } });
   });

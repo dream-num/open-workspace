@@ -1,4 +1,5 @@
 import { organizationGoalAddressed } from "@open-workspace/core/mention";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { isOfficeSource } from "@open-workspace/automation-contracts/sheet-ranges";
 import { randomUUID } from "node:crypto";
@@ -57,7 +58,7 @@ export function stepInput(input: unknown, event: EventEnvelope | undefined, scop
 export const matches = (flow: Flow, event: EventEnvelope) => Object.entries(flow.starter.where ?? {})
   .every(([field, value]) => (event.data as Record<string, unknown> | undefined)?.[field] === value);
 
-const specializedStarter = (type: string) => type === organizationGoalAddressed || personalMentionEvent(type) || isOfficeSource(type);
+const specializedStarter = (type: string) => type === organizationGoalAddressed || personalMentionEvent(type) || isOfficeSource(type) || type === calendarOccurrenceDue.type;
 
 export function startEngine(options: { repository: AutomationRepository; events: Events; tasks: Tasks; registry: CapabilityRegistry; blocked(workspace: string): Promise<readonly string[]>; migrated?(event: EventEnvelope): Promise<void>; now?: () => number }) {
   const { repository, events, tasks, registry } = options;

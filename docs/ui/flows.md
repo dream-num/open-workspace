@@ -208,6 +208,8 @@ What differs from Studio and why: Studio waits are steps of its own catalog; her
 
 Under **Logic**, **Wait until a date and time** uses the existing time-step card and variable picker. Its date-time field is labelled UTC. **Filter a list** uses the same condition operators as **Check if** and offers the fields of a known list item. Both use the step panel and card measurements above.
 
+The Calendar occurrence starter offers the calendars the runner can read, meeting start or end, and a Before/After choice with a Minutes field. Its settings persist in the saved Flow document.
+
 ## Tables and agents
 
 The committed edit and value-change starters use the spreadsheet chooser. Authors select a worksheet by name, then a fixed range such as `B2:D10`, a row or column span, or a defined name that follows edits. Definitions keep worksheet and defined-name IDs through renames.

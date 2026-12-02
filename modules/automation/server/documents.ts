@@ -1,3 +1,4 @@
+import { onCalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import type { TaskOwners } from "./task-owners.ts";
 import { sheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
 import { sheetSubscriptions } from "./sheet-ranges.ts";
@@ -71,6 +72,7 @@ export interface DocumentOptions {
   senderAddresses?(workspace: string, service: string): Promise<string[]>;
   /** The longest a run waits at one step, in days (F3). */
   waitDays?(workspace: string): Promise<number>;
+  calendarStarter?: NonNullable<VerifyOptions["starter"]>;
   chatStarter?: NonNullable<VerifyOptions["starter"]>;
   /** Flows that start on a table (F4): their checks, and what the table holds when one is turned on. */
   tables?: Pick<Tables, "verify" | "baseline">;
@@ -182,7 +184,7 @@ export function documentCapabilities(options: DocumentOptions) {
   async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
     const waitDays = await options.waitDays?.(context.workspace);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? [], ...await sheets.verify(asking, checked)] });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? [], ...await sheets.verify(asking, checked), ...await options.calendarStarter?.(asking, checked) ?? []] });
   }
 
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext, id: string = randomUUID()): Promise<FlowView> {
@@ -279,7 +281,7 @@ export function documentCapabilities(options: DocumentOptions) {
         }
         on.service = { ...on.service, ...(owner && { taskOwner: owner }), taskOwnerVersion: (active?.service?.taskOwnerVersion ?? 0) + 1, reviewActivation: randomUUID() };
       }
-      if (personal || addressed || sheetWatch(definition)) {
+      if (personal || addressed || sheetWatch(definition) || onCalendarOffset(definition)) {
         if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {
           on = active;
           return;
@@ -288,7 +290,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
       const enabled = await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
-      if (personal || addressed || sheetWatch(definition)) {
+      if (personal || addressed || sheetWatch(definition) || onCalendarOffset(definition)) {
         on.personalActivation = await events.position(context.workspace, enabled.id);
         if (!on.personalActivation) throw new WorkspaceError("unavailable", "The personal activation was not recorded.");
       }

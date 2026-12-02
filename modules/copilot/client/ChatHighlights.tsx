@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import { highlightSources, type ChatHighlight, type HighlightPreferences } from "@open-workspace/copilot-contracts";
+import { highlightFormats, highlightSources, type ChatHighlight, type HighlightFormat, type HighlightPreferences } from "@open-workspace/copilot-contracts";
 
 const labels = { direct: "copilot.highlight.direct", mention: "copilot.highlight.mention", thread: "copilot.highlight.thread" } as const;
 
@@ -31,9 +31,20 @@ export function HighlightSettings({ preferences }: { preferences: HighlightPrefe
   </details>;
 }
 
-export function HighlightCard({ id, items, refresh }: { id: string; items: ChatHighlight[]; refresh(): Promise<void> }) {
+const formats = { todo: "copilot.highlight.todo", doc: "copilot.highlight.doc", sheet: "copilot.highlight.sheet", slide: "copilot.highlight.slide" } as const;
+
+export function HighlightCard({ id, items, revision, outputs, refresh }: { id: string; items: ChatHighlight[]; revision?: string; outputs?: { id: string; format: HighlightFormat }[]; refresh(): Promise<void> }) {
   const t = useT();
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [format, setFormat] = useState<HighlightFormat>("todo"), [result, setResult] = useState<{ id: string; format: HighlightFormat }>();
+  const saved = outputs?.find(item => item.format === format) ?? result;
+  async function create() {
+    setBusy(true); setError("");
+    try {
+      setResult(await callCapability("copilot.agent.highlight.create", { id, revision, ...(format === "todo" ? {} : { format }) }));
+    } catch (failure) { setError(String(failure)); await refresh(); }
+    finally { setBusy(false); }
+  }
   async function hide(until: number) {
     setBusy(true); setError("");
     try { await callCapability("copilot.agent.highlight.hide", { id, until }); await refresh(); }
@@ -43,6 +54,13 @@ export function HighlightCard({ id, items, refresh }: { id: string; items: ChatH
   return <><ul>{items.map(item => <li key={item.route}><a href={"#" + item.route}><bdi>{item.author}</bdi></a> <bdi>{item.excerpt}</bdi></li>)}</ul>
     <button type="button" disabled={busy} onClick={() => void hide(Date.now() + 60 * 60_000)}>{t("copilot.highlight.snooze")}</button>
     <button type="button" disabled={busy} onClick={() => void hide(0)}>{t("copilot.highlight.dismiss")}</button>
+    {revision && <div className="cp-highlight-output">
+      <label>{t("copilot.highlight.output")} <select value={format} disabled={busy} onChange={event => { setFormat(event.target.value as HighlightFormat); setResult(undefined); }}>
+        {highlightFormats.map(kind => <option key={kind} value={kind}>{t(formats[kind])}</option>)}
+      </select></label>
+      {saved ? <a href={(saved.format === "todo" ? "#/calendar/tasks/item/" : "#/file/") + encodeURIComponent(saved.id)}>{t("copilot.highlight.open")}</a>
+        : <button type="button" disabled={busy} onClick={() => void create()}>{t("copilot.highlight.create")}</button>}
+    </div>}
     {error && <p role="alert">{error}</p>}
   </>;
 }

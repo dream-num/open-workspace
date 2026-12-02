@@ -31,7 +31,8 @@ import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
 import { rangeTools } from "./range.tools.ts";
-import { slideTools } from "./slide.tools.ts";
+import { newSlides, slideTools } from "./slide.tools.ts";
+import type { NewSlide } from "./slides.ts";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { OFFICE_REPOSITORY } from "../locale/repository.ts";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -141,10 +142,10 @@ export const office: ServerModule = {
     }
 
     const capabilities: Capability[] = [
-      capability<{ kind: OfficeKind; name: string; folder?: string; rows?: unknown[][]; text?: string }>({
+      capability<{ kind: OfficeKind; name: string; folder?: string; rows?: unknown[][]; text?: string; slides?: NewSlide[] }>({
         ...command, id: "office.document.create", idempotent: false,
         acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }],
-        description: "Makes a new file for one of the editors: a spreadsheet (sheet), a paged document (doc), a pageless smart doc (smartdoc), a presentation (slide), a smart table (base) or a whiteboard (board). A sheet can start with rows of cells. A smart doc can start with Markdown: headings, lists, tables, links, quotes and code. A doc can start with text, a paragraph per line, where a line that starts with # is a heading. The other kinds start empty. Answers with the new file's entry.",
+        description: "Makes a new file for one of the editors: a spreadsheet (sheet), a paged document (doc), a pageless smart doc (smartdoc), a presentation (slide), a smart table (base) or a whiteboard (board). A sheet can start with rows of cells. A smart doc can start with Markdown: headings, lists, tables, links, quotes and code. A doc can start with text, a paragraph per line, where a line that starts with # is a heading. A presentation can start with titled slides, body text and speaker notes. Answers with the new file's entry.",
         input: {
           type: "object", required: ["kind", "name"],
           properties: {
@@ -153,19 +154,21 @@ export const office: ServerModule = {
             folder: { type: "string", description: "The id of the folder or shared drive to make it in. Left out, it is made at the top." },
             rows: { ...rowsOfCells, description: "For a sheet: its first rows, top to bottom, each a list of cells from column A. A cell is text, a number, true or false, or null for empty. Text that starts with = is a formula." },
             text: { type: "string", description: "For a smart doc: Markdown. For a doc: paragraphs, one per line." },
+            slides: newSlides,
           },
         },
         output: fileEntrySchema,
-      }, async ({ kind, name, folder, rows, text }, context) => {
+      }, async ({ kind, name, folder, rows, text, slides }, context) => {
         const title = present(name)?.trim();
         if (!title) throw new WorkspaceError("invalid_input", "A name is needed.");
         if (rows !== undefined && kind !== "sheet") throw new WorkspaceError("invalid_input", "Only a sheet starts with rows.");
         if (text !== undefined && kind !== "doc" && kind !== "smartdoc") throw new WorkspaceError("invalid_input", "Only a doc or a smart doc starts with text.");
+        if (slides !== undefined && kind !== "slide") throw new WorkspaceError("invalid_input", "Only a presentation starts with slides.");
         const file = { id: randomUUID(), kind, name: title, parentId: folder ?? null };
         const owner = callerOf(context);
         // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
-        if (rows === undefined && present(text) === undefined) return documents.create(owner, file, undefined, (entry) => savedResult(entry.id, entry));
-        const content = await initialContent(license, file, { rows, text });
+        if (rows === undefined && present(text) === undefined && slides === undefined) return documents.create(owner, file, undefined, (entry) => savedResult(entry.id, entry));
+        const content = await initialContent(license, file, { rows, text, slides });
         return documents.create(owner, file, content, (entry) => savedResult(entry.id, entry));
       }),
       capability<{ id: string; sheet?: string; range?: string; sheetId?: string; includeSheets?: boolean }>({

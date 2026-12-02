@@ -370,7 +370,7 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
       <p><UserText>{notice.title}</UserText></p>
       {notice.todo && <a href={`#/calendar/tasks/item/${encodeURIComponent(notice.todo.id)}`}><UserText>{notice.todo.title}</UserText></a>}
       {notice.report && <a href={`#/file/${encodeURIComponent(notice.report.id)}`}><UserText>{notice.report.name}</UserText></a>}
-      {notice.highlight && <HighlightCard id={notice.id} items={notice.highlight} refresh={privateThread.refresh}/>}
+      {notice.highlight && <HighlightCard key={notice.highlightRevision} id={notice.id} items={notice.highlight} revision={notice.highlightRevision} outputs={notice.highlightOutputs} refresh={privateThread.refresh}/>}
       {notice.followup && <Followup key={`${notice.id}-${notice.followup.recipients.join(",")}`} notice={notice.id} mail={notice.followup}/>}
       {notice.minutes && <>
         {notice.minutes.points.length > 0 && <ul>{notice.minutes.points.map((point, index) => <li key={index}><UserText>{point}</UserText></li>)}</ul>}

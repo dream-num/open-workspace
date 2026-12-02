@@ -3,7 +3,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { activityOutcomes, failureKinds, sourceKinds, workStates } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { CallDecision, ConfigureCalling } from "./conversation.ts";
-import { agentCallStates, conversationChanged, highlightSources, type HighlightPreferences } from "@open-workspace/copilot-contracts";
+import { agentCallStates, conversationChanged, highlightFormats, highlightSources, type HighlightFormat, type HighlightPreferences } from "@open-workspace/copilot-contracts";
 import { highlightIntervals } from "./chat-highlights.ts";
 import type { Work } from "./work.ts";
 import type { Agents } from "./workspace-agent.ts";
@@ -39,6 +39,7 @@ const highlightSettings: JsonSchema & { type: "object" } = { type: "object", req
   sources: { type: "array", uniqueItems: true, items: { enum: [...highlightSources] } }, minutes: { type: "integer", enum: highlightIntervals }, version: { type: "integer", minimum: 0 },
 } };
 const notice: JsonSchema = { type: "object", required: ["id", "kind", "at", "title"], properties: {
+  highlightRevision: { type: "string" }, highlightOutputs: { type: "array", items: { type: "object", required: ["id", "format"], properties: { id: { type: "string" }, format: { enum: [...highlightFormats] } } } },
   highlight: { type: "array", items: { type: "object", required: ["author", "excerpt", "route", "reason"], properties: {
     author: { type: "string" }, excerpt: { type: "string" }, route: { type: "string" }, reason: { enum: [...highlightSources] },
   } } },
@@ -133,6 +134,12 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
       acts: [{ act: "edit", resource: "copilot.agent" }], description: "Choose which new Chat sources reach your private secretary and the interval for grouping them. An empty selection turns highlights off.",
       input: highlightSettings, output: highlightSettings,
     }, (input, call) => work.conversation.configureHighlights(call, input)),
+    define<{ id: string; revision: string; format?: Exclude<HighlightFormat, "todo"> }>({ ...command, ...privateChannels, id: "copilot.agent.highlight.create", idempotent: true,
+      acts: [{ act: "create", resource: "drive.file", when: "format" }, { act: "create", resource: "todos.todo", unless: "format" }],
+      description: "Create the personal task, document, spreadsheet or presentation an employee selected from exactly the Chat messages they reviewed. Returns the editable result.",
+      input: { type: "object", additionalProperties: false, required: ["id", "revision"], properties: { id: { type: "string" }, revision: { type: "string", pattern: "^[a-f0-9]{64}$" }, format: { enum: ["doc", "sheet", "slide"], description: "The editable file type. Omit format to create an item in your own Tasks list." } } },
+      output: { type: "object", required: ["id", "format"], properties: { id: { type: "string" }, format: { enum: [...highlightFormats] } } },
+    }, (input, call) => work.conversation.createHighlightOutput(call, input.id, input.revision, input.format ?? "todo")),
     define<{ id: string; until: number }>({ ...command, ...privateChannels, id: "copilot.agent.highlight.hide", idempotent: true,
       acts: [{ act: "edit", resource: "copilot.agent" }], description: "Dismiss a highlight in your own private Chat, or snooze it until a future instant. Returns the private delivery ID.",
       input: { type: "object", additionalProperties: false, required: ["id", "until"], properties: { id: { type: "string" }, until: { type: "integer", minimum: 0, description: "Zero to dismiss, or a future instant in Unix milliseconds." } } },

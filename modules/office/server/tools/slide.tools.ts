@@ -14,6 +14,19 @@ const presentations: UnitKind<Presentation> = {
   preview: previewOf,
 };
 
+export const newSlides = {
+  type: "array", minItems: 1, maxItems: 100, description: "The slides to add, in order.",
+  items: {
+    type: "object", additionalProperties: false,
+    properties: {
+      layout: { type: "string", enum: Object.keys(layouts), description: "Left out, it is title for a first slide with a title alone, and title_and_body otherwise." },
+      title: { type: "string" },
+      body: { type: "string", description: "Lines of text, one paragraph per line; the layout shows them as bullets." },
+      notes: { type: "string", description: "The speaker notes." },
+    },
+  },
+};
+
 const box = { type: "number", description: "In points of the slide, from its top left corner." };
 const presentationView = {
   type: "object", required: ["name", "width", "height", "slides"],
@@ -78,18 +91,7 @@ export function slideTools(kit: ToolKit): Capability[] {
         type: "object", required: ["id", "slides"],
         properties: {
           id,
-          slides: {
-            type: "array", minItems: 1, maxItems: 100, description: "The slides to add, in order.",
-            items: {
-              type: "object", additionalProperties: false,
-              properties: {
-                layout: { type: "string", enum: Object.keys(layouts), description: "Left out, it is title for a first slide with a title alone, and title_and_body otherwise." },
-                title: { type: "string" },
-                body: { type: "string", description: "Lines of text, one paragraph per line; the layout shows them as bullets." },
-                notes: { type: "string", description: "The speaker notes." },
-              },
-            },
-          },
+          slides: newSlides,
           at: { type: "integer", minimum: 1, description: "The number the first new slide takes, counted from 1. Left out, they go at the end." },
         },
       },

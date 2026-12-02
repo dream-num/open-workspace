@@ -46,7 +46,7 @@ interface StubRequest { path: string; tools?: string[]; messages?: { role: strin
 const requests = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as StubRequest[]).filter((request) => request.path === "/v1/chat/completions");
 const answer = (value: object, closing = "Done.") => [{ toolCalls: [{ name: "give_answer", arguments: value }] }, { text: closing }];
 
-const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,models,modelsfixture,chat,automation,copilot";
+const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,todos,models,modelsfixture,chat,automation,copilot";
 interface Judgment { id: string; decision: string; reasons: string; sources: { type: string; id: string }[]; changes: number; proposal?: string; run?: string; agent?: { id: string; name: string } }
 interface Asked { id: string; kind: string; state: string; capability?: string; input?: Record<string, any>; message?: string }
 
@@ -120,8 +120,8 @@ async function workspace(context: TestContext, db: Record<string, string>) {
 }
 
 copilotScenario("WAT-03: the private secretary groups only personally relevant messages and follows the source after delivery", async (context, db) => {
-  const { ok, until, ada, grace, space, database } = await workspace(context, db);
-  type Thread = { session: string; notices: { id: string; highlight?: { excerpt: string; author: string; route: string }[] }[] };
+  const { ok, until, ada, grace, space, database, capability } = await workspace(context, db);
+  type Thread = { session: string; notices: { id: string; highlightRevision?: string; highlightOutputs?: { format: string; id: string }[]; highlight?: { excerpt: string; author: string; route: string }[] }[] };
   const read = (who = ada) => ok<Thread>("copilot.agent.conversation.get", {}, who);
   const zone = new Date().getUTCHours() === 23 ? "Asia/Tokyo" : "UTC";
   await ok("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone: zone, workingDays: [1, 2, 3, 4, 5, 6, 7], hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } }, ada);
@@ -147,12 +147,30 @@ copilotScenario("WAT-03: the private secretary groups only personally relevant m
   const stored = await database.copilot.notice("default", delivered.session, group.id);
   assert.deepEqual(stored?.highlight?.notifications.length, 2);
   assert.ok(!JSON.stringify(stored).includes("budget table"));
+  const output = (format?: string) => ok<{ id: string }>("copilot.agent.highlight.create", { id: group.id, revision: group.highlightRevision, ...(format && { format }) }, ada);
+  const task = await output();
+  const item = await ok<{ title: string; owner: { id: string }; source: { id: string; anchor: { id: string } } }>("todos.item.get", { item: task.id }, ada);
+  assert.deepEqual([item.owner.id, item.source.id, item.source.anchor.id], ["ada", room, root.id]);
+  assert.equal((await output()).id, task.id);
+  const doc = await output("doc"), sheet = await output("sheet"), slides = await output("slide");
+  assert.match(JSON.stringify(await ok("office.doc.read", { id: doc.id }, ada)), /Include the budget table/);
+  const values = await ok<{ values: string[][] }>("office.sheet.read", { id: sheet.id, range: "A1:C3" }, ada);
+  assert.equal(values.values[2][1], "Include the budget table");
+  const deck = await ok<{ slides: { elements: { text?: string }[] }[] }>("office.slide.read", { id: slides.id }, ada);
+  assert.equal(deck.slides.length, 2);
+  assert.ok(deck.slides[1].elements.some(element => element.text === "Include the budget table"));
+  assert.equal((await output("slide")).id, slides.id);
+  assert.deepEqual((await read()).notices.find(n => n.id === group.id)?.highlightOutputs, [{ format: "todo", id: task.id }, { format: "doc", id: doc.id }, { format: "sheet", id: sheet.id }, { format: "slide", id: slides.id }]);
+  assert.equal((await capability("office.slide.read", { id: slides.id }, grace)).status, 404);
   await ok("chat.message.remove", { conversation: room, message: detail.id }, grace);
+  assert.equal((await capability("copilot.agent.highlight.create", { id: group.id, revision: group.highlightRevision, format: "doc" }, ada)).status, 409);
   assert.deepEqual((await read()).notices.find(n => n.id === group.id)?.highlight?.map(item => item.excerpt), ["@ada please deliver the report by Friday"]);
   await send(dm, "Yes, I reviewed it", {}, ada);
   assert.ok(!(await read()).notices.flatMap(n => n.highlight ?? []).some(source => source.route.endsWith("/m/" + direct.id)));
   await ok("chat.member.remove", { conversation: room, user: "ada" }, grace);
   assert.equal((await read()).notices.some(n => n.id === group.id), false);
+  const privateItem = await ok<{ source: { available: boolean; id?: string } }>("todos.item.get", { item: task.id }, ada);
+  assert.deepEqual(privateItem.source, { type: "chat.conversation", available: false });
 });
 
 const head = (name: string, title: string, metadata?: Record<string, unknown>): FlowDocument["document"] =>

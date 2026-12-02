@@ -27,7 +27,7 @@ A member can submit a named request from their own published Meet microphone wit
 
 ### Private Chat highlights
 
-In the employee's private Chat, **Chat highlights** lets them opt into direct messages, individual mentions and replies in threads they follow. They choose a one-, five-, fifteen- or sixty-minute digest interval. Each card identifies the sender and opens the original message. Dismissing it persists across outbox replay. Snoozing schedules one new private notification in working hours. The employee's Chat permissions, current message text, and whether they already replied are checked when the card is displayed. The secretary stores Chat notification identifiers in the delivery receipt.
+In the employee's private Chat, **Chat highlights** lets them opt into direct messages, individual mentions and replies in threads they follow. They choose a one-, five-, fifteen- or sixty-minute digest interval. Each card identifies the sender and opens the original message. Dismissing it persists across outbox replay. Snoozing schedules one new private notification in working hours. The employee's Chat permissions, current message text, and whether they already replied are checked when the card is displayed. The secretary stores Chat notification identifiers in the delivery receipt. Select a personal task, Doc, Sheet or presentation to make an editable copy. The original messages are read again before creation, and another click opens the saved output. The task links to its source while the underlying Chat message is accessible.
 
 ## Owns
 

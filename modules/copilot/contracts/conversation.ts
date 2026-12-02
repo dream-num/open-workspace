@@ -8,6 +8,8 @@ export const secretarySourceChanges = ["mail.message.sent", "mail.message.arrive
 
 /** A private conversation with the signed-in person's Workspace Agent. */
 export const highlightSources = ["direct", "mention", "thread"] as const;
+export const highlightFormats = ["todo", "doc", "sheet", "slide"] as const;
+export type HighlightFormat = (typeof highlightFormats)[number];
 export type HighlightSource = (typeof highlightSources)[number];
 export interface HighlightPreferences { sources: HighlightSource[]; minutes: number; version: number }
 export interface ChatHighlight { author: string; excerpt: string; route: string; reason: HighlightSource }
@@ -18,6 +20,8 @@ export interface AgentNotice {
   kind: "proposal" | "work";
   title: string;
   highlight?: ChatHighlight[];
+  highlightRevision?: string;
+  highlightOutputs?: { id: string; format: HighlightFormat }[];
   minutes?: { recording: string; points: string[] };
   todo?: { id: string; title: string };
   report?: { id: string; name: string };

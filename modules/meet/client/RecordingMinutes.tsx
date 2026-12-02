@@ -57,7 +57,7 @@ function EvidenceAccess({ minutes }: { minutes: MeetingSummary }) {
 }
 
 export function RecordingMinutes({ transcript, recording, play, target }: {
-  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void; target?: { summary: string; item: number };
+  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void; target?: { summary: string; item: number; revision?: number };
 }) {
   const t = useT(), mounted = useRef(false);
   const [available, setAvailable] = useState(!!target), [id, setId] = useState(target?.summary);
@@ -128,6 +128,7 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
   }
   if (!available) return null;
   const found = read.result;
+  if (found && target?.revision !== undefined && target.revision !== found.revision) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
   const minutes = found?.transcriptRef.workspace === transcript.recordingRef.workspace && found.transcriptRef.id === transcript.id &&
     found.sourceRevision === transcript.revision ? found : undefined;
   const passages = minutes?.state === "ready" ? reviewPassages(minutes, transcript) : undefined;

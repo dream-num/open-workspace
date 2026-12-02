@@ -60,7 +60,8 @@ export interface CalendarAccess {
   authorization?: Authorization;
 }
 
-export function calendarAccess(repository: CalendarRepository, authorization: Authorization | undefined, nameOf: (workspace: string, person: string) => Promise<string | undefined>): CalendarAccess {
+export function calendarAccess(repository: CalendarRepository, authorization: Authorization | undefined, nameOf: (workspace: string, person: string) => Promise<string | undefined>,
+  activePerson: (workspace: string, person: string) => Promise<boolean>): CalendarAccess {
   async function calendar(workspace: string, id: string): Promise<CalendarRecord | undefined> {
     const kept = await repository.calendar(workspace, id);
     if (kept) return kept;
@@ -77,8 +78,10 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
   if (authorization) {
     authorization.register({
       type: reminderResource,
-      async resolve(_workspace, ids, context) {
-        return new Map(ids.filter(id => context.actor.kind === "person" && id === context.actor.id).map(id => [id, { owner: id, parents: [] }]));
+      async resolve(workspace, ids, context) {
+        const id = context.actor.id;
+        if (context.actor.kind !== "person" || !ids.includes(id) || !await activePerson(workspace, id)) return new Map();
+        return new Map([[id, { owner: id, parents: [] }]]);
       },
     });
     authorization.register({

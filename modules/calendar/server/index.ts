@@ -18,7 +18,7 @@ import { APPOINTMENT_MEETINGS, CALL_EVENTS } from "@open-workspace/server-core/c
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MODELS } from "@open-workspace/server-core/models";
 import { schedulingUse } from "./scheduling.ts";
-import { IDENTITY } from "@open-workspace/server-core/identity";
+import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -371,7 +371,12 @@ export const calendar: ServerModule = {
     const memberships = services.find(MEMBERSHIPS);
     // Without the organization module there is one person, who is who they say.
     const nameOf = async (workspace: string, person: string) => memberships ? (await memberships.people(workspace, [person]))[0]?.name : person;
-    const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf);
+    const activePerson = async (workspace: string, person: string) => {
+      if (!memberships) return (await nameOf(workspace, person)) !== undefined;
+      if (person === LOCAL_USER && services.find(IDENTITY)?.methods().some(method => method.kind === "local")) return (await memberships.local()).id === workspace;
+      return (await memberships.of(person)).some(membership => membership.id === workspace);
+    };
+    const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf, activePerson);
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
     const busySources: BusySource[] = [];
     const publishedBookings = publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,

@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { installed } from "./server.ts";
 import { SITES_REPOSITORY, type SitesRepository } from "@open-workspace/sites-server/repository";
 import type { Token } from "@open-workspace/server-core/module";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
+import { defaultAgentPolicy, type AgentPolicy } from "@open-workspace/server-core/agents";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -17,12 +19,15 @@ import { accountsServer, type Headers } from "./testing.ts";
 const ORIGIN = "http://sites.localhost:4998";
 const onOrigin = { host: "sites.localhost:4998" };
 
-async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres", beforeSiteWrite?: () => Promise<void>) {
+async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres", beforeSiteWrite?: () => Promise<void>, policy?: AgentPolicy) {
   const pg = database === "postgres" ? await startTestPostgres() : undefined;
   let made: Awaited<ReturnType<typeof accountsServer>>;
   try {
-    const available = beforeSiteWrite && installed.map((module) => module.manifest.id !== "sites" ? module : {
-      ...module, start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
+    const available = (beforeSiteWrite || policy) && installed.map((module) => module.manifest.id !== "sites" ? module : {
+      ...module, manifest: { ...module.manifest, requires: [...module.manifest.requires ?? [], ...(policy ? [CAPABILITIES] : [])] },
+      start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
+        if (policy) services.get(CAPABILITIES).registerAgentPolicy(policy);
+        if (!beforeSiteWrite) return module.start(host, services);
         const repository = services.get(SITES_REPOSITORY);
         const gated: SitesRepository = { ...repository, async atomically(work) { await beforeSiteWrite(); return repository.atomically(work); } };
         return module.start(host, { ...services, get<T>(token: Token<T>): T {
@@ -56,6 +61,81 @@ async function server(context: Parameters<typeof accountsServer>[0], database: "
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
+test(`${database}: a Site publisher confirms the exact draft, audience and address through Requests`, async (context) => {
+  let beforeWrite: (() => Promise<void>) | undefined;
+  const { capability, call, app, person } = await server(context, database, async () => { await beforeWrite?.(); }, { decide: async (context, op) => op.id === "sites.release.publish"
+    ? { decision: "ask", rule: { key: "publish", level: "organization" }, because: "Review the Site before release." }
+    : defaultAgentPolicy.decide(context, op) });
+  const admin = await person("admin", "admin"), publisher = await person("ada", "member");
+  await person("grace", "member");
+  const program = await app("Site editor", publisher);
+  const headers = { ...program.headers, "idempotency-key": "release-after-review" };
+  assert.equal((await capability("admin.setting.change", { key: "sites.programsPublish", value: true, expectedVersion: 0 }, admin)).status, 200);
+  const site = (await capability("sites.project.create", { name: "Weekly Report" }, publisher)).body.id;
+  const publish = () => capability("sites.release.publish", { site }, headers);
+  async function request() {
+    const refusal = await publish();
+    const id = refusal.body.detail?.request?.id;
+    assert.ok(id, JSON.stringify(refusal.body));
+    const detail = await capability("workspace.request.get", { id }, publisher);
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.equal((await capability("workspace.request.get", { id }, admin)).status, 404);
+    return detail.body;
+  }
+  const approve = async (id: string) => assert.equal((await capability("workspace.request.decide", { id, decision: "approve" }, publisher)).status, 200);
+  const first = await request();
+  assert.deepEqual(first.shown.site, { address: "/s/weekly-report", audience: [{ kind: "user", id: "ada" }], inherited: false });
+  assert.equal(first.shown.targetVersion, "1");
+  await approve(first.id);
+  const asset = (await call("POST", "/workspace-api/files", { kind: "upload", name: "logo.svg", mediaType: "image/svg+xml", parentId: null }, publisher)).body.id;
+  const put = (text: string) => call("PUT", `/workspace-api/files/${asset}/bytes`, Buffer.from(text), { ...publisher, "content-type": "application/octet-stream" });
+  assert.equal((await put("<svg>first</svg>")).status, 200);
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 1, put: [
+    { path: "index.html", content: "<img src='logo.svg'>" }, { path: "logo.svg", driveFile: asset },
+  ] }, publisher)).status, 200);
+  const revised = await request();
+  assert.notEqual(revised.id, first.id);
+  assert.equal(revised.shown.targetVersion, "2");
+  assert.equal(revised.shown.attachments[0].id, "logo.svg");
+  await approve(revised.id);
+  assert.equal((await put("<svg>second</svg>")).status, 200);
+  const newMedia = await request();
+  assert.notEqual(newMedia.id, revised.id);
+  assert.notEqual(newMedia.shown.attachments[0].version, revised.shown.attachments[0].version);
+  await approve(newMedia.id);
+  assert.equal((await capability("sites.access.grant", { site, subject: { kind: "user", id: "grace" }, role: "viewer" }, publisher)).status, 200);
+  const wider = await request();
+  assert.notEqual(wider.id, newMedia.id);
+  assert.deepEqual(wider.shown.site.audience.map((subject: { id: string }) => subject.id), ["ada", "grace"]);
+  assert.deepEqual((await capability("sites.release.list", { site }, publisher)).body, []);
+  await approve(wider.id);
+  // Admission and invocation each read the review. Move the draft after both, just before its release transaction.
+  const reached = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  let transactions = 0;
+  beforeWrite = async () => {
+    if (++transactions !== 3) return;
+    beforeWrite = undefined;
+    reached.resolve();
+    await resume.promise;
+  };
+  const racing = publish();
+  await Promise.race([reached.promise, racing.then(() => assert.fail("Expected to pause before publishing."))]);
+  try {
+    assert.equal((await capability("sites.draft.update", { site, baseVersion: 2, put: [{ path: "index.html", content: "<h1>Final report</h1>" }] }, publisher)).status, 200);
+  } finally { resume.resolve(); }
+  const withheld = await racing;
+  const replacement = withheld.body.detail?.request?.id;
+  assert.ok(replacement && replacement !== wider.id, JSON.stringify(withheld.body));
+  assert.equal((await request()).id, replacement);
+  assert.deepEqual((await capability("sites.release.list", { site }, publisher)).body, []);
+  await approve(replacement);
+  const release = await publish();
+  assert.equal(release.status, 200, JSON.stringify(release.body));
+  assert.equal(release.body.release.version, 3);
+  assert.equal((await publish()).body.release.id, release.body.release.id);
+  assert.equal((await capability("sites.release.list", { site }, publisher)).body.length, 1);
+});
+
 test(`${database}: a Site is made, changed from a version over HTTP and MCP, previewed and published, and programs publish only where allowed (SAT-06, SAT-14, SAT-18)`, async (context) => {
   const { capability, person, app, tool, call, frame, fetchOnOrigin, organization } = await server(context, database);
   const ada = await person("ada", "member");

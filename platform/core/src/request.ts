@@ -81,6 +81,7 @@ export interface ActShown {
   audience?: string;
   targetVersion?: string;
   calendar?: { id: string; name: string; title?: string; previous?: RequestEventTime; proposed?: RequestEventTime };
+  site?: { address: string; audience: { kind: string; id?: string }[]; inherited: boolean };
 }
 
 /** Calendar's wall time is kept together with its interpretation for the reviewer. */
@@ -287,6 +288,10 @@ export const actShownSchema: JsonSchema = {
   properties: {
     recipients: names, guests: names, audience: { type: "string" }, targetVersion: { type: "string" },
     calendar: { type: "object", required: ["id", "name"], properties: { id, name: { type: "string" }, title: { type: "string" }, previous: eventTime, proposed: eventTime } },
+    site: { type: "object", required: ["address", "audience", "inherited"], properties: {
+      address: { type: "string" }, inherited: { type: "boolean" },
+      audience: { type: "array", items: { type: "object", required: ["kind"], properties: { kind: { type: "string" }, id } } },
+    } },
     attachments: { type: "array", items: { type: "object", required: ["id"], properties: { id, version: { type: "string" }, name: { type: "string" } } } },
   },
 };

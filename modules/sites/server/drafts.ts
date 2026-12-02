@@ -305,7 +305,8 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
   }
 
   /** Publishes a version, or an earlier release's version again, as the next release at the Site's address. */
-  async function publish(context: ExecutionContext, id: string, name: string, what: { version: number } | { restore: string }, address?: string, checkReview?: (media: SiteFile[]) => Promise<void>) {
+  async function publish(context: ExecutionContext, id: string, name: string, what: { version: number } | { restore: string }, address?: string,
+    checkReview?: (media: SiteFile[], address: string, latestVersion: number) => Promise<void>) {
     if (address !== undefined) {
       const problem = addressProblem(address);
       if (problem) throw new WorkspaceError("invalid_input", problem);
@@ -335,7 +336,7 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
       const published = await version(context.workspace, id, versionNumber, store);
       if (!published) throw new WorkspaceError("not_found", "The selected draft version is unavailable.");
       const media = restoredFrom ? restoredFrom.media ?? published.files.filter((file) => file.driveFile) : updatedMedia.map((item) => item.file);
-      await checkReview?.(media);
+      await checkReview?.(media, chosen, latest.version);
       await assets?.share(context, id, media);
       for (const { pin } of updatedMedia) {
         if (!await store.retainFile(context.workspace, id, pin)) throw new WorkspaceError("conflict", "A referenced Drive file changed. Publish again.");
@@ -359,6 +360,7 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
     });
   }
 
-  return { project, version, read, prepare, prepareMedia, change, settle, publish, HOME_PAGE };
+  return { project, version, read, prepare, prepareMedia, change, settle, publish, HOME_PAGE,
+    availableAddress: (workspace: string, name: string) => freeAddress(repository, workspace, name) };
 }
 export type Drafts = ReturnType<typeof drafts>;

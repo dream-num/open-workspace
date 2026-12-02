@@ -2,19 +2,20 @@ import { randomUUID } from "node:crypto";
 import { roles, type Role, type Subject } from "@open-workspace/core/access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ConfirmedAct } from "@open-workspace/core/request";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   defaultTheme, proposalKinds, SITE_KIND, sitesAddresses, type BindingState, type ProposalKind, type SiteFile, type SiteFileInput, type SiteProject, type SiteProposal, type SitePublicationReview,
 } from "@open-workspace/sites-contracts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { confirmedActOf, holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import { siteRef, type SiteAccessService } from "./access.ts";
 import { bindingStateSchema } from "./binding.capabilities.ts";
 import type { BindingInput, Bindings } from "./bindings.ts";
 import { checkedNavigation, personOf, releaseOf, versionSummary, viaOf, type DraftChange, type Drafts, type Limits } from "./drafts.ts";
-import type { SitesRepository, StoredProject, StoredProposal } from "./repository.ts";
+import type { SitesRepository, StoredProject, StoredProposal, StoredVersion } from "./repository.ts";
 import { templateFiles, templateIds, type TemplateId } from "./templates.ts";
 
 /*
@@ -171,7 +172,8 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     (await bindings.validate(context, id, number)).bindings.filter((binding) => binding.state === "repair");
   const now = options.now ?? Date.now;
   const link = (path: string) => `${options.workspaceUrl?.replace(/\/+$/, "") ?? ""}${path.startsWith("#") ? `/${path}` : path}`;
-  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown,
+    confirmation?: Capability["confirmation"]): Capability => ({ definition, run: run as Capability["run"], ...(confirmation && { confirmation }) });
   async function publicationReview(context: ExecutionContext, id: string, version: number, files: SiteFile[]): Promise<SitePublicationReview> {
     if (!authorization.publicationAudience) throw new WorkspaceError("not_configured", "Reviewing the Site audience is unavailable.");
     const readAudience = () => authorization.publicationAudience!(context, [siteRef(context.workspace, id), { workspace: context.workspace, type: "drive.file", id }]);
@@ -179,6 +181,30 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     const media = files.map(({ path, hash }) => ({ path, hash })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
     const token = options.signPublication(JSON.stringify([context.workspace, context.actor.kind, context.actor.id, id, version, audience.revision, media]));
     return { token, media, audience: audience.subjects, inherited: audience.inherited };
+  }
+  function publicationAct(review: SitePublicationReview, version: number, address: string): ConfirmedAct {
+    return { shown: { targetVersion: String(version), site: { address: sitesAddresses.published(address), audience: review.audience, inherited: review.inherited },
+      attachments: review.media.map(({ path, hash }) => ({ id: path, version: hash })) }, bound: { publication: review.token } };
+  }
+  async function reviewVersion(context: ExecutionContext, selected: StoredVersion) {
+    const media = (await drafts.prepareMedia(context, selected)).map(item => item.file);
+    return repository.atomically(async () => {
+      await options.assets.share(context, selected.site, media);
+      return publicationReview(context, selected.site, selected.version, media);
+    });
+  }
+  async function confirmPublication(input: Record<string, unknown>, context: ExecutionContext) {
+    const id = String(input.site);
+    await publishing(context, id);
+    const project = await drafts.project(context, id);
+    const version = typeof input.version === "number" ? input.version : project.version;
+    const selected = version > 0 && await drafts.version(context.workspace, id, version);
+    if (!selected) throw new WorkspaceError("not_found", `The draft has no version ${version}.`);
+    const preview = await reviewVersion(context, selected);
+    if (input.review && preview.token !== input.review) throw new WorkspaceError("conflict", "The media or audience changed. Review this release again.");
+    const entry = (await access.entryOf(context.workspace, id))!;
+    const address = typeof input.address === "string" ? input.address : project.address ?? await drafts.availableAddress(context.workspace, entry.name);
+    return publicationAct(preview, version, address);
   }
   const announce = async (context: ExecutionContext, type: string, data: Record<string, unknown>, id: string) => {
     if (events) await events.publish(context, type, data, { subject: id });
@@ -418,11 +444,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       let review: SitePublicationReview | undefined;
       if (publication) {
         await access.publish(context, id);
-        const media = (await drafts.prepareMedia(context, selected)).map(item => item.file);
-        review = await repository.atomically(async () => {
-          await options.assets.share(context, id, media);
-          return publicationReview(context, id, number, media);
-        });
+        review = await reviewVersion(context, selected);
       }
       return { site: id, version: number, url: link(sitesAddresses.preview(id, number)), ...(repair.length ? { repair } : {}), ...(review ? { publication: review } : {}) };
     }),
@@ -453,13 +475,24 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
           hint: "Repair the bindings with `sites.binding.update`, or publish as it is by sending confirmRepair: true.", hintCapabilities: ["sites.binding.update"],
         });
       }
-      const check = review ? async (media: SiteFile[]) => {
-        if ((await publicationReview(context, id, number, media)).token !== review) throw new WorkspaceError("conflict", "The media or audience changed. Review this release again.");
+      const confirmed = confirmedActOf(context);
+      const newerDraft = new WorkspaceError("conflict", "A newer draft is available. Review it before publishing.", { retryable: true });
+      const check = review || confirmed ? async (media: SiteFile[], chosen: string, latest: number) => {
+        const current = await publicationReview(context, id, number, media);
+        if (review && current.token !== review) throw new WorkspaceError("conflict", "The media or audience changed. Review this release again.");
+        if (confirmed) {
+          if (asked === undefined && number !== latest) throw newerDraft;
+          holdToConfirmed(context, publicationAct(current, number, chosen));
+        }
       } : undefined;
-      const { release, address: name } = await drafts.publish(context, id, entry.name, { version: number }, address, check);
+      const { release, address: name } = await drafts.publish(context, id, entry.name, { version: number }, address, check).catch(async (error: unknown) => {
+        // Rebuild the newer draft's review after rolling back; its Drive files can need fresh bytes.
+        if (error === newerDraft) holdToConfirmed(context, await confirmPublication({ site: id, address, review }, context));
+        throw error;
+      });
       await options.released?.(context, id, "publish");
       return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)), ...(repair.length ? { repair } : {}) };
-    }),
+    }, confirmPublication),
     capability<{ site: string; release: string }>({
       ...command, id: "sites.release.restore", idempotent: false,
       acts: [{ act: "publish", resource: "sites.site", target: "site", reaches: ["people"] }],

@@ -41,6 +41,76 @@ async function homeserver(context: TestContext) {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: a personal thread filter and exact reaction starters follow current Chat membership`, async t => {
+    const matrix = await homeserver(t), pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const site = await accountsServer(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,automation", WORKSPACE_TESTING: "1",
+      WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) });
+    if (pg) t.after(() => pg.stop());
+    const ada = await site.person("ada", "member"), bob = await site.person("bob", "member"), outsider = await site.person("grace", "member");
+    const ok = async (id: string, input: object, who = ada) => {
+      const result = await site.capability(id, input, who);
+      assert.equal(result.status, 200, id + ": " + JSON.stringify(result.body));
+      return result.body;
+    };
+    const pending = async (who = ada) => {
+      const answer = (await site.mcp("tools/call", { name: "chat_thread_list", arguments: { filter: "awaitingReply" } }, who)).body.result;
+      assert.ok(!answer.isError, answer.content[0].text);
+      return (answer.structuredContent ?? JSON.parse(answer.content[0].text)).map((message: { id: string }) => message.id);
+    };
+    const dm = await ok("chat.conversation.create", { kind: "direct", people: ["ada"] }, bob);
+    const send = (conversation: string, text: string, who = bob, thread?: string) => ok("chat.message.send", { conversation, text, thread }, who);
+    await send(dm.id, "Earlier question");
+    const latest = await send(dm.id, "Please confirm the total.");
+    await ok("chat.read.mark", { conversation: dm.id });
+    assert.deepEqual(await pending(), [latest.id], "reading a DM does not answer it");
+    await send(dm.id, "Confirmed", ada);
+    assert.deepEqual(await pending(), []);
+    const room = await ok("chat.conversation.create", { kind: "space", name: "Design", people: ["ada"] }, bob);
+    const root = await send(room.id, "Feedback");
+    await ok("chat.thread.follow", { conversation: room.id, thread: root.id, following: true });
+    await send(room.id, "Please review this.", bob, root.id);
+    assert.deepEqual(await pending(), [root.id]);
+    assert.deepEqual(await pending(outsider), []);
+    await send(room.id, "Reviewed", ada, root.id);
+    assert.deepEqual(await pending(), []);
+    const mentioned = await ok("chat.message.send", { conversation: room.id, text: "@ada Can you confirm?", mentions: [
+      { start: 0, length: 4, ref: { kind: "person", id: "ada", resource: { workspace: "default", type: "chat.conversation", id: room.id } } },
+    ] }, bob);
+    assert.deepEqual(await pending(), [mentioned.id]);
+    const types = ["chat.reaction.added", "chat.reaction.removed"];
+    const definition = (type: string) => ({ document: { dsl: "1.0.0", namespace: "default", name: "changes", version: "1.0.0" },
+      schedule: { on: { one: { with: { type, data: { emoji: "👍", conversation: room.id } } } } }, do: [{ note: { set: { received: true } } }] });
+    const inaccessible = await ok("automation.flow.create", { definition: definition(types[0]) }, outsider);
+    const denied = await ok("automation.flow.verify", { id: inaccessible.id, revision: inaccessible.draftRevision }, outsider);
+    assert.ok(denied.findings.some((f: { code: string }) => f.code === "reaction_source"));
+    const enable = async (type: string, who = ada): Promise<string> => {
+      const flow = await ok("automation.flow.create", { definition: definition(type) }, who);
+      await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, who);
+      return flow.id;
+    };
+    const flows = [await enable(types[0]), await enable(types[1])];
+    const reaction = (action: string, emoji: string) => ok("chat.reaction." + action, { conversation: room.id, message: root.id, emoji }, bob);
+    await reaction("add", "❤️");
+    await reaction("add", "👍");
+    await reaction("add", "👍");
+    await reaction("remove", "👍");
+    const runs = (id: string, who = ada) => ok("automation.run.list", { format: "document", flow: id }, who);
+    const completedOnce = async (flow: string, who = ada) => {
+      const deadline = Date.now() + 15_000;
+      while (!(await runs(flow, who)).some((run: { state: string }) => run.state === "done") && Date.now() < deadline) await delay(50);
+      assert.deepEqual((await runs(flow, who)).map((run: { state: string }) => run.state), ["done"]);
+    };
+    for (const flow of flows) await completedOnce(flow);
+    const stillReadable = await enable(types[1], bob);
+    await ok("chat.member.remove", { conversation: room.id, user: "ada" }, bob);
+    assert.deepEqual(await pending(), []);
+    await reaction("add", "👍");
+    await reaction("remove", "👍");
+    await completedOnce(stillReadable, bob);
+    for (const flow of flows) assert.equal((await runs(flow)).length, 1);
+  });
+
   test(`${engine}: one's own conversation is read by nobody else, and recipients are only what the caller may send to, over HTTP and MCP (BRG-011, BRG-012)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const matrix = await homeserver(t);

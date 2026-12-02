@@ -2,6 +2,7 @@ import { onCalendarOffset } from "@open-workspace/automation-contracts/calendar"
 import type { TaskOwners } from "./task-owners.ts";
 import { sheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
 import { folderSubscriptions, watchedFolder } from "./folder-items.ts";
+import { isReactionEvent } from "@open-workspace/automation-contracts/chat";
 import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { isReportDelivery } from "./draft.ts";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
@@ -284,7 +285,7 @@ export function documentCapabilities(options: DocumentOptions) {
         }
         on.service = { ...on.service, ...(owner && { taskOwner: owner }), taskOwnerVersion: (active?.service?.taskOwnerVersion ?? 0) + 1, reviewActivation: randomUUID() };
       }
-      if (personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition)) {
+      if (personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent)) {
         if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {
           on = active;
           return;
@@ -293,7 +294,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
       const enabled = await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
-      if (personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition)) {
+      if (personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent)) {
         on.personalActivation = await events.position(context.workspace, enabled.id);
         if (!on.personalActivation) throw new WorkspaceError("unavailable", "The personal activation was not recorded.");
       }

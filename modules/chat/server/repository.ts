@@ -215,6 +215,8 @@ export interface ChatRepository {
   /** The threads a person follows, across conversations, most recent reply first. */
   followed(workspace: string, user: string, limit: number): Promise<Follow[]>;
 
+  /** Newest addressed message with no later personal reply, once per accessible conversation/thread. */
+  awaitingReply(workspace: string, user: string, conversation: string | undefined, limit: number): Promise<{ conversation: string; root: string; source: string }[]>;
   /** Messages that mention the person by id, newest first, across their conversations, not removed. */
   mentioning(workspace: string, user: string, query: { before?: number; limit: number }): Promise<StoredMessage[]>;
   /** Messages with files in a conversation, newest first (CHAT-045). */

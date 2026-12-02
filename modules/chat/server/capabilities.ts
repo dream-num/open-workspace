@@ -500,11 +500,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["conversation", "thread", "following"], properties: { conversation: { type: "string" }, thread: { type: "string" }, following: { type: "boolean" } } },
     }, (input, context) => chat.follow(context, input as { conversation: string; thread: string; following: boolean })),
     query({
-      id: "chat.thread.list", version: 2, description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows or whose replies mention them.",
+      id: "chat.thread.list", version: 2, description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows, those whose replies mention them, or addressed messages they still have to answer. Awaiting replies include direct messages, personal mentions and followed threads, even after reading. A later reply clears the item.",
       acts: [{ act: "read", resource: "chat.thread" }],
-      input: object({ conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
+      input: object({ conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions", "awaitingReply"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
       output: { type: "array", items: message },
-    }, (input, context) => chat.threads(context, input as { conversation?: string; filter?: "all" | "following" | "mentions"; limit?: number })),
+    }, (input, context) => chat.threads(context, input as { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply"; limit?: number })),
     query({
       id: "chat.mention.list", version: 2, description: "Lists messages that mention the caller, newest first, across the conversations they read, each with where it is. `before` is a position to page from.",
       acts: [{ act: "read", resource: "chat.message" }],

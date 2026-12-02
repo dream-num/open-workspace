@@ -1343,11 +1343,13 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, thread: root.id, following: input.following };
     },
 
-    async threads(context: ExecutionContext, input: { conversation?: string; filter?: "all" | "following" | "mentions"; limit?: number }) {
+    async threads(context: ExecutionContext, input: { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply"; limit?: number }) {
       const filter = input.filter ?? "all";
       const limit = Math.min(input.limit ?? 30, 100);
-      const roots: { conversation: string; root: string }[] = [];
-      if (filter === "following") {
+      const roots: { conversation: string; root: string; source?: string }[] = [];
+      if (filter === "awaitingReply") {
+        roots.push(...await repository.awaitingReply(context.workspace, context.actor.id, input.conversation, limit));
+      } else if (filter === "following") {
         for (const follow of await repository.followed(context.workspace, context.actor.id, 200)) {
           if (!input.conversation || follow.conversation === input.conversation) roots.push({ conversation: follow.conversation, root: follow.thread });
         }
@@ -1364,10 +1366,17 @@ export function createChat(deps: ChatDeps) {
       }
       const seen = new Set<string>();
       const out: ChatMessage[] = [];
-      for (const { conversation: id, root } of roots) {
+      for (const { conversation: id, root, source } of roots) {
         if (seen.has(`${id}/${root}`) || out.length >= limit) continue;
         seen.add(`${id}/${root}`);
         try {
+          if (source) {
+            const current = await service.message(context, { conversation: id, message: source, forAssistant: true });
+            if (!current.assistantRelation || current.assistantRelation.answered || current.unavailable) continue;
+            const shown = source === root ? current : await service.message(context, { conversation: id, message: root, forAssistant: true });
+            if (!shown.removed && !shown.unavailable) out.push(shown);
+            continue;
+          }
           const { conversation, member } = await within(context, id);
           const stored = await repository.message(context.workspace, root);
           if (!stored || stored.position < member.firstPosition) continue;

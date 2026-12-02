@@ -391,6 +391,7 @@ export default {
   "chat.threadFilter": "Show threads",
   "chat.threadFilter.all": "All",
   "chat.threadFilter.following": "Following",
+  "chat.threadFilter.awaitingReply": "Awaiting my reply",
   "chat.threadFilter.mentions": "Mentions me",
   "chat.threadReplies": "Replies",
   "chat.threads": "Threads",

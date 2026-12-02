@@ -77,6 +77,25 @@ async function workspace(context: TestContext, db: Record<string, string>, modul
   return { ...server, ada, ok, tool, until, idle };
 }
 
+copilotScenario("a product declares who should see an assignment and the secretary rechecks the source after reassignment", async (context, db) => {
+  const { ok, ada, person, database, until } = await workspace(context, db);
+  const bob = await person("bob", "member");
+  await person("grace", "member");
+  await ok("copilot.agent.get", {}, bob);
+  const item = await ok<{ id: string }>("todos.item.create", { title: "Confidential meeting assignment" }, ada);
+  await ok("todos.item.assign", { item: item.id, to: "bob" }, ada);
+  const pending = () => database.copilot.inbox("default", "bob", 50);
+  const received = await until(pending, found => found.some(row => row.declaredSource && row.source.resource?.id === item.id), "the named recipient's secretary got the assignment");
+  const source = received.find(row => row.source.resource?.id === item.id)!;
+  assert.deepEqual(source.source.resource, { workspace: "default", type: "todos.item", id: item.id });
+  assert.ok(!source.text.includes("Confidential") && !source.text.includes('"to"'));
+  await ok("todos.item.assign", { item: item.id, to: "grace" }, ada);
+  await ok("copilot.agent.wake", {}, bob);
+  await until(pending, found => found.every(row => row.id !== source.id), "the former recipient's unreadable source was discarded");
+  const calls = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: object[] }[];
+  assert.ok(calls.every(call => !JSON.stringify(call.messages ?? []).includes(item.id)));
+});
+
 copilotScenario("wakes with nothing new make no model call; the Agent page reads proactive mode, its state and budget, and the mode turned off says so (WAT-11, WAT-19, WSA-016)", async (context, db) => {
   const server = await workspace(context, db);
   const { ok, ada } = server;

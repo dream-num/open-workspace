@@ -26,6 +26,14 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (!Number.isInteger(event.version) || event.version < 1) problems.push(`${manifest.id}: the event ${event.type} needs a version, a whole number from 1.`);
       if (event.data?.type !== "object") problems.push(`${manifest.id}: the data of the event ${event.type} is described as an object.`);
       if (!event.description?.trim()) problems.push(`${manifest.id}: the event ${event.type} says what happened in its description.`);
+      if (event.attention) {
+        const { people, read } = event.attention;
+        const fields = event.data?.properties ?? {};
+        if (!event.resource || !Array.isArray(people) || !people.length || people.some(field => typeof field !== "string" || !Object.hasOwn(fields, field))
+          || !read || typeof read.capability !== "string" || !own(read.capability) || !EVENT_TYPE.test(read.capability)
+          || typeof read.argument !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(read.argument))
+          problems.push(`${manifest.id}: attention for ${event.type} needs a resource, declared person fields and a source reader in the module.`);
+      }
       // Only a module's own types can collide: another's name is wrong already.
       if (!own(event.type)) continue;
       if (types.has(event.type)) problems.push(`${manifest.id} declares the event ${event.type} twice.`);

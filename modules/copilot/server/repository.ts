@@ -147,6 +147,8 @@ export interface RepeatedWork {
 /** Something that changed for the person since the agent last looked: an event, or a task its person handed it. */
 export interface StoredInboxItem {
   recording?: string;
+  /** This change came from a plugin declaration. Reopen its subject before the next triage. */
+  declaredSource?: true;
   workspace: string;
   person: string;
   /** The event's id, or the task's: an item is kept once. */

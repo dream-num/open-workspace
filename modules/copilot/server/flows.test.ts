@@ -114,7 +114,7 @@ async function world() {
       return { steer() {}, abort() {}, done };
     },
   });
-  const events = { subscribe() {}, async publish() {}, listen() { return () => {}; } } as unknown as Events;
+  const events = { definitions: () => [], subscribe() {}, async publish() {}, listen() { return () => {}; } } as unknown as Events;
   const tasks = createTasks({ repository: memoryTasks(), now });
   const agents = createAgents({ repository, configuration, policy, now });
   // The request service as Copilot reads it: what waits for the person, each as its agent asked it.

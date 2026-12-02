@@ -158,6 +158,7 @@ async function world(options: Options = {}) {
   const subscribers: Subscriber[] = [];
   const published: { type: string; data: Record<string, unknown> }[] = [];
   const events = {
+    definitions: () => [],
     subscribe(subscriber: Subscriber) { subscribers.push(subscriber); },
     list: requestEventsBus?.list,
     async publish(_context: ExecutionContext, type: string, data: Record<string, unknown>) {
@@ -478,6 +479,8 @@ test("a burst of events on one source is taken in one wake, and nobody's agent w
     data: { attendees: ["ada", "bob"] }, typeversion: 1, workspace: "acme", module: "meet", actorid: "grace", actorkind: "person", requestid: id, correlationid: id, ...change,
   });
   assert.deepEqual(concerned(event("x")), ["ada", "bob"]);
+  const custom = event("plugin", { data: { reviewer: { id: "ada" }, members: ["observer"], watchers: ["ada", "bob"] } });
+  assert.deepEqual(concerned(custom, ["reviewer", "watchers"]), ["ada", "bob"]);
   assert.deepEqual(concerned(event("x", { actorid: "ada" })), ["bob"], "a person's own act does not wake their agent");
   assert.deepEqual(concerned(event("x", { correlationid: "copilot.run:r1" })), [], "nor does what an agent did");
   const ready = event("minutes", { module: "minutes", type: "minutes.summary.ready", actorid: "ada", subject: "summary-1", resourcetype: "minutes.summary", data: { summary: "summary-1", revision: 2, recording: "recording-1" } });

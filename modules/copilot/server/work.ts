@@ -176,7 +176,7 @@ const personFields = ["user", "userId", "person", "people", "recipients", "to", 
 /**
  * The people named by an event, excluding its initiator. A completed private minutes job belongs to its requester.
  */
-export function concerned(event: EventEnvelope): string[] {
+export function concerned(event: EventEnvelope, fields: readonly string[] = personFields): string[] {
   if (event.module === "copilot" || event.correlationid?.startsWith("copilot.") || !event.data || typeof event.data !== "object") return [];
   if (event.module === "chat" && event.type === chatNotification) {
     const data = event.data as Values;
@@ -192,7 +192,7 @@ export function concerned(event: EventEnvelope): string[] {
       if (typeof named === "string" && named) found.add(named);
     }
   };
-  for (const field of personFields) {
+  for (const field of fields) {
     const value = (event.data as Values)[field];
     if (Array.isArray(value)) value.slice(0, 500).forEach(add);
     else add(value);
@@ -203,6 +203,7 @@ export function concerned(event: EventEnvelope): string[] {
 
 export function createWork(options: WorkOptions) {
   const { repository, registry, models, configuration, events, notifications, tasks } = options;
+  const declarations = new Map(events?.definitions().filter(event => event.attention).map(event => [event.type, event]));
   const now = options.now ?? Date.now;
   const routines = new Map<string, Routine>();
   const time = options.time ?? createTimeService();
@@ -662,6 +663,22 @@ export function createWork(options: WorkOptions) {
 
   const describe = (items: StoredInboxItem[]) => items.map((item) => ({ what: item.source.kind === "event" ? item.source.name : "task", at: new Date(item.at).toISOString(), data: item.text }));
 
+  async function readableSource(context: ExecutionContext, source: WorkSource) {
+    const event = source.name && declarations.get(source.name);
+    if (!event || !source.resource || source.resource.type !== event.resource || !event.attention) return false;
+    const read = event.attention.read;
+    // Only query operations can act as source readers. Modules may have been removed since this item was queued.
+    if (!registry.definitions().some(op => op.id === read.capability && op.kind === "query" && op.effect === "none")) return false;
+    try {
+      const actor = await routineActor(context);
+      await registry.execute(read.capability, { [read.argument]: source.resource.id }, actor);
+      return true;
+    } catch (error) {
+      if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "unauthenticated"].includes(error.code)) return false;
+      throw error;
+    }
+  }
+
   async function deliverHighlights(context: ExecutionContext, items: StoredInboxItem[], agent: { id: string; name: string }, work: StoredWork, requested: boolean) {
     const { workspace } = context, person = context.actor.id;
     if (!items.length || !isWorking(await effectiveWorkingHours(registry, context, now()), now())) return;
@@ -739,7 +756,12 @@ export function createWork(options: WorkOptions) {
     try {
       // Rules first: the routines decide without a model.
       for (const routine of routines.values()) await runRoutine(routine, context, run.signal);
-      const items = await repository.inbox(workspace, person, INBOX_TAKEN);
+      const queued = await repository.inbox(workspace, person, INBOX_TAKEN);
+      const items: StoredInboxItem[] = [];
+      for (const item of queued) {
+        if (!item.declaredSource || await readableSource(context, item.source)) items.push(item);
+        else await repository.takeInbox(workspace, person, [item.id]);
+      }
       if (!items.length) {
         await resolve(workspace, person, "model");
         await next();
@@ -976,9 +998,10 @@ export function createWork(options: WorkOptions) {
       });
       events?.subscribe({
         name: "copilot.agent-wakes", types: ["*"],
-        wants: (event) => concerned(event).length > 0,
+        wants: (event) => concerned(event, declarations.get(event.type)?.attention?.people).length > 0,
         async handle(event) {
-          for (const person of concerned(event)) {
+          const declared = declarations.get(event.type);
+          for (const person of concerned(event, declared?.attention?.people)) {
             const agent = await agentOf(event.workspace, person);
             if (!agent) continue;
             const context = personContext(event.workspace, person);
@@ -1002,8 +1025,10 @@ export function createWork(options: WorkOptions) {
               source: { kind: "event", name: event.type, id: event.id, ...(event.subject && event.resourcetype ? { resource: { workspace: event.workspace, type: event.resourcetype, id: event.subject } } : {}) },
               ...(event.module === "minutes" && event.type === "minutes.summary.ready" && typeof (event.data as Values).recording === "string"
                 && { recording: (event.data as { recording: string }).recording }),
-              text: clip(JSON.stringify({ type: event.type, subject: event.subject, data: event.data }), EVENT_TEXT),
+              ...(declared && { declaredSource: true as const }),
+              text: clip(JSON.stringify(declared ? { type: event.type, subject: event.subject } : { type: event.type, subject: event.subject, data: event.data }), EVENT_TEXT),
             };
+            if (declared && !await readableSource(context, item.source)) continue;
             if (await repository.addInbox(item)) await soon(context, "event");
           }
         },

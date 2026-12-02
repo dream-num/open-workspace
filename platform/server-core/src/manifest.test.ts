@@ -8,6 +8,13 @@ const event = (type: string, extra: Partial<EventDefinition> = {}): EventDefinit
   ({ type, version: 1, description: "A file was added.", data: { type: "object" }, ...extra });
 const module = (manifest: Partial<ModuleManifest> & { id: string }) => ({ manifest: { version: "0.1.0", platform: PLATFORM_API, ...manifest } });
 
+test("a personal attention declaration names its source and only fields its product provides", () => {
+  const declared = event("review.item.assigned", { resource: "review.item", data: { type: "object", properties: { reviewer: { type: "string" } } },
+    attention: { people: ["reviewer"], read: { capability: "review.item.get", argument: "item" } } });
+  assert.deepEqual(manifestProblems([module({ id: "review", events: [declared] })]), []);
+  assert.match(manifestProblems([module({ id: "review", events: [{ ...declared, attention: { people: ["absent"], read: { capability: "files.file.get", argument: "id" } } }] })])[0], /attention/);
+});
+
 test("a module's settings and events carry its name, and each event is declared once (EVT-05, EXT-03)", () => {
   assert.deepEqual(manifestProblems([
     module({ id: "drive", events: [event("drive.file.created"), event("drive.folder.created", { resource: "drive.folder" })] }),

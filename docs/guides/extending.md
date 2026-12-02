@@ -281,6 +281,10 @@ Then register it in its package.json ([Registering a module](#registering-a-modu
 
 **Syntax.** Node runs the server's TypeScript as it is, so only syntax that can be erased is allowed: no `enum`, no parameter properties, no namespaces, no decorators; type imports use `import type`; relative imports end in `.ts`. `tsconfig.server.json` checks this.
 
+### Waking someone's personal secretary
+
+A product can declare `attention` on an event with a resource. For example, `todos.item.assigned` names `people: ["to"]` and `read: { capability: "todos.item.get", argument: "item" }`. The event subject identifies the source. The named fields hold member IDs or lists of IDs. Admission and delivery each reopen the subject through the product's query as the recipient's own secretary. The queue stores the event and resource references. A revoked source is dropped before triage.
+
 ### What a module knows for the knowledge graph
 
 A module that knows facts for certain, who wrote a message, who owns a to-do, which meeting made which minutes, declares them in its manifest, in `knowledge` ([platform/core/src/ontology.ts](../../platform/core/src/ontology.ts), KNO-011). It does not write to the graph: the knowledge module reads the declaration and the module's events.

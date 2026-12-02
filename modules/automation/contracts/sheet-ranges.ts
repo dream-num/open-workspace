@@ -10,6 +10,14 @@ export interface SheetWatch { file: string; sheet: string; address?: string; nam
 export interface Rectangle { startRow: number; endRow: number; startColumn: number; endColumn: number }
 export interface SheetChange { id: string; sheetId: string; revision: number; ranges: Rectangle[]; namedRangeIds: string[] }
 
+/** Store the same committed worksheet subscription from the editor and from a draft. */
+export function withSheetWatch(definition: FlowDocument, type: string, { file, sheet, name, address }: Partial<SheetWatch>): FlowDocument {
+  return {
+    ...definition, document: { ...definition.document, metadata: { ...definition.document.metadata, sheetRange: { ...(name && { name }), ...(address && { address }) } } },
+    schedule: { on: { one: { with: { type, subject: file ?? "", data: { sheetId: sheet ?? "" } } } } },
+  };
+}
+
 /** Physical A1 box, a whole column or a span of columns. A defined name is resolved by Office at commit time. */
 export function sheetRectangle(address: string): Rectangle | undefined {
   const input = address.trim().toUpperCase();

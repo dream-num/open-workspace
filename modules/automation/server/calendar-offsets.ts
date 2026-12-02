@@ -128,13 +128,18 @@ export function calendarOffsets({ repository, registry, events, tasks, runner, n
     if (!isInstant(instant(now() - offset.minutes * 60_000)) || !isInstant(instant(now() + WINDOW - offset.minutes * 60_000)))
       return problem("This offset falls outside Calendar's supported dates.");
     const filter = definition.schedule?.on?.one?.with;
+    if (filter?.subject === "") return problem("Choose the specific event or explicitly select every event on this calendar.");
     if (filter && (Object.keys(filter).some(key => key !== "type" && key !== "subject") || (filter.subject !== undefined && (typeof filter.subject !== "string" || !filter.subject))))
       return problem("The occurrence filter accepts the starter type and an optional subject containing the event ID.");
     try {
       const calendars = await registry.execute("calendar.calendar.list", {}, context) as { id: string; access: string }[];
-      if (calendars.some(entry => entry.id === offset.calendar && entry.access !== "freeBusy")) return [];
+      if (calendars.some(entry => entry.id === offset.calendar && entry.access !== "freeBusy")) {
+        if (!filter?.subject) return [];
+        const event = await registry.execute("calendar.event.get", { event: filter.subject }, context) as { calendar: string; hidden?: boolean };
+        if (!event.hidden && event.calendar === offset.calendar) return [];
+      }
     } catch (error) { if (!denied(error)) throw error; }
-    return problem("This calendar's event details are unavailable to the flow runner.");
+    return problem("The selected calendar or event details are unavailable to the flow runner.");
   }
   return { verify };
 }

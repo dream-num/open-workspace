@@ -1624,8 +1624,11 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   assert.equal((await cap("copilot.run.read", { id: first.body.id }, member)).status, 404);
   assert.equal((await ask(employee, { ...task, prompt: "Different instruction." })).status, 409);
 
-  const prompt = "帮我创建一个自动化工作流，手动运行时列出我的文件。我先预览后再启用。";
-  const plan = { name: "List my files", starter: { kind: "manual" }, steps: [{ kind: "step", name: "files", function: "drive.file.list", input: {} }] };
+  const book = (await cap("office.document.create", { name: "预算表", kind: "sheet", rows: [[1]] })).body;
+  const worksheet = (await cap("office.range.list", { id: book.id })).body.sheets[0];
+  const prompt = "帮我创建一个自动化工作流，预算表的 " + worksheet.name + " 工作表 B2:D20 有改动时列出我的文件。我先预览后再启用。";
+  const plan = { name: "Watch the budget", starter: { kind: "event", event: "office.sheet.range.edited", sheetRange: { file: "预算表", sheet: worksheet.name, address: "B2:D20" } },
+    steps: [{ kind: "step", name: "files", function: "drive.file.list", input: {} }] };
   await script([
     { toolCalls: [{ name: "automation_flow_draft", arguments: { description: prompt } }] }, { text: JSON.stringify(plan) },
     { toolCalls: [{ name: "automation_flow_create", arguments: {} }] }, { text: "已创建草稿，可以预览。" },
@@ -1646,6 +1649,8 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   const visible = (await cap("automation.flow.get", { id: preview.flowDraft })).body;
   assert.equal(visible.owner.id, "employee");
   assert.equal(visible.enabled, false);
+  assert.deepEqual(visible.definition.schedule.on.one.with, { type: "office.sheet.range.edited", subject: book.id, data: { sheetId: worksheet.id } });
+  assert.deepEqual(visible.definition.document.metadata.sheetRange, { address: "B2:D20" });
   assert.equal(visible.definition.do[0].files.call, "drive.file.list:1@default");
   assert.equal((await cap("automation.flow.get", { id: preview.flowDraft }, member)).status, 404);
   const revision = { id: visible.id, revision: visible.draftRevision };
@@ -1662,4 +1667,62 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   assert.equal((await ask()).status, 409);
   await cap("rtc.call.end", { call: task.call });
   assert.equal((await ask()).status, 403);
+});
+
+copilotScenario("a natural-language Flow draft preserves authorized worksheet regions and meeting offsets", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES + ",calendar,automation" });
+  const admin = await site.person("owner", "owner"), employee = await site.person("employee", "member"), colleague = await site.person("other", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const ok = async (id: string, input: object, who = employee) => {
+    const response = await site.capability(id, input, who);
+    assert.equal(response.status, 200, id + ": " + JSON.stringify(response.body));
+    return response.body;
+  };
+  await connect({ capability: (id, input) => site.capability(id, input ?? {}, admin) });
+  const proposal = async (description: string, event: string, scope: object) => {
+    const plan = { name: "Personal follow-up", starter: { kind: "event", event, ...scope },
+      steps: [{ kind: "step", name: "list", function: "drive.file.list", input: {} }] };
+    await script([{ text: JSON.stringify(plan) }]);
+    const { result } = (await site.mcp("tools/call", { name: "automation_flow_draft", arguments: { description } }, employee)).body;
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const book = await ok("office.document.create", { kind: "sheet", name: "Budget review", rows: [[1]] });
+  const range = await ok("office.range.name", { id: book.id, range: "B2:C5", name: "Totals" });
+  const sheet = "office.sheet.range.changed", calendar = "calendar.occurrence.due";
+  const changed = await proposal("Use the Totals range in my Budget review sheet.", sheet, { sheetRange: { file: book.id, sheet: range.sheet.name, name: "Totals" } });
+  assert.deepEqual(changed.definition.schedule.on.one.with, { type: sheet, subject: book.id, data: { sheetId: range.sheet.id } });
+  assert.deepEqual(changed.definition.document.metadata.sheetRange, { name: range.name.id });
+
+  const team = await ok("calendar.calendar.create", { name: "Staff meetings", timeZone: "UTC" });
+  const appointment = await ok("calendar.event.create", { calendar: team.id, title: "Stand-up", time: { kind: "allDay", start: "2027-01-13", end: "2027-01-14" } });
+  const offset = await proposal("Run ten minutes after this stand-up ends.", calendar, { calendarOffset: { calendar: "Staff meetings", event: appointment.id, anchor: "end", minutes: 10 } });
+  assert.deepEqual(offset.definition.schedule.on.one.with, { type: calendar, subject: appointment.id });
+  assert.deepEqual(offset.definition.document.metadata.calendarOffset, { calendar: team.id, anchor: "end", minutes: 10 });
+  const before = await proposal("Run five minutes before every meeting in Staff meetings.", calendar, { calendarOffset: { calendar: team.id, event: null, anchor: "start", minutes: -5 } });
+  assert.deepEqual(before.definition.schedule.on.one.with, { type: calendar });
+  for (const draft of [changed, offset, before]) assert.ok(!draft.findings.some((f: { severity: string }) => f.severity === "error"), JSON.stringify(draft.findings));
+  assert.deepEqual(await ok("automation.flow.list", { format: "document" }), []);
+
+  await ok("office.document.create", { kind: "sheet", name: "Budget review", rows: [[2]] });
+  const privateBook = await ok("office.document.create", { kind: "sheet", name: "Private", rows: [[3]] }, colleague);
+  const privateCalendar = await ok("calendar.calendar.create", { name: "Private meetings", timeZone: "UTC" }, colleague);
+  const privateEvent = await ok("calendar.event.create", { calendar: privateCalendar.id, title: "Private review", time: { kind: "allDay", start: "2027-01-13", end: "2027-01-14" } }, colleague);
+  for (const [event, scope, code] of [
+    [sheet, { sheetRange: { file: "Budget review", sheet: range.sheet.name, address: "A:A" } }, "sheet_range"],
+    [sheet, { sheetRange: { file: privateBook.id, sheet: range.sheet.id, address: "C1" } }, "sheet_range"],
+    [calendar, { calendarOffset: { calendar: privateCalendar.id, anchor: "start", minutes: -10 } }, "calendar_offset"],
+    [calendar, { calendarOffset: { calendar: team.id, event: privateEvent.id, anchor: "start", minutes: -10 } }, "calendar_offset"],
+    [calendar, { calendarOffset: { calendar: team.id, anchor: "start", minutes: -10 } }, "calendar_offset"],
+    [calendar, { calendarOffset: { calendar: team.id, event: "unknown stand-up", anchor: "end", minutes: 5 } }, "calendar_offset"],
+  ] as const) {
+    const unresolved = await proposal("Draft this personal follow-up for review.", event, scope);
+    assert.equal(unresolved.definition.schedule.on.one.with.type, event);
+    assert.ok(unresolved.findings.some((f: { code: string; severity: string }) => f.code === code && f.severity === "error"), JSON.stringify(unresolved.findings));
+    const saved = await ok("automation.flow.create", { definition: unresolved.definition });
+    assert.equal(saved.enabled, false);
+    assert.notEqual((await site.capability("automation.flow.turnon", { id: saved.id, revision: saved.draftRevision }, employee)).status, 200);
+  }
+  assert.deepEqual(await ok("automation.run.list", { format: "document" }), []);
 });

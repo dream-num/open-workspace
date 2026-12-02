@@ -86,7 +86,7 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - A person's connection serves their flows, Copilot and agent, and nobody else's; a tool is a read only when it says so, and one the server adds or changes is off until an administrator allows it
 - A table is read through the office module's capabilities, as whom the flow runs as; a flow offered to agents runs as whoever turned it on, and only they start it
 - What a model answers is data of the shape its step declares, checked before anything reads it, and never an instruction; an AI step is given no tools
-- A flow drafted from words is built by the server from what its person may use, and is a proposal until that person saves it and turns it on
+- A flow drafted from words is built by the server from what its person may use, and is a proposal until that person saves it and turns it on. A request from Meet or the secretary can name a workbook, worksheet and cell range or defined name, or a calendar and an offset from the meeting start or end. The draft resolves IDs and unique names as the employee. A specific Calendar event uses its ID. Missing, ambiguous and inaccessible references prompt the employee to choose in the editor before activation.
 - A person's agent decides when a flow runs only when something the flow watches changed, and never turns a flow on
 
 A Chat manager can [customize a standing forwarding rule](../../docs/ui/chat.md#automatic-forwarding) in the regular Flow editor. Chat owns the ordered source position. Automation activates the verified revision and returns its durable run outcome. An outside delivery also needs its real provider receipt before Chat advances.

@@ -9,10 +9,10 @@ import {
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import { durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
-import { isSheetRangeEvent, sheetWatch, type SheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
+import { isSheetRangeEvent, sheetWatch, withSheetWatch, type SheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
 import { isContainer, isFolderItemEvent } from "@open-workspace/core/files";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
-import type { CalendarOffset } from "@open-workspace/automation-contracts/calendar";
+import { withCalendarOffset, type CalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
 import { chatMessageCreated, chatStarter, isReactionEvent, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import { useSession } from "@open-workspace/client-core/account";
@@ -362,10 +362,7 @@ function SheetRangeFields({ definition, onChange }: Pick<PanelProps, "definition
   const watch = sheetWatch(definition)!;
   const type = definition.schedule!.on!.one!.with.type;
   const ranges = useLoaded(() => watch.file ? api.tables(watch.file) : Promise.resolve(undefined), [watch.file]);
-  const change = ({ file, sheet, name, address }: SheetWatch) => onChange({
-    ...definition, document: { ...definition.document, metadata: { ...definition.document.metadata, sheetRange: name ? { name } : { address: address ?? "" } } },
-    schedule: { on: { one: { with: { type, subject: file, data: { sheetId: sheet } } } } },
-  });
+  const change = (watch: SheetWatch) => onChange(withSheetWatch(definition, type, { ...watch, address: watch.name ? undefined : watch.address }));
   return <div className="fl-object">
     <SpreadsheetChoice value={watch.file} onOpen={(file) => change({ file, sheet: "" })}/>
     {Boolean(ranges.error) && <p className="fl-field-problem">{t("flows.table.unreadable")}</p>}
@@ -815,18 +812,22 @@ function FolderStarterField({ definition, onChange }: Pick<PanelProps, "definiti
 function CalendarOffsetFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
   const t = useT();
   const calendars = useLoaded(api.calendars, []);
-  const value = { calendar: "", anchor: "start", minutes: -15, ...(definition.document.metadata?.calendarOffset as Partial<CalendarOffset> | undefined) };
-  const change = (fields: Partial<CalendarOffset>) => onChange({ ...definition, document: { ...definition.document, metadata: { ...definition.document.metadata, calendarOffset: { ...value, ...fields } } } });
+  const value: CalendarOffset = { calendar: "", anchor: "start", minutes: -15, ...(definition.document.metadata?.calendarOffset as Partial<CalendarOffset> | undefined) };
+  const storedSubject = definition.schedule?.on?.one?.with.subject;
+  const subject = storedSubject === undefined ? undefined : String(storedSubject);
+  const change = (fields: Partial<CalendarOffset>) => onChange(withCalendarOffset(definition, { ...value, ...fields }, subject));
   return <div className="fl-object">
     <label className="fl-field">{t("flows.offset.calendar")}<select value={value.calendar} onChange={(event) => change({ calendar: event.target.value })}>
       <option value="">{t("flows.panel.choose")}</option>
       {calendars.value?.filter(calendar => calendar.access !== "freeBusy").map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
     </select></label>
     {Boolean(calendars.error) && <p className="fl-field-problem" role="note">{errorText(calendars.error)}</p>}
-    <label className="fl-field">{t("flows.offset.event")}<input value={String(definition.schedule?.on?.one?.with.subject ?? "")} onChange={(event) => {
-      const subject = event.target.value.trim();
-      onChange({ ...definition, schedule: { on: { one: { with: { type: calendarOccurrenceDue.type, ...(subject && { subject }) } } } } });
-    }}/></label>
+    <label className="fl-field">{t("flows.offset.scope")}<select value={subject === undefined ? "all" : "one"}
+      onChange={(event) => onChange(withCalendarOffset(definition, value, event.target.value === "all" ? undefined : ""))}>
+      <option value="all">{t("flows.offset.all")}</option><option value="one">{t("flows.offset.one")}</option>
+    </select></label>
+    {subject !== undefined && <label className="fl-field">{t("flows.offset.event")}<input value={subject}
+      onChange={(event) => onChange(withCalendarOffset(definition, value, event.target.value.trim()))}/></label>}
     <label className="fl-field">{t("flows.offset.anchor")}<select value={value.anchor} onChange={(event) => change({ anchor: event.target.value as CalendarOffset["anchor"] })}>
       <option value="start">{t("flows.offset.start")}</option><option value="end">{t("flows.offset.end")}</option>
     </select></label>

@@ -37,6 +37,17 @@ test.describe("Durable runs in Flows", () => {
     await page.locator('[data-pointer="starter"]').click();
     await expect(panel.getByLabel("Meeting time")).toHaveValue("end");
     await expect(panel.getByLabel("Minutes", { exact: true })).toHaveValue("10");
+    const scope = panel.getByLabel("Which meetings");
+    await scope.selectOption("one");
+    const event = panel.getByRole("textbox", { name: "Event ID" });
+    await expect(event).toBeVisible();
+    await event.fill("pending-selection");
+    const selected = async () => (await capability<{ definition: { schedule: { on: { one: { with: { subject?: string } } } } } }>(request, "automation.flow.get", { id: flow.id })).definition.schedule.on.one.with.subject;
+    await expect.poll(selected).toBe("pending-selection");
+    await event.fill("");
+    await expect.poll(selected).toBe("");
+    await scope.selectOption("all");
+    await expect.poll(selected).toBeUndefined();
   });
   test.afterEach(async ({ request }) => {
     for (const flow of await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })) await request.post(`${SERVER}/workspace-api/capabilities/automation.flow.delete`, { data: { id: flow.id } });

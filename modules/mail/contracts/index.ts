@@ -43,10 +43,10 @@ export type MailProviderKind = (typeof mailProviderKinds)[number];
 export const mailAbilities = [
   "sharedMailboxes", "sendAs", "deliveryStatus", "serverSearch", "push", "original", "manageAccounts", "threadHistory",
   // E2's second part: drafts kept at the provider, labels, archiving, the Trash, and how many messages each place holds.
-  "drafts", "labels", "archive", "trash", "counts",
+  "drafts", "labels", "archive", "trash", "counts", "stars",
 ] as const;
 export type MailAbility = (typeof mailAbilities)[number];
-export type MailAbilities = Record<MailAbility, boolean>;
+export type MailAbilities = Record<Exclude<MailAbility, "stars">, boolean> & { stars?: boolean };
 
 /**
  * What a provider keeps of a message's time and language, and where it keeps mail (G7; GLB-049, GLB-054). Declared by
@@ -439,6 +439,8 @@ export interface MailSummary {
   sent?: MailSentDate;
   preview: string;
   unread: boolean;
+  /** The flag kept on this message at its provider. */
+  starred?: boolean;
   /** The conversation it is in, and whether it has files attached (E2). */
   threadId?: string;
   hasAttachment?: boolean;
@@ -522,6 +524,8 @@ export interface MailProvider {
   thread(workspace: string, mailbox: MailboxAccess, message: string): Promise<MailThread | undefined>;
   /** Marks messages read or unread. */
   mark(workspace: string, mailbox: MailboxAccess, messages: string[], seen: boolean): Promise<void>;
+  /** Sets the flag without changing the other flags. Returns whether the provider flag changed. */
+  star?(workspace: string, mailbox: MailboxAccess, message: string, starred: boolean): Promise<boolean>;
   /** The bytes of a file of a message. */
   download(workspace: string, mailbox: MailboxAccess, attachment: MailAttachment): Promise<Uint8Array>;
   /** Shared mailboxes at the provider (MAIL-024): made, a member added or taken away, and given up. */
@@ -687,6 +691,15 @@ export const mailEvents: EventDefinition[] = [{
       mailbox: string("The mailbox's address."),
       messages: { type: "array", items: { type: "string" }, description: "The messages' ids in the mailbox." },
       seen: { type: "boolean", description: "True for read, false for unread." },
+    },
+  },
+}, {
+  type: "mail.message.starred", version: 1, resource: "mail.mailbox", flowSubjectRead: true,
+  description: "A message in a mailbox was starred or unstarred.",
+  data: {
+    type: "object", required: ["mailbox", "message", "starred"],
+    properties: {
+      mailbox: string("The mailbox's address."), message: string("The message's id in that mailbox."), starred: { type: "boolean" },
     },
   },
 }, {

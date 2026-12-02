@@ -18,7 +18,7 @@ import { textOfHtml } from "../text.ts";
 
 export const microsoftAbilities: MailAbilities = {
   sharedMailboxes: true, sendAs: true, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
-  drafts: true, labels: false, archive: true, trash: true, counts: true, threadHistory: true,
+  drafts: true, labels: false, archive: true, trash: true, counts: true, stars: true, threadHistory: true,
 };
 export const microsoftReasons: Partial<Record<keyof MailAbilities, string>> = {
   deliveryStatus: "Microsoft Graph does not say what became of a message after it took it.",
@@ -32,13 +32,14 @@ export const SEND_PROPERTY = "String {00020329-0000-0000-C000-000000000046} Name
 /** Graph takes a file of at most 3 MB in one request; a larger one needs an upload session (learn.microsoft.com, "attach large files"). */
 const ATTACHMENT_LIMIT = 3 * 1024 * 1024;
 const FOLDER: Record<Exclude<MailFolder, "all">, string> = { inbox: "inbox", sent: "sentitems", drafts: "drafts", trash: "deleteditems" };
-const SELECT = "id,conversationId,internetMessageId,from,toRecipients,subject,receivedDateTime,sentDateTime,bodyPreview,isRead,hasAttachments";
+const SELECT = "id,conversationId,internetMessageId,from,toRecipients,subject,receivedDateTime,sentDateTime,bodyPreview,isRead,flag,hasAttachments";
 
 type Fetch = typeof fetch;
 interface Recipient { emailAddress?: { address?: string; name?: string } }
 interface GraphMessage {
   id: string; conversationId?: string; internetMessageId?: string; from?: Recipient; toRecipients?: Recipient[]; ccRecipients?: Recipient[]; bccRecipients?: Recipient[];
   replyTo?: Recipient[]; subject?: string; receivedDateTime?: string; sentDateTime?: string; bodyPreview?: string; isRead?: boolean; hasAttachments?: boolean; isDraft?: boolean;
+  flag?: { flagStatus?: "notFlagged" | "flagged" | "complete" };
   parentFolderId?: string; body?: { contentType?: string; content?: string }; internetMessageHeaders?: { name: string; value: string }[];
 }
 const addressOf = (entry: Recipient | undefined) => entry?.emailAddress?.address?.toLowerCase() ?? "";
@@ -103,7 +104,7 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
     from: addressOf(message.from), to: addressesOf(message.toRecipients), subject: message.subject ?? "", receivedAt: Date.parse(message.receivedDateTime ?? "") || 0,
     // Graph gives the sent date in UTC only: the sender's offset is not kept, as its regional abilities say (G7).
     ...(Date.parse(message.sentDateTime ?? "") ? { sent: { at: Date.parse(message.sentDateTime!) } } : {}),
-    preview: previewOf(message.bodyPreview ?? ""), unread: message.isRead === false, hasAttachment: Boolean(message.hasAttachments),
+    preview: previewOf(message.bodyPreview ?? ""), unread: message.isRead === false, starred: message.flag?.flagStatus === "flagged", hasAttachment: Boolean(message.hasAttachments),
   });
 
   async function folderIds(workspace: string, access: MailboxAccess) {
@@ -182,6 +183,16 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
     },
     async mark(workspace, access, messages, seen) {
       for (const id of messages) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ isRead: seen }) }, "change mail in");
+    },
+    async star(workspace, access, id, starred) {
+      const path = `${root(access)}/messages/${encodeURIComponent(id)}`;
+      const message = await json<GraphMessage>(workspace, access, `${path}?$select=flag`, {}, "read");
+      if ((message.flag?.flagStatus === "flagged") === starred) return false;
+      await json(workspace, access, path, {
+        method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ flag: { flagStatus: starred ? "flagged" : "notFlagged" } }),
+      }, "change mail in");
+      return true;
     },
     /** The message in its MIME form, which Graph gives as the message's $value (MAIL-040). */
     async original(workspace, access, id) {

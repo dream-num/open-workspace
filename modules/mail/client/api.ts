@@ -43,6 +43,7 @@ export const mailApi = {
   search: (mailbox: string, query: SearchQuery & { folder?: MailFolder; label?: string }, position = 0) =>
     callCapability<MailPageAnswer>("mail.message.search", { mailbox, ...query, limit: PAGE_SIZE, position }),
   thread: (mailbox: string, message: string) => callCapability<ThreadAnswer>("mail.thread.get", { mailbox, message }),
+  star: (mailbox: string, message: string, starred: boolean) => callCapability("mail.message.star", { mailbox, message, starred }),
   mark: (mailbox: string, messages: string[], seen: boolean) => callCapability("mail.message.mark", { mailbox, messages, seen }),
   attachment: (mailbox: string, message: string, attachment: MailAttachment) =>
     callCapability<MailAttachment & { content: string }>("mail.attachment.get", { mailbox, message, attachment: attachment.blobId }),

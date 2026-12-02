@@ -178,6 +178,18 @@ export async function qualifyConnectedImap(t: TestContext, engine: "sqlite" | "p
       assert.ok(original.includes(alice) && original.endsWith("> " + text));
     } else { assert.equal(body, answer); }
   }, { timeout: 12_000 });
+  // Stalwart exposes the same flag through IMAP and JMAP, with different protocol message IDs.
+  const viaImap = (await site.capability("mail.message.search", { mailbox: bob, subject: topic }, owner)).body.messages.find((m: { subject: string }) => m.subject === topic);
+  const viaJmap = async () => (await client.search({ address: bob }, { subject: topic, limit: 10 })).messages.find(m => m.subject === topic);
+  const before = await viaJmap();
+  assert.ok(before && viaImap && !before.starred);
+  const flagged = await site.capability("mail.message.star", { mailbox: bob, message: viaImap.id, starred: true }, owner);
+  assert.equal(flagged.status, 200, flagged.body.message);
+  const after = await viaJmap();
+  assert.deepEqual([after?.starred, after?.unread], [true, before.unread]);
+  assert.equal(await client.star({ address: bob }, before.id, false), true);
+  const cleared = (await site.capability("mail.thread.get", { mailbox: bob, message: viaImap.id }, owner)).body.messages[0];
+  assert.deepEqual([cleared.starred, cleared.unread], [false, before.unread]);
   // IMAP and an independently signed-in JMAP client must agree about the same native Drafts folder.
   const draftTitle = "Native draft " + randomUUID();
   const created = await site.capability("mail.draft.save", { mailbox: bob, bcc: [alice], subject: draftTitle, text: "First version",

@@ -450,6 +450,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // A person may answer a Mail draft with just "send it" in the next turn.
     const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
     const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
+    const searching = /\b(?:find|search|locate|look\s+(?:up|for))\b|[\u627e\u67e5\u641c]|[\u68c0\u6aa2]\u7d22/iu.test(live.record.prompt);
+    const searchFiles = searching && /\b(?:drive|files?|documents?)\b|\u6587[\u4ef6\u6863\u6a94]|\u6a94\u6848/iu.test(live.record.prompt);
+    const searchChat = searching && /\b(?:chats?|messages?|threads?|conversations?)\b|\u804a\u5929|[\u5bf9\u5c0d][\u8bdd\u8a71]|\u6d88\u606f|\u8a0a\u606f/iu.test(live.record.prompt);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
@@ -465,6 +468,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
       if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
       if (crowded && calendarPriority && /^(?:calendar\.(?:event\.(?:create|get|list|update)|freebusy\.query|scheduling\.suggest)|organization\.people\.search)$/.test(entry.id)) return calendarPriority;
+      if (crowded && ((entry.id === "drive.file.search" && searchFiles) || (entry.id === "chat.message.search" && searchChat))) return 1;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.

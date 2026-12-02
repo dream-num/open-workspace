@@ -1,3 +1,4 @@
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { announcementReviewStep } from "@open-workspace/automation-contracts/durable";
 import { needsPersonalActivation, personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import type { ChatAnnouncements } from "@open-workspace/server-core/chat-posts";
@@ -98,7 +99,7 @@ export function startDurable(options: DurableOptions) {
 
   /** The pending waits an event ends: of its type, made before it happened, whose filter takes it. */
   async function waitingFor(event: EventEnvelope) {
-    if (personalMentionEvent(event.type)) return [];
+    if (personalMentionEvent(event.type) || event.type === calendarOccurrenceDue.type) return [];
     const at = Date.parse(event.time);
     return (await repository.waits(event.workspace, { kind: "event", state: "pending", eventType: event.type, limit: 200 }))
       .filter((wait) => (!Number.isFinite(at) || at >= wait.createdAt - 1000) && matchesFilter({ type: event.type, ...wait.filter }, event));

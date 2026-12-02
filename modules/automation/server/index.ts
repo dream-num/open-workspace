@@ -61,6 +61,8 @@ import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Start
 import { EXECUTE, matchesFilter, startRunner, type EngineStep } from "./runner.ts";
 import { startSchedules } from "./schedule.ts";
 import { agentCapabilities } from "./agents.ts";
+import { calendarOffsets } from "./calendar-offsets.ts";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { startTables } from "./tables.ts";
 import { startJudgments } from "./judgment.ts";
 
@@ -332,6 +334,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       standing: (workspace, actor) => durable.standing(workspace, actor),
       ended: (run) => schedules.ended(run),
     });
+    const offsets = calendarOffsets({ repository, registry, tasks, events, runner, now, blocked: settings.blocked, runsPerDay: async workspace => (await settings.limits(workspace)).runsPerDay });
     // Durable runs (F3): waits for a time, an event or a decision end and wake their runs; organization flows run as service accounts.
     const durable = startDurable({ owners, requests: services.find(REQUESTS), authorizeGoal: goals.authorize, repository, tasks, events, runner, notifications, localize: services.find(LOCALIZATION)?.resolve, announcements: () => services.find(CHAT_ANNOUNCEMENTS), serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
     Object.assign(steps, durable.steps);
@@ -343,7 +346,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay,
     });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ senderAddresses: async (workspace, service) => await services.find(ORGANIZATION_SENDERS)?.addresses(workspace, service) ?? [], owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ senderAddresses: async (workspace, service) => await services.find(ORGANIZATION_SENDERS)?.addresses(workspace, service) ?? [], owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, calendarStarter: offsets.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
     // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
     services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));
@@ -405,7 +408,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       name: "automation.documents", types: ["*"],
       async wants(event) {
         // A table's record starts its flow through the table's watch, which publishes this event itself (tables.ts).
-        if (event.type === tableEvents.recordAdded.type) return false;
+        if (event.type === tableEvents.recordAdded.type || event.type === calendarOccurrenceDue.type) return false;
         for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
           const revision = flow.activeRevision !== undefined ? await repository.revision(flow.workspace, flow.id, flow.activeRevision) : undefined;
           const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;

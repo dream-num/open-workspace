@@ -76,6 +76,30 @@ const exported = (name: string) => ({ as: `\${ $context + { ${name}: . } }` });
 const amountInput = { schema: { format: "json" as const, document: { type: "object", required: ["amount"], properties: { amount: { type: "number" } } } } };
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: a saved Calendar offset starts once for a meeting created after enabling, over HTTP and MCP`, async (context) => {
+    const { ok, done, ada, bob, run } = await workspace(context, engine);
+    const calendars = await ok<{ id: string }[]>("calendar.calendar.list", {}, ada);
+    const calendar = calendars[0].id;
+    const definition: FlowDocument = {
+      document: { ...head("meeting", "Before my meeting"), metadata: { calendarOffset: { calendar, anchor: "start", minutes: -1 } } },
+      schedule: { on: { one: { with: { type: "calendar.occurrence.due" } } } },
+      do: [{ meet: { set: { event: "${ $workflow.input[0].data.event }" } } }],
+    };
+    const draft = await done<FlowView>("automation_flow_create", { definition }, ada);
+    await ok("automation.flow.turnon", { id: draft.id, revision: draft.draftRevision }, ada);
+    const other = await done<FlowView>("automation_flow_create", { definition }, bob);
+    const checked = await ok<{ findings: { code: string }[] }>("automation.flow.verify", { id: other.id, revision: other.draftRevision }, bob);
+    assert.ok(checked.findings.some((finding) => finding.code === "calendar_offset"));
+    const now = Date.now();
+    const meeting = await ok<{ id: string }>("calendar.event.create", { calendar, title: "Report meeting", time: {
+      kind: "instant", start: new Date(now + 66_000).toISOString(), end: new Date(now + 126_000).toISOString(),
+    } }, ada);
+    const runs = await until(() => ok<{ id: string; state: string }[]>("automation.run.list", { format: "document", flow: draft.id }, ada),
+      entries => entries.some(entry => entry.state === "done"));
+    assert.equal(runs.length, 1);
+    assert.deepEqual((await run(runs[0].id, ada)).steps[0].outputValue, { event: meeting.id });
+  });
+
   test(`${engine}: EVT-04 a run waits for a person's approval, named by the flow, and branches on the first answer, over HTTP and MCP`, async (context) => {
     const { ok, done, tool, capability, app, hedy, ada, bob, run, settled, events } = await workspace(context, engine);
     const assistant = await app("Ada's assistant", ada);

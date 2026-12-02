@@ -2,6 +2,8 @@
 
 Flows across modules, and later Workspace Script.
 
+The Calendar occurrence starter (`calendar.occurrence.due`) runs once per visible meeting occurrence. Set `document.metadata.calendarOffset` to `{"calendar":"primary:ada","anchor":"start","minutes":-15}` to run 15 minutes before a start. Positive minutes run after the selected start or end. An optional `schedule.on.one.with.subject` limits the subscription to one event ID. Calendar expands recurrences and exceptions. Timers recheck cancellation, rescheduling, attendance and the runner's access before dispatch and at each step.
+
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
 | | |

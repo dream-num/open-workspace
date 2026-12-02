@@ -8,6 +8,9 @@ import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, ty
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
+import { calendarOffsetOf } from "@open-workspace/automation-contracts/calendar";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
+import { currentDeadline } from "./calendar-offsets.ts";
 import { startsOnTable } from "@open-workspace/automation-contracts/tables";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
@@ -386,6 +389,7 @@ export function startRunner(options: RunnerOptions) {
       const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
       const flowStep = { file: run.flow, ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
+      const offset = trigger?.type === calendarOccurrenceDue.type ? calendarOffsetOf(definition) : undefined;
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
@@ -436,11 +440,16 @@ export function startRunner(options: RunnerOptions) {
                 await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
               throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
           }
-          if (personalEvent) {
+          if (personalEvent || offset) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
             }
+          }
+          if (offset && trigger) {
+            const data = trigger.data as { event: string; recurrenceId: string; at: string };
+            if (!await currentDeadline(registry, runContext(run), offset, { ...data, at: Date.parse(data.at) }))
+              throw new Stop("failed", fail("forbidden", "The meeting was moved, cancelled or is no longer available to this flow."));
           }
           if (trigger && (trigger.type === ownMentionReceived || chatStarter(definition)?.slackPair) &&
               !await options.acceptsChat?.(runContext(run), definition, trigger))
@@ -803,6 +812,7 @@ export function startRunner(options: RunnerOptions) {
 
   /** Hands an event to the flows kept as files it starts, as their owners (EVT-06: loops and pace are stopped). */
   async function starting(event: EventEnvelope, migratedOnly = false, ruleFlow?: string) {
+    if (event.type === calendarOccurrenceDue.type) return;
     // The ordered Chat cursor alone offers a converted rule's event to its specific, persisted Flow.
     if (event.type === chatPlatformEvents.mention.type) return;
     if (event.type === "chat.forwardrule.message" && (!ruleFlow || (event.data as { flow?: string }).flow !== ruleFlow)) return;

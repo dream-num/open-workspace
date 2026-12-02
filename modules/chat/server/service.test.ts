@@ -106,6 +106,24 @@ test("the unread Home source reads only the member's unread timeline and followe
   assert.ok(["forbidden", "not_found"].includes(await refusal(read())));
 });
 
+test("the member can still owe a follow-up after reading and clears it by answering in that thread", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace", "bob"]);
+  const post = (text: string, who: string, thread?: string) => setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text, thread }, as(who));
+  const root = await post("Contract choices", "ada");
+  const unrelated = await post("Another topic", "ada");
+  await setup.call("chat.thread.follow", { conversation: room.id, thread: root.id, following: true }, as("grace"));
+  await post("Which version?", "ada", root.id);
+  await post("Please advise", "ada", unrelated.id);
+  const pending = () => setup.call<ChatMessage[]>("chat.thread.list", { filter: "awaitingReply" }, as("grace"));
+  await setup.call("chat.read.mark", { conversation: room.id, thread: root.id }, as("grace"));
+  assert.deepEqual((await pending()).map(m => m.id), [root.id]);
+  await post("I read it too", "bob", root.id);
+  assert.deepEqual((await pending()).map(m => m.id), [root.id]);
+  await post("Use the second version.", "grace", root.id);
+  assert.deepEqual(await pending(), []);
+});
+
 test("thread placement follows the root's conversation, membership and visible history", async () => {
   const setup = chatFor(homeserver.url);
   let threads: ResourceResolver | undefined;

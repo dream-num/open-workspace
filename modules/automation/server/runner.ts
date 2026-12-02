@@ -1,7 +1,7 @@
 import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
-import { chatStarter, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
+import { chatStarter, isReactionEvent, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
@@ -9,6 +9,7 @@ import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import { calendarOffsetOf } from "@open-workspace/automation-contracts/calendar";
+import { readableReaction } from "./chat-starter.ts";
 import { isFolderItemEvent } from "@open-workspace/core/files";
 import type { Documents } from "@open-workspace/server-core/documents";
 import { folderSubscriptions } from "./folder-items.ts";
@@ -196,8 +197,9 @@ export function startRunner(options: RunnerOptions) {
   const DAY_LIMIT = 30;
   const sheets = sheetSubscriptions(registry);
   const folders = folderSubscriptions(options.documents);
-  const scopedSource = (type: string) => isOfficeSource(type) || isFolderItemEvent(type);
+  const scopedSource = (type: string) => isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type);
   const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => {
+    if (isReactionEvent(event.type)) return readableReaction(registry, context, event);
     if (isFolderItemEvent(event.type)) return folders.readable(context, event);
     return !isOfficeSource(event.type) || sheets.readable(context, event);
   };
@@ -472,7 +474,7 @@ export function startRunner(options: RunnerOptions) {
                 await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
               throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
           }
-          if (personalEvent || offset || (trigger && (isSheetRangeEvent(trigger.type) || isFolderItemEvent(trigger.type)))) {
+          if (personalEvent || offset || (trigger && (isSheetRangeEvent(trigger.type) || isFolderItemEvent(trigger.type) || isReactionEvent(trigger.type)))) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
@@ -864,7 +866,7 @@ export function startRunner(options: RunnerOptions) {
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       const personal = needsPersonalActivation(revision.definition);
       const sheet = sheetWatch(revision.definition);
-      const afterActivation = personal || Boolean(sheet) || isFolderItemEvent(event.type);
+      const afterActivation = personal || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type);
       if (personal) {
         if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
           || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;

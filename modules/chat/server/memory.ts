@@ -197,6 +197,26 @@ export function memoryChat(): ChatRepository {
         return copy([...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.following
           && activeMember(workspace, entry.conversation, user)).sort((left, right) => last(right) - last(left)).slice(0, limit));
       },
+      async awaitingReply(workspace, user, conversation, limit) {
+        const messages = messagesOf(workspace).sort((a, b) => b.position - a.position);
+        const pending = new Map<string, { conversation: string; source: string; root: string }>();
+        for (const message of messages) {
+          const room = t().conversations.get(key(workspace, message.conversation)), member = activeMember(workspace, message.conversation, user);
+          if (!room || room.deletedAt || room.encrypted || !member || member.muted || member.notify === "none" || (conversation && room.id !== conversation)) continue;
+          const root = message.thread || message.id;
+          const visibleRoot = t().messages.get(key(workspace, root));
+          if (!visibleRoot || visibleRoot.removedAt || visibleRoot.position < member.firstPosition || message.position < member.firstPosition) continue;
+          if (message.removedAt || message.notice || message.app || message.sender === user) continue;
+          const direct = room.kind === "direct";
+          if (!direct && !message.mentions.includes(user) && !(message.thread && t().follows.get(key(workspace, room.id, root, user))?.following)) continue;
+          const bucket = key(room.id, direct && !message.thread ? "" : root);
+          if (pending.has(bucket) || messages.some(a => a.conversation === room.id && a.sender === user && !a.app && !a.notice && !a.removedAt
+            && a.position > message.position && (a.thread === root || direct && !message.thread && !a.thread))) continue;
+          pending.set(bucket, { conversation: room.id, source: message.id, root });
+          if (pending.size === limit) break;
+        }
+        return [...pending.values()];
+      },
       async mentioning(workspace, user, { before, limit }) {
         return copy(messagesOf(workspace).filter((entry) => {
           const member = activeMember(workspace, entry.conversation, user);

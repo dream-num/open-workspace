@@ -30,6 +30,24 @@ test.describe("Tables and agents in Flows", () => {
     for (const flow of await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })) await request.post(`${SERVER}/workspace-api/capabilities/automation.flow.delete`, { data: { id: flow.id } });
   });
 
+  test("a person watches one emoji addition or removal in a Chat conversation", async ({ page, request }) => {
+    const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: {
+      document: head("reaction", "Review reaction"), do: [{ keep: { set: { changed: true } } }],
+    } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    await page.locator('[data-pointer="starter"]').click();
+    const panel = page.getByRole("complementary", { name: "Step" });
+    for (const type of ["chat.reaction.added", "chat.reaction.removed"]) {
+      await panel.getByLabel("Starts").selectOption(type);
+      await panel.getByLabel("Reaction emoji (optional)").fill("👍");
+      await expect.poll(async () => {
+        const current = await capability<{ definition: { schedule?: { on: { one: { with: { type: string; data?: { emoji?: string } } } } } } }>(request, "automation.flow.get", { id: flow.id });
+        const filter = current.definition.schedule?.on.one.with;
+        return [filter?.type, filter?.data?.emoji];
+      }).toEqual([type, "👍"]);
+    }
+  });
+
   test("a person chooses a direct Drive folder for a content-change starter", async ({ page, request }) => {
     const folder = await capability<{ id: string }>(request, "drive.folder.create", { name: "Invoices" });
     const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: {

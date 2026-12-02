@@ -394,6 +394,7 @@ export default {
   "chat.threadFilter": "显示话题",
   "chat.threadFilter.all": "全部",
   "chat.threadFilter.following": "已关注",
+  "chat.threadFilter.awaitingReply": "等我回复",
   "chat.threadFilter.mentions": "提及我的",
   "chat.threadReplies": "回复",
   "chat.threads": "话题",

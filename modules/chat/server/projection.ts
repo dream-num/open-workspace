@@ -185,7 +185,9 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const target = await store.messageByEvent(workspace, event.target);
     if (!target || !event.sender) return undefined;
     await store.putReaction({ workspace, conversation: conversation.id, message: target.id, user: event.sender, emoji: event.emoji, eventId: event.eventId, at: event.at });
-    await publish("chat.reaction.changed", { conversation: conversation.id, message: target.id, thread: target.thread || null }, conversation.id);
+    const source = { conversation: conversation.id, message: target.id, thread: target.thread || null };
+    await publish("chat.reaction.changed", source, conversation.id);
+    await publish("chat.reaction.added", { ...source, emoji: event.emoji, reactor: event.sender }, conversation.id);
     return target;
   }
   // A redaction removes a message, or takes a reaction back.
@@ -193,7 +195,9 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   if (reaction) {
     await store.removeReaction(workspace, event.target);
     const target = await store.message(workspace, reaction.message);
-    await publish("chat.reaction.changed", { conversation: conversation.id, message: reaction.message, thread: target?.thread || null }, conversation.id);
+    const source = { conversation: conversation.id, message: reaction.message, thread: target?.thread || null };
+    await publish("chat.reaction.changed", source, conversation.id);
+    await publish("chat.reaction.removed", { ...source, emoji: reaction.emoji, reactor: reaction.user }, conversation.id);
     return target;
   }
   const target = await store.messageByEvent(workspace, event.target);

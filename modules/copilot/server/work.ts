@@ -674,7 +674,7 @@ export function createWork(options: WorkOptions) {
       await registry.execute(read.capability, { [read.argument]: source.resource.id }, actor);
       return true;
     } catch (error) {
-      if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "unauthenticated"].includes(error.code)) return false;
+      if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "not_configured", "unauthenticated"].includes(error.code)) return false;
       throw error;
     }
   }
@@ -759,8 +759,15 @@ export function createWork(options: WorkOptions) {
       const queued = await repository.inbox(workspace, person, INBOX_TAKEN);
       const items: StoredInboxItem[] = [];
       for (const item of queued) {
-        if (!item.declaredSource || await readableSource(context, item.source)) items.push(item);
-        else await repository.takeInbox(workspace, person, [item.id]);
+        const source = item.source;
+        if (item.declaredSource || (source.kind === "event" && source.name && declarations.has(source.name))) {
+          if (!await readableSource(context, source)) {
+            await repository.takeInbox(workspace, person, [item.id]);
+            continue;
+          }
+          // Queues from before a product declared its reader can still contain the original event payload.
+          items.push({ ...item, text: clip(JSON.stringify({ type: source.name, subject: source.resource?.id }), EVENT_TEXT) });
+        } else items.push(item);
       }
       if (!items.length) {
         await resolve(workspace, person, "model");

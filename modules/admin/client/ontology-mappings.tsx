@@ -10,7 +10,7 @@ import {
 type Review = { changes: MappingPreview; version?: number };
 
 /** Organization terms and field projections use the same checked graph as the example picker. */
-export default function OntologyMappings({ workspace }: { workspace: string }) {
+export default function OntologyMappings({ workspace, onPublished }: { workspace: string; onPublished(revision: number): void }) {
   const t = useT();
   const [catalog, setCatalog] = useState<OntologyDescription>();
   const [state, setState] = useState<OntologyMappingState>();
@@ -50,6 +50,7 @@ export default function OntologyMappings({ workspace }: { workspace: string }) {
         ...(action === "draft" ? { mappings } : action === "restore" ? { version: review?.version } : {}) };
       const result = await callCapability<OntologyMappingState>("knowledge.ontology.change", input);
       setState(result); setMappings(result.mappings); setReview(undefined); setVersion(undefined);
+      if (action !== "draft") onPublished(result.revision);
     } catch (err) { setFailure(errorText(err)); setReview(undefined); }
     finally { setBusy(false); }
   }

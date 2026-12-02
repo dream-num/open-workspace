@@ -45,7 +45,7 @@ function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
   </>;
 }
 
-export default function Ontology() {
+export default function Ontology({ revision }: { revision: number }) {
   const t = useT();
   const [catalog, setCatalog] = useState<OntologyDescription>();
   const [chosen, setChosen] = useState("");
@@ -53,10 +53,13 @@ export default function Ontology() {
   useEffect(() => {
     let current = true;
     void callCapability<OntologyDescription>("knowledge.ontology.describe", {}).then(value => {
-      if (current) { setCatalog(value); setChosen(value.types[0]?.id ?? value.relations[0]?.id ?? ""); }
+      if (current) {
+        setCatalog(value); setFailure("");
+        setChosen(id => [...value.types, ...value.relations].some(entry => entry.id === id) ? id : value.types[0]?.id ?? value.relations[0]?.id ?? "");
+      }
     }, error => { if (current) setFailure(errorText(error)); });
     return () => { current = false; };
-  }, []);
+  }, [revision]);
   const entry = catalog?.types.find(item => item.id === chosen) ?? catalog?.relations.find(item => item.id === chosen);
   return <section aria-label={t("admin.ontology.title")}>
     <h2>{t("admin.ontology.title")}</h2>

@@ -80,6 +80,7 @@ export interface ActShown {
   guests?: string[];
   audience?: string;
   targetVersion?: string;
+  site?: { address: string; audience: { kind: string; id?: string }[]; inherited: boolean };
 }
 
 /**
@@ -279,6 +280,10 @@ export const actShownSchema: JsonSchema = {
   type: "object", additionalProperties: false,
   properties: {
     recipients: names, guests: names, audience: { type: "string" }, targetVersion: { type: "string" },
+    site: { type: "object", required: ["address", "audience", "inherited"], properties: {
+      address: { type: "string" }, inherited: { type: "boolean" },
+      audience: { type: "array", items: { type: "object", required: ["kind"], properties: { kind: { type: "string" }, id } } },
+    } },
     attachments: { type: "array", items: { type: "object", required: ["id"], properties: { id, version: { type: "string" }, name: { type: "string" } } } },
   },
 };

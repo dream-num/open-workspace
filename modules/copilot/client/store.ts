@@ -76,6 +76,7 @@ function apply(turn: Turn, event: RunEvent): Turn {
     case "run.finished":
       next.run.state = event.state;
       if (event.error) next.run.error = event.error;
+      if (event.flowDraft) next.run.flowDraft = event.flowDraft;
       if (event.slideParagraphs && next.run.context) next.run.context = { ...next.run.context, slideParagraphs: event.slideParagraphs };
       if (event.identityProposal && next.run.context) next.run.context = { ...next.run.context, identityProposal: event.identityProposal };
       delete next.ask;

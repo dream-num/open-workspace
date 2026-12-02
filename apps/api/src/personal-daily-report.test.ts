@@ -52,6 +52,7 @@ copilotScenario("WAT-04 the confirmed daily Chat names the personal secretary an
   assert.ok(protocol.body.error || protocol.body.result?.isError);
   const saved = await ok("copilot.dailyreport.confirm", { expectedVersion: 0, ...choice });
   assert.equal(saved.rule.recipientName, "Grace");
+  assert.equal(saved.rule.frequency, "daily");
   assert.deepEqual(await ok("copilot.dailyreport.get", {}, bob), { version: 0 });
   const f = await ok("automation.flow.get", { id: saved.rule.flow });
   assert.equal(f.schedule.cron, "0 18 * * *");
@@ -103,4 +104,22 @@ copilotScenario("WAT-04 the confirmed daily Chat names the personal secretary an
   assert.equal((await app.capability("copilot.dailyreport.confirm", { ...choice, recipient: "Bob", expectedVersion: 4, through: "2027-01-08" }, ada)).status, 403);
   await ok("copilot.dailyreport.revoke", { expectedVersion: 4 });
   assert.equal((await ok("automation.flow.get", { id: fresh.rule.flow })).enabled, false);
+  await ok("admin.setting.change", { key: "copilot.agentSpeaksChat", value: "allowed", expectedVersion: 1 }, owner);
+  const working = await ok("copilot.dailyreport.confirm", { ...choice, frequency: "workingDays", expectedVersion: 5, through: "2027-01-12" });
+  async function checkDay(day: number, count: number) {
+    t.mock.timers.setTime(at(day, 60));
+    const fired = "schedule:2027-01-" + String(day).padStart(2, "0") + "T18:00:00";
+    await until(async () => {
+      const runs = await ok("automation.run.list", { format: "document", flow: working.rule.flow });
+      assert.ok(runs.some((run: { event?: string; state: string }) => run.event === fired && run.state === "done"));
+    });
+    assert.equal((await messages(direct, grace)).length, count);
+  }
+  await checkDay(8, 2);
+  await checkDay(9, 2);
+  await ok("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone: "UTC", workingDays: [1, 2, 3, 4, 5],
+    hours: [{ start: "09:00:00", end: "17:00:00" }], holidays: [{ date: "2027-01-11", name: "Personal holiday" }], exceptions: [] } });
+  await checkDay(10, 2);
+  await checkDay(11, 2);
+  await checkDay(12, 3);
 });

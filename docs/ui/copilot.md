@@ -220,6 +220,6 @@ In Mail, **Ask about earlier mail** opens inside the existing Copilot panel. The
 
 ## Daily report delivery
 
-The employee chooses a single directory member, a source, a local send time, a time zone and a last delivery date on the Agent page. Review shows the recipient and every limit together before the employee confirms recurring delivery. The active rule can be reopened or stopped there. The recipient sees the secretary's configured face and its name alongside the employee's name in Chat.
+The employee chooses a single directory member, a source, daily or Calendar-working-day delivery, a local send time, a time zone and a last delivery date on the Agent page. Review shows the recipient and every limit together before the employee confirms recurring delivery. Working-day delivery checks the employee’s current Calendar hours, holidays and exceptions in that calendar’s zone, including immediately before sending. With no personal hours it uses Monday to Friday in the delivery zone. The active rule can be reopened or stopped there. The recipient sees the secretary's configured face and its name alongside the employee's name in Chat.
 
 The settings use the existing Agent page controls, with 10 px between fields and 4 px between a field and its label. The browser scenario checks the review at 1440 × 900 and 390 × 844 and attaches both views. [Daily report acceptance](../../tests/personal-daily-report.spec.ts) · [Existing Google Chat comparison](chat.md)

@@ -27,6 +27,7 @@ test("an employee reviews one recipient, source, local time and expiry before en
     await page.goto(server.origin + "/#/agent");
     const panel = page.getByRole("group", { name: "Daily report in Chat" });
     await panel.getByRole("button", { name: "Set up a daily report" }).click();
+    await panel.getByLabel("Delivery days").selectOption("workingDays");
     await panel.getByRole("combobox", { name: "Recipient" }).fill("Grace");
     await page.getByRole("option", { name: /Grace Hopper/ }).click();
     await panel.getByLabel("Time zone").fill("Asia/Shanghai");
@@ -44,6 +45,7 @@ test("an employee reviews one recipient, source, local time and expiry before en
     await panel.getByRole("button", { name: "Confirm recurring delivery" }).click();
     await expect(panel.getByRole("button", { name: "Stop daily delivery" })).toBeVisible();
     await page.reload(); await expect(panel).toContainText("Grace Hopper");
+    await expect(panel).toContainText("My Calendar working days");
     await panel.getByRole("button", { name: "Stop daily delivery" }).click();
     await expect(panel.getByRole("button", { name: "Set up a daily report" })).toBeVisible();
   } finally { await grace.close(); await server.stop(); await matrix.close(); }

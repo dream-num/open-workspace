@@ -19,6 +19,8 @@ A company that only wants the workspace to carry its name, logo, color, font, co
 Admin › Apps › Overview takes a service's name and translations from its feature in `modules/<id>/module.json`. When a feature offers several services with different names, give its `openWorkspace.server` entry a `display` object in the same format (`name` and `translations[language].name`). The HTTP and MCP module catalogs include the names along with each service id.
 
 
+The module generator imports each contribution from the public file declared in the package’s own exports. Adding a contribution writes only the local generated registries. The entry app needs a manifest dependency only when its handwritten code imports a package. A new package can still add its own pnpm lockfile importer.
+
 A module says in its own package.json that it is there, and nothing else is edited by hand:
 
 ```jsonc

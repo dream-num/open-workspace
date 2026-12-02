@@ -23,6 +23,8 @@ import { fileURLToPath } from "node:url";
 import { installerLanguage } from "../apps/cli/src/installer-messages.ts";
 import { featureMenuMessages } from "./feature-menu-messages.ts";
 
+import { contributionSource } from "./workspace.mjs";
+
 export const SELECTION_FILE = "workspace.features.json";
 const byOrder = (left, right) => left.order - right.order || left.id.localeCompare(right.id);
 
@@ -30,8 +32,8 @@ const byOrder = (left, right) => left.order - right.order || left.id.localeCompa
 function plannedSide(root, dir) {
   const manifest = join(root, dir, "package.json");
   if (!existsSync(manifest)) return undefined;
-  const entry = JSON.parse(readFileSync(manifest, "utf8")).exports?.["."];
-  return typeof entry === "string" && /state: "planned"/.test(readFileSync(join(root, dir, entry), "utf8"));
+  const entry = contributionSource(dir, JSON.parse(readFileSync(manifest, "utf8")), {}, dir.split("/").at(-1));
+  return Boolean(entry && /state: "planned"/.test(readFileSync(join(root, entry), "utf8")));
 }
 
 /** Every feature, in the order the list shows them. Throws with every problem the descriptions have. */

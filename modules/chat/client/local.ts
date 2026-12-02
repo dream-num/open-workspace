@@ -1,4 +1,5 @@
-import type { Mention } from "@open-workspace/chat-contracts";
+import { chatRoute, type Mention } from "@open-workspace/chat-contracts";
+import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import type { Draft } from "./api";
 import type { ComposerDraft } from "./mentions";
 
@@ -9,7 +10,7 @@ import type { ComposerDraft } from "./mentions";
  * however often it is tried.
  */
 
-export type SavedDraft = ComposerDraft & { quote?: string };
+export type SavedDraft = ComposerDraft & { quote?: string; suggestion?: string };
 /** What the composer's microphone sends: what was said as text, or the recording as a voice message (VOI-034). */
 export type MicrophoneSends = "text" | "message";
 export interface Pending extends Draft { id: string; conversation: string; at: number; failed?: boolean; mentions?: Mention[] }
@@ -23,6 +24,18 @@ function write(key: string, value: unknown) {
 }
 function remove(key: string) {
   try { localStorage.removeItem(key); } catch { /* storage off */ }
+}
+
+export function prepareChatDraft(input: { workspace: string; user: string; conversation: string; thread?: string; text: string; revision: string }) {
+  const { drafts } = chatStorage(input.workspace, input.user);
+  const current = drafts.get(input.conversation, input.thread);
+  if (current?.suggestion !== input.revision) {
+    const text = current?.text ? current.text + "\n\n" + input.text : input.text;
+    if (text.length > MESSAGE_LIMIT) return;
+    drafts.set(input.conversation, input.thread, { ...current, text, picked: current?.picked ?? [], suggestion: input.revision });
+    if (drafts.get(input.conversation, input.thread)?.suggestion !== input.revision) return;
+  }
+  return chatRoute({ conversation: input.conversation, thread: input.thread });
 }
 
 /** Old unscoped drafts and messages have no known author and cannot safely be restored or sent. */
@@ -51,7 +64,7 @@ export function chatStorage(workspace: string, user: string) {
       get: (conversation: string, thread?: string) => read<SavedDraft>(draftKey(conversation, thread)),
       set(conversation: string, thread: string | undefined, draft: SavedDraft) {
         const key = draftKey(conversation, thread);
-        if (draft.text.trim() || draft.quote) write(key, draft);
+        if (draft.text.trim() || draft.quote) write(key, { ...draft, suggestion: draft.suggestion ?? read<SavedDraft>(key)?.suggestion });
         else remove(key);
       },
       clear: (conversation: string, thread?: string) => remove(draftKey(conversation, thread)),

@@ -1,6 +1,7 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { conversationRoute } from "@open-workspace/core/navigation";
 import { capability } from "./api";
 
 /*
@@ -18,7 +19,7 @@ export interface Todo {
   planned?: { start: LocalDateTime; end: LocalDateTime; timeZone: TimeZoneId; startAt: Instant; endAt: Instant; afterDue: boolean };
   busy: boolean; repeat?: { rule: string }; series?: string; parent?: string; position: number; steps: { total: number; done: number };
   related: PersonRef[]; membersCanEdit: boolean; assignedTo?: PersonRef; assignedBy?: PersonRef;
-  source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number }; available: boolean };
+  source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number; thread?: string }; available: boolean };
   sourceChanged?: boolean;
   ruleChanges?: { rule: TaskRule; agent: { id: string; name: string }; at: Instant; canUndo: boolean }[];
   canDelegate?: boolean;
@@ -67,6 +68,8 @@ export function sourceLink(source: Todo["source"]): string | undefined {
   if (!source?.available || !source.id) return undefined;
   if (source.type === "minutes.summary" && source.anchor?.kind === "action" && /^\d+$/.test(source.anchor.id))
     return `#/meet/minutes/${encodeURIComponent(source.id)}/${source.anchor.id}`;
+  if (source.type === "chat.conversation" && source.anchor?.kind === "message")
+    return "#" + conversationRoute(source.id) + (source.anchor.thread ? "/t/" + encodeURIComponent(source.anchor.thread) : "") + "/m/" + encodeURIComponent(source.anchor.id);
   return source.type === FILE_RESOURCE ? `#/file/${encodeURIComponent(source.id)}` : undefined;
 }
 

@@ -206,7 +206,7 @@ At 1440 × 900 CSS pixels, the Docs panel measured 412 × 840 px and **Accept su
 
 ## Personal Chat highlights
 
-The private secretary conversation uses the Chat source link and sender as the reading entry for each relevant message. One rounded conversation card groups the selected thread excerpts with the existing 12 × 16 px card padding. The employee can dismiss the card or choose a reminder in one hour. The **Chat highlights** disclosure beside call settings uses native checkboxes and a digest interval selector. The desktop scenario checks saving sources and frequency. [Private secretary interaction](../../tests/agent-due-reminder.spec.ts)
+The private secretary conversation uses the Chat source link and sender as the reading entry for each relevant message. One rounded conversation card groups the selected thread excerpts with the existing 12 × 16 px card padding. The employee can dismiss the card or choose a reminder in one hour. Its output selector offers a personal task, document, spreadsheet or presentation and opens an existing output when the same source revision was already used. The **Chat highlights** disclosure beside call settings uses native checkboxes and a digest interval selector. The desktop scenario checks saving sources and frequency. [Private secretary interaction](../../tests/agent-due-reminder.spec.ts)
 
 ## Asking about earlier mail
 

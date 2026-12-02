@@ -25,7 +25,7 @@ export interface TodoListView { id: string; title: string; owner: PersonView; pr
 
 export interface DueView { date: PlainDate; time?: PlainTime; timeZone?: TimeZoneId; at?: Instant }
 export interface PlannedView { start: LocalDateTime; end: LocalDateTime; timeZone: TimeZoneId; startAt: Instant; endAt: Instant; afterDue: boolean }
-export type SourceView = { type: string; id: string; anchor?: { kind: string; id: string; at?: number }; available: true } | { type: string; available: false };
+export type SourceView = { type: string; id: string; anchor?: { kind: string; id: string; at?: number; thread?: string }; available: true } | { type: string; available: false };
 
 export interface TodoView {
   id: string;
@@ -94,7 +94,7 @@ const sourceInput: JsonSchema = {
     id: { type: "string", minLength: 1, description: "The resource's id." },
     anchor: {
       type: "object", additionalProperties: false, required: ["kind", "id"], description: "The place in it, such as the action item of minutes.",
-      properties: { kind: { type: "string", minLength: 1 }, id: { type: "string", minLength: 1 }, at: { type: "integer", minimum: 0, description: "A moment of a recording, in milliseconds." } },
+      properties: { kind: { type: "string", minLength: 1 }, id: { type: "string", minLength: 1 }, at: { type: "integer", minimum: 0, description: "A moment of a recording, in milliseconds." }, thread: { type: "string", minLength: 1, description: "The root when the original Chat message is a reply." } },
     },
   },
 };

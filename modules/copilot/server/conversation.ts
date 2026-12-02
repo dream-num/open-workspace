@@ -17,8 +17,8 @@ import { dayOf, effectiveWorkingHours, nextWorking } from "./hours.ts";
 import type { CopilotRepository, StoredNotice, StoredWork } from "./repository.ts";
 import type { ITimeService } from "@open-workspace/intl/time";
 import { currentDueTodo } from "./due-reminders.ts";
-import { currentHighlight, highlightIntervals, highlightPreferences } from "./chat-highlights.ts";
-import { highlightSources, type HighlightPreferences } from "@open-workspace/copilot-contracts";
+import { currentHighlight, highlightDraft, highlightIntervals, highlightPreferences, highlightRevision } from "./chat-highlights.ts";
+import { highlightFormats, highlightSources, type HighlightFormat, type HighlightPreferences } from "@open-workspace/copilot-contracts";
 
 export const privateChatPrefix = "agent-chat-";
 export const personalAgentSession = (person: string) => privateChatPrefix + createHash("sha256").update(person).digest("hex");
@@ -95,20 +95,34 @@ export function createConversation(options: {
       if (!isWorkspaceError(error) || !["unavailable", "not_configured"].includes(error.code)) throw error;
       return undefined;
     });
-    const highlight: NonNullable<AgentNotice["highlight"]> = [];
+    const highlight: NonNullable<Awaited<ReturnType<typeof currentHighlight>>>[] = [];
     if (entry.highlight && work?.chatHighlights && Object.keys(work.chatHighlights.since).length && entry.highlight.hiddenUntil === undefined) {
       const actor = sourceActor ?? await options.sourceActor(context);
       for (const id of entry.highlight.notifications) {
         const current = await currentHighlight(registry, actor, id, work.chatHighlights);
-        if (current) highlight.push(current.display);
+        if (current) highlight.push(current);
       }
     }
+    const revision = highlight.length ? highlightRevision(highlight) : undefined;
+    const outputs: NonNullable<AgentNotice["highlightOutputs"]> = [];
+    for (const format of highlightFormats) {
+      const output = entry.highlight?.outputs?.[format];
+      if (!revision || output?.revision !== revision) continue;
+      if (await readableOutput(context, format, output.id)) outputs.push({ id: output.id, format });
+    }
     return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title,
-      ...(highlight.length > 0 && { highlight }),
+      ...(revision && { highlight: highlight.map(item => item.display), highlightRevision: revision }), ...(outputs.length > 0 && { highlightOutputs: outputs }),
       ...(report && { report: { id: report.id, name: report.name } }),
       ...(followup && mail && { followup: { ...followup, subject: mail.message.subject,
         recipients: mail.recipients, reply: mail.recipients.length ? followup.reply : undefined } }),
       ...(minutes && { minutes }), ...(todo && { todo }), ...(entry.request ? { request: entry.request } : {}) };
+  }
+
+  async function readableOutput(context: ExecutionContext, format: HighlightFormat, id: string) {
+    if (format !== "todo") return !!await options.documents?.metadata?.(callerOf(context), id);
+    try { return !!await registry.execute("todos.item.get", { item: id }, context); }
+    catch (error) { if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled"].includes(error.code)) throw error; }
+    return false;
   }
 
   async function invitation(context: ExecutionContext, work: StoredWork) {
@@ -165,7 +179,7 @@ export function createConversation(options: {
         const next = nextWorking(await effectiveWorkingHours(registry, context, at, true), Math.max(at, input.until), options.time);
         if (next === undefined) return;
         if (next > at) throw new RetryLater("This Chat reminder waits for the employee's working hours.", next - at);
-        const updated: StoredNotice = { ...entry, highlight: { notifications: entry.highlight.notifications } };
+        const updated: StoredNotice = { ...entry, highlight: { ...entry.highlight, hiddenUntil: undefined } };
         const shown = await present(context, updated, await workOf(repository, context));
         if (!shown.highlight?.length) return;
         await repository.atomically(async store => {
@@ -230,6 +244,40 @@ export function createConversation(options: {
         await updatePersonalWork(store, work, { chatHighlights });
         await changed(context, agent.id);
         return highlightPreferences(chatHighlights);
+      });
+    },
+    async createHighlightOutput(context: ExecutionContext, id: string, revision: string, format: HighlightFormat) {
+      requirePrivateChat(context);
+      const person = context.actor.id, workspace = context.workspace, session = personalAgentSession(person);
+      const entry = await repository.notice(workspace, session, id);
+      if (!entry?.highlight || entry.highlight.hiddenUntil !== undefined) throw new WorkspaceError("not_found", "Open a current highlight in your own secretary conversation.");
+      const work = await workOf(repository, context);
+      const actor = await options.sourceActor(context);
+      const sources: NonNullable<Awaited<ReturnType<typeof currentHighlight>>>[] = [];
+      for (const notification of entry.highlight.notifications) {
+        const source = await currentHighlight(registry, actor, notification, work.chatHighlights);
+        if (source) sources.push(source);
+      }
+      if (!sources.length || highlightRevision(sources) !== revision)
+        throw new WorkspaceError("conflict", "These messages changed. Open the current highlight before creating an output.");
+      const previous = entry.highlight.outputs?.[format];
+      if (previous?.revision === revision) {
+        if (!await readableOutput(context, format, previous.id)) throw new WorkspaceError("not_found", "Your previously created output is unavailable.");
+        return { id: previous.id, format };
+      }
+      // Office writes the initial content in the same transaction that creates the personal file. Retrying a
+      // delivery after the file commits reuses its capability receipt until this private result is recorded.
+      const key = createHash("sha256").update(JSON.stringify([workspace, person, id, revision, format])).digest("hex");
+      const made = await registry.execute(format === "todo" ? "todos.item.create" : "office.document.create", highlightDraft(format, sources, context.localization?.uiLocale), {
+        ...context, idempotencyKey: "chat-output:" + key,
+      }) as { id: string };
+      return repository.atomically(async store => {
+        const latest = await store.notice(workspace, session, id);
+        if (!latest?.highlight) return { id: made.id, format };
+        const highlight = { ...latest.highlight, outputs: { ...latest.highlight.outputs, [format]: { revision, id: made.id } } };
+        if (!await store.changeNotice(workspace, session, latest, { ...latest, highlight }))
+          throw new WorkspaceError("conflict", "Your Chat highlight changed. Open it again.");
+        return { id: made.id, format };
       });
     },
     async hideHighlight(context: ExecutionContext, id: string, until: number) {

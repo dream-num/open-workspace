@@ -22,6 +22,8 @@ With shared storage configured, the SDK writes uploaded files and conversion res
 
 On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below `univer/blocks/` and persists their ledger and the rest of the document in SQL. Existing PostgreSQL document schemas keep their blocks in SQL and report this in startup notes. SQLite keeps worksheet blocks in its collaboration database. Preserve that database when moving the installation.
 
+A new presentation can be created with its initial slides in a single `office.document.create` call. Its optional `slides` array takes the same layout, title, body and notes as `office.slide.add`. The presentation and its initial content are committed together.
+
 ## Owns
 
 - The seven editors and their menus

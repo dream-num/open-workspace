@@ -142,7 +142,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A member can manage their own imports through a program. Only their browser accepts the old mailbox login.
     "mail_import_personal_create", "mail_import_personal_list", "mail_import_personal_run", "mail_import_personal_retry", "mail_import_personal_stop", "mail_import_personal_end",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
-    "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
+    "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
@@ -172,7 +172,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
     "localization_catalog_texts",
     "copilot_context_resolve", "copilot_profile_read",
-    "copilot_meetingprep_settings", "copilot_meetingprep_configure", "copilot_meetingprep_get",
+    "copilot_meetingprep_settings", "copilot_meetingprep_configure", "copilot_meetingprep_get", "copilot_meetingprep_format", "copilot_meetingprep_expand",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // Times in natural language read under an explicit frame (G8).

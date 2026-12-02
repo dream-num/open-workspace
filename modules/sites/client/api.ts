@@ -1,5 +1,5 @@
 import { API } from "@open-workspace/core/api";
-import type { BindingState, DataBinding, SiteInfo, SiteProject, SiteProposal, SiteRelease, SiteVersion } from "@open-workspace/sites-contracts";
+import type { BindingState, DataBinding, SiteInfo, SiteProject, SiteProposal, SitePublicationReview, SiteRelease, SiteVersion } from "@open-workspace/sites-contracts";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 
 /*
@@ -15,7 +15,8 @@ export const listVersions = (site: string) => callCapability<SiteVersion[]>("sit
 export const listProposals = (site: string) => callCapability<SiteProposal[]>("sites.proposal.list", { site });
 export const readFile = (site: string, path: string) => callCapability<{ content: string; encoding: string; version: number }>("sites.file.read", { site, path });
 export const updateDraft = (input: object) => callCapability<{ version: number; preview: string }>("sites.draft.update", input);
-export const publish = (input: { site: string; version?: number; address?: string; confirmRepair?: boolean }) =>
+export const reviewPublication = (site: string, version: number) => callCapability<{ version: number; publication: SitePublicationReview }>("sites.preview.create", { site, version, publication: true });
+export const publish = (input: { site: string; version?: number; address?: string; confirmRepair?: boolean; review?: string }) =>
   callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.publish", input);
 export const restore = (site: string, release: string) => callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.restore", { site, release });
 

@@ -119,6 +119,8 @@ export interface Authorization {
   gains?(context: ExecutionContext, resource: ResourceRef, before: Placement, after: Placement): Promise<AudienceGain[]>;
   /** Checks that a source may be exported and shared with the audiences of these resources, without changing any grants. */
   checkPublication?(context: ExecutionContext, source: ResourceRef, audiences: ResourceRef[]): Promise<void>;
+  /** An opaque revision of the audience and the subjects whose access lists the caller is allowed to see. */
+  publicationAudience?(context: ExecutionContext, audiences: ResourceRef[]): Promise<{ revision: string; subjects: Subject[]; inherited: boolean }>;
   /** Gives a subject a role: `share`, and no higher than the giver's own. A subject that has a role there already gets this one. */
   grant(context: ExecutionContext, resource: ResourceRef, subject: Subject, role: Role): Promise<AccessList>;
   /** Removes a subject's direct role: `manage_access`, or one's own. */

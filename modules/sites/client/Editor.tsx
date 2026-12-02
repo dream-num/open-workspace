@@ -18,7 +18,7 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { BindingDialog, BindingsPanel } from "./Bindings";
 import { getProject, readFile, updateDraft, type Project } from "./api";
-import { DriveImageDialog, EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
+import { DriveMediaDialog, EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
 import { HistoryPanel, ProposalsPanel } from "./History";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
@@ -34,7 +34,7 @@ import "./sites.css";
 
 type Panel = "insert" | "pages" | "themes";
 type Status = "saved" | "saving" | "conflict" | "failed";
-type Dialog = "share" | "publish" | "embed" | "image" | "page" | "settings" | "history" | "proposals" | "bind" | "bindings" | undefined;
+type Dialog = "share" | "publish" | "embed" | "image" | "driveVideo" | "page" | "settings" | "history" | "proposals" | "bind" | "bindings" | undefined;
 
 const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -159,6 +159,7 @@ export default function SiteEditor({ file }: FileViewProps) {
   const insertItems: { id: string; icon: typeof Type; piece?: string; open?: Dialog; unavailable?: string }[] = [
     { id: "text", icon: Type, piece: `<section><p>${escaped(t("sites.insert.textPlaceholder"))}</p></section>` },
     { id: "image", icon: Image, open: "image" },
+    { id: "driveVideo", icon: Video, open: "driveVideo" },
     { id: "embed", icon: FileCode, open: "embed" },
     { id: "button", icon: Plus, piece: `<p><a class="button" href="index.html">${escaped(t("sites.insert.buttonLabel"))}</a></p>` },
     { id: "divider", icon: SeparatorHorizontal, piece: "<hr>" },
@@ -282,11 +283,13 @@ export default function SiteEditor({ file }: FileViewProps) {
 
     {dialog === "share" && <ShareSiteDialog file={file} project={project} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
     {dialog === "publish" && <PublishDialog project={project} onClose={() => setDialog(undefined)} onPublished={(url) => { setDialog(undefined); void load(); setNotice(t("sites.publishedAt", { url })); }}/>}
-    {dialog === "image" && <DriveImageDialog onClose={() => setDialog(undefined)} onSelect={(id, extension, alt) => {
+    {(dialog === "image" || dialog === "driveVideo") && <DriveMediaDialog kind={dialog === "image" ? "image" : "video"} onClose={() => setDialog(undefined)} onSelect={(id, extension, label) => {
       setDialog(undefined);
       const path = project?.files.find((file) => file.driveFile === id)?.path ?? `assets/${crypto.randomUUID()}${extension}`;
       const relative = "../".repeat(page.split("/").length - 1) + path.split("/").map(encodeURIComponent).join("/");
-      void insert(`<p><img ${attribute("src", relative)} ${attribute("alt", alt)} style="max-width:100%"></p>`, { path, driveFile: id });
+      const element = dialog === "image" ? `<img ${attribute("src", relative)} ${attribute("alt", label)} style="max-width:100%">`
+        : `<video controls playsinline preload="metadata" ${attribute("src", relative)} ${attribute("aria-label", label)} style="max-width:100%"></video>`;
+      void insert(`<p>${element}</p>`, { path, driveFile: id });
     }}/>}
     {dialog === "embed" && <EmbedDialog onClose={() => setDialog(undefined)} onInsert={(piece) => { setDialog(undefined); void insert(piece); }}/>}
     {dialog === "page" && <NewPageDialog taken={pages} onClose={() => setDialog(undefined)} onCreate={(path, title) => {

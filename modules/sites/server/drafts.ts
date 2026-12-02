@@ -296,8 +296,16 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
     }
   }
 
+  async function prepareMedia(context: ExecutionContext, selected: StoredVersion) {
+    const media: Awaited<ReturnType<SiteAssets["prepare"]>>[] = [];
+    if (assets) for (const file of selected.files) {
+      if (file.driveFile) media.push(await assets.prepare(context, file.path, file.driveFile));
+    }
+    return media;
+  }
+
   /** Publishes a version, or an earlier release's version again, as the next release at the Site's address. */
-  async function publish(context: ExecutionContext, id: string, name: string, what: { version: number } | { restore: string }, address?: string) {
+  async function publish(context: ExecutionContext, id: string, name: string, what: { version: number } | { restore: string }, address?: string, checkReview?: (media: SiteFile[]) => Promise<void>) {
     if (address !== undefined) {
       const problem = addressProblem(address);
       if (problem) throw new WorkspaceError("invalid_input", problem);
@@ -306,10 +314,7 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
     // Read file metadata and hash older Drive content before starting the workspace transaction.
     // Pinning below compares the exact storage key inside that transaction.
     const selected = "version" in what ? await version(context.workspace, id, what.version) : undefined;
-    const updatedMedia: Awaited<ReturnType<SiteAssets["prepare"]>>[] = [];
-    if (selected && assets) for (const file of selected.files) {
-      if (file.driveFile) updatedMedia.push(await assets.prepare(context, file.path, file.driveFile));
-    }
+    const updatedMedia = selected ? await prepareMedia(context, selected) : [];
     return repository.atomically(async (store) => {
       await beforeWrite?.(context, id, "publish", []);
       const now_ = now();
@@ -330,6 +335,7 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
       const published = await version(context.workspace, id, versionNumber, store);
       if (!published) throw new WorkspaceError("not_found", "The selected draft version is unavailable.");
       const media = restoredFrom ? restoredFrom.media ?? published.files.filter((file) => file.driveFile) : updatedMedia.map((item) => item.file);
+      await checkReview?.(media);
       await assets?.share(context, id, media);
       for (const { pin } of updatedMedia) {
         if (!await store.retainFile(context.workspace, id, pin)) throw new WorkspaceError("conflict", "A referenced Drive file changed. Publish again.");
@@ -353,6 +359,6 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
     });
   }
 
-  return { project, version, read, prepare, change, settle, publish, HOME_PAGE };
+  return { project, version, read, prepare, prepareMedia, change, settle, publish, HOME_PAGE };
 }
 export type Drafts = ReturnType<typeof drafts>;

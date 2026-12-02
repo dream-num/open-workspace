@@ -10,7 +10,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Building, Globe, Lock, Plus, Settings, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
-import { listVersions, publish, type Project } from "./api";
+import { listVersions, publish, reviewPublication, type Project } from "./api";
 
 /* The editor's dialogs, after Google Sites': Share with others, Publish to the web, Embed, a new page and the settings. */
 
@@ -196,20 +196,39 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
   const [address, setAddress] = useState(suggested);
   const [versions, setVersions] = useState<SiteVersion[]>([]);
   const [version, setVersion] = useState(project.version);
+  const directory = useDirectory();
+  const [review, setReview] = useState<Awaited<ReturnType<typeof reviewPublication>>>();
+  const [refresh, setRefresh] = useState(0);
+  const [reviewFailure, setReviewFailure] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   // A version with a binding to a sheet that needs repair is published only once the publisher has been told (SITE-14).
   const [repair, setRepair] = useState(false);
   useEffect(() => { void listVersions(project.id).then(setVersions, () => undefined); }, [project.id]);
+  useEffect(() => {
+    let current = true;
+    setReview(undefined);
+    setReviewFailure("");
+    setRepair(false);
+    void reviewPublication(project.id, version).then(value => { if (current) setReview(value); },
+      error => { if (current) setReviewFailure(errorText(error)); });
+    return () => { current = false; };
+  }, [project.id, version, refresh]);
   const problem = addressProblem(address);
+  const publication = review?.version === version ? review.publication : undefined;
   async function go(confirmRepair = false) {
+    if (!publication) return;
     setBusy(true);
     setFailure("");
     try {
-      const done = await publish({ site: project.id, version, address, ...(confirmRepair ? { confirmRepair } : {}) });
+      const done = await publish({ site: project.id, version, address, review: publication.token, ...(confirmRepair ? { confirmRepair } : {}) });
       onPublished(new URL(done.url, location.href).toString());
     } catch (error) {
       setRepair(error instanceof CapabilityRefusal && error.code === "precondition_failed");
+      if (error instanceof CapabilityRefusal && error.code === "conflict") {
+        setReview(undefined);
+        setRefresh(value => value + 1);
+      }
       setFailure(errorText(error));
     } finally { setBusy(false); }
   }
@@ -226,22 +245,31 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
         {entry.createdBy ? t("sites.versionBy", { version: entry.version, name: entry.createdBy.name, via: entry.via ?? "" }) : String(entry.version)}</option>)}
     </select>
     <h3>{t("sites.whoCanView")}</h3>
-    <p className="ss-note">{t("sites.whoCanViewHint")}</p>
+    {reviewFailure && <p role="alert" className="ss-error">{reviewFailure} <button type="button" className="text-button" onClick={() => setRefresh(value => value + 1)}>{t("sites.refreshReview")}</button></p>}
+    {publication && <>
+      <ul className="ss-release-list">{publication.audience.map(subject => <li key={JSON.stringify(subject)}>
+        {subject.kind === "members" ? t("sites.share.yourOrganization") : directory.name(subject) || subject.id}
+      </li>)}</ul>
+      {publication.inherited && <p className="ss-note">{t("sites.inheritedViewers")}</p>}
+      {publication.media.length > 0 && <><h3>{t("sites.releaseMedia")}</h3><ul className="ss-release-list">
+        {publication.media.map(file => <li key={file.path}>{file.path} <code title={file.hash}>{file.hash.slice(0, 12)}</code></li>)}
+      </ul></>}
+    </>}
     <h3>{t("sites.searchSettings")}</h3>
     <label className="ss-check disabled" title={t("sites.searchUnavailable")}><input type="checkbox" checked disabled/>{t("sites.notInSearch")}</label>
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      {repair ? <button type="button" className="primary" disabled={busy || Boolean(problem)} onClick={() => void go(true)}>{t("sites.bound.publishAnyway")}</button>
-        : <button type="button" className="primary" disabled={busy || Boolean(problem)} onClick={() => void go()}>{t("sites.publish")}</button>}
+      {repair ? <button type="button" className="primary" disabled={busy || Boolean(problem) || !publication} onClick={() => void go(true)}>{t("sites.bound.publishAnyway")}</button>
+        : <button type="button" className="primary" disabled={busy || Boolean(problem) || !publication} onClick={() => void go()}>{t("sites.publish")}</button>}
     </div>
   </Modal>;
 }
 
-/** Embed from the web, by address or as code, or a picture by its address. */
-export function DriveImageDialog({ onClose, onSelect }: { onClose: () => void; onSelect: (id: string, extension: string, alt: string) => void }) {
+/** Insert a Drive upload under a relative path in the Site. */
+export function DriveMediaDialog({ kind, onClose, onSelect }: { kind: "image" | "video"; onClose: () => void; onSelect: (id: string, extension: string, label: string) => void }) {
   const t = useT();
   const title = useId();
-  const [images, setImages] = useState<WorkspaceFile[]>([]);
+  const [media, setMedia] = useState<WorkspaceFile[]>([]);
   const [id, setId] = useState("");
   const [alt, setAlt] = useState("");
   const [failure, setFailure] = useState("");
@@ -249,22 +277,23 @@ export function DriveImageDialog({ onClose, onSelect }: { onClose: () => void; o
   useEffect(() => {
     let open = true;
     listFiles().then((files) => {
-      if (open) setImages(files.filter((file) => !file.trashedAt && file.kind === "upload" && file.mediaType?.startsWith("image/") && siteFileType(file.name) === file.mediaType));
+      if (open) setMedia(files.filter((file) => !file.trashedAt && file.kind === "upload" && file.mediaType?.startsWith(kind + "/") && siteFileType(file.name) === file.mediaType));
     }, (error) => { if (open) setFailure(errorText(error)); }).finally(() => { if (open) setLoading(false); });
     return () => { open = false; };
-  }, []);
-  const selected = images.find((file) => file.id === id);
+  }, [kind]);
+  const selected = media.find((file) => file.id === id);
+  const image = kind === "image";
   return <Modal className="ss-embed" labelledBy={title} onClose={onClose}>
-    <h2 id={title}>{t("sites.insertImage")}</h2>
-    <label>{t("sites.driveImage")}<select className="ss-input" value={id} onChange={(event) => setId(event.target.value)}>
-      <option value="">{t("sites.selectImage")}</option>
-      {images.map((image) => <option key={image.id} value={image.id}>{image.name}</option>)}
+    <h2 id={title}>{t(image ? "sites.insertImage" : "sites.insertVideo")}</h2>
+    <label>{t(image ? "sites.driveImage" : "sites.driveVideo")}<select className="ss-input" value={id} onChange={(event) => setId(event.target.value)}>
+      <option value="">{t(image ? "sites.selectImage" : "sites.selectVideo")}</option>
+      {media.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
     </select></label>
-    {!loading && !failure && !images.length && <p className="ss-note">{t("sites.noDriveImages")}</p>}
+    {!loading && !failure && !media.length && <p className="ss-note">{t(image ? "sites.noDriveImages" : "sites.noDriveVideos")}</p>}
     {failure && <p role="alert">{failure}</p>}
-    <input className="ss-input" value={alt} aria-label={t("sites.imageAlt")} placeholder={t("sites.imageAlt")} onChange={(event) => setAlt(event.target.value)}/>
+    <input className="ss-input" value={alt} aria-label={t(image ? "sites.imageAlt" : "sites.videoLabel")} placeholder={t(image ? "sites.imageAlt" : "sites.videoLabel")} onChange={(event) => setAlt(event.target.value)}/>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      <button type="button" className="primary" disabled={!selected} onClick={() => selected && onSelect(selected.id, selected.name.slice(selected.name.lastIndexOf(".")).toLowerCase(), alt)}>{t("sites.insert")}</button>
+      <button type="button" className="primary" disabled={!selected} onClick={() => selected && onSelect(selected.id, selected.name.slice(selected.name.lastIndexOf(".")).toLowerCase(), image ? alt : alt.trim() || selected.name)}>{t("sites.insert")}</button>
     </div>
   </Modal>;
 }

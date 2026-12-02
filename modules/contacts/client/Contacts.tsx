@@ -125,7 +125,7 @@ export default function Contacts({ app }: AppPageProps) {
               {selected.phones.map(phone => <div key={phone.value}><dt>{t("contacts.phone")}</dt><dd>{phone.value}</dd></div>)}
               {selected.addresses.map((a,i) => <div key={i}><dt>{t("contacts.address")}</dt><dd>{a.formatted ?? [...a.lines, a.dependentLocality, a.locality, a.region, a.postalCode, a.sortingCode, a.country].filter(Boolean).join("\n")}</dd></div>)}
               {selected.birthday && <div><dt>{t("contacts.birthday")}</dt><dd>{birthdayText(selected.birthday,locale)}</dd></div>}
-              <div><dt>{t("contacts.source")}</dt><dd>{Array.from(new Set(selected.sources.map(s => t("contacts." + s.provider)))).join(" · ")}</dd></div>
+              <div><dt>{t("contacts.source")}</dt><dd>{Array.from(new Set(selected.sources.map(s => t(s.provider === "personal" ? "contacts.personal" : "contacts.vcard")))).join(" · ")}</dd></div>
             </dl>
           </section>
           {!!matches.length && <section className="ct-duplicates"><h2>{t("contacts.duplicates")}</h2>

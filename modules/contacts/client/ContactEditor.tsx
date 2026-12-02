@@ -34,7 +34,7 @@ export function ContactEditor({ contact, busy, error, onClose, onSave }: Props) 
       <fieldset disabled={busy} className="ct-fields">
         <label>{t("contacts.full")}<input autoFocus required maxLength={256} value={name.full}
           onChange={e => setName({ ...name, full: e.target.value })}/></label>
-        <div className="ct-columns">{(["given", "family"] as const).map(key => <label key={key}>{t("contacts." + key)}
+        <div className="ct-columns">{(["given", "family"] as const).map(key => <label key={key}>{t(key === "given" ? "contacts.given" : "contacts.family")}
           <input maxLength={256} value={name[key] ?? ""} onChange={e => setName({ ...name, [key]: e.target.value })}/></label>)}</div>
         <label>{t("contacts.reading")}<input maxLength={256} value={name.phonetic?.full ?? ""}
           onChange={e => setName({ ...name, phonetic: { ...name.phonetic, full: e.target.value } })}/></label>

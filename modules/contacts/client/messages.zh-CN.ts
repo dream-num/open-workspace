@@ -49,5 +49,5 @@ export default {
   "contacts.empty": "还没有联系人",
   "contacts.noSearch": "没有符合条件的联系人",
   "contacts.loading": "正在加载联系人…",
-  "contacts.more": "加载更多联系人"
+  "contacts.more": "加载更多联系人",
 } satisfies Record<string, string>;

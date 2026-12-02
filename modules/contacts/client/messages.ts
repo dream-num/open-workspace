@@ -47,5 +47,5 @@ export default {
   "contacts.empty": "No contacts yet",
   "contacts.noSearch": "No matching contacts",
   "contacts.loading": "Loading contacts…",
-  "contacts.more": "Load more contacts"
+  "contacts.more": "Load more contacts",
 } satisfies Record<string, string>;

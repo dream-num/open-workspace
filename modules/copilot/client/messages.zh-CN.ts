@@ -1,5 +1,7 @@
 // Copilot's messages in Simplified Chinese.
 export default {
+  "copilot.work.checkInterval": "定期检查：每{interval}",
+  "copilot.work.nextCheck": "下次检查：{time}（{zone}）",
   "copilot.daily.title": "通过 Chat 发送日报",
   "copilot.daily.recipient": "收件人",
   "copilot.daily.source": "日报来源",

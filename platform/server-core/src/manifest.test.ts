@@ -16,6 +16,12 @@ test("a personal attention declaration names its source and only fields its prod
   assert.match(manifestProblems([module({ id: "review", events: [{ ...declared, attention: { people: ["absent"], read: { capability: "files.file.get", argument: "id" } } }] })])[0], /attention/);
 });
 
+test("an actor-private event declares the protected subject that Flow must read", () => {
+  const personal = event("review.item.created", { audience: "actor", resource: "review.item" });
+  assert.match(manifestProblems([module({ id: "review", events: [personal] })])[0], /private event/);
+  assert.deepEqual(manifestProblems([module({ id: "review", events: [{ ...personal, flowSubjectRead: true }] })]), []);
+});
+
 test("a module's settings and events carry its name, and each event is declared once (EVT-05, EXT-03)", () => {
   assert.deepEqual(manifestProblems([
     module({ id: "drive", events: [event("drive.file.created"), event("drive.folder.created", { resource: "drive.folder" })] }),

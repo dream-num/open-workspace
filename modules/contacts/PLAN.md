@@ -1,17 +1,13 @@
-# Contacts: implementation plan
+# Contacts implementation plan
 
-How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+## P1 and the Contacts portion of G7
 
-## P1: Contract and one provider
+| Check | Where it runs |
+| --- | --- |
+| Create an outside contact without admission or inherited permissions. Look up names and supplied readings, structured phones and postal addresses, and birthdays with an optional year. | [HTTP and MCP on SQLite and PostgreSQL](../../apps/api/src/personal-contacts.test.ts) |
+| Register personal actions and event starters. A real Flow reads its owner's new contact; a colleague's Flow receives no run. The same person in another organization has a separate book. | [Assembled workspace](../../apps/api/src/personal-contacts.test.ts) |
+| Preserve provider UIDs during a merge, skip a repeated import, reject an invalid import atomically and reject a stale edit. | [Both database adapters](../../apps/api/src/personal-contacts.test.ts) |
+| Create, edit, search by reading, import a vCard, inspect a duplicate, merge and delete through the page. Verify desktop and phone layouts. | [Chromium](../../tests/contacts.spec.ts) |
+| Keep the whole name, the original phone and the address as written, across scripts. | [Normalization tests](server/structures.test.ts) |
 
-Needs: W5.
-
-1. Lookup, upkeep, duplicates, where an entry came from
-
-Proves: AT-35.
-
-## Every step
-
-- Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
-- Sets its state in the README's plan table and corrects the "Today" line.
-- Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+The cross-product GAT-27 and the remaining provider work are tracked in [#23](https://github.com/dream-num/open-workspace/issues/23).

@@ -31,6 +31,8 @@ export interface ConfigDefinition {
   default?: ConfigValue;
   /** The values of an enum. A narrowing enum lists its values from strictest to most permissive. */
   options?: string[];
+  /** Draw an interval picker for this RRULE string. Until set, it inherits the named integer minute setting. */
+  repeatInterval?: { fallbackMinutes: string };
   minimum?: number;
   maximum?: number;
   /**

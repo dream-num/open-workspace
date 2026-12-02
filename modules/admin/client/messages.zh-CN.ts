@@ -1,5 +1,16 @@
 // Admin's messages in Simplified Chinese.
 export default {
+  "admin.repeat.every": "每{interval}",
+  "admin.repeat.count": "重复间隔",
+  "admin.repeat.unit": "重复单位",
+  "admin.repeat.MINUTELY": "分钟",
+  "admin.repeat.HOURLY": "小时",
+  "admin.repeat.DAILY": "天",
+  "admin.repeat.WEEKLY": "周",
+  "admin.repeat.MONTHLY": "月",
+  "admin.repeat.YEARLY": "年",
+  "admin.setting.copilot.agentWakeSchedule.label": "秘书定期检查",
+  "admin.setting.copilot.agentWakeSchedule.description": "设置个人秘书在员工工作时段内检查待办的频率。与员工相关的事件也能唤起秘书。",
   "admin.ontology.title": "知识本体",
   "admin.ontology.term": "实体类型或关系",
   "admin.ontology.types": "实体类型",

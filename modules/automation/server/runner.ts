@@ -26,6 +26,7 @@ import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspac
 import { requestPage, type RequestRef } from "@open-workspace/core/request";
 import { askFirst, askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Authorization } from "@open-workspace/server-core/authorization";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { organizationTaskReviewReason } from "@open-workspace/server-core/service-accounts";
 import { filled, stepInput } from "./engine.ts";
@@ -160,6 +161,7 @@ type Flow = { kind: "next" } | { kind: "exit" } | { kind: "end" } | { kind: "got
 const entryOf = (entry: Record<string, FlowTask>): [string, FlowTask] => { const [name] = Object.keys(entry); return [name, entry[name]]; };
 
 export interface RunnerOptions {
+  authorization?: Pick<Authorization, "check">;
   documents?: Pick<Documents, "find">;
   repository: AutomationRepository;
   events: Events;
@@ -198,8 +200,17 @@ export function startRunner(options: RunnerOptions) {
   const DAY_LIMIT = 30;
   const sheets = sheetSubscriptions(registry);
   const folders = folderSubscriptions(options.documents);
-  const scopedSource = (type: string) => isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type);
+  const scopedSource = (type: string) => isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type) || Boolean(events.definition(type)?.flowSubjectRead);
   const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => {
+    const definition = events.definition(event.type);
+    if (definition?.flowSubjectRead) {
+      if (event.workspace !== context.workspace || event.resourcetype !== definition.resource || !event.subject || !definition.resource || !options.authorization) return false;
+      try { await options.authorization.check(context, { workspace: context.workspace, type: definition.resource, id: event.subject }, "read"); }
+      catch (error) {
+        if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "unauthenticated"].includes(error.code)) return false;
+        throw error;
+      }
+    }
     if (isReactionEvent(event.type)) return readableReaction(registry, context, event);
     if (isFolderItemEvent(event.type)) return folders.readable(context, event);
     return !isOfficeSource(event.type) || sheets.readable(context, event);
@@ -868,7 +879,7 @@ export function startRunner(options: RunnerOptions) {
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       const personal = needsPersonalActivation(revision.definition);
       const sheet = sheetWatch(revision.definition);
-      const afterActivation = personal || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type);
+      const afterActivation = personal || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type) || events.definition(event.type)?.flowSubjectRead;
       if (personal) {
         if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
           || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;

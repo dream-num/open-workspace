@@ -81,19 +81,13 @@ test("the drawer of a product home keeps its groups as the interface pack arrang
   await expect(drawer.getByRole("button")).toHaveText(["Settings", "Help & Feedback"]);
 });
 
-test("an app that is planned is greyed in the launcher, and its page says what is coming", async ({ page }) => {
+test("the launcher opens the personal address book and its product bar opens other apps", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Apps").click();
   const contacts = page.locator(".apps-card").getByRole("link", { name: "Contacts", exact: true });
-  await expect(contacts).toHaveClass(/planned/);
-  await expect(contacts).toHaveAttribute("title", "Not available yet");
-  await expect(page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true })).not.toHaveClass(/planned/);
-  // Calendar is built since L1: the launcher opens it like any app.
-  await expect(page.locator(".apps-card").getByRole("link", { name: "Calendar", exact: true })).not.toHaveClass(/planned/);
+  await expect(contacts).not.toHaveClass(/planned/);
   await contacts.click();
-  await expect(page.getByRole("heading", { name: "Contacts is coming" })).toBeVisible();
-  await expect(page.getByText("The people you work with, and your organization's directory.")).toBeVisible();
-  await expect(page.getByText("Nothing here keeps any data.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My contacts" })).toBeVisible();
   // The bar is every app's: its launcher leads back to the apps that are built.
   await page.getByLabel("Apps").click();
   await page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true }).click();

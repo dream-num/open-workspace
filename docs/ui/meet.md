@@ -163,6 +163,8 @@ OWS opens an editable, pageless Univer Smart Doc from the private recording read
 
 The action editor uses the workspace person picker and a calendar-date field in the same 960px desktop reader. An action awaiting a person offers **Choose an owner** beside its recording citation. A dated quotation sits above the editor and explicit **Use suggested date** and **Save changes** controls retain the date. The [production browser scenario](../../tests/meeting-minutes.spec.ts) picks a real member, saves the dates and reads them back in the downloaded Markdown on both databases. The Google sources above provide no equivalent measurements for this editor.
 
+When attendance tracking is on, the organizer’s secretary can propose sending the decisions and action items to employees who actually attended. The generic approval shows the recipients and the full text. Approving delivers a workspace notification to each listed employee. Editing the minutes requires a new review. Receiving the notification does not grant access to the recording or minutes.
+
 ## Attendance reports
 
 [Google Meet's organizer guide](https://support.google.com/meet/answer/10090454) places attendance tracking in Host controls and describes each person's arrival, exit and total attendance. Workspace follows that control placement. Its organizer opens the report from the meeting's entry under Meetings and downloads a CSV. Google documents delivery by email. Its guide does not give panel or table dimensions.

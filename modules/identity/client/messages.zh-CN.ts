@@ -429,6 +429,8 @@ export default {
   "identity.request.mail.otherRecipients": "其他收件人",
   "identity.request.mail.preview": "待发送邮件",
   "identity.request.mail.noSubject": "（无主题）",
+  "identity.request.meeting.highlights": "要发送的会议重点",
+  "identity.request.meeting.unavailable": "暂时无法查看要发送的内容。请重新打开纪要并发起审核。",
   "identity.request.mail.body": "邮件正文",
   "identity.request.mail.empty": "（正文为空）",
   "identity.request.mail.unavailable": "暂时无法查看完整邮件。请刷新此申请，如果仍看不到预览，请发起人重新提交。",

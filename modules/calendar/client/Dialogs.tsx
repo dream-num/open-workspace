@@ -4,11 +4,11 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, Building, CalendarDays, Lock, Paperclip, Pencil, Repeat, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, Bell, Building, CalendarDays, Lock, Paperclip, Pencil, Repeat, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import { calendarApi, members, type AccessLevel, type AccessList, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope } from "./api";
-import { ScopeDialog } from "./EventDialog";
+import { ReminderField, ScopeDialog } from "./EventDialog";
 import { ownTimeText, whenText } from "./format";
 
 /*
@@ -16,6 +16,25 @@ import { ownTimeText, whenText } from "./format";
  * actions as 40px round buttons at the top right, a square in the event's color beside a 22px title); a calendar's
  * sharing, at Google Calendar's four levels; and a new calendar.
  */
+
+function PersonalReminder({ event, saved }: { event: EventView; saved(minutes: number | null): void }) {
+  const t = useT();
+  const [choice, setChoice] = useState(event.reminderMinutes ?? null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function save(change: FormEvent) {
+    change.preventDefault();
+    setPending(true); setError("");
+    try { saved((await calendarApi.reminder(event.id, choice)).minutes); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    finally { setPending(false); }
+  }
+  return <form className="cal-details-row" onSubmit={save}><Bell size={20} aria-hidden/><div>
+    <ReminderField value={choice} change={setChoice}/>
+    {choice !== event.reminderMinutes && <button className="cal-text-button" disabled={pending}>{t("calendar.reminder.save")}</button>}
+    {error && <p role="alert">{error}</p>}
+  </div></form>;
+}
 
 function MeetingAttachment({ id }: { id: string }) {
   const t = useT();
@@ -99,6 +118,7 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
         {occurrence.applied && occurrence.applied !== "exact" && <p className="cal-muted">{t(`calendar.applied.${occurrence.applied}`)}</p>}
       </div>
     </div>
+    {event?.reminderMinutes !== undefined && !occurrence.hidden && <PersonalReminder key={event.id} event={event} saved={reminderMinutes => setEvent({ ...event, reminderMinutes })}/>}
     {!occurrence.hidden && <PersonalBrief key={occurrence.id} occurrence={occurrence}/>}
     {event?.location && <div className="cal-details-row"><Building size={20} aria-hidden/><span>{event.location}</span></div>}
     {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}

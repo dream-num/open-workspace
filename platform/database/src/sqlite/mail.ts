@@ -43,7 +43,20 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const allImports = sql("SELECT record FROM mail_imports WHERE workspace_id=? ORDER BY id");
   const addImport = sql("INSERT INTO mail_imports(workspace_id,id,revision,record) VALUES (?,?,?,?) ON CONFLICT DO NOTHING");
   const updateImport = sql("UPDATE mail_imports SET revision=?,record=? WHERE workspace_id=? AND id=? AND revision=?");
+  const star = sql("SELECT record FROM mail_star_operations WHERE workspace_id=? AND id=?");
+  const createStar = sql("INSERT INTO mail_star_operations(workspace_id,id,revision,record) VALUES (?,?,?,?) ON CONFLICT DO NOTHING");
+  const updateStar = sql("UPDATE mail_star_operations SET revision=?,record=? WHERE workspace_id=? AND id=? AND revision=?");
+  const deleteStar = sql("DELETE FROM mail_star_operations WHERE workspace_id=? AND id=? AND revision=?");
   return repositoryOf<MailRepository>(database, {
+    starOperation(workspace, key) {
+      const row = star.get(workspace, key) as { record: string } | undefined;
+      return row && JSON.parse(row.record);
+    },
+    putStarOperation(workspace, key, expected, next) {
+      if (!next) return deleteStar.run(workspace, key, expected).changes === 1;
+      const values = JSON.stringify(next);
+      return (expected === null ? createStar.run(workspace, key, next.version, values) : updateStar.run(next.version, values, workspace, key, expected)).changes === 1;
+    },
     importRecord: (workspace, id) => {
       const row = oneImport.get(workspace, id) as { record: string } | undefined;
       return row && JSON.parse(row.record);

@@ -7,6 +7,17 @@ import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresMail(database: PostgresDatabase): MailRepository {
   return repositoryOf<MailRepository>(database, {
+    async starOperation(on, workspace, key) {
+      const { rows } = await on.query<{ record: string }>("SELECT record FROM mail_star_operations WHERE workspace_id=$1 AND id=$2", [workspace, key]);
+      return rows[0] && JSON.parse(rows[0].record);
+    },
+    async putStarOperation(on, workspace, key, expected, next) {
+      if (!next) return (await on.query("DELETE FROM mail_star_operations WHERE workspace_id=$1 AND id=$2 AND revision=$3", [workspace, key, expected])).rowCount === 1;
+      const result = expected === null
+        ? await on.query("INSERT INTO mail_star_operations(workspace_id,id,revision,record) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [workspace, key, next.version, JSON.stringify(next)])
+        : await on.query("UPDATE mail_star_operations SET revision=$1, record=$2 WHERE workspace_id=$3 AND id=$4 AND revision=$5", [next.version, JSON.stringify(next), workspace, key, expected]);
+      return result.rowCount === 1;
+    },
     async importRecord(on, workspace, id) {
       const { rows } = await on.query<{ record: string }>("SELECT record FROM mail_imports WHERE workspace_id = $1 AND id = $2", [workspace, id]);
       return rows[0] && JSON.parse(rows[0].record);

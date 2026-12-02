@@ -60,7 +60,7 @@ const compactTime = (text: string) => `${text.slice(0, 2)}:${text.slice(2, 4)}:$
  * Reads an RRULE, with or without the `RRULE:` in front. A part this does not expand (BYWEEKNO, BYYEARDAY,
  * BYSECOND, SECONDLY) is refused by name: a rule is never run as something simpler than it says.
  */
-export function parseRecurrence(rule: string): Recurrence {
+export function parseRecurrence(rule: string, timeKind?: EventTime["kind"]): Recurrence {
   const parts = new Map<string, string>();
   for (const piece of rule.trim().replace(/^RRULE:/i, "").split(";")) {
     if (!piece) continue;
@@ -73,6 +73,7 @@ export function parseRecurrence(rule: string): Recurrence {
   const freq = take("FREQ") as Frequency | undefined;
   if (freq === ("SECONDLY" as string)) unsupported("A rule that repeats every second is not supported: the shortest step is a minute.");
   if (!freq || !frequencies.includes(freq)) invalid(`"${rule}" names no FREQ this knows: one of ${frequencies.join(", ")}.`);
+  if (timeKind === "allDay" && (freq === "MINUTELY" || freq === "HOURLY")) invalid("An all-day event can repeat daily or less often. Give it a start time for a minute or hour interval.");
   const recurrence: Recurrence = { freq, interval: 1, weekStart: 1 };
   const interval = take("INTERVAL");
   if (interval !== undefined) recurrence.interval = integers("INTERVAL", interval, 1, 100_000)[0];
@@ -507,6 +508,7 @@ export function expandSeries(time: ITimeService, series: EventSeries, range: { f
       for (const value of localOccurrences({ start: local(own.start), ...(series.recurrence ? { recurrence: series.recurrence } : {}), exdates: series.exdates?.map(local), rdates: series.rdates?.map(local) }, localMilliseconds)) yield back(value);
     })();
   } else if (own.kind === "allDay") {
+    if (series.recurrence) parseRecurrence(series.recurrence, own.kind);
     ids = (function* () {
       for (const value of localOccurrences({ start: own.start + NOON, ...(series.recurrence ? { recurrence: series.recurrence } : {}), exdates: series.exdates?.map((date) => date + NOON), rdates: series.rdates?.map((date) => date + NOON) })) yield dateOf(value);
     })();
@@ -556,7 +558,7 @@ export function overrideOccurrence(series: EventSeries, override: SeriesOverride
  */
 export function splitSeries(series: EventSeries, at: string, uid: string): { before: EventSeries; following: EventSeries } {
   if (!series.recurrence) invalid("Only an event that repeats can be split into this and following events.");
-  const rule = parseRecurrence(series.recurrence);
+  const rule = parseRecurrence(series.recurrence, series.time.kind);
   if (rule.count !== undefined) unsupported("A series that ends after a number of times is not split. End it on a date first.");
   const kind = series.time.kind;
   const valid = kind === "allDay" ? isPlainDate(at) : kind === "instant" ? isInstant(at) : isLocalDateTime(at);

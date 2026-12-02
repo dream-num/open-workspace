@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ImportSourceServer, MailImportView } from "@open-workspace/core/mail-import";
 import type { DeliveryStatus, MailProviderKind, MailServerAddress, RetainedMailAccess, SendOutcome } from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
@@ -138,7 +139,20 @@ export interface MailImportRecord extends MailImportView {
   archive: string;
 }
 
+/** A short-lived reservation for a single provider message. No credentials or message contents. */
+export interface MailStarOperation {
+  version: string;
+  leaseUntil: number;
+  event: string;
+  starred: boolean;
+  changing: boolean;
+  origin: Pick<ExecutionContext, "actor" | "requestId" | "correlationId" | "causationId">;
+}
+
 export interface MailRepository {
+  starOperation(workspace: string, key: string): Promise<MailStarOperation | undefined>;
+  /** Insert, replace or remove only the expected revision. */
+  putStarOperation(workspace: string, key: string, expected: string | null, next?: MailStarOperation): Promise<boolean>;
   importRecord(workspace: string, id: string): Promise<MailImportRecord | undefined>;
   imports(workspace: string): Promise<MailImportRecord[]>;
   /** Insert when expected is null; otherwise replace this exact revision. */

@@ -5,9 +5,14 @@ import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { installed } from "./modules.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
@@ -21,7 +26,7 @@ import { accountsServer, type Headers } from "./testing.ts";
 const SECRET = "mail-folders-api-test-secret";
 const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
 const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test";
-const MAIL_EVENTS = ["mail.message.arrived", "mail.message.moved", "mail.draft.changed", "mail.label.changed", "mail.message.labeled"];
+const MAIL_EVENTS = ["mail.message.arrived", "mail.message.moved", "mail.draft.changed", "mail.label.changed", "mail.message.labeled", "mail.message.starred"];
 
 async function launch(context: TestContext) {
   const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
@@ -31,16 +36,21 @@ async function launch(context: TestContext) {
 }
 
 interface ToolAnswer { isError?: boolean; content: { text: string }[] }
-interface Summary { id: string; subject: string; labels?: string[] }
+interface Summary { id: string; subject: string; labels?: string[]; unread: boolean; starred?: boolean }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: drafts, counts, labels, archive and the Trash over HTTP and MCP, and new mail over the live channel`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const url = await launch(t);
+    let events!: Events, tasks!: Tasks;
+    const fixture: ServerModule = {
+      manifest: { id: "mailflowfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [EVENTS, TASKS] },
+      start(_context, services) { events = services.get(EVENTS); tasks = services.get(TASKS); return {}; },
+    };
     const made = await accountsServer(t, {
-      WORKSPACE_MODULES: "organization,admin,authorization,mail",
+      WORKSPACE_MODULES: "organization,admin,authorization,files,drive,automation,mail,mailflowfixture", WORKSPACE_TESTING: "1",
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    }, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
     const { capability, mcp, person, server } = made;
     const hedy = await person("hedy", "owner");
     const ada = await person("ada", "member");
@@ -111,6 +121,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("mail.message.label", { mailbox: BOB, messages: [inbox[0].id], add: [label.id] }, grace);
     const labelled = (await ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, label: label.id }, grace)).messages;
     assert.deepEqual(labelled.map((message) => [message.subject, message.labels]), [["Kickoff", [label.id]]]);
+    const star = { mailbox: BOB, message: inbox[0].id, starred: true };
+    const publish = events.publish.bind(events);
+    const outage = t.mock.method(events, "publish", async (...args: Parameters<Events["publish"]>) => {
+      const event = await publish(...args);
+      if (args[1] === "mail.message.starred") throw new WorkspaceError("unavailable", "Test outbox interruption.", { retryable: true });
+      return event;
+    });
+    try { assert.equal((await capability("mail.message.star", star, grace)).status, 503); } finally { outage.mock.restore(); }
+    assert.equal((await ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB }, grace)).messages[0].starred, true, "the provider committed before the interruption");
+    assert.equal((await events.list({ workspace: "default", type: "mail.message.starred", limit: 10 })).length, 0);
+    assert.deepEqual(await Promise.all([tool("mail_message_star", star, grace), ok("mail.message.star", star, grace)]), [star, star]);
+    assert.equal((await capability("mail.message.star", { ...star, starred: false }, ada)).status, 403);
+    assert.equal((await capability("mail.message.star", { ...star, message: "missing" }, grace)).status, 404);
+    assert.deepEqual((await ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, label: label.id }, grace)).messages.map(m => [m.starred, m.unread, m.labels]), [[true, true, [label.id]]]);
+    assert.deepEqual((await until(graceHears, "mail.message.starred"))[0].data, star);
+    assert.equal((await events.list({ workspace: "default", type: "mail.message.starred", limit: 10 })).length, 1);
+    assert.ok(!adaHears.some(event => event.type === "mail.message.starred"));
     await tool("mail_label_rename", { mailbox: BOB, label: label.id, name: "Work" }, grace);
     assert.deepEqual((await ok<{ labels: { name: string; total: number }[] }>("mail.folder.list", { mailbox: BOB }, grace)).labels.map((entry) => [entry.name, entry.total]), [["Work", 1]]);
     assert.equal(await refusedTool("mail_label_create", { mailbox: BOB, name: "Mine" }, ada), true);
@@ -155,5 +182,30 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ok<{ total: number }>("mail.message.search", { mailbox: BOB, folder: "sent" }, grace)).total, 0);
     assert.equal(await refusedTool("mail_draft_save", { mailbox: BOB, reply: inbox[0].id, text: "Private" }, ada), true);
     await ok("mail.draft.discard", { mailbox: BOB, draft: reply.draft.id }, grace);
+
+    // Each employee activates the same Flow. Only a current reader may see a mailbox event or its inputs.
+    assert.ok((await ok<{ name: string }[]>("automation.function.list", {}, grace)).some(item => item.name === "mail.message.star:1@default"));
+    const definition = {
+      document: { dsl: "1.0.0", namespace: "default", name: "clear-star", version: "1.0.0" },
+      schedule: { on: { one: { with: { type: "mail.message.starred", data: { starred: true } } } } },
+      do: [{ clear: { call: "mail.message.star:1@default", with: { mailbox: "${ $workflow.input[0].data.mailbox }", message: "${ $workflow.input[0].data.message }", starred: false } } }],
+    };
+    const activate = async (actor: Headers) => {
+      const flow = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition }, actor);
+      await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, actor);
+      return flow.id;
+    };
+    const reader = await activate(grace), stranger = await activate(ada);
+    const runs = (flow: string, actor: Headers) => ok<{ state: string }[]>("automation.run.list", { flow, format: "document" }, actor);
+    await ok("mail.message.star", { ...star, starred: false }, grace);
+    await Promise.all([ok("mail.message.star", star, grace), tool("mail_message_star", star, grace)]);
+    await t.waitFor(async () => {
+      await events.dispatch();
+      await tasks.tick();
+      assert.deepEqual((await runs(reader, grace)).map(run => run.state), ["done"]);
+    }, { interval: 25, timeout: 20_000 });
+    assert.deepEqual(await runs(stranger, ada), []);
+    assert.equal((await ok<{ messages: Summary[] }>("mail.thread.get", { mailbox: BOB, message: star.message }, grace)).messages.find(m => m.id === star.message)?.starred, false);
+    assert.deepEqual((await events.list({ workspace: "default", type: "mail.message.starred", limit: 10 })).map(event => (event.data as { starred: boolean }).starred), [false, true, false, true]);
   });
 }

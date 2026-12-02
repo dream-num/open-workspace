@@ -1,5 +1,5 @@
 import type { Instant, LocalDateTime, PlainDate, WeekDay } from "@open-workspace/core/localization";
-import type { EventTime } from "@open-workspace/intl/recurrence";
+import { formatRecurrence, parseRecurrence, type EventTime } from "@open-workspace/intl/recurrence";
 import { addDays, dateOf, daysInMonth, epochMilliseconds, isPlainDate, localMilliseconds, parsePlainDate, plainDate, weekDayOf } from "@open-workspace/intl/time";
 
 /*
@@ -128,17 +128,28 @@ export function onDate<O extends Placed>(occurrences: O[], date: PlainDate, toLo
   }).sort((left, right) => Number(inAllDayRow(right)) - Number(inAllDayRow(left)) || left.start.localeCompare(right.start));
 }
 
+/** Keep filters and end conditions on imported rules when editing only their interval. */
+export function editableRepeat(rule: string | null) {
+  if (!rule) return;
+  try {
+    const parsed = parseRecurrence(rule);
+    return { parsed, base: formatRecurrence({ ...parsed, interval: 1 }) };
+  } catch { return; }
+}
+
 /** The repetition choices of Google Calendar's menu, as RRULEs for an event starting on a date. */
-export function repeatChoices(date: PlainDate): { id: string; rule: string | null }[] {
+export function repeatChoices(date: PlainDate, timed = false): { id: string; rule: string | null }[] {
   const days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
   const { day } = parsePlainDate(date);
   const weekDay = weekDayOf(date);
   const nth = Math.ceil(day / 7);
   return [
     { id: "none", rule: null },
+    ...(timed ? [{ id: "minutely", rule: "FREQ=MINUTELY" }, { id: "hourly", rule: "FREQ=HOURLY" }] : []),
     { id: "daily", rule: "FREQ=DAILY" },
     { id: "weekly", rule: `FREQ=WEEKLY;BYDAY=${days[weekDay - 1]}` },
     { id: "monthly", rule: `FREQ=MONTHLY;BYDAY=${nth > 4 ? -1 : nth}${days[weekDay - 1]}` },
+    { id: "monthDate", rule: "FREQ=MONTHLY" },
     { id: "yearly", rule: "FREQ=YEARLY" },
     { id: "weekdays", rule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" },
   ];

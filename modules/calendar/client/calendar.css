@@ -126,6 +126,7 @@
 .cal-guests { flex-direction: column; align-items: stretch; }
 .cal-guests ul { margin: 0; padding: 0; list-style: none; }
 .cal-guests li { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
+.cal-fields input[type="number"] { width: 6em; }
 .cal-check { display: inline-flex; align-items: center; gap: 6px; }
 .cal-dst { margin: 4px 0 8px 44px; padding: 12px 16px; border-radius: 12px; background: #fff8e1; color: #1f1f1f; }
 .cal-dst p { margin: 0 0 8px; }

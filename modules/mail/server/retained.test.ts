@@ -41,6 +41,7 @@ test("a retained mailbox uses its original two native accounts and rejects chang
   assert.deepEqual(kept?.rights, { read: true, sendAs: false, manage: false });
   const mailbox = address, messages = ["message"];
   for (const command of [
+    () => service.star(context, { mailbox, message: messages[0], starred: true }),
     () => service.mark(context, { mailbox, messages, seen: true }), () => service.move(context, { mailbox, messages, to: "trash" }),
     () => service.labelCreate(context, { mailbox, name: "Change" }), () => service.labelRename(context, { mailbox, label: "label", name: "Change" }),
     () => service.labelDelete(context, { mailbox, label: "label" }), () => service.label(context, { mailbox, messages, add: ["label"] }),

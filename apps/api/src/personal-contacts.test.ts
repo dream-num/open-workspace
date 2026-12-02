@@ -97,3 +97,41 @@ copilotScenario("AT-35 and GAT-27: private international contacts, repeatable vC
   assert.equal(entries[0].audience, "actor");
   assert.deepEqual(entries[0].data, { id: c.id, version: combined.version, removed: match.duplicate.id });
 });
+
+copilotScenario("a private contact starter that is waiting stops when its member becomes a guest", async (t, db) => {
+  const app = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,contacts,automation" });
+  const person = await app.person("Ada", "member");
+  async function ok(id: string, input: object) {
+    const answer = await app.capability(id, input, person);
+    assert.equal(answer.status, 200, id + ": " + JSON.stringify(answer.body));
+    return answer.body;
+  }
+  const flow = await ok("automation.flow.create", { definition: {
+    document: { dsl: flowDslVersion, namespace: "default", name: "contact-reminder", version: "1.0.0", title: "Follow up my new contact" },
+    schedule: { on: { one: { with: { type: "contacts.contact.created" } } } },
+    do: [{ pause: { wait: { seconds: 3 } } }, { finish: { set: { contact: "${ $workflow.input[0].data.id }" } } }],
+  } });
+  const revision = { id: flow.id, revision: flow.draftRevision };
+  await ok("automation.flow.verify", revision);
+  await ok("automation.flow.turnon", revision);
+  await ok("contacts.contact.create", { contact: { name: { full: "Outside supplier" } } });
+  async function running(state: string) {
+    let last;
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const records = await ok("automation.run.list", { format: "document", flow: flow.id });
+      if (records[0]) last = await ok("automation.run.get", { id: records[0].id });
+      if (last?.state === state || ["done", "failed", "cancelled"].includes(last?.state)) break;
+      await delay(100);
+    }
+    assert.equal(last?.state, state, JSON.stringify(last));
+    return last;
+  }
+  await running("waiting");
+  await app.database.organization.putMember("default", "Ada", "guest", "active", "test", Date.now());
+  assert.equal((await app.capability("contacts.contact.list", {}, person)).status, 403);
+  const stopped = await running("failed");
+  assert.equal(stopped.error.code, "forbidden");
+  assert.ok(!stopped.steps.some((step: { name: string }) => step.name === "finish"));
+  assert.deepEqual((await ok("workspace.event.list", { types: ["contacts.contact.created"] })).events, []);
+});

@@ -96,6 +96,10 @@ A card opened in the carousel shows its three steps as three short lines and "Tu
 | Tasks | Create a task | Title, details; no date, the day the run starts, or 1 day to 4 weeks after | Task title, details and status |
 | Connectors, in beta | Asana, Jira, HubSpot, Salesforce, Slack | Locked until an administrator allows them | Not read |
 
+OWS Mail exposes **Star message** and **Remove star** through one Flow action, `mail.message.star`. Set `starred` to true or false on a message in a writable mailbox. A `mail.message.starred` event carries the mailbox, message ID and resulting flag for subsequent steps. Web Mail uses this same action in the message list and the conversation.
+
+Google Gemini Notebook is an external product outside the OWS implementation scope. The two NotebookLM actions above describe the Workspace Studio reference. [Google Workspace Studio step catalog](https://support.google.com/workspace-studio/table/17176961?hl=en)
+
 A step's menu moves it up or down or deletes it. The picker's own menu leads to "Get steps from more apps".
 
 **Variables.** "+ Variables" in a field opens a popover with a search field and "From previous steps", one row per earlier step; a row opens that step's outputs, and the chosen one becomes a chip in the field ("Step 1: Topic"). Without earlier outputs it says "No results found".

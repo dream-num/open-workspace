@@ -18,7 +18,7 @@ import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from
 
 export const gmailAbilities: MailAbilities = {
   sharedMailboxes: true, sendAs: false, deliveryStatus: false, serverSearch: true, push: false, original: true, manageAccounts: false,
-  drafts: true, labels: true, archive: true, trash: true, counts: true, threadHistory: true,
+  drafts: true, labels: true, archive: true, trash: true, counts: true, stars: true, threadHistory: true,
 };
 export const gmailReasons: Partial<Record<keyof MailAbilities, string>> = {
   sendAs: "Sending as another address is set up in Gmail itself.",
@@ -89,7 +89,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     return {
       id: message.id, threadId: message.threadId, ...(messageId ? { messageId } : {}), from: addressesOf(header("From"))[0] ?? "", to: addressesOf(header("To")),
       subject: header("Subject") ?? "", receivedAt: Number(message.internalDate ?? 0), ...(sentDateOf(header("Date")) ? { sent: sentDateOf(header("Date")) } : {}),
-      preview: message.snippet ?? "", unread: (message.labelIds ?? []).includes("UNREAD"), labels: (message.labelIds ?? []).filter(isUserLabel),
+      preview: message.snippet ?? "", unread: (message.labelIds ?? []).includes("UNREAD"), starred: (message.labelIds ?? []).includes("STARRED"), labels: (message.labelIds ?? []).filter(isUserLabel),
     };
   };
   async function full(workspace: string, access: MailboxAccess, id: string): Promise<{ message: MailMessage; raw: Buffer }> {
@@ -106,7 +106,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
         cc: addressesOf(parsed.header("cc")), bcc: addressesOf(parsed.header("bcc")), replyTo: addressesOf(parsed.header("reply-to")), subject: parsed.header("subject") ?? "",
         receivedAt: Number(found.internalDate ?? 0), ...(sentDateOf(parsed.header("date")) ? { sent: sentDateOf(parsed.header("date")) } : {}),
         ...(languagesOf(parsed.header("content-language")) ? { language: languagesOf(parsed.header("content-language")) } : {}),
-        preview: previewOf(parsed.text), unread: labels.includes("UNREAD"), labels: labels.filter(isUserLabel), text: parsed.text,
+        preview: previewOf(parsed.text), unread: labels.includes("UNREAD"), starred: labels.includes("STARRED"), labels: labels.filter(isUserLabel), text: parsed.text,
         attachments: parsed.attachments.map((file) => ({ blobId: `${found.id}/${file.part}`, name: file.name, type: file.type, size: file.size, ...(file.cid ? { cid: file.cid } : {}), ...(file.inline ? { inline: true } : {}) })),
         ...(parsed.html ? { html: parsed.html } : {}),
         hasAttachment: parsed.attachments.length > 0, inReplyTo: messageIdsOf(parsed.header("in-reply-to")), references: messageIdsOf(parsed.header("references")),
@@ -175,6 +175,16 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     async mark(workspace, access, messages, seen) {
       await api(workspace, access, "/messages/batchModify", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: messages, ...(seen ? { removeLabelIds: ["UNREAD"] } : { addLabelIds: ["UNREAD"] }) }),
+      });
+    },
+    async star(workspace, access, id, change) {
+      const path = `/messages/${encodeURIComponent(id)}`;
+      const message = await api<GmailMessage>(workspace, access, `${path}?format=minimal&fields=id,labelIds`);
+      await change(Boolean(message.labelIds?.includes("STARRED")), async next => {
+        await api(workspace, access, `${path}/modify`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify(next ? { addLabelIds: ["STARRED"] } : { removeLabelIds: ["STARRED"] }),
+        });
       });
     },
     async download(workspace, access, attachment: MailAttachment) {

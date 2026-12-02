@@ -104,7 +104,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "calendar_appointment_available", "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_reserve", "calendar_appointment_update", "calendar_appointment_withdraw", "calendar_booking_cancel", "calendar_booking_get",
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
     // Answering an invitation, for the whole event or one occurrence, or by a mail program's iTIP reply (G7).
-    "calendar_event_respond",
+    "calendar_event_respond", "calendar_reminder_set",
     "calendar_freebusy_query", "calendar_access_list", "calendar_access_share", "calendar_access_remove",
     // To-dos, shown as Tasks beside the calendar: lists, to-dos and their pending, planned blocks, steps and assigning (L2).
     "todos_list_list", "todos_list_create", "todos_list_update", "todos_list_delete", "todos_list_access", "todos_list_share", "todos_list_unshare",
@@ -123,7 +123,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "chat_recipient_search", "chat_status_get", "chat_flowmessage_preview",
     // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
-    "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_attachment_get",
+    "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get",
     "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
     // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP, by a password or OAuth, find the
     // shared ones Microsoft 365 gives them and open delegated ones (E3); finishing a sign-in is the callback's alone. The
@@ -221,14 +221,16 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect((await request.get(endpoint)).status()).toBe(405);
   expect((await request.post(endpoint, { headers: { Host: "elsewhere.example:3010" }, data: {} })).status()).toBe(403);
 
-  test.skip(!modules.covers?.ready, "the workspace server cannot draw pages here");
-  const wrong = await call("tools/call", { name: "office_page_render", arguments: { unit: "pdf", content: {} } });
-  expect(wrong.result).toMatchObject({ isError: true, content: [{ type: "text", text: "unit must be one of sheet, doc, slide, board, base." }] });
-  const drawn = await call("tools/call", { name: "office_page_render", arguments: { unit: "sheet", content: {
-    id: "mcp-check", sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Sheet1", cellData: { 0: { 0: { v: "Drawn for a program" } } } } },
-  } } });
-  expect(drawn.result.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
-  expect(Buffer.from(drawn.result.content[0].data, "base64").subarray(1, 4).toString()).toBe("PNG");
+  await test.step("render a page through the optional cover service", async step => {
+    step.skip(!modules.covers?.ready, "the workspace server cannot draw pages here");
+    const wrong = await call("tools/call", { name: "office_page_render", arguments: { unit: "pdf", content: {} } });
+    expect(wrong.result).toMatchObject({ isError: true, content: [{ type: "text", text: "unit must be one of sheet, doc, slide, board, base." }] });
+    const drawn = await call("tools/call", { name: "office_page_render", arguments: { unit: "sheet", content: {
+      id: "mcp-check", sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Sheet1", cellData: { 0: { 0: { v: "Drawn for a program" } } } } },
+    } } });
+    expect(drawn.result.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(Buffer.from(drawn.result.content[0].data, "base64").subarray(1, 4).toString()).toBe("PNG");
+  });
 });
 
 test("serves a capability over HTTP and MCP from one definition and one implementation", async ({ request }) => {

@@ -9,6 +9,8 @@ import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import { startsOnTable } from "@open-workspace/automation-contracts/tables";
+import { isOfficeSource, isSheetRangeEvent, matchesSheet, sheetWatch, type SheetChange } from "@open-workspace/automation-contracts/sheet-ranges";
+import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -185,6 +187,8 @@ export function startRunner(options: RunnerOptions) {
   const now = options.now ?? Date.now;
   const time = options.time ?? createTimeService({ clock: { now: () => instant(now()) } });
   const DAY_LIMIT = 30;
+  const sheets = sheetSubscriptions(registry);
+  const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => !isOfficeSource(event.type) || sheets.readable(context, event);
 
   /** The context a run's work is asked for in: as whom it runs. */
   const runContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext => ({
@@ -403,6 +407,9 @@ export function startRunner(options: RunnerOptions) {
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
       const flowStep = { file: run.flow, ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
+      const sheetSources = trigger && isOfficeSource(trigger.type) ? [trigger]
+        : startsOnAgent(definition) && run.event?.startsWith("judgment:") && Array.isArray(workflowInput)
+        ? (workflowInput as EventEnvelope[]).filter(event => isOfficeSource(event?.type)) : [];
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
@@ -452,11 +459,14 @@ export function startRunner(options: RunnerOptions) {
                 await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
               throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
           }
-          if (personalEvent) {
+          if (personalEvent || (trigger && isSheetRangeEvent(trigger.type))) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
             }
+          }
+          for (const source of sheetSources) {
+            if (!await readableEvent(runContext(run), source)) throw new Stop("failed", fail("forbidden", "The source spreadsheet is no longer available to this flow."));
           }
           if (trigger && (trigger.type === ownMentionReceived || chatStarter(definition)?.slackPair) &&
               !await options.acceptsChat?.(runContext(run), definition, trigger))
@@ -598,7 +608,12 @@ export function startRunner(options: RunnerOptions) {
        */
       async function listenFor(name: string, task: FlowTask & { listen: { to: { one: { with: Record<string, unknown> } } } }, pointer: string, key: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
         const known = recorded.get(key);
-        if (known?.state === "done") { exported(task, known.output, variables); return { kind: "next" }; }
+        if (known?.state === "done") {
+          const event = Array.isArray(known.output) ? known.output[0] as EventEnvelope | undefined : undefined;
+          if (event && !await readableEvent(runContext(run), event)) throw new Stop("failed", fail("forbidden", "The source spreadsheet is no longer available."));
+          exported(task, known.output, variables);
+          return { kind: "next" };
+        }
         let held = await repository.waitOf(run.id, key);
         const filter = task.listen?.to?.one?.with ?? {};
         const type = typeof filter.type === "string" ? filter.type : undefined;
@@ -618,6 +633,7 @@ export function startRunner(options: RunnerOptions) {
           held = (await repository.waitOf(run.id, key))!;
         }
         if (held.state === "received") {
+          if (!await readableEvent(runContext(run), held.body as EventEnvelope)) throw new Stop("failed", fail("forbidden", "The source spreadsheet is no longer available."));
           const output = [held.body];
           await done(name, pointer, key, iteration, output);
           exported(task, output, variables);
@@ -828,9 +844,13 @@ export function startRunner(options: RunnerOptions) {
       const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       const personal = needsPersonalActivation(revision.definition);
+      const sheet = sheetWatch(revision.definition);
       if (personal) {
         if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
           || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;
+      }
+      if (personal || sheet) {
+        if (!flow.personalActivation) continue;
         position ??= await events.position(event.workspace, event.id);
         if (!position || BigInt(position) <= BigInt(flow.personalActivation)) continue;
       }
@@ -838,6 +858,11 @@ export function startRunner(options: RunnerOptions) {
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
       if (startsOnAgent(revision.definition)) continue;
+      if (isOfficeSource(event.type)) {
+        if (sheet && !matchesSheet(sheet, event.data as SheetChange)) continue;
+        const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
+        if (!await readableEvent(reader, event)) continue;
+      }
       if (event.type === "chat.message.created" || event.type === "chat.forwardrule.message" || event.type === ownMentionReceived) {
         if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;
         const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
@@ -862,17 +887,18 @@ export function startRunner(options: RunnerOptions) {
         : (event.type === "minutes.summary.ready" || event.type === "minutes.actions.available") && data.summary && Number.isSafeInteger(data.revision) ? [data.summary, data.revision] : undefined);
       const runId = addressed ? goalRunId(flow.workspace, flow.id, flow.enabledBy.id, addressed.receipt) : occurrence
         ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, flow.enabledBy.id, event.type, ...occurrence])).digest("hex")
+        : sheet ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, sheet.file, sheet.sheet, event.type, (event.data as SheetChange).revision])).digest("hex")
         : ruleFlow ? event.id : randomUUID();
       const run: DocumentRun = {
         id: runId, flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
-        ...(personal && { personalActivation: flow.personalActivation }), ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }),
+        ...((personal || sheet) && { personalActivation: flow.personalActivation }), ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }),
         correlationId: event.correlationid, actor: flow.enabledBy, input: addressed ? { goal: addressed.goal } : [event],
       };
       await repository.atomically(async (store) => {
         const active = await store.documentFlow(flow.workspace, flow.id, "share");
         if (!active?.enabled || active.activeRevision !== run.revision || !active.enabledBy ||
             active.enabledBy.id !== run.actor.id || (active.enabledBy.kind ?? "person") !== (run.actor.kind ?? "person")) return;
-        if (personal && !stillPersonal(active, run)) return;
+        if ((personal || sheet) && !stillPersonal(active, run)) return;
         let reason: string | undefined;
         if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";
         else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
@@ -953,7 +979,7 @@ export function startRunner(options: RunnerOptions) {
     },
   });
 
-  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, timeWait, begin };
+  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, timeWait, begin, readableEvent };
 }
 
 /** Between a step's key and the request it waits for, in the key of that wait: one wait for each request a step asks. */

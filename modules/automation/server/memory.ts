@@ -100,6 +100,7 @@ export function memoryAutomation(): AutomationRepository {
       return state.revisions.filter((entry) => entry.workspace === workspace && entry.flow === flow).sort((left, right) => right.revision - left.revision).map(copy);
     },
     async addDocumentRun(run) {
+      if (state.documentRuns.has(run.id)) return false;
       if (run.event && [...state.documentRuns.values()].some((entry) => entry.flow === run.flow && entry.event === run.event)) return false;
       state.documentRuns.set(run.id, copy(run));
       return true;

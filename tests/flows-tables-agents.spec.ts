@@ -30,6 +30,24 @@ test.describe("Tables and agents in Flows", () => {
     for (const flow of await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })) await request.post(`${SERVER}/workspace-api/capabilities/automation.flow.delete`, { data: { id: flow.id } });
   });
 
+  test("a person watches committed changes in one named range", async ({ page, request }) => {
+    const target = await orders(request);
+    const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: { document: head("changes", "Changed prices"), do: [{ note: { set: { matched: true } } }] } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    await page.locator('[data-pointer="starter"]').click();
+    const panel = page.getByRole("complementary", { name: "Step" });
+    await panel.getByRole("combobox", { name: "Starts" }).selectOption("office.sheet.range.changed");
+    await panel.getByLabel("Spreadsheet").fill(target.file);
+    await panel.getByRole("button", { name: "Open" }).click();
+    await panel.getByLabel("Worksheet").selectOption(target.sheet);
+    await panel.getByLabel("Watch", { exact: true }).selectOption(target.name);
+    await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
+    await page.getByRole("switch").click();
+    await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    await capability(request, "office.sheet.write", { id: target.file, cell: "B2", rows: [[30]] });
+    await expect.poll(async () => (await capability<{ state: string }[]>(request, "automation.run.list", { format: "document", flow: flow.id })).map((run) => run.state), { timeout: 30_000 }).toEqual(["done"]);
+  });
+
   test("F4: a person starts a flow on a spreadsheet's table chosen by name, and a record added to it starts the flow", async ({ page, request }) => {
     const target = await orders(request);
     const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: {

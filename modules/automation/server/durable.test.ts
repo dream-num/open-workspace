@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flowDslVersion, flowEvents, type FlowDocument, type FlowTasks } from "@open-workspace/automation-contracts";
 import { durableEvents, durationParts, type FlowDecision } from "@open-workspace/automation-contracts/durable";
+import { sheetRectangle, matchesSheet, type SheetChange } from "@open-workspace/automation-contracts/sheet-ranges";
+import { sheetSubscriptions } from "./sheet-ranges.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -92,6 +94,61 @@ function world(beginning = "2026-03-06T14:00:00.000Z") {
 }
 
 const note = (text: string) => ({ call: "notes.note.add:1@default", with: { text } });
+
+test("committed ranges match physical cells and columns, or defined-name IDs at the event revision", () => {
+  assert.deepEqual(sheetRectangle("$B$2:D9"), { startRow: 1, endRow: 8, startColumn: 1, endColumn: 3 });
+  assert.equal(sheetRectangle("D1:B9"), undefined);
+  assert.equal(sheetRectangle("C:C5"), undefined);
+  const change: SheetChange = { id: "book", revision: 4, sheetId: "tab", namedRangeIds: ["name-4"], ranges: [sheetRectangle("B2")!, sheetRectangle("D8")!] };
+  const target = { file: "book", sheet: "tab" };
+  assert.equal(matchesSheet({ ...target, address: "C:C" }, change), false, "the gap in a sparse edit is unaffected");
+  assert.equal(matchesSheet({ ...target, address: "C:D" }, change), true);
+  assert.equal(matchesSheet({ ...target, address: "8:10" }, change), true);
+  assert.equal(matchesSheet({ ...target, address: "3:7" }, change), false);
+  assert.equal(matchesSheet({ ...target, name: "name-4" }, change), true);
+  assert.equal(matchesSheet({ ...target, name: "name-5" }, change), false);
+});
+
+test("a committed worksheet subscription admits one revision after activation and rechecks access before running", async () => {
+  const at = world(), on = at.server();
+  const type = "office.sheet.range.changed";
+  const definition: FlowDocument = {
+    document: { dsl: flowDslVersion, namespace: "default", name: "budget", version: "1.0.0", metadata: { sheetRange: { name: "budget-id" } } },
+    schedule: { on: { one: { with: { type, subject: "book", data: { sheetId: "tab" } } } } }, do: [{ changed: note("changed") }],
+  };
+  let readable = true;
+  on.registry.register([{ definition: {
+    id: "office.range.list", module: "office", version: 1, description: "Read workbook selectors.", kind: "query", input: { type: "object" }, output: { type: "object" },
+    channels: ["automation", "http"], requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "drive.file" }], effect: "none", execution: "inline", openWorld: false, idempotent: true,
+  }, run: async (_input, context) => {
+    if (!readable || context.actor.id !== ada.id) throw new WorkspaceError("forbidden", "No access to the file.");
+    return { sheets: [{ id: "tab" }], names: [{ id: "budget-id", sheet: "tab" }] };
+  } }]);
+  assert.deepEqual(await sheetSubscriptions(on.registry).verify(person(ada), definition), []);
+  on.events.declare("office", [{ type, version: 1, description: "A committed change.", data: { type: "object" } }]);
+  const changed = (revision: number) => on.events.publish({ ...person(bob), correlationId: `edit-${revision}` }, type, { id: "book", sheetId: "tab", revision, namedRangeIds: ["budget-id"], ranges: [sheetRectangle("C8")!] }, { subject: "book" });
+  const stale = await changed(1);
+  const enabled = await on.events.publish(person(ada), flowEvents.enabled.type, { id: "flow", revision: 1 }, { subject: "flow" });
+  await at.repository.putRevision({ flow: "flow", workspace: "default", revision: 1, definition, savedAt: at.now(), verified: true });
+  await at.repository.putDocumentFlow({ id: "flow", workspace: "default", name: "Budget", owner: ada, createdAt: at.now(), enabled: true, activeRevision: 1, enabledBy: ada, starterEvent: type, personalActivation: await on.events.position("default", enabled.id) });
+  const runs = () => at.repository.documentRuns("default", { flow: "flow", limit: 20 });
+  await on.runner.starting(stale);
+  assert.equal((await runs()).length, 0);
+  await on.runner.starting(await changed(2));
+  await on.runner.starting(await changed(2));
+  assert.equal((await runs()).length, 1, "one run was admitted before dispatch");
+  await on.work();
+  assert.equal((await runs())[0]?.state, "done", JSON.stringify((await runs())[0]?.error));
+  assert.deepEqual(at.calls, ["changed"]);
+  assert.equal((await runs()).length, 1);
+  await on.runner.starting(await changed(3));
+  readable = false;
+  await on.work();
+  await on.runner.starting(await changed(4));
+  assert.deepEqual(at.calls, ["changed"]);
+  assert.equal((await runs()).length, 2);
+  assert.ok((await runs()).some((run) => run.error?.code === "forbidden"));
+});
 
 test("a duration's days are natural days in the flow's zone, the rest exact time (GLB-032)", () => {
   const time = createTimeService({ clock: fixedClock("2026-03-07T14:00:00.000Z") });

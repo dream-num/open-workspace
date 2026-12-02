@@ -14,6 +14,7 @@
     "./durable": "./durable.ts",
     "./expression": "./expression.ts",
     "./judgment": "./judgment.ts",
+    "./sheet-ranges": "./sheet-ranges.ts",
     "./tables": "./tables.ts",
     "./tree": "./tree.ts"
   },

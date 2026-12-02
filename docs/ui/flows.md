@@ -210,6 +210,8 @@ Under **Logic**, **Wait until a date and time** uses the existing time-step card
 
 ## Tables and agents
 
+The committed edit and value-change starters use the spreadsheet chooser. Authors select a worksheet by name, then a fixed range such as `B2:D10`, a row or column span, or a defined name that follows edits. Definitions keep worksheet and defined-name IDs through renames.
+
 Built with F4 on 2026-11-25: the starter "A record was added to a table" with its spreadsheet and table, the step Find records, the steps Add a record and Send to an agent named on their cards, and the choice to offer a manual flow to other agents. **Not compared with a Google page, and nothing here is a new measure.** Workspace Studio's starters from Sheets ("When a row is added") and from outside apps were not captured: the agent that built this had no browser access to Google's products, and the page's browser test (`tests/flows-tables-agents.spec.ts`) was written and not run by it. What is built takes the measures already recorded here; the comparison at 1440 px and 390 px is left to whoever reviews it with access.
 
 | Part | Built as | From |

@@ -7,24 +7,23 @@
 //
 // `export` names what the package (or its subpath `from`) exports: a ServerModule, an AppManifest or, under "admin",
 // an AdminPage (platform/client-core/src/admin.ts), or with `many` an array of them. `order` places it: the server starts and reports modules in that order, and the launcher shows
-// apps in it. Only the features this copy installs are listed (scripts/features.mjs); the entries depend on every
-// module's packages either way. The lists, apps/api/src/modules.ts and apps/web/src/apps/modules.ts, are written
+// apps in it. Only the features this copy installs are listed (scripts/features.mjs); only the generated lists import their public entry points. The lists, apps/api/src/modules.ts and apps/web/src/apps/modules.ts, are written
 // after `pnpm install` and by `pnpm check`, and are not committed: they follow each copy's choice.
 //
 // Usage: node scripts/modules.mjs          writes them
 //        node scripts/modules.mjs --check  fails when they are not what the modules and the choice say
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installedFeatures, loadFeatures } from "./features.mjs";
 import { readManifest, workspacePackages } from "./workspace.mjs";
 
 const sides = {
-  server: { entry: "apps/api", file: "apps/api/src/modules.ts", type: "ServerModule", typeFrom: "@open-workspace/server-core/module", name: "installed",
+  server: { file: "apps/api/src/modules.ts", type: "ServerModule", typeFrom: "@open-workspace/server-core/module", name: "installed",
     doc: "The modules this server has, in the order they start and report. WORKSPACE_MODULES chooses which a deployment loads." },
-  client: { entry: "apps/web", file: "apps/web/src/apps/modules.ts", type: "AppManifest", typeFrom: "@open-workspace/client-core/apps", name: "installedApps",
+  client: { file: "apps/web/src/apps/modules.ts", type: "AppManifest", typeFrom: "@open-workspace/client-core/apps", name: "installedApps",
     doc: "The apps of this workspace, in the order the launcher shows them." },
-  admin: { entry: "apps/web", file: "apps/web/src/apps/admin.ts", type: "AdminPage", typeFrom: "@open-workspace/client-core/admin", name: "installedAdminPages",
+  admin: { file: "apps/web/src/apps/admin.ts", type: "AdminPage", typeFrom: "@open-workspace/client-core/admin", name: "installedAdminPages",
     doc: "The pages modules add to the Admin console, in the order each section shows them." },
 };
 
@@ -59,14 +58,25 @@ function serverLabels(root, selected, entries) {
   ];
 }
 
-/**
- * The two lists, and the entries' manifests when a module's package is missing from their dependencies. `selected`
- * names the features to list; a package outside `modules/` is always listed.
- */
+/** The exported workspace file a contribution names. A manifest cannot register a sibling's implementation. */
+function contributionSource(dir, manifest, item) {
+  const subpath = item.from ?? ".";
+  const target = typeof manifest.exports === "string" && subpath === "." ? manifest.exports : manifest.exports?.[subpath];
+  if (typeof target !== "string" || !target.startsWith("./") || target.includes("\\\\")) return undefined;
+  const source = posix.join(dir, target);
+  return source.startsWith(dir + "/") ? source : undefined;
+}
+
+/** Only the generated composition entry may import the public file registered for its side. */
+export function registeredImport(file, target, dir, manifest) {
+  return Object.entries(sides).some(([side, rules]) => rules.file === file &&
+    manifest.openWorkspace?.[side]?.some(item => contributionSource(dir, manifest, item) === target));
+}
+
+/** The server, client and Admin registries for one selection; tracked manifests and the lockfile belong to pnpm. */
 export function moduleLists(root, selected) {
   const problems = [];
   const entries = { server: [], client: [], admin: [] };
-  const all = { server: [], client: [], admin: [] };
   for (const dir of workspacePackages(root)) {
     const manifest = readManifest(root, dir);
     const described = manifest.openWorkspace;
@@ -74,13 +84,11 @@ export function moduleLists(root, selected) {
     for (const side of Object.keys(described)) {
       if (!sides[side]) { problems.push(`${dir}: "openWorkspace" has "${side}", which is not "server", "client" or "admin".`); continue; }
       for (const item of described[side]) {
-        const from = item.from && item.from !== "." ? `${manifest.name}/${item.from.replace(/^\.\//, "")}` : manifest.name;
-        const exported = item.from && item.from !== "." ? item.from : ".";
-        if (!manifest.exports?.[exported]) problems.push(`${dir}: "openWorkspace" names ${exported}, which the package does not export.`);
+        const source = contributionSource(dir, manifest, item);
+        if (!source) { problems.push(`${dir}: "openWorkspace" names ${item.from ?? "."}, which must export a file in its package.`); continue; }
         if (!/^[A-Za-z_$][\w$]*$/.test(item.export ?? "")) problems.push(`${dir}: "openWorkspace" needs "export", the name of what the package exports.`);
         if (!Number.isFinite(item.order)) problems.push(`${dir}: "openWorkspace" gives ${item.export} no "order".`);
-        const entry = { package: manifest.name, from, export: item.export, many: Boolean(item.many), order: item.order };
-        all[side].push(entry);
+        const entry = { package: manifest.name, source, export: item.export, many: Boolean(item.many), order: item.order };
         const feature = /^modules\/([^/]+)\//.exec(dir)?.[1] ?? item.feature;
         if (!feature || selected.has(feature)) entries[side].push({ ...entry, feature, display: item.display });
       }
@@ -88,8 +96,6 @@ export function moduleLists(root, selected) {
   }
 
   const written = [];
-  // Two lists can share an entry (the page has its apps and its Admin pages), and its manifest is written once.
-  const entryManifests = new Map();
   for (const [side, rules] of Object.entries(sides)) {
     const list = entries[side].sort((left, right) => left.order - right.order || left.export.localeCompare(right.export));
     const names = new Map();
@@ -97,8 +103,11 @@ export function moduleLists(root, selected) {
       if (names.has(entry.export)) problems.push(`Two ${side} modules are both exported as "${entry.export}" (${names.get(entry.export)} and ${entry.package}).`);
       names.set(entry.export, entry.package);
     }
-    const imports = [...new Set(list.map((entry) => entry.from))].sort().map((from) =>
-      `import { ${list.filter((entry) => entry.from === from).map((entry) => entry.export).sort().join(", ")} } from "${from}";`);
+    const imports = [...new Set(list.map(entry => entry.source))].sort().map(source => {
+      const specifier = posix.relative(posix.dirname(rules.file), source);
+      const names = list.filter(entry => entry.source === source).map(entry => entry.export).sort();
+      return `import { ${names.join(", ")} } from "${specifier.startsWith(".") ? specifier : "./" + specifier}";`;
+    });
     const text = [
       "// Written by scripts/modules.mjs from the `openWorkspace` field of each module's package.json and the features this",
       "// copy installs (`pnpm features`). Not committed: `pnpm install` and `pnpm check` write it again.",
@@ -111,17 +120,6 @@ export function moduleLists(root, selected) {
       ...(side === "server" ? serverLabels(root, selected, list) : []),
     ].join("\n");
     written.push({ file: rules.file, text });
-    // The entry depends on every module's package, chosen or not, so that the lockfile is one for every choice.
-    if (!entryManifests.has(rules.entry)) entryManifests.set(rules.entry, { manifest: readManifest(root, rules.entry), changed: false });
-    const entryManifest = entryManifests.get(rules.entry);
-    const missing = [...new Set(all[side].map((entry) => entry.package))].filter((name) => !entryManifest.manifest.dependencies?.[name]);
-    if (missing.length) {
-      entryManifest.manifest.dependencies = Object.fromEntries(Object.entries({ ...entryManifest.manifest.dependencies, ...Object.fromEntries(missing.map((name) => [name, "workspace:*"])) }).sort());
-      entryManifest.changed = true;
-    }
-  }
-  for (const [entry, { manifest, changed }] of entryManifests) {
-    if (changed) written.push({ file: `${entry}/package.json`, text: `${JSON.stringify(manifest, null, 2)}\n` });
   }
 
   return { problems, written, serverEntries: entries.server, counts: { server: entries.server.length, client: entries.client.length, admin: entries.admin.length } };
@@ -134,10 +132,9 @@ export function writeModuleLists(root, { check = false, quiet = false } = {}) {
   if (problems.length) throw new Error(`The modules do not all say what they are:\n  ${problems.join("\n  ")}`);
   const stale = written.filter(({ file, text }) => { try { return readFileSync(join(root, file), "utf8") !== text; } catch { return true; } });
   if (check) {
-    if (stale.length) throw new Error(`${stale.map(({ file }) => file).join(", ")} ${stale.length === 1 ? "is" : "are"} not what the modules say. Run \`pnpm modules\` and then \`pnpm install\`.`);
+    if (stale.length) throw new Error(`${stale.map(({ file }) => file).join(", ")} ${stale.length === 1 ? "is" : "are"} not what the modules say. Run \`pnpm modules\`.`);
   } else {
     for (const { file, text } of stale) writeFileSync(join(root, file), text);
-    if (stale.some(({ file }) => file.endsWith("package.json"))) console.log("A module's package is new to the server or the page: run `pnpm install` to link it.");
   }
   if (!quiet) console.log(`Modules registered: ${counts.server} on the server, ${counts.client} in the page, ${counts.admin} Admin ${counts.admin === 1 ? "page" : "pages"}.`);
 }

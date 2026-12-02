@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import { TLSSocket } from "node:tls";
 import { Ajv, type ValidateFunction } from "ajv";
 import {
-  SIGNALING_LIMITS, SIGNALING_PROTOCOL, SIGNALING_ROUTE, SIGNALING_VERSION, signalingEnvelopeSchema, signalingMethods, signalingPayloadSchemas,
+  SIGNALING_LIMITS, SIGNALING_ROUTE, SIGNALING_VERSION, signalingEnvelopeSchema, signalingMethods, signalingPayloadSchemas, signalingProtocols,
   type SignalingChange, type SignalingError, type SignalingMethod, type SignalingPayloads, type SignalingRequest, type SignalingServerMessage,
 } from "@open-workspace/core/call-signaling";
 import { isWorkspaceError } from "@open-workspace/core/errors";
@@ -62,10 +62,12 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;
   const sockets = new Set<WebSocketConnection>();
   const watches = new Map<string, Watch>();
+  const protocols = signalingProtocols.map(entry => entry.protocol);
+  const versionOf = (websocket: WebSocketConnection) => signalingProtocols.find(entry => entry.protocol === websocket.protocol)?.version ?? SIGNALING_VERSION;
 
   const say = (websocket: WebSocketConnection, message: SignalingServerMessage) => websocket.send(JSON.stringify(message));
   function end(websocket: WebSocketConnection, error: SignalingError, code: number = closeCodes.policy) {
-    say(websocket, { version: SIGNALING_VERSION, event: "closed", error });
+    say(websocket, { version: versionOf(websocket), event: "closed", error });
     websocket.close(code, error.message);
   }
   const errorOf = (error: unknown): SignalingError => {
@@ -110,7 +112,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         session.mediaVersion = state.mediaVersion;
       }
       if (state.revision !== session.revision) { session.revision = state.revision; changes.push({ type: "call.changed" }); }
-      if (changes.length) say(session.websocket, { version: SIGNALING_VERSION, event: "changes", callId: session.call, mediaEpoch: session.mediaEpoch, mediaVersion: session.mediaVersion, changes });
+      if (changes.length) say(session.websocket, { version: versionOf(session.websocket), event: "changes", callId: session.call, mediaEpoch: session.mediaEpoch, mediaVersion: session.mediaVersion, changes });
     }
   }
   /** One look at a time per call; a change that comes while one runs causes another right after it. */
@@ -155,14 +157,15 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     const burst = (await configuration.value<number>("rtc.signalingBurst")) ?? SIGNALING_LIMITS.burst;
     const perSecond = (await configuration.value<number>("rtc.signalingPerSecond")) ?? SIGNALING_LIMITS.perSecond;
     if (socket.destroyed) return;
-    const websocket = acceptWebSocket(request, socket, head, { protocols: [SIGNALING_PROTOCOL], maxMessageBytes: SIGNALING_LIMITS.messageBytes });
+    const websocket = acceptWebSocket(request, socket, head, { protocols, maxMessageBytes: SIGNALING_LIMITS.messageBytes });
     if (!websocket) return;
     sockets.add(websocket);
     websocket.on("close", () => sockets.delete(websocket));
     // Every refusal comes after the upgrade, as a message a browser can read.
-    if (request.headers["sec-websocket-protocol"] && websocket.protocol !== SIGNALING_PROTOCOL) {
-      return end(websocket, { code: "unsupported", reason: "unsupported_version", message: `This server speaks ${SIGNALING_PROTOCOL}.` }, closeCodes.protocolError);
+    if (request.headers["sec-websocket-protocol"] && !websocket.protocol) {
+      return end(websocket, { code: "unsupported", reason: "unsupported_version", message: `Supported signaling protocols: ${protocols.join(", ")}.` }, closeCodes.protocolError);
     }
+    const version = versionOf(websocket);
     if (!own) return end(websocket, { code: "forbidden", message: "A page of another site cannot open a call's signaling." });
     if (!principal?.workspace) return end(websocket, { code: "unauthenticated", message: "Sign in to join a call." });
     if (!enabled) return end(websocket, { code: "not_enabled", message: "Your organization has turned calls off." });
@@ -179,7 +182,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     unopened.unref();
 
     function answer(message: Partial<SignalingRequest>, body: { result?: unknown; error?: SignalingError }, keep = true) {
-      const text = JSON.stringify({ version: SIGNALING_VERSION, requestId: typeof message.requestId === "string" ? message.requestId.slice(0, SIGNALING_LIMITS.idBytes) : "",
+      const text = JSON.stringify({ version, requestId: typeof message.requestId === "string" ? message.requestId.slice(0, SIGNALING_LIMITS.idBytes) : "",
         ...(typeof message.operationId === "string" ? { operationId: message.operationId } : {}), ...(session ? { callId: session.call, endpointId: session.endpoint, mediaEpoch: session.mediaEpoch } : {}),
         ...(typeof message.method === "string" ? { method: message.method } : {}), ...body });
       if (keep && typeof message.requestId === "string") {
@@ -202,7 +205,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         session = { ...opened, websocket: websocket!, mediaEpoch: snapshot.mediaEpoch, mediaVersion: snapshot.mediaVersion, revision: snapshot.call.revision, known: new Set(snapshot.producers.map((producer) => producer.id)) };
         clearTimeout(unopened);
         if (websocket!.open) enter(session);
-        return snapshot;
+        return version === 2 ? { ...snapshot, signalingVersion: version } : snapshot;
       }
       if (!session) throw new SignalingFailure("conflict", "Open the session first.", "out_of_order");
       // A session acts for its own call and endpoint, whatever a message says (RTC-029).
@@ -262,9 +265,9 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
       refusedInARow = 0;
       if (!envelope(message)) return refuse(message, { code: "invalid_input", reason: "invalid_message", message: "A request carries version, requestId, operationId, callId, endpointId, mediaEpoch, method and payload." }, false);
       const request = message as SignalingRequest;
-      if (request.version !== SIGNALING_VERSION) return refuse(request, { code: "unsupported", reason: "unsupported_version", message: `This server speaks version ${SIGNALING_VERSION} of the signaling protocol.` }, false);
+      if (request.version !== version) return refuse(request, { code: "unsupported", reason: "unsupported_version", message: `This connection uses signaling version ${version}.` }, false);
       // An unknown method is refused by name, never guessed at (RTC-029).
-      if (!(signalingMethods as readonly string[]).includes(request.method)) return refuse(request, { code: "unsupported", reason: "unknown_method", message: `There is no method ${String(request.method).slice(0, 64)} in version ${SIGNALING_VERSION}.` }, false);
+      if (!(signalingMethods as readonly string[]).includes(request.method)) return refuse(request, { code: "unsupported", reason: "unknown_method", message: `There is no method ${String(request.method).slice(0, 64)} in version ${version}.` }, false);
       if (!payloads[request.method](request.payload)) return refuse(request, { code: "invalid_input", reason: "invalid_message", message: `The payload of ${request.method} is not as its schema says.` }, false);
       // The same request again is answered as it was, and done once (RTC-029).
       const before = answers.get(request.requestId);

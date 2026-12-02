@@ -1,0 +1,11 @@
+{
+  "protocol": "open-workspace.rtc.v1", "version": 1,
+  "exchanges": [
+    { "method": "session.open", "payload": { "grant": "$grant" }, "expect": { "result": { "mediaEpoch": "$mediaEpoch", "call": { "id": "$callId" } } } },
+    { "method": "session.sync", "payload": {}, "expect": { "result": { "snapshot": { "call": { "id": "$callId" } } } } },
+    { "method": "client.unknown", "payload": {}, "expect": { "error": { "code": "unsupported", "reason": "unknown_method" } } },
+    { "method": "session.sync", "version": 2, "payload": {}, "expect": { "error": { "code": "unsupported", "reason": "unsupported_version" } } },
+    { "method": "transport.create", "payload": { "direction": "recv", "rtpCapabilities": { "codecs": [{ "kind": "audio", "mimeType": "audio/opus", "clockRate": 48000, "channels": 2 }] } }, "expect": { "result": { "transport": { "direction": "recv" } } } },
+    { "method": "session.leave", "payload": {}, "expect": { "result": { "left": true } } }
+  ]
+}

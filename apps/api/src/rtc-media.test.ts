@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
@@ -86,6 +87,39 @@ async function calling(t: TestContext, engine: "sqlite" | "postgres", variables:
   }
   return { app, media, port, who, start, join, enter, eventually, roster, rtc: app.database.rtc, events: (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 }) };
 }
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: native signaling sessions on versions 1 and 2 share a call with the page (RAT-32)`, async t => {
+  const { app, port, who, start, join, enter } = await calling(t, engine);
+  const call = await start(["ada", "bob", "cho"]);
+  const page = await enter(who.ada, call.id);
+  const transport = await page.client.transports(device(opus));
+  const microphone = (await page.client.ok("producer.create", { transport: transport.send, source: "microphone", rtpParameters: track(opus) })).producer;
+  const kit = new URL("../../../docs/protocols/rtc/", import.meta.url);
+  const { verifySession } = await import(new URL("conformance.mjs", kit).href);
+  for (const [version, owner] of [[1, who.bob], [2, who.cho]] as const) {
+    const { headers } = await app.app("Native phone", owner);
+    const joined = await join(headers, call.id);
+    const scope = { callId: call.id, endpointId: joined.endpoint!, mediaEpoch: joined.call.mediaEpoch };
+    const fixture = JSON.parse(await readFile(new URL(`v${version}.json`, kit), "utf8"));
+    const client = await signalingClient(t, port, headers, scope, [fixture.protocol]);
+    assert.equal(client.socket.protocol, fixture.protocol);
+    await verifySession(fixture, { ...scope, grant: joined.grant }, async (request: { requestId: string; method: string }) => {
+      client.raw(request);
+      const response = await client.answerTo(request.requestId);
+      if (request.method === "session.open") {
+        const synced = await client.ok("session.sync", {}, { version });
+        assert.ok(synced.snapshot?.producers.some(producer => producer.id === microphone));
+        await page.client.ok("producer.pause", { producer: microphone });
+        await client.change("producer.changed", change => change.producer.id === microphone && change.producer.paused);
+        assert.ok(client.received.filter(frame => "event" in frame).every(frame => frame.version === version));
+        await page.client.ok("producer.resume", { producer: microphone });
+        assert.equal(Object.hasOwn(response.result ?? {}, "signalingVersion"), version === 2);
+      }
+      return response;
+    });
+    assert.equal((await client.closed).code, 1000);
+  }
+});
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a lost answer is looked up, a lost room moves the call to a new epoch, and what is said twice is done once (RAT-09)`, async (t) => {
   const { app, media, who, start, join, enter, eventually, rtc, events } = await calling(t, engine);
@@ -197,7 +231,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a forged 
   assert.equal((await anonymous.closed).code, 1008);
   const foreignPage = await signalingClient(t, port, { ...who.ada, origin: "https://elsewhere.example" }, at(ada.endpoint));
   assert.equal((await foreignPage.ended()).error.code, "forbidden");
-  const wrongProtocol = await signalingClient(t, port, who.ada, at(ada.endpoint), ["open-workspace.rtc.v2", SIGNALING_PROTOCOL]);
+  const wrongProtocol = await signalingClient(t, port, who.ada, at(ada.endpoint), ["open-workspace.rtc.v99", SIGNALING_PROTOCOL]);
   assert.equal(wrongProtocol.socket.protocol, SIGNALING_PROTOCOL, "the version this server speaks is chosen among those offered");
 
   // The join grant: signed by the workspace, for one person, call, endpoint and use.

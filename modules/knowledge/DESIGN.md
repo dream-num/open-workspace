@@ -48,6 +48,8 @@ An administrator's role gives no reading of the graph, as it gives none of the i
 
 ## For KG3
 
+Organization mappings project existing graph entities and relations through the ordinary permission-checked graph reads. Entity fields can project the source name, type, ID, principal or resource ID. A mapping cannot invent a source, identify a principal from free text or widen the readers of a relation. Each organization has its own draft and immutable published revisions in `knowledge_ontology_versions` (migration 310). Publication and rollback append revisions with optimistic concurrency. The public ontology and graph queries use the active revision. The explicit `knowledge.ontology.apply` step resolves a pinned version and always checks current source access. A rollback preserves every prior published version.
+
 A model's facts enter by the same door: `ResourceIndex.facts` in the repository, with an `origin` of their own beside `module` in `knowledge_provenance` and in `KnowledgeSource`. They are drawn from a revision's text, so unlike a module's facts they have to be replaced when the source is indexed again; `replace` keeps facts today and needs that distinction by origin. Types of the organization's own join `ontologyOf` beside the manifests'.
 
 ## Open

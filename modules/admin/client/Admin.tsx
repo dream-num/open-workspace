@@ -14,6 +14,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
 import { SetupList } from "./setup-list";
+import OntologyMappings from "./ontology-mappings";
 import Indexing from "./indexing";
 import "./admin.css";
 
@@ -345,6 +346,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
       {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <Indexing key={principal.workspace.id} workspace={principal.workspace.id}/>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
+      {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <OntologyMappings key={principal.workspace.id} workspace={principal.workspace.id}/>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)
         : <p className="ad-message">{t("admin.noSettings")}</p>}

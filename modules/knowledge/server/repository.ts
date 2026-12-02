@@ -1,4 +1,4 @@
-import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import type { KnowledgePassage, OntologyMapping, OntologyMappingState } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "@open-workspace/server-core/module";
 
@@ -45,6 +45,10 @@ export interface IndexQuery {
 export interface IndexScope { workspace: string; module: string; place?: ResourceRef }
 
 export interface KnowledgeRepository {
+  mappingState(workspace: string): Promise<OntologyMappingState>;
+  publishedMappings(workspace: string, version?: number): Promise<{ version: number; mappings: OntologyMapping[] } | undefined>;
+  writeMappings(workspace: string, expectedRevision: number, mappings: OntologyMapping[], publish: boolean,
+    onWrite: (revision: number) => Promise<void>): Promise<number>;
   /** Existing organizations, for initial indexing after installing the module over an older database. */
   workspaceIds(): Promise<string[]>;
   /** Reserve before reading the source. A slow, older read cannot replace data published by a later one. */

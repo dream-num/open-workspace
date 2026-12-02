@@ -4,6 +4,34 @@ import { SERVER, startEmpty } from "./support/workspace";
 
 test.beforeEach(startEmpty);
 
+test("Admin previews, publishes and restores an organization ontology mapping", async ({ page }) => {
+  await page.goto("/#/admin/knowledge");
+  const editor = page.getByRole("region", { name: "Organization ontology mappings" });
+  await editor.getByRole("button", { name: "Add entity type" }).click();
+  await editor.getByLabel("Organization term").fill("org.Report");
+  await editor.getByLabel("Source term").selectOption("Document");
+  await editor.getByLabel("Meaning").fill("A reviewed report.");
+  await editor.getByRole("button", { name: "Map a field" }).click();
+  await editor.getByLabel("Field name").fill("subject");
+  await editor.getByRole("button", { name: "Save mapping draft" }).click();
+  await expect(editor.getByText("Draft revision 1, published version 0")).toBeVisible();
+  await editor.getByRole("button", { name: "Preview changes" }).click();
+  await expect(editor.getByText("Added terms: org.Report")).toBeVisible();
+  await editor.getByRole("button", { name: "Publish this draft" }).click();
+  await expect(editor.getByText("Draft revision 2, published version 2")).toBeVisible();
+  await editor.getByLabel("Meaning").fill("A revised report.");
+  await editor.getByRole("button", { name: "Save mapping draft" }).click();
+  await editor.getByRole("button", { name: "Preview changes" }).click();
+  await editor.getByRole("button", { name: "Publish this draft" }).click();
+  await editor.getByLabel("Published versions").selectOption("2");
+  await editor.getByRole("button", { name: "Preview rollback" }).click();
+  await expect(editor.getByText("Changed terms: org.Report")).toBeVisible();
+  await editor.getByRole("button", { name: "Restore as a new version" }).click();
+  await expect(editor.getByText("Draft revision 5, published version 5")).toBeVisible();
+  await page.reload();
+  await expect(editor.getByLabel("Meaning")).toHaveValue("A reviewed report.");
+});
+
 test("Admin controls indexing for a Drive folder and the organization without opening its content", async ({ page, request }) => {
   const api = async (id: string, input: object) => {
     const response = await request.post(SERVER + "/workspace-api/capabilities/" + id, { data: input });

@@ -46,6 +46,28 @@ async function allowed(sql: IndexSql, workspace: string, module: string, places:
 export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine: Engine): KnowledgeRepository {
   return {
     ...graphRepository(sql, engine),
+    async mappingState(workspace) {
+      const [latest] = await sql.rows("SELECT revision,published,document FROM knowledge_ontology_versions WHERE workspace_id=$1 ORDER BY revision DESC LIMIT 1", [workspace]);
+      if (!latest) return { revision: 0, published: 0, mappings: [], versions: [] };
+      // Limit history to the state the caller is reading, even if a second editor publishes during this query.
+      const versions = await sql.rows("SELECT revision FROM knowledge_ontology_versions WHERE workspace_id=$1 AND revision=published AND revision<=$2 ORDER BY revision DESC", [workspace, Number(latest.revision)]);
+      return { revision: Number(latest.revision), published: Number(latest.published), mappings: JSON.parse(String(latest.document)), versions: versions.map(row => Number(row.revision)) };
+    },
+    async publishedMappings(workspace, version) {
+      const condition = version === undefined ? "" : " AND revision=$2";
+      const [row] = await sql.rows(`SELECT revision,document FROM knowledge_ontology_versions WHERE workspace_id=$1 AND revision=published${condition} ORDER BY revision DESC LIMIT 1`,
+        version === undefined ? [workspace] : [workspace, version]);
+      return row && { version: Number(row.revision), mappings: JSON.parse(String(row.document)) };
+    },
+    writeMappings: (workspace, expected, mappings, publish, onWrite) => sql.atomically(async tx => {
+      const [latest] = await tx.rows("SELECT revision,published FROM knowledge_ontology_versions WHERE workspace_id=$1 ORDER BY revision DESC LIMIT 1", [workspace]);
+      if (Number(latest?.revision ?? 0) !== expected) throw new WorkspaceError("conflict", "The ontology changed. Review the latest revision.");
+      const revision = expected + 1;
+      await tx.write("INSERT INTO knowledge_ontology_versions(workspace_id,revision,published,document) VALUES($1,$2,$3,$4)",
+        [workspace, revision, publish ? revision : Number(latest?.published ?? 0), JSON.stringify(mappings)]);
+      await onWrite(revision);
+      return revision;
+    }),
     async workspaceIds() {
       return (await sql.rows("SELECT id FROM workspaces ORDER BY id", [])).map(row => String(row.id));
     },

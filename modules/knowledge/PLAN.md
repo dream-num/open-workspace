@@ -50,3 +50,5 @@ What KG2 leaves, and to whom:
 - **What is under Open in the [design](DESIGN.md)**: facts for content that existed before, taking a fact back, properties, the two points to confirm against the requirements and decision 0031.
 - **A page of the client.** Nothing draws the graph or an answer; the client has no search page yet either.
 - **KG3**: `knowledge.extract`, topics, the organization's own types, people and what they know. The design says where it joins.
+
+Organization-defined terms and field mappings now have a versioned draft, preview, publication and rollback. SQLite and PostgreSQL integration coverage includes a pinned Flow, concurrent editor rejection and source permissions before and after a rollback. Model extraction remains a separate KG3 scenario.

@@ -51,5 +51,9 @@ Nothing, unless a private model connection is to be added for embeddings: that i
 
 ## Undo
 
+### Organization mappings
+
+Read the draft and its revision with `capability:knowledge.ontology.settings`. Draft edits use `capability:knowledge.ontology.change` with the expected workspace and revision. Compare the terms and an optional accessible example with `capability:knowledge.ontology.preview`. Publish the saved draft when its rule owner accepts it. A flow pins a numeric published version in `capability:knowledge.ontology.apply`. To roll back, preview that version and then restore it through the same change capability. Earlier published versions remain available to their existing flows.
+
 - Indexing turned off is turned on again with the same capability; what was removed is indexed anew as it changes, not at once.
 - `setting:knowledge.privateEmbeddings` changed with no `value` takes the default again. What was already sent to a connection cannot be called back: ask before turning it off.

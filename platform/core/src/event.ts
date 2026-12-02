@@ -21,6 +21,8 @@ export interface EventDefinition {
   description: string;
   /** The type of resource the event is about, such as `drive.file`, when it is about one. */
   resource?: string;
+  /** Flow starters, waits and agent judgments must recheck read access to this subject as their runner. */
+  flowSubjectRead?: true;
   /** Personal secretaries may follow the named recipients. Read the subject through this product query with the employee's current permissions. */
   attention?: { people: string[]; read: { capability: string; argument: string; /** Current recipient fields in the query result, when membership can change. */ people?: string[] } };
   /**

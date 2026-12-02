@@ -37,6 +37,7 @@ export interface Events {
   declare(module: string, definitions: EventDefinition[]): void;
   /** Every declared kind of event. */
   definitions(): EventDefinition[];
+  definition(type: string): EventDefinition | undefined;
   /**
    * Publishes an event of a declared type, for the context's organization and actor, in the chain of work the
    * context belongs to. A producer replaying a durable change may give its stable event id. Called inside a repository's `atomically`, it is kept with that change or not at all.
@@ -159,11 +160,13 @@ export function createEvents(options: {
   return {
     declare(module, definitions) {
       for (const definition of definitions) {
+        if (definition.flowSubjectRead && !definition.resource) throw new Error(`The event ${definition.type} needs a subject resource for Flow access checks.`);
         if (declared.has(definition.type)) throw new Error(`The event ${definition.type} is declared twice.`);
         declared.set(definition.type, { module, definition, valid: ajv.compile(definition.data) });
       }
     },
     definitions: () => [...declared.values()].map((entry) => entry.definition),
+    definition: type => declared.get(type)?.definition,
     async publish(context, type, data, publishOptions = {}) {
       const found = declared.get(type);
       if (!found) throw new Error(`${type} is not a declared event: a module declares what it publishes in its manifest.`);

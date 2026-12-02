@@ -261,6 +261,7 @@ export function documentCapabilities(options: DocumentOptions) {
     }
     // A flow on its agent's judgment is started by its watch, never by an event alone (WA4).
     const starterEvent = definition.schedule && "on" in definition.schedule && !startsOnAgent(definition) ? definition.schedule.on?.one?.with?.type : undefined;
+    const trackActivation = personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent) || (starterEvent && events.definition(starterEvent)?.flowSubjectRead);
     // A schedule's zone, policy and calendar version are fixed here, as whoever turns it on, and its first occurrence planned (GLB-015, GLB-032).
     const schedule = await options.schedules?.arm(definition, revision, context);
     // A flow on a table counts the table's records now, as whom it will run as: only records added after this start runs (F4).
@@ -285,7 +286,7 @@ export function documentCapabilities(options: DocumentOptions) {
         }
         on.service = { ...on.service, ...(owner && { taskOwner: owner }), taskOwnerVersion: (active?.service?.taskOwnerVersion ?? 0) + 1, reviewActivation: randomUUID() };
       }
-      if (personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent)) {
+      if (trackActivation) {
         if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {
           on = active;
           return;
@@ -294,7 +295,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
       const enabled = await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
-      if (personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent)) {
+      if (trackActivation) {
         on.personalActivation = await events.position(context.workspace, enabled.id);
         if (!on.personalActivation) throw new WorkspaceError("unavailable", "The personal activation was not recorded.");
       }

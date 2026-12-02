@@ -4,6 +4,8 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## Every step
 
+R10's installed-app and physical-device checks are tracked in the [native call guide](../../docs/protocols/rtc/README.md). Local tests exercise real workers against provider adapters, both databases, the reference receiver and the Admin credential/receipt page.
+
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - A new kind of notification is a message in its module's catalog, registered through the port, with Chinese beside the English.
 - A new push service is one provider in `server/push/`, its settings in `server/settings.ts`, and its part of the stand-in in `tests/support/push-services.mjs`.

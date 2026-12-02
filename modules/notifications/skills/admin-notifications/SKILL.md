@@ -51,7 +51,9 @@ You cannot see these consoles, and the keys never come to you.
 
 ## Verify
 
-- `capability:notifications.status.get`: the services that are set up are listed as able to send.
+In **Admin → Apps → Mobile push**, start with the ordinary credentials for the installed app. A manufacturer-approved native call channel can use a deployment-controlled gateway. The deployment URL is `setting:notifications.oemCalls.endpoint`; the organization's write-only bearer credential is `setting:notifications.oemCalls.token`. **Check call gateway** runs `capability:notifications.gateway.check` as an administrator and checks authenticated protocol support without ringing any phone. Enable `setting:notifications.oemCalls.enabled` when ready. Confirm actual calls with the intended phone and region, including answer on another device and caller cancellation.
+
+- `capability:notifications.status.get` lists credential and gateway configuration. Supply the notification ID returned by the account's test to read each device's worker receipt. A provider accepting it still requires the phone check below.
 - After the test: the notification in `capability:notifications.notification.list`, and on the administrator's phone, which only they see. Ask, and say if nobody confirmed it.
 - `capability:notifications.device.list` shows the caller's registered phones and whether one was revoked, and by what.
 

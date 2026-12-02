@@ -77,6 +77,35 @@ async function watchDesktop(page: Page) {
 }
 const shownOnDesktop = (page: Page) => page.evaluate(() => (window as unknown as { shownOnDesktop: { title: string; body?: string }[] }).shownOnDesktop);
 
+test("an administrator configures mobile push in the console and checks a provider receipt (RAT-31)", async ({ browser }) => {
+  const [owner] = await prepareAccounts(browser);
+  const route = "#/admin/p/notifications.push";
+  try {
+    await connectPhones(owner);
+    const key = "notifications.fcm.serviceAccount";
+    const settings = await call<{ key: string; own?: { version: number } }[]>(owner, "admin.setting.list", { scope: "organization" });
+    await call(owner, "admin.setting.change", { key, expectedVersion: settings.find(setting => setting.key === key)!.own!.version });
+    await visit(owner, route);
+    await expect(owner.getByRole("row", { name: "FCM Incomplete" })).toBeVisible();
+    await owner.getByRole("link", { name: "Configure provider credentials" }).click();
+    const field = owner.getByRole("region", { name: "FCM service account", exact: true });
+    await field.getByRole("button", { name: "Change" }).click();
+    const password = field.locator('input[type="password"]');
+    await expect(password).toHaveValue("");
+    await password.fill(standIn.setup().secrets[key]);
+    await field.getByRole("button", { name: "Save" }).click();
+    await expect(field.getByText("Set", { exact: true })).toBeVisible();
+    const stamp = Date.now(), name = "Diagnostic phone " + stamp;
+    await registerPhone(owner, { service: "fcm", token: "r10-diagnostic-phone-" + stamp, name, appId: "org.example.workspace" });
+    await visit(owner, route);
+    await expect(owner.getByRole("row", { name: "FCM Configured" })).toBeVisible();
+    await owner.getByRole("button", { name: "Check call gateway" }).click();
+    await expect(owner.getByText("The gateway accepted the credentials and supports the native call protocol.")).toBeVisible();
+    await owner.getByRole("button", { name: "Send a test notification" }).click();
+    await expect(owner.getByText(name + " (FCM) · Accepted by provider", { exact: true })).toBeVisible();
+  } finally { await closeAccounts([owner]); }
+});
+
 test("a mention reaches a phone that is closed, a revoked device gets nothing, and the notification is rendered in the recipient's language and zone", async ({ browser }) => {
   test.setTimeout(120_000);
   const stamp = Date.now();
@@ -230,7 +259,7 @@ test("the settings choose what each app tells, list the phones push reaches, and
     await expect(phoneRow).toContainText(phoneName);
     await expect(phoneRow).toContainText("Android");
     await phones.getByRole("button", { name: "Send a test notification" }).click();
-    await expect(ada.getByRole("status").filter({ hasText: "Sent to your list and 1 phone." })).toBeVisible();
+    await expect(ada.getByRole("status").filter({ hasText: "Added to your list. Queued for 1 phone." })).toBeVisible();
     await expect.poll(() => (standIn.pushes() as Push[]).map((push) => push.title), { timeout: 15_000 }).toEqual(["Grace Hopper mentioned you in a comment", "Test notification"]);
 
     // Off for phones: the next mention is in the list and leaves for no phone.

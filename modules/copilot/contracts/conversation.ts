@@ -1,6 +1,7 @@
 /** Live events shared by the private Chat and call controls. */
 export { agentProfileChanged } from "@open-workspace/core/agent-activity";
 export const conversationChanged = "copilot.agent.conversation.changed";
+export const meetingPreviewSourceChanges = ["calendar.event.updated", "calendar.event.deleted", "chat.message.edited", "chat.message.removed"];
 export const copilotRunStarted = "copilot.run.started";
 export const copilotSessionRemoved = "copilot.session.removed";
 /** The mail thread or generated report shown in an employee's private secretary conversation has changed. */
@@ -13,6 +14,7 @@ export interface AgentNotice {
   kind: "proposal" | "work";
   title: string;
   minutes?: { recording: string; points: string[] };
+  preparation?: { event: string; recurrenceId: string; start: string; points: { text: string; route: string }[]; file?: string };
   todo?: { id: string; title: string };
   report?: { id: string; name: string };
   followup?: { mailbox: string; message: string; item: string; subject: string; excerpt: string; recipients: string[]; reply?: string };

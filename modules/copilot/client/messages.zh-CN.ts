@@ -1,6 +1,9 @@
 // Copilot's messages in Simplified Chinese.
 export default {
-  "copilot.work.prepareMeetings": "在会议前 30 分钟准备我的私人会前文档",
+  "copilot.work.lightPreparation": "先在私聊中提示最多三条重点，由我选择是否生成文档",
+  "copilot.private.expandPreparation": "生成可编辑的会前文档",
+  "copilot.private.openPreparation": "打开会前文档",
+  "copilot.work.prepareMeetings": "在会议前 30 分钟准备我的私人预习材料",
   "copilot.work.preparationDisabled": "管理员已停用会前准备。",
   "copilot.voiceMessage.play": "播放原始语音消息",
   "copilot.voiceMessage.failed": "无法播放这条录音。",

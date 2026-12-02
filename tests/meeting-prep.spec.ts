@@ -40,5 +40,20 @@ test("an employee enables meeting preparation and opens their private document f
     await info.attach("private-calendar-brief", { body: await page.screenshot(), contentType: "image/png" });
     await link.click(); await expect(page).toHaveURL(new RegExp("/file/" + file + "$"));
     expect(await call("office.doc.read", { id: file })).toContain("Acme release estimate");
+
+    await page.goto(server.origin + "/#/agent");
+    const lightweight = page.getByRole("checkbox", { name: /Show up to three points in private Chat/ });
+    await lightweight.check();
+    await expect.poll(async () => (await call("copilot.meetingprep.settings")).lightweight).toBe(true);
+    await call("todos.item.create", { title: "Launch timeline" });
+    const shortMeeting = await call("calendar.event.create", { title: "Launch", time: { kind: "instant", start, end }, attachments: [{ type: "meet.meeting", id: meeting.id }] });
+    await page.goto(server.origin + "/#/chat/agent");
+    const card = page.getByRole("article").filter({ has: page.getByRole("link", { name: "Launch timeline" }) });
+    await expect(card.getByRole("link", { name: "Launch", exact: true })).toHaveAttribute("href", new RegExp(shortMeeting.id), { timeout: 30000 });
+    await info.attach("private-chat-meeting-preview", { body: await card.screenshot(), contentType: "image/png" });
+    await card.getByRole("button", { name: "Create an editable meeting brief" }).click();
+    await expect(page).toHaveURL(/#\/file\//);
+    const expanded = page.url().split("/").pop()!;
+    expect(await call("office.doc.read", { id: expanded })).toContain("Launch timeline");
   } finally { await server.stop(); await model.close(); }
 });

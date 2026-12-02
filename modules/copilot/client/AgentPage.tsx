@@ -81,20 +81,25 @@ const PrivateConversation = lazy(() => import("./PrivateConversation"));
 
 function MeetingPreparation() {
   const t = useT();
-  type Setting = { enabled: boolean; allowed: boolean; version: number };
+  type Setting = { enabled: boolean; allowed: boolean; version: number; lightweight: boolean; formatVersion: number };
   const [setting, setSetting] = useState<Setting>();
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => { void callCapability<Setting>("copilot.meetingprep.settings").then(setSetting, () => {}); }, []);
   if (!setting) return null;
-  async function choose(enabled: boolean) {
+  async function choose(enabled: boolean, format = false) {
     setSaving(true); setProblem("");
-    try { setSetting(await callCapability<Setting>("copilot.meetingprep.configure", { enabled, expectedVersion: setting!.version })); }
+    try {
+      setSetting(format ? await callCapability<Setting>("copilot.meetingprep.format", { lightweight: enabled, expectedVersion: setting!.formatVersion })
+        : await callCapability<Setting>("copilot.meetingprep.configure", { enabled, expectedVersion: setting!.version }));
+    }
     catch (error) { setProblem(error instanceof Error ? error.message : String(error)); }
     finally { setSaving(false); }
   }
   return <div><label className="ag-check"><input type="checkbox" checked={setting.enabled} disabled={saving || !setting.allowed && !setting.enabled}
     onChange={event => void choose(event.target.checked)}/>{t("copilot.work.prepareMeetings")}</label>
+    {setting.enabled && <label className="ag-check"><input type="checkbox" checked={setting.lightweight} disabled={saving || !setting.allowed}
+      onChange={event => void choose(event.target.checked, true)}/>{t("copilot.work.lightPreparation")}</label>}
     {!setting.allowed && <p className="ag-detail">{t("copilot.work.preparationDisabled")}</p>}
     {problem && <p className="cp-error" role="alert">{problem}</p>}</div>;
 }

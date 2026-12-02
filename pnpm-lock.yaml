@@ -1106,6 +1106,9 @@ importers:
       '@open-workspace/client-core':
         specifier: workspace:*
         version: link:../../../platform/client-core
+      '@open-workspace/contacts-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
@@ -1113,11 +1116,23 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/intl
 
-  modules/contacts/server:
+  modules/contacts/contracts:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+
+  modules/contacts/server:
+    dependencies:
+      '@open-workspace/contacts-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1554,6 +1569,9 @@ importers:
       '@open-workspace/chat-server':
         specifier: workspace:*
         version: link:../../modules/chat/server
+      '@open-workspace/contacts-server':
+        specifier: workspace:*
+        version: link:../../modules/contacts/server
       '@open-workspace/copilot-contracts':
         specifier: workspace:*
         version: link:../../modules/copilot/contracts

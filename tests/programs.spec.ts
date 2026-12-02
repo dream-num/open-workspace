@@ -193,6 +193,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",
     // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
     "copilot_approvals_get", "copilot_approvals_set",
+    ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_merge",
+      "source_import", "source_list"].map(name => "contacts_" + name),
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
@@ -206,12 +208,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",
+      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",
       // My agents is there for the one person of a workspace without accounts too (AGP-040).
       "identity running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["contacts"]));
+    .toEqual(expect.arrayContaining(["media"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

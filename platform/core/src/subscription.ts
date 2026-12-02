@@ -172,7 +172,7 @@ export const envelopeSchema: JsonSchema = {
   properties: {
     specversion: { type: "string" }, id: { type: "string" }, source: { type: "string" }, type: { type: "string" }, subject: { type: "string" },
     time: { type: "string" }, datacontenttype: { type: "string" }, data: {}, typeversion: { type: "integer" }, workspace: { type: "string" },
-    module: { type: "string" }, resourcetype: { type: "string" }, actorid: { type: "string" }, actorkind: { type: "string" },
+    module: { type: "string" }, resourcetype: { type: "string" }, audience: { const: "actor" }, actorid: { type: "string" }, actorkind: { type: "string" },
     requestid: { type: "string" }, correlationid: { type: "string" }, causationid: { type: "string" },
   },
 };

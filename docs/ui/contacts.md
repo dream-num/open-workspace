@@ -47,6 +47,12 @@ At 1770×1033 CSS pixels. Nothing was saved or imported.
 | Trash | A note that contacts stay 30 days, with "Empty Trash now"; the columns Name, "Why in Trash?" ("Merged with duplicate contact") and Date deleted; a row offers Recover |
 | Directory | Not offered in this organization's Contacts: the colleague appears under Other contacts and Frequent only |
 
+## Open Workspace personal address book
+
+The first Contacts page uses the measured 56px rows, 36px letter avatars, white 24px-radius panel and separate contact details and duplicate review. Search uses the shared product bar. A duplicate review shows both email sets and names the surviving entry before the person confirms. The editor keeps a whole display name, a separate pronunciation, optional structured name parts, multiple addresses and a month/day birthday with optional year. On narrow screens the search and actions remain reachable, and the detail screen keeps the phone numbers available.
+
+The [Chromium scenario](../../tests/contacts.spec.ts) exercises the page with synthetic contacts and attaches the review screen at 1440px and 390px. The measured reference above also contains labels, source synchronization and trash. The personal address-book implementation provides direct deletion and a UTF-8 vCard file import.
+
 ## Not measured
 
 A narrow window, a contact with every kind of field filled, and the printed list.

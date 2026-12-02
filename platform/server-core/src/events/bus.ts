@@ -37,6 +37,7 @@ export interface Events {
   declare(module: string, definitions: EventDefinition[]): void;
   /** Every declared kind of event. */
   definitions(): EventDefinition[];
+  definition(type: string): EventDefinition | undefined;
   /**
    * Publishes an event of a declared type, for the context's organization and actor, in the chain of work the
    * context belongs to. A producer replaying a durable change may give its stable event id. Called inside a repository's `atomically`, it is kept with that change or not at all.
@@ -59,7 +60,7 @@ export interface Events {
   get(id: string): Promise<EventEnvelope | undefined>;
   /** A stable ordering for consent and event-driven work across machines. */
   position(workspace: string, id: string): Promise<string | undefined>;
-  list(filter: { workspace: string; type?: string; before?: string; limit: number }): Promise<EventEnvelope[]>;
+  list: OutboxRepository["list"];
 }
 
 export const EVENTS = token<Events>("workspace.events", "events and their delivery");
@@ -159,11 +160,13 @@ export function createEvents(options: {
   return {
     declare(module, definitions) {
       for (const definition of definitions) {
+        if (definition.flowSubjectRead && !definition.resource) throw new Error(`The event ${definition.type} needs a subject resource for Flow access checks.`);
         if (declared.has(definition.type)) throw new Error(`The event ${definition.type} is declared twice.`);
         declared.set(definition.type, { module, definition, valid: ajv.compile(definition.data) });
       }
     },
     definitions: () => [...declared.values()].map((entry) => entry.definition),
+    definition: type => declared.get(type)?.definition,
     async publish(context, type, data, publishOptions = {}) {
       const found = declared.get(type);
       if (!found) throw new Error(`${type} is not a declared event: a module declares what it publishes in its manifest.`);
@@ -174,6 +177,7 @@ export function createEvents(options: {
         ...(publishOptions.subject ? { subject: publishOptions.subject } : {}), time: new Date(at).toISOString(),
         datacontenttype: "application/json", data: JSON.parse(JSON.stringify(data)), typeversion: found.definition.version,
         workspace: context.workspace, module: found.module, ...(found.definition.resource ? { resourcetype: found.definition.resource } : {}),
+        ...(found.definition.audience && { audience: found.definition.audience }),
         actorid: context.actor.id, actorkind: context.actor.kind, requestid: context.requestId,
         correlationid: context.correlationId ?? context.requestId, causationid: context.causationId ?? context.requestId,
       };

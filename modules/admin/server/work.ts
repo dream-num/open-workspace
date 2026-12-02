@@ -165,7 +165,7 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
     output: { type: "array", items: eventSchema },
   }, async (input, context) => {
     administering(context);
-    return events.list({ workspace: context.workspace, ...input, limit: input.limit ?? 100 });
+    return events.list({ workspace: context.workspace, ...input, limit: input.limit ?? 100, reader: context.actor });
   }));
   if (tasks) found.push(
     capability<{ queue?: string; states?: TaskState[]; before?: number; limit?: number }>({

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Principal } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
+import { eventForActor, type EventDefinition, type EventEnvelope } from "@open-workspace/core/event";
 import { LIVE_LIMITS, readLiveClientMessage, typeMatches, type LiveServerMessage } from "@open-workspace/core/live";
 import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -176,6 +176,7 @@ export function createLiveHub(options: {
   /** The connections in this organization that may read this particular event, including during replay. */
   async function readersOf(event: EventEnvelope, candidates: Connection[]): Promise<Set<Connection>> {
     if ((await options.modulesOff?.(event.workspace))?.has(event.module)) return new Set();
+    if (event.audience) candidates = candidates.filter(connection => eventForActor(event, connection.context.actor.id, connection.context.actor.kind));
     const resource = definitionOf(event.type)?.resource;
     if (!resource || !event.subject) return new Set(candidates.filter((connection) => administers(connection.principal.workspace?.role)));
     const authorization = options.authorization?.();

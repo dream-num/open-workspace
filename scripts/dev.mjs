@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { writeModuleLists } from "./modules.mjs";
 
 // The lists of modules follow the modules and this copy's features, which may have changed since `pnpm install`.
-writeModuleLists(fileURLToPath(new URL("..", import.meta.url)), { quiet: true });
+writeModuleLists(fileURLToPath(new URL("..", import.meta.url)), { quiet: true, mode: process.env.NODE_ENV ?? "development" });
 
 const node = (args, stdio = "inherit") => spawn(process.execPath, args, { stdio });
 // The fourth channel is how the server says that it listens.

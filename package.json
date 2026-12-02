@@ -10,7 +10,7 @@
   "scripts": {
     "extensions": "node --experimental-strip-types scripts/extensions.ts",
     "dev": "node scripts/dev.mjs",
-    "dev:web": "vite",
+    "dev:web": "node scripts/modules.mjs --web --development && vite",
     "build:client": "node --experimental-strip-types scripts/build-client.ts",
     "build": "node scripts/modules.mjs && tsc --noEmit && node --max-old-space-size=8192 node_modules/vite/bin/vite.js build && node scripts/budget.mjs && node scripts/licenses.mjs --notices dist/third-party-licenses.txt",
     "build:render": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build -c vite.render.config.ts",
@@ -20,7 +20,7 @@
     "test:client": "node --experimental-strip-types --test scripts/test-client.ts",
     "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"connectors/**/*.test.ts\" \"apps/**/*.test.ts\" \"scripts/*.test.mjs\"",
     "test:e2e": "playwright test",
-    "serve": "node scripts/modules.mjs && node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/main.ts",
+    "serve": "node scripts/modules.mjs --server && node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/main.ts",
     "cli": "node --experimental-strip-types --no-warnings=ExperimentalWarning apps/cli/src/main.ts",
     "license:sync": "node scripts/sync-license.mjs",
     "postgres": "node scripts/postgres.mjs",

@@ -26,6 +26,7 @@ test("a phone number keeps what was typed, with E.164 beside it only where its c
   assert.deepEqual(phoneOf("+49 (30) 1234-5678"), { value: "+49 (30) 1234-5678", e164: "+493012345678" });
   assert.deepEqual(phoneOf("(030) 1234567"), { value: "(030) 1234567" }, "no country code is guessed");
   assert.deepEqual(phoneOf("+1 212 555 0100 ext. 12"), { value: "+1 212 555 0100 ext. 12", e164: "+12125550100" });
+  assert.throws(() => phoneOf("----"), { code: "invalid_input" });
   assert.throws(() => phoneOf("call me"), { code: "invalid_input" });
 });
 

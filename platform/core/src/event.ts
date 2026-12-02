@@ -23,6 +23,8 @@ export interface EventDefinition {
   resource?: string;
   /** Flow starters, waits and agent judgments must recheck read access to this subject as their runner. */
   flowSubjectRead?: true;
+  /** Restricts delivery, replay and administrator event reports to the person who made the change. Pair with a private Flow subject. */
+  audience?: "actor";
   /** Personal secretaries may follow the named recipients. Read the subject through this product query with the employee's current permissions. */
   attention?: { people: string[]; read: { capability: string; argument: string; /** Current recipient fields in the query result, when membership can change. */ people?: string[] } };
   /**
@@ -60,6 +62,8 @@ export interface EventEnvelope<Data = unknown> {
   module: string;
   /** The definition's `resource`. */
   resourcetype?: string;
+  /** Recorded at publication and kept on replay. */
+  audience?: "actor";
   /** Who caused it, and as what: a person, a program, or the workspace itself. */
   actorid: string;
   actorkind: string;
@@ -69,4 +73,9 @@ export interface EventEnvelope<Data = unknown> {
   correlationid: string;
   /** The event or request that caused it directly. */
   causationid?: string;
+}
+
+/** Personal event metadata follows the same audience through subscriptions, event reports and browser replay. */
+export function eventForActor(event: EventEnvelope, id: string, kind = "person"): boolean {
+  return event.audience !== "actor" || (event.actorkind === "person" && kind === "person" && event.actorid === id);
 }

@@ -139,10 +139,14 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
     },
     async position(on, workspace, id) { return (await on.query<{ position: string }>("SELECT seq::text AS position FROM outbox WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]?.position; },
     async purge(on, before) { await on.query("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < $1", [before]); },
-    list(on, { workspace, type, before, limit }) {
+    list(on, { workspace, type, before, limit, reader }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       if (type) { values.push(type); where.push(`type = $${values.length}`); }
+      if (reader) {
+        values.push(reader.kind === "person" ? reader.id : null);
+        where.push(`(envelope::json->>'audience' IS DISTINCT FROM 'actor' OR (envelope::json->>'actorkind' = 'person' AND envelope::json->>'actorid' = $${values.length}))`);
+      }
       if (before !== undefined) { values.push(before); where.push(`seq < COALESCE((SELECT seq FROM outbox WHERE id = $${values.length}), 0)`); }
       values.push(limit);
       return envelopes(on, `SELECT envelope FROM outbox WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values);

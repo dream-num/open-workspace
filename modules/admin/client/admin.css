@@ -59,6 +59,8 @@
 .ad-button:disabled { opacity: .5; cursor: default; }
 .ad-edit { display: flex; flex-direction: column; gap: 8px; }
 .ad-input { height: 40px; max-width: 360px; padding: 0 12px; border: 1px solid #747775; border-radius: 4px; font: 400 14px/20px var(--ph-heading); }
+.ad-repeat { display: flex; flex-wrap: wrap; gap: 8px; }
+.ad-repeat input { width: 96px; }
 .ad-input:focus { outline: 2px solid #0b57d0; outline-offset: -1px; border-color: transparent; }
 .ad-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
 .ad-hint { margin: 0; color: #5f6368; font-size: 12px; }

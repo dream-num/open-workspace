@@ -1,5 +1,16 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.repeat.every": "Every {interval}",
+  "admin.repeat.count": "Repeat every",
+  "admin.repeat.unit": "Repeat unit",
+  "admin.repeat.MINUTELY": "Minutes",
+  "admin.repeat.HOURLY": "Hours",
+  "admin.repeat.DAILY": "Days",
+  "admin.repeat.WEEKLY": "Weeks",
+  "admin.repeat.MONTHLY": "Months",
+  "admin.repeat.YEARLY": "Years",
+  "admin.setting.copilot.agentWakeSchedule.label": "Scheduled agent checks",
+  "admin.setting.copilot.agentWakeSchedule.description": "How often personal agents check for work during each employee's working hours. Relevant workspace events can also wake an agent.",
   "admin.ontology.title": "Knowledge ontology",
   "admin.ontology.term": "Entity type or relation",
   "admin.ontology.types": "Entity types",

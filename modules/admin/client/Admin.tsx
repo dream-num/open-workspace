@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { frequencies, parseRepeatInterval, repeatIntervalLabel, type Frequency } from "@open-workspace/intl/recurrence";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
 import { administers } from "@open-workspace/core/organization";
@@ -30,6 +31,7 @@ import "./admin.css";
 /** A setting as admin.setting.list answers it (modules/admin/server). */
 interface Setting {
   key: string; module: string; label: string; description: string; type: string; variable: string;
+  repeatInterval?: { fallbackMinutes: string };
   options?: string[]; minimum?: number; maximum?: number; default?: ConfigValue;
   scopes: string[]; narrows?: boolean; effect: string;
   effective: EffectiveSetting; own?: StoredSettingState;
@@ -63,10 +65,11 @@ function optionLabel(setting: Setting, option: string) {
   return translated === id ? option : translated;
 }
 
-function shown(setting: Setting, value: ConfigValue | undefined, t: (id: string, params?: Record<string, string | number>) => string) {
+function shown(setting: Setting, value: ConfigValue | undefined, locale: string, t: (id: string, params?: Record<string, string | number>) => string) {
   if (setting.type === "secret") return setting.effective.set ? t("admin.secretSet") : t("admin.secretNotSet");
   if (value === undefined) return t("admin.notSet");
   if (typeof value === "boolean") return value ? t("admin.on") : t("admin.off");
+  if (setting.repeatInterval && typeof value === "string") return t("admin.repeat.every", { interval: repeatIntervalLabel(value, locale) });
   if (Array.isArray(value)) return value.length ? value.join(", ") : t("admin.none");
   return setting.type === "enum" ? optionLabel(setting, String(value)) : String(value);
 }
@@ -82,10 +85,30 @@ const layers: Record<ConfigLayer, string> = {
   group: "admin.layer.group", organization: "admin.layer.organization", installation: "admin.layer.installation", user: "admin.layer.user",
 };
 
+function RepeatIntervalField({ value, disabled, onChange }: { value: string; disabled?: boolean; onChange: (value: string) => void }) {
+  const t = useT();
+  const [initial] = useState(() => parseRepeatInterval(value));
+  const [count, setCount] = useState(String(initial.interval));
+  const [unit, setUnit] = useState<Frequency>(initial.freq);
+  const change = (amount: string, frequency: Frequency) => {
+    setCount(amount);
+    setUnit(frequency);
+    onChange(amount ? `FREQ=${frequency};INTERVAL=${amount}` : "");
+  };
+  return <div className="ad-repeat">
+    <input className="ad-input" type="number" required min={1} max={100000} step={1} disabled={disabled} aria-label={t("admin.repeat.count")}
+      value={count} onChange={event => change(event.target.value, unit)}/>
+    <select className="ad-input" aria-label={t("admin.repeat.unit")} value={unit} disabled={disabled} onChange={event => change(count, event.target.value as Frequency)}>
+      {frequencies.map(freq => <option key={freq} value={freq}>{t(`admin.repeat.${freq}`)}</option>)}
+    </select>
+  </div>;
+}
+
 /** The control a setting's type asks for, holding its text until it is saved. */
 function Field({ setting, value, disabled, onChange }: { setting: Setting; value: string; disabled?: boolean; onChange: (value: string) => void }) {
   const t = useT();
   const name = label(setting);
+  if (setting.repeatInterval) return <RepeatIntervalField value={value} disabled={disabled} onChange={onChange}/>;
   if (setting.type === "boolean") {
     return <label className="ad-switch"><input type="checkbox" disabled={disabled} checked={value === "true"} onChange={(event) => onChange(String(event.target.checked))}/>
       <span>{value === "true" ? t("admin.on") : t("admin.off")}</span></label>;
@@ -115,6 +138,7 @@ function fromText(setting: Setting, text: string): unknown {
 
 function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting; onSaved: () => void; workspace?: string; groupId?: string }) {
   const t = useT();
+  const locale = useLocale();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(() => asText(setting));
   const [lock, setLock] = useState(setting.own?.lock ?? "");
@@ -172,7 +196,7 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
     </div>
     <div className="ad-setting-body">
       {!editing && <>
-        <div className="ad-value">{shown(setting, effective.value, t)}</div>
+        <div className="ad-value">{shown(setting, effective.value, locale, t)}</div>
         <div className="ad-source">
           <span>{t(sources[effective.source])}</span>
           {effective.locked && <span className="ad-locked"><Lock size={16}/>{t("admin.lockedBy", { layer: t(layers[effective.locked.by]), reason: effective.locked.reason })}</span>}
@@ -185,7 +209,7 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
         {groupId && <div className="ad-actions"><button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(history)}
           onClick={() => history ? setHistory(undefined) : void inspect("history")}>{t("admin.groupHistory")}</button></div>}
         {history && (history.length ? <ol>{history.map((change) => <li key={change.version}>
-          {t("admin.settingVersion", { version: change.version })} · {change.value === undefined ? t("admin.inherit") : shown(setting, change.value, t)}
+          {t("admin.settingVersion", { version: change.version })} · {change.value === undefined ? t("admin.inherit") : shown(setting, change.value, locale, t)}
           {change.lock && <span> · {change.lock}</span>}
         </li>)}</ol> : <p>{t("admin.noGroupHistory")}</p>)}
         {editable && <div className="ad-actions">
@@ -199,7 +223,7 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
           <input className="ad-input" disabled={busy} value={lock} onChange={(event) => { setLock(event.target.value); setPreview(undefined); }}/>
         </label>}
         {setting.type === "secret" && <p className="ad-hint">{t("admin.secretHint")}</p>}
-        {preview && <p role="status">{t("admin.previewValue", { value: shown(setting, preview.value, t) })}</p>}
+        {preview && <p role="status">{t("admin.previewValue", { value: shown(setting, preview.value, locale, t) })}</p>}
         <div className="ad-actions">
           {groupId && <button type="button" className="ad-button" disabled={busy} onClick={() => void inspect("preview")}>{t("admin.previewGroupPolicy")}</button>}
           <button type="button" className="ad-button" disabled={busy} onClick={() => setEditing(false)}>{t("admin.cancel")}</button>
@@ -285,9 +309,10 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const contributedPages = useMemo(() => adminPages().filter((entry) => deployment || !entry.deployment), [deployment]);
   const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules, contributedPages]);
   const words = query.trim().toLowerCase();
+  const minuteFallbacks = new Set(settings?.flatMap(setting => setting.repeatInterval ? [setting.repeatInterval.fallbackMinutes] : []));
   const listed = (settings ?? []).filter((setting) => words
     ? `${label(setting)} ${description(setting)} ${setting.key}`.toLowerCase().includes(words)
-    : setting.module === module);
+    : setting.module === module && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
   const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
@@ -338,7 +363,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       : page ? <Planned entry={page}/>
       : <p className="ad-message">{t("admin.noPage")}</p>)}
     {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
-    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => setting.module === settingsModuleOf(contributed.id))
+    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => setting.module === settingsModuleOf(contributed.id) && !minuteFallbacks.has(setting.key))
       .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)}
     {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}

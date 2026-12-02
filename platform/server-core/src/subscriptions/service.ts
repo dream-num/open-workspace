@@ -3,7 +3,7 @@ import type { Principal, User } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import type { EventEnvelope } from "@open-workspace/core/event";
+import { eventForActor, type EventEnvelope } from "@open-workspace/core/event";
 import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
@@ -306,7 +306,7 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
     }
     // Nothing is said about an event the owner may not read: not even that there was one.
     if (record.resource && !await reads(owner, record.resource)) return { skipped: "Its owner may no longer read what it is narrowed to." };
-    if (!await reads(owner, aboutOf(event))) return { skipped: "Its owner may not read what the event is about." };
+    if (!eventForActor(event, owner.actor.id, owner.actor.kind) || !await reads(owner, aboutOf(event))) return { skipped: "Its owner may not read what the event is about." };
 
     const { answer, at, delivered, error } = await post(record, event);
     const gone = answer.status === 410;
@@ -503,7 +503,7 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
           cursor = event.id;
           scanned++;
           const wanted = allowed && takes(narrowing, event) && (!besides || besides.some((pattern) => takesType(pattern, event.type)));
-          if (wanted && !turnedOff.has(event.module) && await reads(context, aboutOf(event))) found.push(event);
+          if (wanted && !turnedOff.has(event.module) && eventForActor(event, context.actor.id, context.actor.kind) && await reads(context, aboutOf(event))) found.push(event);
           if (found.length >= limit) { more = index < batch.length - 1 || batch.length === 200; break reading; }
         }
         if (batch.length < 200) break;

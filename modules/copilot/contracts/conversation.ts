@@ -22,7 +22,7 @@ export interface AgentNotice {
   highlight?: ChatHighlight[];
   highlightRevision?: string;
   highlightOutputs?: { id: string; format: HighlightFormat }[];
-  minutes?: { recording: string; points: string[] };
+  minutes?: { recording: string; points: string[]; todos?: { id: string; title: string }[] };
   todo?: { id: string; title: string };
   report?: { id: string; name: string };
   followup?: { mailbox: string; message: string; item: string; subject: string; excerpt: string; recipients: string[]; reply?: string };

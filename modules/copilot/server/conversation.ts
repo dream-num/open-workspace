@@ -88,8 +88,20 @@ export function createConversation(options: {
     if (entry.minutes) {
       try {
         const source = await registry.execute("minutes.summary.get", { summary: entry.minutes.summary }, context) as MeetingSummary;
-        if (source.state === "ready") minutes = { recording: entry.minutes.recording,
-          points: source.structuredResult.filter(item => item.kind === "decision" || item.kind === "action").map(item => item.text) };
+        if (source.state === "ready") {
+          const points = source.structuredResult.filter(item => item.kind === "decision").map(item => item.text);
+          const todos: { id: string; title: string }[] = [];
+          for (const item of source.structuredResult) {
+            if (item.kind !== "action" || !item.todo) continue;
+            try {
+              const todo = await registry.execute("todos.item.get", { item: item.todo }, context) as { id: string; title: string; owner: { id: string }; assignedTo?: { id: string }; state: string };
+              if ((todo.assignedTo?.id ?? todo.owner.id) === context.actor.id && (todo.state === "pending" || todo.state === "open")) todos.push({ id: todo.id, title: todo.title });
+            } catch (error) {
+              if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled"].includes(error.code)) throw error;
+            }
+          }
+          minutes = { recording: entry.minutes.recording, points, ...(todos.length && { todos }) };
+        }
       } catch (error) {
         if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled", "unavailable", "conflict"].includes(error.code)) throw error;
       }

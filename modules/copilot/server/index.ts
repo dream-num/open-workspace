@@ -31,6 +31,7 @@ import { registerFaceImages } from "./face-image.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { mailHistory } from "./mail-history.ts";
 import { secretaryRoutines } from "./secretary.ts";
+import { sharedMeetingMinutes } from "./shared-minutes.ts";
 import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { CALLS } from "@open-workspace/server-core/calls";
@@ -276,6 +277,7 @@ export const copilot: ServerModule = {
     services.provide(AGENT_RUNS, createMentionRuns(runs));
     work.attach(runs);
     work.define();
+    sharedMeetingMinutes({ work, registry, repository, events, tasks, time, localize: services.find(LOCALIZATION)?.resolve });
     const secretary = secretaryRoutines({ registry, repository, work, tasks, documents: services.find(DOCUMENTS), events, time });
     const meetingPrep = meetingPreparation({ registry, repository, configuration, work, tasks, documents: services.find(DOCUMENTS), events, time, origin: config.url, localize: services.find(LOCALIZATION)?.resolve });
     // With flows (WA4): deciding when a flow runs, a flow's step, proposing flows, approvals by rule.

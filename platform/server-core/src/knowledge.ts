@@ -1,15 +1,23 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
-/** The producer can expand a folder change to its descendants or a bulk deletion to every removed file. */
+export interface ExtractionPoint { kind: "Decision" | "ActionItem"; assignee?: { id: string; anchor?: PassageAnchor } }
+
+/** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
+  /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
+  read(resource: ResourceRef): Promise<(PassageSnapshot & { extraction?: {
+    subject: { type: string; resource: ResourceRef };
+    points: ReadonlyMap<string, ExtractionPoint>;
+  } }) | undefined>;
   events: readonly string[];
   /** Supported containers and their containing places. Checks only identifiers, never opening their content. */
   indexingPlace?: { type: string; ancestors(place: ResourceRef): Promise<ResourceRef[] | undefined> };
+  /** A container change can affect descendants, and a bulk deletion can affect several resources. */
   affected(event: EventEnvelope): Promise<ResourceRef[]>;
   /** Enumerates pre-existing resources when indexing starts or a place is enabled again. */
   existing(workspace: string, after: string | undefined, limit: number): Promise<{ resources: ResourceRef[]; nextCursor?: string }>;

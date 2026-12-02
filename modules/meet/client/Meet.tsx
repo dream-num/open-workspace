@@ -37,10 +37,10 @@ export default function Meet(props: AppPageProps & { phone?: boolean }) {
   const factor = useFormFactor();
   const phone = props.phone ?? factor === "mobile";
   // `?answer=1` follows the call's id when the person accepted it from the ringing card.
-  const [first, second, third] = partsOf(props.route.split("?")[0]);
+  const [first, second, third, revision, evidence] = partsOf(props.route.split("?")[0]);
   const code = first ? meetingCodeOf(first) : undefined;
   let page;
-  if (first === "minutes" && second && third && /^\d+$/.test(third)) page = <MinutesSource key={second + "/" + third} summary={second} item={Number(third)}/>;
+  if (first === "minutes" && second && third && /^\d+$/.test(third)) page = <MinutesSource key={[second, third, revision, evidence].join("/")} summary={second} item={Number(third)} revision={revision === undefined ? undefined : Number(revision)} evidence={evidence === undefined ? undefined : Number(evidence)}/>;
   else if (first === "call" && second) page = <Room key={second} kind="call" id={second} answer={new URLSearchParams(location.hash.split("?")[1] ?? "").get("answer") === "1"} phone={phone}/>;
   else if (code && first !== "calls") page = <Room key={code} kind="meeting" id={code} phone={phone}/>;
   else page = <Home key={session} tab={first === "calls" ? "calls" : "meetings"} phone={phone} app={props.app}/>;

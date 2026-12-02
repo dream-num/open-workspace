@@ -217,7 +217,7 @@ export default {
   "meet.minutes.evidenceGranted": "Meeting evidence shared with {name}.",
   "meet.minutes.evidenceRemoved": "Direct viewer access removed for {name}.",
   "meet.minutes.tasksProposed": "{count, plural, one {# action processed.} other {# actions processed.}}",
-  "meet.minutes.unavailable": "This meeting action is unavailable.",
+  "meet.minutes.unavailable": "This cited meeting item is unavailable.",
   "meet.minutes.download": "Download Markdown",
   "meet.minutes.title": "Meeting minutes",
   "meet.minutes.destination": "Your workspace’s text model will receive the transcript passages to draft these minutes.",

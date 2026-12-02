@@ -42,14 +42,24 @@ async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean,
 const settled = (ms = 700) => new Promise((resolve) => setTimeout(resolve, ms));
 const plain = (text: string | undefined) => (text ?? "").replace(/[  ]/g, " ").replace(/\b0(\d:)/g, "$1");
 
-async function workspace(context: TestContext, database: "sqlite" | "postgres") {
+async function workspace(context: TestContext, database: "sqlite" | "postgres", calls = false) {
   await reset();
+  const chat: Record<string, string> = {};
+  if (calls) {
+    const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
+    const key = "native-call-matrix-fixture";
+    const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+    const port = await matrix.listen(0);
+    context.after(() => matrix.close());
+    Object.assign(chat, { WORKSPACE_CHAT_MATRIX_URL: `http://127.0.0.1:${port}`, WORKSPACE_CHAT_MATRIX_JWT_KEY: key });
+  }
   const pg = database === "postgres" ? await startTestPostgres() : undefined;
   let server: Awaited<ReturnType<typeof accountsServer>>;
   try {
     server = await accountsServer(context, {
-      WORKSPACE_MODULES: "files,drive,admin,authorization,organization,localization,notifications,notificationsfixture",
+      WORKSPACE_MODULES: "files,drive,admin,authorization,organization,localization,notifications,notificationsfixture" + (calls ? ",rtc,chat" : ""),
       WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
+      ...chat,
       ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     });
   } catch (error) {
@@ -180,6 +190,82 @@ test(database + ": a person's notifications over HTTP and MCP: read, unread, rem
   assert.equal((await pushes()).length, 1);
 });
 
+test(database + ": real Chat calls reach iOS, Android and OEM push workers and stop on answer or cancellation (RAT-31)", async context => {
+  const { person, app, ok, hedy, capability, database: store } = await workspace(context, database, true);
+  const bob = await person("bob", "member"), ada = await person("ada", "member");
+  const native = (await app("Bob's native client", bob)).headers;
+  assert.equal((await capability("notifications.gateway.check", {}, bob)).status, 403);
+  assert.deepEqual(await ok("notifications.gateway.check", {}, hedy), { state: "ready" });
+  const mainland = { service: "apns", token: "mainland-iphone-token", appId: iphone.appId, name: "Mainland iPhone" };
+  const variants = ["fcm", "huawei", "honor", "xiaomi", "oppo", "vivo"].map(service => ({
+    service, token: service + "-native-device", appId: "org.example.workspace", name: service,
+  }));
+  for (const device of [iphone, mainland, ...variants]) await ok("notifications.device.register", device, native);
+  const room = await ok<{ id: string }>("chat.conversation.create", { kind: "direct", people: ["bob"] }, ada);
+  for (const ending of ["answer", "cancel"]) {
+    const gateway = ending === "cancel";
+    if (gateway) await ok("admin.setting.change", { key: "notifications.oemCalls.enabled", value: true, expectedVersion: 0 }, hedy);
+    assert.deepEqual((await ok<{ manufacturerCalls: object }>("notifications.status.get", {}, native)).manufacturerCalls, { enabled: gateway, configured: true });
+    const { call } = await ok<{ call: { id: string } }>("chat.call.start", { conversation: room.id }, ada);
+    const current = async () => (await ok<{ invitations: { call: string }[] }>("rtc.call.ringing", {}, native)).invitations.map(item => item.call);
+    assert.deepEqual(await current(), [call.id]);
+    const forCall = (state: string) => async () => (await pushes()).filter(push => push.payload.call?.id === call.id && push.payload.call.state === state);
+    const rings = await until(forCall("ringing"), items => items.length >= 8);
+    assert.deepEqual(rings.map(push => push.token).sort(), [iphone.voipToken, mainland.token, ...variants.map(device => device.token)].sort());
+    assert.equal(rings.filter(push => push.type === "manufacturer-call").length, gateway ? 5 : 0);
+    assert.ok(rings.every(push => push.payload.call!.expiresAt! > Date.now()));
+    const { incomingCalls } = await import(new URL("../../../docs/protocols/rtc/incoming.mjs", import.meta.url).href);
+    const shown: string[] = [], dismissed: string[] = [];
+    const phone = incomingCalls({ workspace: "default", list: () => ok("rtc.call.ringing", {}, native),
+      show: (ring: { id: string }) => shown.push(ring.id), end: (id: string) => dismissed.push(id) });
+    context.after(() => phone.close());
+    phone.push(rings[0].payload);
+    phone.push(rings[0].payload);
+    assert.deepEqual(shown, [call.id], "one native call UI per invitation");
+    if (ending === "answer") await ok("rtc.call.answer", { call: call.id, accept: true }, bob);
+    else await ok("rtc.call.leave", { call: call.id }, ada);
+    assert.deepEqual(await current(), [], "any device can reconcile a lost or delayed stop from the workspace");
+    await until(async () => { await phone.refresh(); return dismissed; }, ids => ids.includes(call.id));
+    const stopDevices = gateway ? variants : variants.filter(device => device.service !== "oppo" && device.service !== "vivo");
+    const stops = await until(forCall("stopped"), items => items.length >= 2 + stopDevices.length);
+    assert.deepEqual(stops.map(push => push.token).sort(), [iphone.token, mainland.token, ...stopDevices.map(device => device.token)].sort());
+    assert.equal(stops.filter(push => push.type === "manufacturer-call").length, gateway ? 5 : 0);
+    assert.ok(stops.filter(push => push.service === "apns").every(push => push.type === "background"));
+    assert.equal(stops[0].payload.call?.expiresAt, rings[0].payload.call?.expiresAt);
+    phone.push(stops[0].payload);
+    phone.push(rings[0].payload);
+    assert.deepEqual(shown, [call.id], "a delayed ring cannot restart a finished invitation");
+    if (ending === "answer") await ok("rtc.call.end", { call: call.id }, ada);
+  }
+  await ok("admin.setting.change", { key: "notifications.oemCalls.token", value: "invalid-test-token", expectedVersion: 1 }, hedy);
+  assert.deepEqual(await ok("notifications.gateway.check", {}, hedy), { state: "rejected" });
+  const { call } = await ok<{ call: { id: string } }>("chat.call.start", { conversation: room.id }, ada);
+  const link = `/#/meet/call/${call.id}`;
+  const rows = await until(() => ok<NotificationPage>("notifications.notification.list", {}, bob), page => page.notifications.some(row => row.link === link));
+  const notification = rows.notifications.find(row => row.link === link)!;
+  const deliveries = await until(() => store.notifications.deliveries(notification.id), entries => entries.length === 8);
+  assert.equal(deliveries.filter(entry => entry.state === "failed").length, 5);
+  assert.deepEqual((await pushes()).filter(push => push.payload.call?.id === call.id).map(push => push.service).sort(), ["apns", "apns", "fcm"]);
+  await ok("rtc.call.leave", { call: call.id }, ada);
+});
+
+test(database + ": a push test reports only the caller's safe provider receipts, including rejection", async context => {
+  const { person, app, ok, capability } = await workspace(context, database);
+  const ada = await person("ada", "member"), bob = await person("bob", "member");
+  const native = (await app("Bob's phone", bob)).headers;
+  await ok("notifications.device.register", iphone, native);
+  const bad = { service: "fcm", token: "retired-android-registration", appId: iphone.appId, name: "Old Android" };
+  await ok("notifications.device.register", bad, native);
+  await fetch(`${standIn.url}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: bad.token, responses: [{ gone: true }] }) });
+  const { notification } = await ok<{ notification: string }>("notifications.notification.test", {}, bob);
+  assert.equal((await capability("notifications.status.get", { test: notification }, ada)).status, 404);
+  const read = () => ok<{ test: { service: string; state: string }[] }>("notifications.status.get", { test: notification }, bob);
+  const report = await until(read, current => current.test.every(device => device.state !== "pending"));
+  assert.deepEqual(report.test.map(device => [device.service, device.state]).sort(), [["apns", "accepted"], ["fcm", "gone"]]);
+  assert.ok(!JSON.stringify(report).includes(iphone.token) && !JSON.stringify(report).includes(bad.token));
+});
+
 test(database + ": a call rings on a closed phone through the port and stops when it is answered elsewhere", async (context) => {
   const { person, ok, app } = await workspace(context, database);
   const ada = await person("ada", "member");
@@ -190,7 +276,7 @@ test(database + ": a call rings on a closed phone through the port and stops whe
   assert.deepEqual([ring.type, ring.token, ring.payload.kind, ring.payload.call?.state, ring.payload.call?.caller?.name], ["voip", iphone.voipToken, "call", "ringing", "ada"]);
   await ok("notificationsfixture.call.ring", { users: ["bob"], call: "call-1", stop: true }, ada);
   const stop = (await until(pushes, (received) => received.length >= 2))[1];
-  assert.deepEqual([stop.type, stop.payload.call?.state], ["voip", "stopped"]);
+  assert.deepEqual([stop.type, stop.token, stop.payload.call?.state], ["background", iphone.token, "stopped"]);
   assert.equal((await ok<NotificationPage>("notifications.notification.list", {}, bob)).notifications.length, 0);
 });
 

@@ -1,5 +1,5 @@
 import {
-  SIGNALING_PROTOCOL, SIGNALING_ROUTE, SIGNALING_VERSION,
+  SIGNALING_ROUTE, signalingProtocols, signalingVersionOf,
   type SignalingError, type SignalingEvent, type SignalingMethod, type SignalingPayloads, type SignalingServerMessage,
 } from "@open-workspace/core/call-signaling";
 
@@ -16,6 +16,7 @@ import {
 
 /** What a WebSocket has that this needs: the browser's own, or a test's. */
 export interface SignalingSocket {
+  readonly protocol: string;
   send(text: string): void;
   close(code?: number, reason?: string): void;
   onopen: ((event: unknown) => void) | null;
@@ -49,7 +50,7 @@ export interface SignalingOptions {
   /** How long a request waits for its answer, in milliseconds. */
   timeoutMs?: number;
   /** Opens the socket: the browser's WebSocket at the workspace's own address, unless a test gives another. */
-  socket?(route: string, protocol: string): SignalingSocket;
+  socket?(route: string, protocols: string[]): SignalingSocket;
   /** Makes ids for requests and operations. */
   id?(): string;
 }
@@ -65,13 +66,13 @@ export interface Signaling {
   close(): void;
 }
 
-const browserSocket = (route: string, protocol: string): SignalingSocket =>
-  new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${route}`, [protocol]) as unknown as SignalingSocket;
+const browserSocket = (route: string, protocols: string[]): SignalingSocket =>
+  new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${route}`, protocols) as unknown as SignalingSocket;
 const newId = () => globalThis.crypto.randomUUID();
 
 export function openSignaling(options: SignalingOptions): Signaling {
   const { timeoutMs = 10_000, id = newId } = options;
-  const socket = (options.socket ?? browserSocket)(SIGNALING_ROUTE, SIGNALING_PROTOCOL);
+  const socket = (options.socket ?? browserSocket)(SIGNALING_ROUTE, signalingProtocols.map(entry => entry.protocol));
   const waiting = new Map<string, { resolve(result: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
   let closed = false;
   let ended: SignalingError | undefined;
@@ -94,7 +95,7 @@ export function openSignaling(options: SignalingOptions): Signaling {
   socket.onmessage = (event) => {
     let message: SignalingServerMessage;
     try { message = JSON.parse(String(event.data)) as SignalingServerMessage; } catch { return; }
-    if (!message || typeof message !== "object") return;
+    if (!message || typeof message !== "object" || message.version !== signalingVersionOf(socket.protocol)) return;
     if ("event" in message) {
       if (message.event === "closed") ended = message.error;
       // A message this version does not know is passed over, as the protocol says of additions.
@@ -121,7 +122,7 @@ export function openSignaling(options: SignalingOptions): Signaling {
           reject(new SignalingRefused({ code: "unavailable", message: "The call did not answer in time.", retryable: true }));
         }, timeoutMs);
         waiting.set(requestId, { resolve: resolve as (result: unknown) => void, reject, timer });
-        socket.send(JSON.stringify({ version: SIGNALING_VERSION, requestId, operationId, callId: options.callId, endpointId: options.endpointId, mediaEpoch: signaling.mediaEpoch, method, payload }));
+        socket.send(JSON.stringify({ version: signalingVersionOf(socket.protocol), requestId, operationId, callId: options.callId, endpointId: options.endpointId, mediaEpoch: signaling.mediaEpoch, method, payload }));
       });
     },
     close() {

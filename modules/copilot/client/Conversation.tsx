@@ -21,6 +21,7 @@ import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
 import { Followup } from "./Followup";
 import { HighlightCard } from "./ChatHighlights";
+import { MeetingPreview } from "./MeetingPreview";
 import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { TimeNote } from "./TimeNote";
@@ -372,6 +373,7 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
       {notice.report && <a href={`#/file/${encodeURIComponent(notice.report.id)}`}><UserText>{notice.report.name}</UserText></a>}
       {notice.highlight && <HighlightCard key={notice.highlightRevision} id={notice.id} items={notice.highlight} revision={notice.highlightRevision} outputs={notice.highlightOutputs} refresh={privateThread.refresh}/>}
       {notice.followup && <Followup key={`${notice.id}-${notice.followup.recipients.join(",")}`} notice={notice.id} mail={notice.followup}/>}
+      {notice.preparation && <MeetingPreview preview={notice.preparation}/>}
       {notice.minutes && <>
         {notice.minutes.points.length > 0 && <ul>{notice.minutes.points.map((point, index) => <li key={index}><UserText>{point}</UserText></li>)}</ul>}
         {notice.minutes.todos?.map(todo => <a key={todo.id} href={`#/calendar/tasks/item/${encodeURIComponent(todo.id)}`}><UserText>{todo.title}</UserText></a>)}

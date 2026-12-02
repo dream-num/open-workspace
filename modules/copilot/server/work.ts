@@ -329,7 +329,7 @@ export function createWork(options: WorkOptions) {
     request?: string;
     /** The chain that call was made in, when it is not a run's: the audit names its task by it. */
     chain?: string;
-    notice?: Pick<StoredNotice, "report" | "followup">;
+    notice?: Pick<StoredNotice, "report" | "followup" | "preparation">;
     rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"];
   }, delivery?: { task: string; firstHour: boolean }): Promise<StoredActivity | undefined> {
     const agent = await agentOf(context.workspace, context.actor.id);
@@ -350,7 +350,7 @@ export function createWork(options: WorkOptions) {
       ...(made ?? entry.resource ? { resource: made ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
       ...(entry.request ? { request: entry.request } : {}), ...(entry.chain ? { chain: entry.chain } : {}),
     };
-    const shouldNotify = entry.source.kind !== "conversation" && (entry.outcome === "proposed" || entry.outcome === "done" && entry.effect !== "none") && await conversation.active(context);
+    const shouldNotify = entry.source.kind !== "conversation" && (entry.outcome === "proposed" || entry.outcome === "done" && (entry.effect !== "none" || !!entry.notice?.preparation)) && await conversation.active(context);
     await repository.atomically(async (store) => {
       if (delivery && await store.activity(context.workspace, delivery.task)) return;
       if (delivery?.firstHour && entry.outcome === "proposed") {

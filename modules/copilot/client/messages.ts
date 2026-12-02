@@ -1,5 +1,8 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.work.lightPreparation": "Show up to three points in private Chat and let me choose whether to create a document",
+  "copilot.private.expandPreparation": "Create an editable meeting brief",
+  "copilot.private.openPreparation": "Open the meeting brief",
   "copilot.work.prepareMeetings": "Prepare a private brief 30 minutes before my meetings",
   "copilot.work.preparationDisabled": "An administrator has disabled meeting preparation.",
   "copilot.voiceMessage.play": "Play original voice message",

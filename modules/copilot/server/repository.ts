@@ -99,6 +99,7 @@ export interface DueTodo { item: string; date: PlainDate }
 export interface StoredNotice {
   id: string; at: number; kind: "proposal" | "work"; request?: string; calendarEvent?: string; scheduled?: boolean; sourceRun?: string;
   minutes?: { summary: string; recording: string };
+  preparation?: { event: string; recurrenceId: string; start: string };
   due?: DueTodo;
   report?: string;
   /** Native Chat notification ids only. Zero dismisses this delivery, a future timestamp snoozes it. */

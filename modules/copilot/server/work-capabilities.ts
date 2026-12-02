@@ -43,6 +43,8 @@ const notice: JsonSchema = { type: "object", required: ["id", "kind", "at", "tit
   highlight: { type: "array", items: { type: "object", required: ["author", "excerpt", "route", "reason"], properties: {
     author: { type: "string" }, excerpt: { type: "string" }, route: { type: "string" }, reason: { enum: [...highlightSources] },
   } } },
+  preparation: { type: "object", required: ["event", "recurrenceId", "start", "points"], properties: { event: { type: "string" }, recurrenceId: { type: "string" }, start: { type: "string" }, file: { type: "string" },
+    points: { type: "array", items: { type: "object", required: ["text", "route"], properties: { text: { type: "string" }, route: { type: "string" } } } } } },
   todo: { type: "object", required: ["id", "title"], properties: { id: { type: "string" }, title: { type: "string" } } },
   id: { type: "string" }, kind: { enum: ["proposal", "work"] }, at: { type: "integer" }, title: { type: "string" },
   report: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },

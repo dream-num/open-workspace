@@ -452,7 +452,7 @@ test("WAT-07 prepares a meeting once, thirty minutes before it, only for an opte
     ...meetingPreparation({ registry: w.registry, repository: w.repository, work: w.work, configuration: w.configuration, tasks: w.tasks, time, documents }),
   ]);
   const call = (id: string, input = {}, context = ada) => w.registry.execute("copilot.meetingprep." + id, input, context);
-  assert.deepEqual(await call("settings"), { enabled: false, allowed: true, version: 0 });
+  assert.deepEqual(await call("settings"), { enabled: false, allowed: true, version: 0, lightweight: false, formatVersion: 0 });
   await call("configure", { enabled: true, expectedVersion: 0 });
   await w.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
   const jobs = (await w.waiting()).filter(task => task.kind === "copilot.meeting.prepare");
@@ -467,7 +467,7 @@ test("WAT-07 prepares a meeting once, thirty minutes before it, only for an opte
   assert.deepEqual(await call("get", slot), {}, "removing the invite also removes the event's private link");
   await w.configuration.change("copilot.allowMeetingPreparation", "organization", { organization: "acme" }, { value: false, expectedVersion: 0, actor: "admin" });
   await assert.rejects(call("configure", { enabled: true, expectedVersion: 1 }), /administrator/);
-  assert.deepEqual(await call("configure", { enabled: false, expectedVersion: 1 }), { enabled: false, allowed: false, version: 2 });
+  assert.deepEqual(await call("configure", { enabled: false, expectedVersion: 1 }), { enabled: false, allowed: false, version: 2, lightweight: false, formatVersion: 0 });
 });
 
 test("a burst of events on one source is taken in one wake, and nobody's agent wakes for what it did itself (WSA-057)", async () => {

@@ -16,10 +16,13 @@ import { meetingMaterials, type BriefEvent } from "./meeting-materials.ts";
 import type { CopilotRepository } from "./repository.ts";
 import { QUEUE, type Work } from "./work.ts";
 
+const lightweight = "copilot.lightMeetingPreparation";
 const choice = "copilot.prepareMyMeetings", limit = "copilot.allowMeetingPreparation", job = "copilot.meeting.prepare";
 export const meetingPrepSettings: ServerConfigDefinition[] = [
   { key: choice, version: 1, type: "boolean", default: false, scopes: ["user"], effect: "live", label: "Prepare my meetings",
     description: "Prepare a private, sourced document thirty minutes before a meeting you organize or attend." },
+  { key: lightweight, version: 1, type: "boolean", default: false, scopes: ["user"], effect: "live", label: "Show a short meeting preview",
+    description: "Show up to three sourced points in private Chat before a meeting. Create the editable preparation document only when requested." },
   { key: limit, version: 1, type: "boolean", default: true, scopes: ["organization", "group"], narrows: true, effect: "live", label: "Allow personal meeting preparation",
     description: "Allow employees to turn on private preparation documents for their own calendar meetings." },
 ];
@@ -31,7 +34,8 @@ const version = { type: "integer", minimum: 0 } as const;
 const bool = { type: "boolean" } as const;
 const object = (properties: Record<string, object>, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false } as const);
 const base = { module: "copilot", version: 1, channels: ["http", "mcp", "cli"], leftOut: { automation: "Only an employee can choose personal meeting preparation or open their private event link." }, execution: "inline", openWorld: false } as const;
-const state = object({ enabled: bool, allowed: bool, version });
+const state = object({ enabled: bool, allowed: bool, version, lightweight: bool, formatVersion: version });
+const points = { type: "array", maxItems: 3, items: object({ text: { type: "string" }, route: { type: "string" } }) } as const;
 const slotSchema = object({ event: id, recurrenceId: id, start: instantSchema });
 const keyOf = (context: ExecutionContext, slot: Slot) => "brief-" + createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, slot.event, slot.recurrenceId, Date.parse(slot.start)])).digest("hex");
 
@@ -41,8 +45,8 @@ export function meetingPreparation(options: { registry: Pick<CapabilityRegistry,
   const now = () => epochMilliseconds(time.now());
   async function settings(context: ExecutionContext) {
     const at = placesOf(context.workspace, context.actor.id);
-    const own = await configuration.stored(choice, "user", at);
-    return { enabled: own.value === true, allowed: await configuration.value<boolean>(limit, at) === true, version: own.version };
+    const [own, format, allowed] = await Promise.all([configuration.stored(choice, "user", at), configuration.stored(lightweight, "user", at), configuration.value<boolean>(limit, at)]);
+    return { enabled: own.value === true, allowed: allowed === true, version: own.version, lightweight: format.value === true, formatVersion: format.version };
   }
   function person(context: ExecutionContext) {
     requirePrivateChat(context);
@@ -104,18 +108,24 @@ export function meetingPreparation(options: { registry: Pick<CapabilityRegistry,
   tasks?.define({ kind: job, queue: QUEUE, maxAttempts: 8, description: "Prepare the attendee's private document with current calendar and source access.",
     async run(slot: Slot, run) {
       const { context } = run, key = keyOf(context, slot);
-      if (await repository.activity(context.workspace, key) || now() >= Date.parse(slot.start) || !await active(context)) return;
+      const rule = await active(context);
+      if (await repository.activity(context.workspace, key) || now() >= Date.parse(slot.start) || !rule) return;
       context.localization = await options.localize?.(subjectOf(context)) ?? context.localization;
       const at = now(), opening = nextWorking(await effectiveWorkingHours(registry, context, at, true), at, time, Date.parse(slot.start));
       if (opening === undefined) return;
       if (opening > at) throw new RetryLater("Meeting preparation waits for the employee's working hours.", opening - at);
       const acting = await work.routineActor(context), event = await current(acting, slot);
       if (!event) return;
+      const deliverPreview = () => work.record(context, { capability: "copilot.meetingprep.get", effect: "none", outcome: "done",
+        source: { kind: "event", name: "calendar.event.created", id: slot.event }, notice: { preparation: slot } }, { task: key, firstHour: false });
+      if (rule.lightweight) { await deliverPreview(); return; }
       let file = (run.checkpoint as { file?: string } | undefined)?.file;
       if (!file) {
-        const draft = await meetingMaterials(options, acting, event, slot.start);
+        const { points: _points, ...draft } = await meetingMaterials(options, acting, event, slot.start);
         run.signal.throwIfAborted();
-        if (now() >= Date.parse(slot.start) || !await active(context) || !await current(acting, slot)) return;
+        const latest = await active(context);
+        if (now() >= Date.parse(slot.start) || !latest || !await current(acting, slot)) return;
+        if (latest.lightweight) { await deliverPreview(); return; }
         const made = await registry.execute("office.document.create", draft, { ...acting, idempotencyKey: key }) as { id: string };
         file = made.id;
         await run.saveCheckpoint({ file });
@@ -124,7 +134,49 @@ export function meetingPreparation(options: { registry: Pick<CapabilityRegistry,
         output: { id: file }, resource: { workspace: context.workspace, type: "drive.file", id: file }, source: { kind: "event", name: "calendar.event.created", id: slot.event },
         notice: { report: file } }, { task: key, firstHour: false });
     } });
+  async function preview(context: ExecutionContext, slot: Slot) {
+    const key = keyOf(context, slot);
+    const receipt = await repository.activity(context.workspace, key);
+    if (receipt?.person !== context.actor.id || receipt.capability !== "copilot.meetingprep.get" || !await active(context)) return;
+    const acting = await work.routineActor(context), event = await current(acting, slot);
+    if (!event) return;
+    return { key, acting, event };
+  }
+  async function ownFile(context: ExecutionContext, id?: string) {
+    if (!id) return;
+    const file = await documents?.metadata?.(callerOf(context), id);
+    return file?.mine ? file.id : undefined;
+  }
   return [
+    { definition: { ...base, id: "copilot.meetingprep.format", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "copilot.agent" }], description: "Choose a three-point preview in private Chat or an automatic editable document for your enabled meeting preparation.",
+      input: object({ lightweight: bool, expectedVersion: version }), output: state },
+      async run(input, context) {
+        person(context);
+        await configuration.change(lightweight, "user", placesOf(context.workspace, context.actor.id), { value: input.lightweight === true, expectedVersion: Number(input.expectedVersion), actor: context.actor.id }, context);
+        return settings(context);
+      } },
+    { definition: { ...base, id: "copilot.meetingprep.expand", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["read", "write"] },
+      acts: [{ act: "read", resource: "calendar.event", target: "event" }, { act: "create", resource: "drive.file" }],
+      description: "Expand a current private meeting preview into one editable personal document using sources you and your secretary can still read.", input: slotSchema, output: object({ file: id }) },
+      async run(input, context) {
+        person(context);
+        const slot = input as Slot, ready = await preview(context, slot);
+        if (!ready) throw new WorkspaceError("not_found", "This meeting preview is unavailable.");
+        const receipt = ready.key + "-expanded";
+        const previous = await repository.activity(context.workspace, receipt);
+        if (previous) {
+          const file = await ownFile(context, previous.resource?.id);
+          if (!file) throw new WorkspaceError("not_found", "The previously created document is unavailable.");
+          return { file };
+        }
+        const { points: _points, ...draft } = await meetingMaterials(options, ready.acting, ready.event, slot.start);
+        if (!await current(ready.acting, slot) || !await active(context)) throw new WorkspaceError("conflict", "The meeting changed. Reopen its preparation.");
+        const file = await registry.execute("office.document.create", draft, { ...ready.acting, idempotencyKey: receipt }) as { id: string };
+        await work.record(context, { capability: "office.document.create", effect: "write", outcome: "done", source: { kind: "conversation" },
+          output: file, resource: { workspace: context.workspace, type: "drive.file", id: file.id } }, { task: receipt, firstHour: false });
+        return { file: file.id };
+      } },
     { definition: { ...base, id: "copilot.meetingprep.settings", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: "copilot.agent" }], description: "Read your personal meeting preparation choice, its revision and the effective organization or group limit.", input: object({}), output: state },
       run: (_, context) => { person(context); return settings(context); } },
@@ -140,13 +192,22 @@ export function meetingPreparation(options: { registry: Pick<CapabilityRegistry,
         return settings(context);
       } },
     { definition: { ...base, id: "copilot.meetingprep.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "copilot.agent" }],
-      description: "Open the private preparation document for your own event occurrence, if your agent has prepared it.", input: slotSchema, output: object({ file: id }, []) },
+      description: "Open the private preparation document for your own event occurrence, if your agent has prepared it.", input: slotSchema, output: object({ file: id, points }, []) },
       async run(input, context) {
         person(context);
         const slot = input as Slot, record = await repository.activity(context.workspace, keyOf(context, slot));
-        if (record?.person !== context.actor.id || record.resource?.type !== "drive.file" || !await current(context, slot)) return {};
-        const file = await documents?.metadata?.(callerOf(context), record.resource.id);
-        return file?.mine ? { file: file.id } : {};
+        if (record?.person !== context.actor.id) return {};
+        if (record.resource?.type === "drive.file") {
+          if (!await current(context, slot)) return {};
+          const file = await ownFile(context, record.resource.id);
+          return file ? { file } : {};
+        }
+        const ready = await preview(context, slot);
+        if (!ready) return {};
+        const materials = await meetingMaterials(options, ready.acting, ready.event, slot.start);
+        const expanded = await repository.activity(context.workspace, ready.key + "-expanded");
+        const file = await ownFile(context, expanded?.resource?.id);
+        return { points: materials.points, ...(file && { file }) };
       } },
   ];
 }

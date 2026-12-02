@@ -4,6 +4,10 @@ The copilot module ([modules/copilot](../../modules/copilot/README.md), [design/
 
 Read from Google Drive on 2026-11-20 in a window 1440×747 CSS pixels, light theme, by opening Gemini from the header and asking nothing. Nothing was changed in the account.
 
+## Private meeting previews
+
+In the agent's meeting preparation settings, the employee can choose a short Chat preview. Each point links to its source. A single action creates the editable Smart Doc for this meeting. Reopening the card reads current permissions and the current calendar occurrence.
+
 ## Ask Gemini in Drive
 
 In Drive, the Gemini button at the top right opens a page of its own (`drive.google.com/drive/ai`), not a side panel.

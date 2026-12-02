@@ -106,6 +106,15 @@ export function createConversation(options: {
         if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled", "unavailable", "conflict"].includes(error.code)) throw error;
       }
     }
+    let preparation: AgentNotice["preparation"];
+    if (entry.preparation) {
+      try {
+        const current = await registry.execute("copilot.meetingprep.get", entry.preparation, context) as Pick<NonNullable<AgentNotice["preparation"]>, "points" | "file">;
+        if (current.points?.length) preparation = { ...entry.preparation, ...current };
+      } catch (error) {
+        if (!isWorkspaceError(error) || !["not_found", "forbidden", "not_enabled", "not_configured"].includes(error.code)) throw error;
+      }
+    }
     const report = entry.report && await options.documents?.metadata?.(callerOf(context), entry.report);
     const followup = entry.followup;
     const mail = followup && await currentFollowup(registry, context, followup).catch(error => {
@@ -132,7 +141,7 @@ export function createConversation(options: {
       ...(report && { report: { id: report.id, name: report.name } }),
       ...(followup && mail && { followup: { ...followup, subject: mail.message.subject,
         recipients: mail.recipients, reply: mail.recipients.length ? followup.reply : undefined } }),
-      ...(minutes && { minutes }), ...(todo && { todo }), ...(entry.request ? { request: entry.request } : {}) };
+      ...(minutes && { minutes }), ...(preparation && { preparation }), ...(todo && { todo }), ...(entry.request ? { request: entry.request } : {}) };
   }
 
   async function readableOutput(context: ExecutionContext, format: HighlightFormat, id: string) {

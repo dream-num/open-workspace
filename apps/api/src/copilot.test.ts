@@ -1,6 +1,7 @@
 import { wav } from "./testing-voice-recording.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { device, mediaStandIn, opus, signalingClient, track } from "./rtc-media.testing.ts";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -1584,8 +1585,20 @@ copilotScenario("a meeting employee can review a pending private action on a sec
 copilotScenario("a spoken meeting task belongs to the connected employee and survives a retry once", async (t, db) => {
   const secret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret);
-  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",rtc,meet,automation",
-    WORKSPACE_RTC_GRANT_KEY: secret, WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_WORKER: "embedded" });
+  const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
+  const matrix = createHomeserver({ jwtKey: secret, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+  const matrixPort = await matrix.listen(0);
+  t.after(() => matrix.close());
+  const jmap = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: "admin:" + secret }, stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(async () => { const closed = once(jmap, "exit"); jmap.kill(); await closed; });
+  const [line] = await once(createInterface({ input: jmap.stdout! }), "line") as [string];
+  const mailUrl = /http:\/\/\S+/.exec(line)![0];
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",rtc,meet,automation,chat,mail,knowledge,exchange",
+    WORKSPACE_CHAT_MATRIX_URL: `http://127.0.0.1:${matrixPort}`, WORKSPACE_CHAT_MATRIX_JWT_KEY: secret,
+    WORKSPACE_RTC_GRANT_KEY: secret, WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret,
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
   const admin = await site.person("owner", "owner"), employee = await site.person("employee", "member"), member = await site.person("member", "member");
   await site.database.accounts.addAdministrator("owner@example.com", Date.now());
   await site.database.accounts.claimAdministrator("owner@example.com", "owner");
@@ -1593,8 +1606,23 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   await connect({ capability: (id, input) => cap(id, input, admin) });
   await site.server.app.listen({ port: 0, host: "127.0.0.1" });
   const { port } = site.server.app.server.address() as AddressInfo;
-  const { meeting } = (await cap("meet.meeting.create")).body;
-  const { join } = (await cap("meet.session.join", { code: meeting.code })).body;
+  const ok = async (id: string, input: object = {}, who = employee) => {
+    const result = await cap(id, input, who);
+    assert.equal(result.status, 200, id + ": " + JSON.stringify(result.body));
+    return result.body;
+  };
+  const mailbox = "alice@openworkspace.test";
+  for (const [key, value] of [["mode", "test"], ["url", mailUrl], ["secret", secret]])
+    await ok("admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 }, admin);
+  await ok("mail.admin.binding.set", { user: "employee", address: mailbox, bound: true }, admin);
+  await ok("mail.message.send", { mailbox, to: [mailbox], subject: "Marzipan delivery time", text: "We can deliver on Tuesday." });
+  await ok("office.document.create", { kind: "doc", name: "Marzipan estimates", text: "Marzipan requires blue granite." });
+  await ok("office.document.create", { kind: "doc", name: "Marzipan unshared forecast", text: "Marzipan unshared patent rights." }, member);
+  const direct = await ok("chat.conversation.create", { kind: "direct", people: ["owner"] });
+  await ok("chat.message.send", { conversation: direct.id, text: "Marzipan planning moved to Thursday." });
+  const { meeting } = await ok("meet.meeting.create");
+  const { join } = await ok("meet.session.join", { code: meeting.code });
+  await ok("meet.session.join", { code: meeting.code }, member);
   const task = { call: join.call.id, endpoint: join.endpoint, prompt: "Prepare the budget review.", utterance: randomUUID() };
   const ask = (who = employee, input = task) => cap("copilot.meeting.ask", input, who);
   const early = await ask();
@@ -1663,6 +1691,32 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   assert.ok(requests[0].tools.length >= 128, "the ordinary tool catalog reached the model limit");
   assert.deepEqual(traffic[1].tools.filter(tool => tool.startsWith("automation_")).sort(), ["automation_flow_create", "automation_flow_draft"]);
   assert.ok(JSON.stringify(traffic.find(request => !request.tools.length)?.messages).includes(prompt));
+
+  await t.waitFor(async () => {
+    const indexed = await site.database.knowledge.search({ workspace: "default", words: ["marzipan"], type: "drive.file", limit: 10 });
+    assert.equal(indexed.filter(({ passage }) => passage.anchor.kind === "paragraph").length, 2);
+  });
+  const search = [
+    { name: "drive_file_search", arguments: { query: "Marzipan" }, result: "Marzipan estimates" },
+    { name: "mail_message_search", arguments: { mailbox, subject: "Marzipan" }, result: "Marzipan delivery time" },
+    { name: "chat_message_search", arguments: { query: "Marzipan" }, result: "Marzipan planning moved to Thursday." },
+    { name: "knowledge_search", arguments: { query: "Marzipan" }, result: "Marzipan requires blue granite." },
+  ];
+  await script([{ toolCalls: search.map(({ name, arguments: input }) => ({ name, arguments: input })) }, { text: "找到了相关资料。" }]);
+  const lookup = await ok("copilot.meeting.ask", { ...task, prompt: "请查找我的文件、邮件、聊天记录和知识中与 Marzipan 有关的资料。", utterance: randomUUID() });
+  assert.equal(lookup.session, session);
+  const result = await until({ capability: cap }, lookup.id, ended);
+  assert.equal(result.state, "done");
+  const [offered, answered] = (await asked()).slice(traffic.length);
+  assert.equal(offered.tools.length, 128);
+  assert.deepEqual(search.filter(({ name }) => !offered.tools.includes(name)).map(({ name }) => name), []);
+  assert.deepEqual(result.steps.map((step: { capability: string; outcome: string }) => [step.capability, step.outcome]),
+    search.map(({ name }) => [name.replaceAll("_", "."), "done"]), JSON.stringify(result.steps));
+  const evidence = answered.messages.filter(message => message.role === "tool").map(message => String(message.content));
+  assert.equal(evidence.length, search.length);
+  search.forEach(({ result }, index) => assert.ok(evidence[index].includes(result), evidence[index]));
+  assert.doesNotMatch(evidence.join(" "), /unshared forecast|unshared patent rights/);
+  assert.equal((await cap("copilot.run.read", { id: lookup.id }, member)).status, 404);
   await cap("copilot.session.remove", { id: session });
   assert.equal((await ask()).status, 409);
   await cap("rtc.call.end", { call: task.call });

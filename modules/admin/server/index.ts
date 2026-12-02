@@ -66,6 +66,7 @@ const settingSchema: JsonSchema = {
     key: { type: "string" }, module: { type: "string" }, label: { type: "string" }, description: { type: "string" }, type: { type: "string" },
     variable: { type: "string" }, scopes: { type: "array", items: { type: "string" } }, effect: { type: "string" }, narrows: { type: "boolean" },
     options: { type: "array", items: { type: "string" } }, minimum: { type: "number" }, maximum: { type: "number" }, default: anything, version: { type: "integer" },
+    repeatInterval: { type: "object", properties: { fallbackMinutes: { type: "string" } }, required: ["fallbackMinutes"] },
     effective: effectiveSchema, own: ownSchema,
   },
 };

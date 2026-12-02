@@ -2,7 +2,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector } from "@open-workspace/knowledge-server/repository";
-import { addFacts, dropFactsIn, dropFactsOf, entityFilters, graphRepository, type Engine } from "./knowledge-graph.ts";
+import { addFacts, dropFactsIn, dropFactsOf, entityFilters, forgetExtractions, graphRepository, type Engine } from "./knowledge-graph.ts";
 
 export type Argument = string | number | null;
 export type Row = Record<string, unknown>;
@@ -83,12 +83,16 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
       // Publication must also advance the epoch: a search can run between begin() and replace().
       await tx.write("UPDATE knowledge_epochs SET generation=generation+1 WHERE workspace_id=$1", [resource.workspace]);
-      const [owner] = await tx.rows("SELECT generation FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+      const [owner] = await tx.rows("SELECT generation,extracted_revision FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
       for (const table of ["knowledge_passages", "knowledge_places"]) await tx.write(`DELETE FROM ${table} WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
       // A resource that left the index takes the facts it was the source of with it; one indexed again keeps them.
       if (!index) await dropFactsOf(tx, resource);
-      await tx.write("UPDATE knowledge_resources SET module=$3 WHERE workspace_id=$1 AND resource_key=$2", [...coordinates, index?.module ?? null]);
+      const extracted = owner.extracted_revision;
+      const retained = extracted != null && extracted === index?.passages[0]?.passage.revision;
+      if (index && extracted != null && !retained) await dropFactsOf(tx, resource, true);
+      await tx.write("UPDATE knowledge_resources SET module=$3, extracted_revision=$4 WHERE workspace_id=$1 AND resource_key=$2",
+        [...coordinates, index?.module ?? null, retained ? String(extracted) : null]);
       if (!index) return true;
       for (const place of new Set(index.places.map(place => validPlace(resource.workspace, place)))) {
         await tx.write("INSERT INTO knowledge_places(workspace_id,resource_key,place) VALUES($1,$2,$3)", [...coordinates, place]);
@@ -103,6 +107,25 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       }
       if (index.facts?.length) await addFacts(tx, resource, index.facts);
       return true;
+    }),
+    forgetExtractions: (workspace, module) => sql.atomically(async tx => {
+      const generation = await tick(tx, workspace);
+      await forgetExtractions(tx, workspace, module, generation);
+    }),
+    async needsExtraction(resource, generation, revision) {
+      const row = await sql.rows("SELECT 1 FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2 AND generation=$3 AND module IS NOT NULL AND (extracted_revision IS NULL OR extracted_revision<>$4)",
+        [resource.workspace, resourceKey(resource), generation, revision]);
+      return row.length > 0;
+    },
+    replaceExtraction: (resource, generation, revision, facts) => sql.atomically(async tx => {
+      const coordinates = [resource.workspace, resourceKey(resource), generation, revision];
+      await tx.write("UPDATE knowledge_epochs SET generation=generation+1 WHERE workspace_id=$1", [resource.workspace]);
+      const claimed = await tx.rows(`UPDATE knowledge_resources SET extracted_revision=$4 WHERE workspace_id=$1 AND resource_key=$2 AND generation=$3
+        AND (extracted_revision IS NULL OR extracted_revision<>$4)
+        AND EXISTS (SELECT 1 FROM knowledge_passages p WHERE p.workspace_id=$1 AND p.resource_key=$2) RETURNING module`, coordinates);
+      if (!claimed.length) return;
+      await dropFactsOf(tx, resource, true);
+      await addFacts(tx, resource, facts);
     }),
     async passage(workspace, id) {
       const [row] = await sql.rows("SELECT passage FROM knowledge_passages WHERE workspace_id=$1 AND id=$2", [workspace, id]);
@@ -129,6 +152,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
         await dropFactsIn(tx, workspace, module, place);
+        await tx.write("UPDATE knowledge_resources SET extracted_revision=NULL WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
       }
       await options?.onChanged(generation);
     }),

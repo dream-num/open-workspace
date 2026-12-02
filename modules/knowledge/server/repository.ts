@@ -6,11 +6,14 @@ import { token } from "@open-workspace/server-core/module";
 export interface PassageVector { connection: string; model: string; values: number[] }
 export interface IndexedPassage { passage: KnowledgePassage; words: string[]; vector?: PassageVector }
 /** An entity of the graph: a resource or a principal, with the ontology type it was stated as. */
-export interface GraphEntity { id: string; type: string; resource?: ResourceRef; principal?: string }
-/** A relation a module's event stated, with its two ends; `module` is the one that declared the fact. */
-export interface GraphFact { id: string; type: string; from: GraphEntity; to: GraphEntity; module: string; origin: "module" }
-/** One source of a relation: the resource it was taken from, and who declared it. */
-export interface GraphSource { resource: ResourceRef; module: string; origin: "module" }
+export interface GraphEntity { id: string; type: string; resource?: ResourceRef; principal?: string; passage?: string; quote?: string }
+export interface ObservationEvidence {
+  passage: Pick<KnowledgePassage, "id" | "anchor" | "revision">;
+  confidence: number;
+}
+type Provenance = { origin: "module" } | { origin: "model"; evidence: ObservationEvidence };
+export type GraphFact = { id: string; type: string; from: GraphEntity; to: GraphEntity; module: string } & Provenance;
+export type GraphSource = { resource: ResourceRef; module: string } & Provenance;
 export interface GraphRelation { id: string; type: string; from: string; to: string; sources: GraphSource[] }
 
 export interface ResourceIndex {
@@ -59,6 +62,10 @@ export interface KnowledgeRepository {
    * nothing else states. A disabled scope must reject repopulation.
    */
   replace(resource: ResourceRef, generation: number, index?: ResourceIndex): Promise<boolean>;
+  /** A worker may publish a model observation only for the current index generation, once per source revision. */
+  needsExtraction(resource: ResourceRef, generation: number, revision: string): Promise<boolean>;
+  replaceExtraction(resource: ResourceRef, generation: number, revision: string, facts: GraphFact[]): Promise<void>;
+  forgetExtractions(workspace: string, module: string): Promise<void>;
   /** Every read is workspace-scoped. The caller checks the returned revisions and permissions before disclosure. */
   passage(workspace: string, id: string): Promise<KnowledgePassage | undefined>;
   /** Candidate scores descend, with passage ID ascending as a stable tie-break. No unfiltered count is returned. */

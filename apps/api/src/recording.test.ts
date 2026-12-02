@@ -429,6 +429,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
     await recorder.fault();
     return done;
   };
+  const recovered = await round("bad-joined-digest");
+  assert.equal(recovered.state, "partial", "a damaged joined object cannot hide the independently verified source");
+  assert.equal(recovered.objects.length, 1);
+  assert.equal(recovered.tracks[0].segments[0].object, recovered.objects[0].name);
+
   const muxFailed = await round("mux-fail");
   assert.equal(muxFailed.state, "partial", "the segments were uploaded and are valid, but no track was joined: not ready");
   assert.equal(muxFailed.transcription, "not_for_partial");
@@ -466,7 +471,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
   assert.equal(slow.state, "ready", "finishing waited in the queue while the recorder worked, and then was whole");
   assert.equal(slow.transcription, "not_configured", "this installation has no transcription consumer");
   const ended = [...await events("recording.recording.partial"), ...await events("recording.recording.failed"), ...await events("recording.recording.ready")];
-  assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "ready", "ready"]);
+  assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "partial", "ready", "ready"]);
   assert.equal(ended.find((event) => (event.data as { state: string }).state === "ready")?.data && (ended.find((event) => (event.data as { state: string }).state === "ready")!.data as { transcription: string }).transcription, "not_configured");
 });
 
@@ -906,6 +911,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an upgrad
     await eventually(() => jobs.get(restricted.id), job => job?.state === "failed", "the worker refuses the revoked grant");
     const denied = await eventually(() => jobs.get(narrowedRow!.task!), job => job?.state === "failed", "the actual worker applies the narrower current grant");
     assert.deepEqual([denied?.error?.code, denied?.error?.message], ["forbidden", "Finishing a recording requires write access."]);
+    await eventually(() => repository.get("default", narrowed.id), row => row?.state === "failed", "a finalizer refused current write access cannot leave the recording saving");
     assert.deepEqual((await repository.get("default", narrowed.id))?.objects, []);
     assert.equal((await repository.get("default", wrongTarget.id))?.task, wrongTarget.task);
     const all = await jobs.list({ workspace: "default", queue: original.queue, limit: 100 });

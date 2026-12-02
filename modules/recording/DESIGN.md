@@ -91,6 +91,10 @@ Google Meet: "Recordings are saved to a "Meet Recordings" folder in the Drive of
 - R6: transcription starts from `recording.recording.ready` or `.partial` where the event says `transcription: "follows"`, reads the audio with `ARTIFACT_PERMISSIONS.job` as the `recorder`'s successor `speech`, and registers `transcription.transcript` with the recording as its source.
 - R9: capacity of the recorder and of exits measured; composed layouts.
 
+Hosts can include cameras and presentations when confirming a recording. Meet and Drive play and download the selected participant source or available segment. Native receivers acknowledge their RTP input only after its sockets open. Across hosts, the trusted media service returns its sender key to the recorder through signed RPC.
+
+If the actor leaves or its grant narrows, the worker can refuse finalization. The failure event and restart reconciliation match the original task to its recording, discard the refused capture and mark it failed. A recorder restart with its private directory intact can finalize its verified segments under the original authority. If a joined object's digest fails, independently verified segments still play on their original timeline.
+
 ## Open
 
 - **How an event holds its meeting.** Google Calendar holds a meeting as the event's conferencing; this workspace's Calendar has none yet, and Meet's schedule is its own. Built: an event holds a meeting when it links it among its attachments (`{ type: "meet.meeting", id }`), as a program gives it to `calendar.event.create`; no page makes that link yet, and Calendar's details show such an attachment by its id. When Calendar adds conferencing, `CALL_EVENTS` is where it reads it instead.
@@ -99,11 +103,8 @@ Google Meet: "Recordings are saved to a "Meet Recordings" folder in the Drive of
 - **An organizer who left.** Google's help does not say. Built: the meeting's current organizer while a member, otherwise whoever started it.
 - **A deleted recording in Drive.** Deleting a filed recording, or its retention, removes its bytes and leaves its Drive file, which then opens to "not available": DOCUMENTS has no way to trash a file. Trashing the Drive file hides the recording from everyone but takes nothing from the store until the recording is deleted.
 - **A recording filed in Drive is read with Drive's checks only.** A transcript (R6) made from it must ask its source through `ARTIFACT_PERMISSIONS`, which follows the file, not the authorization module's `recording.recording` grants, which a filed recording no longer gets.
-- **A recording outlives the one who started it.** The finishing task runs as whoever stopped it, or as whoever started it when the call ended by itself; if they left the organization in between, the task is refused and the recording stays `finalizing`. Who owns a recording then is not settled.
 - **Exits are leased for ten seconds**, renewed every two: ours, not a published default, so that a missed follow or two do not cut a recording. To be measured with R9 and made a setting.
-- **The recorder's readiness** is FFmpeg running for a quarter of a second, not a socket known to be bound (services/recorder).
 - **Playback reads are audited.** Every range a player asks is a check of `ARTIFACT_PERMISSIONS`, which records each in the audit log. Whether reads should be recorded once a session is not settled.
-- **Video playback in Meet.** The meeting's details play the first file of a recording as audio; a `tracks` recording's video tracks are delivered and exported, not yet played there.
 
 ## Settled by the owner
 

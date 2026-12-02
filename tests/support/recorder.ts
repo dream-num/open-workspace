@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
  * from when it was started to when it stopped, and its files are a few bytes named after the track. What a test needs
  * and a real recorder must never do is under `/test/`, unsigned, on the loopback address only:
  *
- * - `POST /test/fault` `{ "fault": "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-address" | "slow-finalize" | "interrupt" }`
+ * - `POST /test/fault` `{ "fault": "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "bad-joined-digest" | "foreign-address" | "slow-finalize" | "interrupt" }`
  *   makes what follows go wrong that way, until `POST /test/fault` `{}`: muxing fails with every segment valid; a
  *   track's second segment is cut off; nothing valid; a file's bytes differ from its manifest; tracks are answered at
  *   an address no deployment allows; finalizing answers `running` twice first; every track reports a segment cut
@@ -28,7 +28,7 @@ const signing = (direction: string, method: string, timestamp: string, nonce: st
   ["open-workspace-recorder-rpc-v1", direction, method, timestamp, nonce, sha256(body)].join("\n");
 const sign = (text: string) => createHmac("sha256", secret).update(text).digest();
 
-type Fault = "retained-windows" | "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "forget";
+type Fault = "retained-windows" | "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "bad-joined-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "forget";
 interface Track { trackId: string; prepareSpeech?: boolean; kind: "audio" | "video"; state: "allocated" | "ready" | "receiving" | "stopped" | "failed"; port: number; firstPacketMs?: number; endMs?: number; rtpParameters?: unknown; srtp: boolean; interrupted: number }
 interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; objects: Map<string, Buffer> }
 
@@ -83,7 +83,9 @@ function finish(session: Session) {
           { index: 1, startMs: middle, endMs: end, state: "interrupted", reason: "Its input stopped." }]
         : [{ index: 0, startMs: start, endMs: end, state: "valid", object: object(`${track.trackId}.0.${extension}`, track.kind, end - start) }];
       if (fault === "mux-fail") return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments, muxError: "FFmpeg could not join the segments." };
-      return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments, output: object(`${track.trackId}.${extension}`, track.kind, end - start) };
+      const output = object(`${track.trackId}.${extension}`, track.kind, end - start);
+      if (fault === "bad-joined-digest") output.sha256 = sha256("a damaged joined file");
+      return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments, output };
     }),
   };
 }

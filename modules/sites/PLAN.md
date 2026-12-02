@@ -10,6 +10,7 @@ Needs: W5, W6.
 2. The bridge with its checks
 3. Drafts from programs: `sites.project.updateFiles` based on a version, with conflicts, previews and proposals; the command line's `sites push` and `publish`
 4. The draft's editors, publishers and viewers in the Share dialog; publishing and restoring; `sites.programsPublish`
+5. Insert pictures and videos from Drive. Review the audience and media revisions on publication; reject a stale review in the release transaction.
 
 Needs also: W9 for the command line.
 

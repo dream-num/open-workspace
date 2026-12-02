@@ -94,6 +94,8 @@
 .ss-share h3, .ss-publish-dialog h3, .ss-history h3 { margin: 20px 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/24px var(--ow-font-family-display); }
 .ss-error { margin: 8px 0; color: var(--ow-color-error); }
 .ss-note { color: var(--ow-color-on-surface-muted); font-size: 13px; }
+.ss-release-list { margin: 4px 0 12px; padding-inline-start: 20px; max-height: 9em; overflow: auto; overflow-wrap: anywhere; }
+.ss-release-list code { margin-inline-start: 6px; color: var(--ow-color-on-surface-muted); }
 .ss-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 56px; padding: 8px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); }
 .ss-field input { flex: 1; min-width: 160px; border: 0; outline: none; font: inherit; background: transparent; }
 .ss-add-people { position: relative; }

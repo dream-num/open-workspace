@@ -200,14 +200,28 @@ test("an employee pushes media with the signed-in CLI and publishes under the or
     const project = await call<{ id: string; version: number }>(employee, "sites.project.create", { name: "Editorial handbook" });
     made.push(project.id);
     const drawing = "badge.svg";
+    // A 32 by 32 VP8 clip exercises the browser's actual media decoder.
+    const clip = "brief.webm";
+    await writeFile(join(folder, clip), Buffer.from(
+      "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27" +
+      "i1OrhBZUrmtTrIHLTbuMU6uEElTDZ1OsggEc7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+      "AAAVSalmpSrXsYMPQkBNgIxMYXZmNjEuMS4xMDBXQYxMYXZmNjEuMS4xMDAWVK5rzK4BAAAAAAAAQ9eBAXPFiIfZxFpY" +
+      "4Si7nIEAIrWcg3VuZIiBAIaFVl9WUDiDgQEj44OEC+vCAOCUsIEguoEgmoECVbCIVbeBAlW4gQISVMNn1nNzn2PAgGfI" +
+      "mUWjh0VOQ09ERVJEh4xMYXZmNjEuMS4xMDBzc7FjwItjxYiH2cRaWOEou2fIoEWjh0VOQ09ERVJEh5NMYXZjNjEuMy4x" +
+      "MDAgbGlidnB4H0O2dUC+54EAo7aBAACAkAIAnQEqIAAgAABHCIWFiIWEiAICAnWqAgf5Ikwg/vwp0brjHaq/+ysf+lY/" +
+      "9Kx+5QCjo4EAyADxAQAFEKwAGAzQz5DblHABwAD+u4x2f9CjZRMOaSAAo5eBAZAA0QEABRCsABgAHkAv9AAJQIDkQKOV" +
+      "gQJYALEBAAUQrAAYABhYL/QACHAAo6yBAyCAcAIAnQEqIAAgAAQHCIWFiIWEiBWCAnTyxnw5aAD+7HDSr1eZTaRBAA==", "base64"));
     await writeFile(join(folder, drawing), '<svg xmlns="http://www.w3.org/2000/svg" width="17" height="11"><rect width="17" height="11"/></svg>');
     await writeFile(join(folder, "index.html"), "<main><h1>Handbook</h1></main>");
     const push = cli(profile, "sites", "push", folder, "--site", project.id, "--upload");
     expect(await push.ended, push.errors()).toBe(0);
     const draft = await call<{ files: { path: string; driveFile?: string }[] }>(employee, "sites.project.get", { site: project.id });
     const image = draft.files.find((file) => file.path === drawing)?.driveFile;
+    const video = draft.files.find((file) => file.path === clip)?.driveFile;
     expect(image).toBeTruthy();
-    made.push(image!);
+    expect(video).toBeTruthy();
+    made.push(image!, video!);
     await visit(employee, `#/file/${project.id}`);
     await employee.getByRole("button", { name: "Images", exact: true }).click();
     const picker = employee.getByRole("dialog", { name: "Insert image" });
@@ -217,6 +231,20 @@ test("an employee pushes media with the signed-in CLI and publishes under the or
     const frame = employee.locator("iframe.ss-frame").contentFrame();
     await expect(frame.getByRole("img", { name: "Department badge" })).toBeVisible();
     expect(await frame.getByRole("img", { name: "Department badge" }).evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(17);
+    await employee.getByRole("button", { name: "Drive video", exact: true }).click();
+    const videos = employee.getByRole("dialog", { name: "Insert video from Drive" });
+    await videos.getByLabel("Video in Drive").selectOption(video!);
+    await videos.getByLabel("Video description").fill("Department briefing");
+    await videos.getByRole("button", { name: "Insert", exact: true }).click();
+    const player = frame.getByLabel("Department briefing");
+    await expect.poll(() => player.evaluate(el => (el as HTMLVideoElement).videoWidth)).toBe(32);
+    await player.evaluate(async el => { const video = el as HTMLVideoElement; video.muted = true; await video.play(); });
+    await expect.poll(() => player.evaluate(el => (el as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+    await employee.getByRole("button", { name: "Publish", exact: true }).click();
+    const review = employee.getByRole("dialog", { name: "Publish to the web" });
+    await expect(review.getByRole("heading", { name: "Drive media included in this release" })).toBeVisible();
+    await expect(review.getByText(clip, { exact: false })).toBeVisible();
+    await review.getByRole("button", { name: "Cancel", exact: true }).click();
     if (before?.value) await change(false);
     const refused = cli(profile, "sites", "publish", folder);
     expect(await refused.ended).toBe(4);
@@ -224,6 +252,10 @@ test("an employee pushes media with the signed-in CLI and publishes under the or
     await change(true);
     const publish = cli(profile, "sites", "publish", folder);
     expect(await publish.ended, publish.errors()).toBe(0);
+    const published = await call<{ publishedUrl: string }>(employee, "sites.project.get", { site: project.id });
+    await employee.goto(new URL(published.publishedUrl, PAGE).href);
+    const releasedVideo = employee.locator("iframe.ss-frame").contentFrame().getByLabel("Department briefing");
+    await expect.poll(() => releasedVideo.evaluate(el => (el as HTMLVideoElement).videoWidth)).toBe(32);
     const audit = await call<{ actor: { name: string }; delegation?: { name: string }; outcome: string; resource?: { id: string } }[]>(admin,
       "admin.audit.list", { capability: "sites.release.publish" });
     expect(audit.some((entry) => entry.outcome === "done" && entry.actor.name === "Grace Hopper" && entry.delegation?.name === "Open Workspace CLI")).toBe(true);

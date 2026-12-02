@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import {
   accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, rank, settingOf,
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
@@ -502,6 +503,27 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       return [...has].filter(([key, { role }]) => key !== `user:${context.actor.id}` && rank(role) > rank(had.get(key)?.role))
         .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
         .map(([key, { subject, role }]) => ({ subject, role, ...(had.has(key) ? { had: had.get(key)!.role } : {}) }));
+    },
+    async publicationAudience(context, audiences) {
+      const keys = new Set<string>();
+      const visible = new Map<string, Subject>();
+      let inherited = false;
+      for (const resource of audiences) {
+        const { placement, data, decision } = await one(context, resource);
+        const canList = Boolean(decision.role && decision.answers.list_access.allowed);
+        if (!canList) inherited = true;
+        for (const { subject } of (await audienceAt(resource.id, placement, data)).values()) {
+          const key = JSON.stringify(subject.kind === "members" ? ["members"] : [subject.kind, subject.id]);
+          keys.add(key);
+          if (canList) visible.set(key, subject);
+        }
+        if (placement.boundary?.members || placement.boundary?.permitsGrant) {
+          keys.add(JSON.stringify(["boundary", resource.type, placement.boundary.id]));
+          if (!placement.boundary.members) inherited = true;
+        }
+      }
+      return { revision: createHash("sha256").update(JSON.stringify([...keys].sort())).digest("hex"),
+        subjects: [...visible.keys()].sort().map(key => visible.get(key)!), inherited };
     },
     async checkPublication(context, source, audiences) {
       const from = await one(context, source);

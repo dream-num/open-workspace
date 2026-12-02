@@ -43,7 +43,9 @@ test("an employee enables meeting preparation and opens their private document f
 
     await page.goto(server.origin + "/#/agent");
     const lightweight = page.getByRole("checkbox", { name: /Show up to three points in private Chat/ });
-    await lightweight.check();
+    await expect(lightweight).not.toBeChecked();
+    await lightweight.click();
+    await expect(lightweight).toBeChecked();
     await expect.poll(async () => (await call("copilot.meetingprep.settings")).lightweight).toBe(true);
     await call("todos.item.create", { title: "Launch timeline" });
     const shortMeeting = await call("calendar.event.create", { title: "Launch", time: { kind: "instant", start, end }, attachments: [{ type: "meet.meeting", id: meeting.id }] });

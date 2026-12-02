@@ -49,13 +49,13 @@ export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>
       // Nothing the caller may read speaks of it: said without asking a model, which would only guess.
       if (!passages.length) return nothing;
       // Both the model queue and a slow answer may outlive a share, a source revision or the space's agent.
-      const authorize = shared && (async () => {
-        const current = await shared([...new Set(passages.map(p => p.resource.id))]);
+      const authorize = async () => {
+        const current = await shared?.([...new Set(passages.map(p => p.resource.id))]);
         for (const passage of passages) {
-          if (!await current.readable(passage.resource.id) || (await index.get(passage.id, context)).revision !== passage.revision)
+          if (current && !await current.readable(passage.resource.id) || (await index.get(passage.id, context)).revision !== passage.revision)
             throw new WorkspaceError("forbidden", "A source or its audience changed. Ask the question again.");
         }
-      });
+      };
       const result = await models.generate({
         use: knowledgeAnswerUse, output, signal, authorize,
         messages: [
@@ -63,7 +63,7 @@ export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>
           { role: "user", content: JSON.stringify({ question: input.question, passages: passages.map((passage, position) => ({ number: position + 1, text: passage.text })) }) },
         ],
       }, context);
-      await authorize?.();
+      await authorize();
       const said = (result.output ?? {}) as { found?: unknown; answer?: unknown; used?: unknown };
       const used = Array.isArray(said.used) ? [...new Set(said.used.filter((number): number is number => Number.isInteger(number) && number >= 1 && number <= passages.length))] : [];
       if (said.found !== true || typeof said.answer !== "string" || !said.answer.trim() || !used.length) return nothing;

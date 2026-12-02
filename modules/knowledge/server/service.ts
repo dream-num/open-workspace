@@ -22,6 +22,7 @@ export function indexWords(text: string, language: string) {
 
 const keyOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const identityOf = (ref: ResourceRef) => [ref.workspace, ref.type, ref.id, ref.source?.connection, ref.source?.id];
+export const passageId = (resource: ResourceRef, key: string) => keyOf([...identityOf(resource), key]);
 const notFound = () => new WorkspaceError("not_found", "This passage is unavailable.");
 
 interface SharedAnswerScope {
@@ -56,7 +57,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       throw new Error("A knowledge source returned passages for a different resource or organization.");
     }
     const passages: IndexedPassage[] = snapshot.passages.map(({ key, anchor, text, language }) => ({
-      passage: { id: keyOf([...identityOf(resource), key]), resource, anchor, text, language, revision: snapshot.revision, updatedAt: snapshot.updatedAt },
+      passage: { id: passageId(resource, key), resource, anchor, text, language, revision: snapshot.revision, updatedAt: snapshot.updatedAt },
       words: indexWords(text, language),
     }));
     if (models && (await models.available(knowledgeEmbeddingUse, context)).state === "ready") {
@@ -90,6 +91,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages, facts });
     // A later reservation publishes the text, and knows nothing of these facts: they are handed over again.
     if (!published && facts.length) throw new RetryLater("A later change of the source is being indexed.", 250);
+    if (published && snapshot.extraction && passages.length) return { resource, revision: snapshot.revision, generation };
   }
 
   async function visible(context: ExecutionContext, candidates: KnowledgePassage[]) {

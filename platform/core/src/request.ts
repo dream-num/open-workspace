@@ -200,6 +200,13 @@ export function personalReplyPreview(request: Pick<WorkspaceRequest, "kind" | "c
   return typeof text === "string" && text.trim() ? text : null;
 }
 
+/** The exact organizer-approved text for attending employees. A missing review cannot authorize sending. */
+export function meetingHighlightsPreview(request: Pick<WorkspaceRequest, "kind" | "capability" | "input">): string | null | undefined {
+  if (request.kind !== "confirmation" || request.capability !== "copilot.meeting.distribute") return;
+  const input = request.input;
+  return typeof input?.text === "string" && input.text.trim() && Array.isArray(input.recipients) && input.recipients.length ? input.text : null;
+}
+
 /** The most acts one plan holds: a runbook's steps, with room. */
 export const PLAN_ACTS_MAX = 50;
 

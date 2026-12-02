@@ -423,6 +423,8 @@ export default {
   "identity.request.mail.otherRecipients": "Other recipients",
   "identity.request.mail.preview": "Email preview",
   "identity.request.mail.noSubject": "(No subject)",
+  "identity.request.meeting.highlights": "Meeting highlights to send",
+  "identity.request.meeting.unavailable": "The approved text is unavailable. Reopen the minutes to request a current review.",
   "identity.request.mail.body": "Email body",
   "identity.request.mail.empty": "(Empty message)",
   "identity.request.mail.unavailable": "The full email is unavailable. Reload this request. If the preview is still missing, ask the sender to submit it again.",

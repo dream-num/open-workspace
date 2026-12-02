@@ -8,7 +8,7 @@ import { UserText } from "@open-workspace/client-core/text";
 import { requestEvents, requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Layers, MessageSquareText, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
-import { personalReplyPreview } from "./RequestReply.tsx";
+import { meetingHighlightsPreview, personalReplyPreview } from "./RequestReply.tsx";
 import { FactList, RequestPreview } from "./RequestPreview";
 import "./requests.css";
 
@@ -147,7 +147,7 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
 
   const reviewingMail = request?.mayDecide && request.kind === "confirmation" && request.capability === "mail.message.send";
   const mail = reviewingMail ? request.input : undefined;
-  const missingReply = !!request && personalReplyPreview(request) === null;
+  const missingReply = !!request && (personalReplyPreview(request) === null || meetingHighlightsPreview(request) === null);
   return <main className="rq-page"><div className="rq-column">
     <a className="rq-back" href="#/requests"><ArrowLeft size={18}/>{t("identity.request.all")}</a>
     <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>

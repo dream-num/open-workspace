@@ -7,6 +7,7 @@ import { AGENT_RUNS, PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-work
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -33,6 +34,7 @@ import { mailHistory } from "./mail-history.ts";
 import { secretaryRoutines } from "./secretary.ts";
 import { sharedMeetingMinutes } from "./shared-minutes.ts";
 import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
+import { meetingDistribution } from "./meeting-distribution.ts";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
 import { CALLS } from "@open-workspace/server-core/calls";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
@@ -129,7 +131,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -279,6 +281,7 @@ export const copilot: ServerModule = {
     work.define();
     sharedMeetingMinutes({ work, registry, repository, events, tasks, time, localize: services.find(LOCALIZATION)?.resolve });
     const secretary = secretaryRoutines({ registry, repository, work, tasks, documents: services.find(DOCUMENTS), events, time });
+    const distribution = meetingDistribution({ registry, repository, work, notifications, requests, memberships, minutes: () => services.find(MEETING_MINUTES_SOURCE) });
     const meetingPrep = meetingPreparation({ registry, repository, configuration, work, tasks, documents: services.find(DOCUMENTS), events, time, origin: config.url, localize: services.find(LOCALIZATION)?.resolve });
     // With flows (WA4): deciding when a flow runs, a flow's step, proposing flows, approvals by rule.
     const flows = createFlowAgents({ repository, registry, configuration, policy, agents, work, runs, events });
@@ -371,7 +374,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...meetingPrep, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

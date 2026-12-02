@@ -28,6 +28,7 @@ interface ChatParticipant { id: string; name: string }
 interface ChatRoom { kind: string; id: string; name: string; people: ChatParticipant[]; memberCount: number; encrypted?: boolean; mentionableConnectors: ChatParticipant[] }
 
 export const api = {
+  folders: () => callCapability<{ id: string; name: string; kind: string }[]>("drive.file.list", {}),
   calendars: () => callCapability<{ id: string; name: string; access: string }[]>("calendar.calendar.list"),
   mentionSources: () => callCapability<OwnMentionSource[]>(ownMentionCapabilities.list.id),
   chatRooms: () => callCapability<ChatRoom[]>("chat.conversation.list"),

@@ -1,7 +1,7 @@
 import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
-import { chatStarter, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
+import { chatStarter, isReactionEvent, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
@@ -9,6 +9,10 @@ import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import { calendarOffsetOf } from "@open-workspace/automation-contracts/calendar";
+import { readableReaction } from "./chat-starter.ts";
+import { isFolderItemEvent } from "@open-workspace/core/files";
+import type { Documents } from "@open-workspace/server-core/documents";
+import { folderSubscriptions } from "./folder-items.ts";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { currentDeadline } from "./calendar-offsets.ts";
 import { startsOnTable } from "@open-workspace/automation-contracts/tables";
@@ -155,6 +159,7 @@ type Flow = { kind: "next" } | { kind: "exit" } | { kind: "end" } | { kind: "got
 const entryOf = (entry: Record<string, FlowTask>): [string, FlowTask] => { const [name] = Object.keys(entry); return [name, entry[name]]; };
 
 export interface RunnerOptions {
+  documents?: Pick<Documents, "find">;
   repository: AutomationRepository;
   events: Events;
   tasks: Tasks;
@@ -191,7 +196,13 @@ export function startRunner(options: RunnerOptions) {
   const time = options.time ?? createTimeService({ clock: { now: () => instant(now()) } });
   const DAY_LIMIT = 30;
   const sheets = sheetSubscriptions(registry);
-  const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => !isOfficeSource(event.type) || sheets.readable(context, event);
+  const folders = folderSubscriptions(options.documents);
+  const scopedSource = (type: string) => isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type);
+  const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => {
+    if (isReactionEvent(event.type)) return readableReaction(registry, context, event);
+    if (isFolderItemEvent(event.type)) return folders.readable(context, event);
+    return !isOfficeSource(event.type) || sheets.readable(context, event);
+  };
 
   /** The context a run's work is asked for in: as whom it runs. */
   const runContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext => ({
@@ -411,9 +422,9 @@ export function startRunner(options: RunnerOptions) {
       const flowStep = { file: run.flow, ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const offset = trigger?.type === calendarOccurrenceDue.type ? calendarOffsetOf(definition) : undefined;
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
-      const sheetSources = trigger && isOfficeSource(trigger.type) ? [trigger]
+      const scopedSources = trigger && scopedSource(trigger.type) ? [trigger]
         : startsOnAgent(definition) && run.event?.startsWith("judgment:") && Array.isArray(workflowInput)
-        ? (workflowInput as EventEnvelope[]).filter(event => isOfficeSource(event?.type)) : [];
+        ? (workflowInput as EventEnvelope[]).filter(event => scopedSource(event?.type)) : [];
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
@@ -463,14 +474,14 @@ export function startRunner(options: RunnerOptions) {
                 await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
               throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
           }
-          if (personalEvent || offset || (trigger && isSheetRangeEvent(trigger.type))) {
+          if (personalEvent || offset || (trigger && (isSheetRangeEvent(trigger.type) || isFolderItemEvent(trigger.type) || isReactionEvent(trigger.type)))) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
             }
           }
-          for (const source of sheetSources) {
-            if (!await readableEvent(runContext(run), source)) throw new Stop("failed", fail("forbidden", "The source spreadsheet is no longer available to this flow."));
+          for (const source of scopedSources) {
+            if (!await readableEvent(runContext(run), source)) throw new Stop("failed", fail("forbidden", "The source item is no longer available to this flow."));
           }
           if (offset && trigger) {
             const data = trigger.data as { event: string; recurrenceId: string; at: string };
@@ -619,7 +630,7 @@ export function startRunner(options: RunnerOptions) {
         const known = recorded.get(key);
         if (known?.state === "done") {
           const event = Array.isArray(known.output) ? known.output[0] as EventEnvelope | undefined : undefined;
-          if (event && !await readableEvent(runContext(run), event)) throw new Stop("failed", fail("forbidden", "The source spreadsheet is no longer available."));
+          if (event && !await readableEvent(runContext(run), event)) throw new Stop("failed", fail("forbidden", "The source item is no longer available."));
           exported(task, known.output, variables);
           return { kind: "next" };
         }
@@ -642,7 +653,7 @@ export function startRunner(options: RunnerOptions) {
           held = (await repository.waitOf(run.id, key))!;
         }
         if (held.state === "received") {
-          if (!await readableEvent(runContext(run), held.body as EventEnvelope)) throw new Stop("failed", fail("forbidden", "The source spreadsheet is no longer available."));
+          if (!await readableEvent(runContext(run), held.body as EventEnvelope)) throw new Stop("failed", fail("forbidden", "The source item is no longer available."));
           const output = [held.body];
           await done(name, pointer, key, iteration, output);
           exported(task, output, variables);
@@ -855,11 +866,12 @@ export function startRunner(options: RunnerOptions) {
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       const personal = needsPersonalActivation(revision.definition);
       const sheet = sheetWatch(revision.definition);
+      const afterActivation = personal || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type);
       if (personal) {
         if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
           || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;
       }
-      if (personal || sheet) {
+      if (afterActivation) {
         if (!flow.personalActivation) continue;
         position ??= await events.position(event.workspace, event.id);
         if (!position || BigInt(position) <= BigInt(flow.personalActivation)) continue;
@@ -868,7 +880,7 @@ export function startRunner(options: RunnerOptions) {
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
       if (startsOnAgent(revision.definition)) continue;
-      if (isOfficeSource(event.type)) {
+      if (scopedSource(event.type)) {
         if (sheet && !matchesSheet(sheet, event.data as SheetChange)) continue;
         const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
         if (!await readableEvent(reader, event)) continue;
@@ -901,14 +913,14 @@ export function startRunner(options: RunnerOptions) {
         : ruleFlow ? event.id : randomUUID();
       const run: DocumentRun = {
         id: runId, flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
-        ...((personal || sheet) && { personalActivation: flow.personalActivation }), ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }),
+        ...(afterActivation && { personalActivation: flow.personalActivation }), ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }),
         correlationId: event.correlationid, actor: flow.enabledBy, input: addressed ? { goal: addressed.goal } : [event],
       };
       await repository.atomically(async (store) => {
         const active = await store.documentFlow(flow.workspace, flow.id, "share");
         if (!active?.enabled || active.activeRevision !== run.revision || !active.enabledBy ||
             active.enabledBy.id !== run.actor.id || (active.enabledBy.kind ?? "person") !== (run.actor.kind ?? "person")) return;
-        if ((personal || sheet) && !stillPersonal(active, run)) return;
+        if (afterActivation && !stillPersonal(active, run)) return;
         let reason: string | undefined;
         if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";
         else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";

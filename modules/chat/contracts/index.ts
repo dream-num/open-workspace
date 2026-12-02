@@ -433,6 +433,8 @@ export const chatEvents: EventDefinition[] = [
     { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention"] } }),
   conversationEvent("chat.message.transcribed", "A voice message's transcript was made, or could not be. With `ready` the message's text is the transcript: read it with chat.message.get.",
     { conversation, message, thread, state: { type: "string", enum: ["ready", "none", "failed"] } }),
+  ...(["added", "removed"] as const).map(change => conversationEvent("chat.reaction." + change, "A specific emoji reaction was " + change + " on a readable Chat message.",
+    { conversation, message, thread, emoji: id("The exact emoji."), reactor: id("The person whose reaction changed.") })),
   conversationEvent("chat.reaction.changed", "Someone added or took back an emoji reaction to a message.", { conversation, message, thread }),
   conversationEvent("chat.call.changed", "A call started from the conversation was answered or ended: its card in the timeline changed. Read the card with chat.message.get.",
     { conversation, message, call: id("The call, as rtc.call.get reads it."), state: { type: "string", enum: ["active", "ended"] } }),

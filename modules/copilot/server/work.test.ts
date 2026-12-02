@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { EventEnvelope } from "@open-workspace/core/event";
+import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import type { CalendarException } from "@open-workspace/intl/business";
 import { createTimeService, instant } from "@open-workspace/intl/time";
@@ -68,7 +68,7 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; exceptions?: CalendarException[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; exceptions?: CalendarException[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; events?: EventDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
 
 async function world(options: Options = {}) {
   let clock = options.start ?? TUESDAY_10;
@@ -158,6 +158,7 @@ async function world(options: Options = {}) {
   const subscribers: Subscriber[] = [];
   const published: { type: string; data: Record<string, unknown> }[] = [];
   const events = {
+    definitions: () => options.events ?? [],
     subscribe(subscriber: Subscriber) { subscribers.push(subscriber); },
     list: requestEventsBus?.list,
     async publish(_context: ExecutionContext, type: string, data: Record<string, unknown>) {
@@ -295,6 +296,20 @@ test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050
   await world_.work.wake({ person: "ada", reason: "event" }, wakeOf(ada));
   assert.deepEqual(world_.calls, ["copilot.triage", "copilot.autonomous"]);
   assert.deepEqual(await world_.repository.inbox("acme", "ada", 10), [], "what was dealt with is let go");
+});
+
+test("an unconfigured source reader leaves the employee's other work available", async () => {
+  const event = { type: "notes.item.assigned", version: 1, resource: "notes.item", description: "A note was assigned.", data: { type: "object" as const },
+    attention: { people: ["to"], read: { capability: "notes.item.get", argument: "id" } } };
+  const w = await world({ events: [event] });
+  w.registry.register([{ definition: definitionOf(event.attention.read.capability, "none"), availability: () => ({ state: "not_configured", reason: "The notes source is disconnected." }),
+    async run() { assert.fail("Disconnected readers cannot execute"); } }]);
+  const source = { kind: "event" as const, name: event.type, resource: { workspace: "acme", type: event.resource, id: "note" } };
+  await w.repository.addInbox({ workspace: "acme", person: "ada", id: "old-note", at: w.now, source, text: "Previous assignment" });
+  await w.handTask("Prepare my private note");
+  await w.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
+  assert.deepEqual(w.calls, ["copilot.autonomous"]);
+  assert.deepEqual(await w.repository.inbox("acme", "ada", 10), []);
 });
 
 test("a tomorrow reminder follows the employee's local day and working hours and checks the task again on delivery (WAT-03)", async (t) => {
@@ -478,6 +493,8 @@ test("a burst of events on one source is taken in one wake, and nobody's agent w
     data: { attendees: ["ada", "bob"] }, typeversion: 1, workspace: "acme", module: "meet", actorid: "grace", actorkind: "person", requestid: id, correlationid: id, ...change,
   });
   assert.deepEqual(concerned(event("x")), ["ada", "bob"]);
+  const custom = event("plugin", { data: { reviewer: { id: "ada" }, members: ["observer"], watchers: ["ada", "bob"] } });
+  assert.deepEqual(concerned(custom, ["reviewer", "watchers"]), ["ada", "bob"]);
   assert.deepEqual(concerned(event("x", { actorid: "ada" })), ["bob"], "a person's own act does not wake their agent");
   assert.deepEqual(concerned(event("x", { correlationid: "copilot.run:r1" })), [], "nor does what an agent did");
   const ready = event("minutes", { module: "minutes", type: "minutes.summary.ready", actorid: "ada", subject: "summary-1", resourcetype: "minutes.summary", data: { summary: "summary-1", revision: 2, recording: "recording-1" } });

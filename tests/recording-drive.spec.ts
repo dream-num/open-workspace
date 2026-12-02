@@ -34,10 +34,9 @@ async function joinWithMicrophone(host: Page, code: string, participants = 1) {
 async function recordAudio(host: Page, meeting: string) {
   await expect.poll(async () => {
     const { recordings } = await call<{ recordings: RecordingView[] }>(host, "recording.recording.list", { origin: { type: "meet.meeting", id: meeting } });
-    return recordings[0]?.tracks.some(track => track.source === "microphone" && track.state === "receiving");
+    return recordings[0]?.tracks.some(track => track.source === "microphone" && track.state === "receiving" && track.offsetMs !== undefined);
   }, { timeout: 30_000 }).toBe(true);
-  // Give FFmpeg a playable sample of the microphone after its RTP track starts arriving.
-  await host.waitForTimeout(3000);
+  // The signed recorder status has confirmed microphone packets at the muxer.
 }
 
 test("the organizer and an invitee play a filed recording, and an uninvited colleague needs an approved Drive request (R5)", async ({ browser }) => {
@@ -68,9 +67,8 @@ test("the organizer and an invitee play a filed recording, and an uninvited coll
     await host.getByRole("button", { name: "Present", exact: true }).click();
     await expect.poll(async () => {
       const { recordings } = await call<{ recordings: RecordingView[] }>(host, "recording.recording.list", { origin: { type: "meet.meeting", id: meeting.id } });
-      return recordings[0]?.tracks.filter(track => track.state === "receiving").map(track => track.source).sort();
+      return recordings[0]?.tracks.filter(track => track.state === "receiving" && track.offsetMs !== undefined).map(track => track.source).sort();
     }, { timeout: 30_000 }).toEqual(["camera", "microphone", "microphone", "screen"]);
-    await recordAudio(host, meeting.id);
     await panel.getByRole("button", { name: "Stop recording" }).click();
     await host.getByRole("dialog", { name: "Stop recording?" }).getByRole("button", { name: "Stop recording", exact: true }).click();
     await expect(host.locator(".mr-pill")).toHaveCount(0);

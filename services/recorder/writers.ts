@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 const command = promisify(execFile);
 
 /** Native process and the unguessable per-run segment list on its command line. Never stop a process by PID alone. */
-export interface CaptureWriter { pid: number; owner: number; token: string }
+export interface CaptureWriter { pid: number; owner: number; token: string; directory?: string }
 
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; }

@@ -28,9 +28,9 @@ const signing = (direction: string, method: string, timestamp: string, nonce: st
   ["open-workspace-recorder-rpc-v1", direction, method, timestamp, nonce, sha256(body)].join("\n");
 const sign = (text: string) => createHmac("sha256", secret).update(text).digest();
 
-type Fault = "retained-windows" | "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "bad-joined-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "forget";
+type Fault = "retained-windows" | "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "bad-joined-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "status-unavailable" | "forget";
 interface Track { trackId: string; prepareSpeech?: boolean; kind: "audio" | "video"; state: "allocated" | "ready" | "receiving" | "stopped" | "failed"; port: number; firstPacketMs?: number; endMs?: number; rtpParameters?: unknown; srtp: boolean; interrupted: number }
-interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; objects: Map<string, Buffer> }
+interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; missedHeartbeats?: number; objects: Map<string, Buffer> }
 
 // A speech consumer needs a real encoded object; the protocol-only fixtures keep their per-track bytes.
 const sample = process.argv.includes("--opus-sample") ? readFileSync(new URL("./silent-microphone.ogg", import.meta.url)) : undefined;
@@ -124,6 +124,10 @@ const methods: Record<string, (request: Record<string, unknown>) => unknown> = {
   },
   "session.get": (request) => {
     const session = sessionOf(request.recordingId);
+    if (fault === "status-unavailable") {
+      session.missedHeartbeats = (session.missedHeartbeats ?? 0) + 1;
+      throw new Refusal("unavailable", "The recorder cannot answer its status.");
+    }
     if (fault === "interrupt") for (const track of session.tracks.values()) if (track.state === "receiving" && !track.interrupted) track.interrupted = 1;
     return view(session);
   },
@@ -170,7 +174,7 @@ const server = createServer(async (request, response) => {
   if (url.startsWith("/test/")) {
     if (url === "/test/fault") { fault = (JSON.parse(body.toString() || "{}") as { fault?: Fault }).fault; return answer(response, 200, { fault: fault ?? null }); }
     if (url === "/test/forget") { sessions.clear(); return answer(response, 200, { forgotten: true }); }
-    if (url === "/test/sessions") return answer(response, 200, [...sessions.values()].map((session) => ({ ...view(session),
+    if (url === "/test/sessions") return answer(response, 200, [...sessions.values()].map((session) => ({ ...view(session), missedHeartbeats: session.missedHeartbeats,
       tracks: [...session.tracks.values()].map(({ trackId, state, rtpParameters, srtp, port: at }) => ({ trackId, state, rtpParameters, srtp, port: at })) })));
     return answer(response, 404, {});
   }

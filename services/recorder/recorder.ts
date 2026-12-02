@@ -1,11 +1,12 @@
 import type { Writable } from "node:stream";
+import { createInterface } from "node:readline";
 import { fenceWriter, type CaptureWriter } from "./writers.ts";
 import { prepareSpeechWindows } from "./speech-windows.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { recorderObjects } from "./objects.ts";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { MediaRtpCodec, MediaRtpParameters, MediaSrtpParameters } from "@open-workspace/core/media-service";
 import {
   RECORDER_RPC, recorderRpcMethods,
@@ -71,6 +72,7 @@ const segmentPattern = (folder: string, track: string, extension: string) => joi
 
 export function createRecorder(options: RecorderOptions) {
   const now = options.now ?? Date.now;
+  const directory = resolve(options.directory);
   const objectOf = recorderObjects(options.ffprobe);
   const shutdown = new AbortController();
   const prepare = options.prepareSpeechWindows ?? prepareSpeechWindows;
@@ -101,10 +103,10 @@ export function createRecorder(options: RecorderOptions) {
     return session.writing;
   }
   async function restore() {
-    await mkdir(options.directory, { recursive: true, mode: 0o700 });
-    for (const entry of await readdir(options.directory, { withFileTypes: true })) {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!entry.isDirectory() || !ID.test(entry.name)) continue;
-      const folder = join(options.directory, entry.name);
+      const folder = join(directory, entry.name);
       try {
         const saved: ReturnType<typeof snapshot> = JSON.parse(await readFile(join(folder, checkpointName), "utf8"));
         if (saved.version !== 1 || !Number.isFinite(saved.openedAt) || !Number.isFinite(saved.elapsedMs) || !Array.isArray(saved.tracks)) continue;
@@ -116,7 +118,8 @@ export function createRecorder(options: RecorderOptions) {
           for (const run of track.runs) {
             if (!run.ended && run.writer) {
               if (!/^[a-f0-9-]{36}$/.test(run.writer.token)) throw invalid("Invalid capture writer token.");
-              try { await fenceWriter(run.writer, writerList(folder, track.id, run.writer.token), segmentPattern(folder, track.id, container.extension)); }
+              const original = run.writer.directory ?? folder;
+              try { await fenceWriter(run.writer, writerList(original, track.id, run.writer.token), segmentPattern(original, track.id, container.extension)); }
               catch { throw new RecorderRefusal("unavailable", "The previous capture writer could not be safely stopped."); }
             }
           }
@@ -194,10 +197,21 @@ export function createRecorder(options: RecorderOptions) {
     if (track.stopping || session.state !== "open") throw new RecorderRefusal("conflict", "This track stopped.");
     const token = randomUUID();
     const pattern = segmentPattern(session.folder, track.trackId, track.container!.extension);
-    const child = spawn(options.ffmpeg, ["-stdin", "-hide_banner", "-nostats", "-loglevel", "verbose", "-protocol_whitelist", "pipe,udp,rtp,srtp,crypto",
+    const child = spawn(options.ffmpeg, ["-stdin", "-hide_banner", "-nostats", "-loglevel", "verbose", "-stats_period", "0.25", "-progress", "pipe:1", "-protocol_whitelist", "pipe,udp,rtp,srtp,crypto",
+      // SDP already specifies Opus's sample rate and channels. Probe briefly so a short microphone take survives a prompt stop.
+      ...(track.kind === "audio" ? ["-analyzeduration", "100000", "-probesize", "32768"] : []),
       "-f", "sdp", "-i", "pipe:3", "-map", "0", "-c", "copy", "-f", "segment", "-segment_time", String(options.segmentSeconds),
       "-segment_format", track.container!.format, "-segment_start_number", String(startNumber), "-segment_list", writerList(session.folder, track.trackId, token),
-      "-segment_list_type", "csv", "-reset_timestamps", "1", pattern], { stdio: ["pipe", "ignore", "pipe", "pipe"] });
+      "-segment_list_type", "csv", "-reset_timestamps", "1", pattern], { stdio: ["pipe", "pipe", "pipe", "pipe"] });
+    // The muxer reports output time after copying packets, including while a long segment is still buffered.
+    createInterface({ input: child.stdout }).on("line", line => {
+      if (track.firstPacketMs !== undefined || track.stopping || session.state !== "open") return;
+      const us = /^out_time_us=(\d+)$/.exec(line)?.[1];
+      if (!us || Number(us) === 0) return;
+      track.firstPacketMs = Math.max(run.startedMs, Math.round(elapsed(session) - Number(us) / 1000));
+      track.state = "receiving";
+      void checkpoint(session).catch(() => log("A first-packet checkpoint could not be written."));
+    });
     const input = child.stdio[3] as Writable;
     input.on("error", () => {}); // The encoder may exit while its SDP is still waiting for the checkpoint.
     track.process = child;
@@ -222,7 +236,7 @@ export function createRecorder(options: RecorderOptions) {
       });
       child.once("error", () => fail("FFmpeg could not start for this track."));
       if (child.pid) {
-        run.writer = { pid: child.pid, owner: process.pid, token };
+        run.writer = { pid: child.pid, owner: process.pid, token, directory: session.folder };
         // A crash before this write closes the empty input pipe. That child cannot bind or record untracked media.
         void checkpoint(session).then(() => {
           if (track.stopping || session.state !== "open") child.kill("SIGKILL");
@@ -256,23 +270,6 @@ export function createRecorder(options: RecorderOptions) {
       });
     });
   }
-  /** Notices a track's first packet by its first segment's first bytes. */
-  async function watchFirst(session: Session, track: Track) {
-    while (track.firstPacketMs === undefined && session.state === "open" && (track.state === "ready" || track.state === "receiving")) {
-      const files = (await readdir(session.folder).catch(() => [] as string[])).filter((name) => name.startsWith(track.trackId + ".") && /\.\d{6,}\./.test(name));
-      for (const name of files) {
-        const size = (await stat(join(session.folder, name)).catch(() => undefined))?.size ?? 0;
-        if (track.stopping) return;
-        if (size > 0) {
-          track.firstPacketMs = elapsed(session);
-          track.state = "receiving";
-          await checkpoint(session);
-          return;
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-  }
   async function startTrack(session: Session, track: Track, parameters: MediaRtpParameters, srtp?: MediaSrtpParameters) {
     track.sdp = sdpOf(track, parameters, srtp);
     if (track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
@@ -282,8 +279,7 @@ export function createRecorder(options: RecorderOptions) {
       throw error;
     }
     if (track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
-    track.state = "ready";
-    void watchFirst(session, track).catch(() => log("A first-packet checkpoint could not be written."));
+    track.state = track.firstPacketMs === undefined ? "ready" : "receiving";
   }
   function halt(session: Session, track: Track, at: number) {
     if (track.stopping) return track.stopping;
@@ -396,7 +392,7 @@ export function createRecorder(options: RecorderOptions) {
         return view(known);
       }
       if (sessions.size >= options.capacity.sessions) throw new RecorderRefusal("capacity", "This recorder records as many sessions as it may.");
-      const folder = join(options.directory, recordingId);
+      const folder = join(directory, recordingId);
       const session: Session = { recordingId, workspace: String(request.workspace ?? ""), mode: String(request.mode ?? "audio"), openedAt: now(), state: "open", tracks: new Map(), folder };
       sessions.set(recordingId, session);
       try {

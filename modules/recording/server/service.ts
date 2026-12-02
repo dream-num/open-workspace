@@ -366,20 +366,39 @@ export function createRecordings(options: RecordingServiceOptions) {
       if (!outcome) continue;
       await save((fresh) => ({ ...fresh, tracks: fresh.tracks.map((kept) => kept.id === track.id ? { ...kept, ...outcome, ...(outcome.state !== "receiving" ? { endMs: now() - fresh.startedAt! } : {}) } : kept) }));
     }
-    if (exits && current.tracks.some((track) => track.exit && track.state === "receiving")) {
-      await exits.renew(current.workspace, current.call, recorderEndpoint(current.id), media.mediaEpoch, EXIT_LEASE_SECONDS).catch((error) => log(error, "Renewing a recording's exits failed"));
-    }
     // What the recorder says of its tracks: a segment cut short is a mark of its own (RTC-040).
     try {
       const session = await client.call("session.get", { recordingId: current.id });
       if (session.state !== "open") return end(current.workspace, current.id, "The recorder stopped. Its surviving segments are being checked.");
+      const recheck = current.tracks.filter(track => track.state === "receiving" && track.exit && track.checkExit);
+      for (const track of recheck) {
+        try { await exits!.resume(current.workspace, current.call, recorderEndpoint(current.id), track.mediaEpoch, track.exit!); }
+        catch (error) {
+          if (!isWorkspaceError(error) || error.code !== "not_found") throw error;
+          const reason = "The recorder connection was lost and the media exit expired.";
+          await save(fresh => ({ ...fresh, tracks: fresh.tracks.map(kept => kept.id === track.id ? { ...kept, state: "failed", endMs: at, reason } : kept),
+            marks: [...fresh.marks, { atMs: at, kind: "interrupted", track: track.id, epoch: track.mediaEpoch, detail: reason }] }));
+          return end(current.workspace, current.id, reason);
+        }
+      }
+      // An unreachable recorder must not keep receiving media through a workspace-renewed lease.
+      if (exits && current.tracks.some(track => track.exit && track.state === "receiving")) {
+        await exits.renew(current.workspace, current.call, recorderEndpoint(current.id), media.mediaEpoch, EXIT_LEASE_SECONDS).catch((error) => log(error, "Renewing a recording's exits failed"));
+      }
+      const started = new Map(session.tracks.filter(track => track.firstPacketMs !== undefined).map(track => [track.trackId, track.firstPacketMs!]));
       const interrupted = new Map(session.tracks.map((track) => [track.trackId, track.interrupted]));
       const more = current.tracks.filter((track) => (interrupted.get(track.id) ?? 0) > current.marks.filter((mark) => mark.kind === "interrupted" && mark.track === track.id).length)
         .map((track): RecordingMark => ({ atMs: now() - current.startedAt!, kind: "interrupted", track: track.id, epoch: track.mediaEpoch, detail: "The recorder's input stopped; the segment was closed." }));
-      if (more.length || current.state === "starting") await save((fresh) => ({ ...fresh, state: "recording", marks: [...fresh.marks, ...more] }));
+      if (recheck.length || more.length || current.state === "starting" || current.tracks.some(track => started.has(track.id) && started.get(track.id) !== track.offsetMs)) {
+        await save(fresh => ({ ...fresh, state: "recording", marks: [...fresh.marks, ...more],
+          tracks: fresh.tracks.map(track => ({ ...track, checkExit: undefined, ...(started.has(track.id) && { offsetMs: started.get(track.id) }) })) }));
+      }
     } catch (error) {
       if (error instanceof RecorderError && error.code === "not_found") return end(current.workspace, current.id, "The recorder restarted and lost this recording's session.");
-      if (current.state === "starting") await save((fresh) => ({ ...fresh, state: "recording" }));
+      if (current.state === "starting" || current.tracks.some(track => track.exit && track.state === "receiving" && !track.checkExit)) {
+        await save(fresh => ({ ...fresh, state: "recording",
+          tracks: fresh.tracks.map(track => track.exit && track.state === "receiving" ? { ...track, checkExit: true } : track) }));
+      }
     }
   }
 
@@ -402,7 +421,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     await client.call("track.start", { recordingId: recording.id, trackId: track.id, rtpParameters: exit.rtpParameters, ...(exit.sendSrtp && { srtp: exit.sendSrtp }) });
     // Media flows only now, once the recorder listens, so that its first packets are not lost (RTC-038).
     await exits.resume(recording.workspace, recording.call, recorderEndpoint(recording.id), track.mediaEpoch, exit.exit);
-    return { state: "receiving", exit: exit.exit, resumed: true, codec: codecOf(exit.rtpParameters), offsetMs: now() - recording.startedAt! };
+    return { state: "receiving", exit: exit.exit, resumed: true, codec: codecOf(exit.rtpParameters) };
   }
 
   /** Ends capture and hands the recording to the queue (RTC-040): `finalizing`, or `failed` when nothing was captured. */
@@ -588,7 +607,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       const valid = segments.filter((segment) => segment.state === "valid");
       const start = result?.firstPacketMs ?? track.offsetMs ?? 0, finish = track.endMs ?? duration;
       // A track is whole when its one object was kept and checked, and none of its segments was lost.
-      const whole = !!result?.output && object?.name === result.output.name && result.output.playable && segments.every((segment) => segment.state === "valid") && !!segments.length;
+      const whole = track.state !== "failed" && !!result?.output && object?.name === result.output.name && result.output.playable && segments.every((segment) => segment.state === "valid") && !!segments.length;
       if (!whole) complete = false;
       return { ...track, segments, gaps: gapsOf(valid, start, finish), ...(result?.codec ? { codec: result.codec } : {}),
         ...(result?.firstPacketMs !== undefined ? { offsetMs: result.firstPacketMs } : {}), ...(object ? { object: object.name } : {}),
@@ -643,7 +662,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       ...(recording.endedAt ? { endedAt: recording.endedAt } : {}), ...(recording.reason ? { reason: recording.reason } : {}),
       timeline: { startedAt: recording.startedAt ?? recording.requestedAt, ...(recording.durationMs !== undefined ? { durationMs: recording.durationMs } : {}), gaps: recording.gaps },
       encryption: "transport",
-      tracks: recording.tracks.map(({ exit: _exit, exitOperation: _operation, resumed: _resumed, paused: _paused, ...track }): RecordingTrack => track),
+      tracks: recording.tracks.map(({ exit: _exit, exitOperation: _operation, resumed: _resumed, paused: _paused, checkExit: _checkExit, ...track }): RecordingTrack => track),
       marks: recording.marks,
       objects: recording.objects.filter(object => !object.speech).map(({ key: _key, ...object }): RecordingObject => object),
       ...(recording.task ? { task: recording.task } : {}), ...(recording.transcription ? { transcription: recording.transcription } : {}),

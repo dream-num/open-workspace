@@ -69,16 +69,15 @@ for (const [segmentSeconds, shutdown] of [[1, false], [600, false], [600, true]]
   assert.deepEqual((await Promise.all([start(), start()])).map(answer => answer.body.ready), [true, true]);
   assert.equal((await ask("session.get", { recordingId: "rec-1" })).body.tracks[0].segments, 1, "both requests started one FFmpeg process");
 
-  // What an exit sends: Opus over RTP to the address and ports the recorder answered, for three seconds.
-  const sender = spawn(ffmpeg, ["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:a", "libopus", "-ac", "2",
+  // The normal long-segment mode must keep a subsecond microphone take, even if the sender goes quiet before stop.
+  const seconds = segmentSeconds === 600 && !shutdown ? 0.8 : 3;
+  const sender = spawn(ffmpeg, ["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`, "-c:a", "libopus", "-ac", "2",
     "-payload_type", "100", "-ssrc", "1234", "-f", "rtp", `rtp://127.0.0.1:${target.port}?rtcpport=${target.rtcpPort}`], { stdio: "ignore" });
   await new Promise((resolve) => sender.once("exit", resolve));
   await new Promise((resolve) => setTimeout(resolve, 500));
   const session = (await ask("session.get", { recordingId: "rec-1" })).body;
-  if (segmentSeconds === 1) {
-    assert.equal(session.tracks[0].state, "receiving");
-    assert.ok(session.tracks[0].firstPacketMs !== undefined);
-  }
+  assert.equal(session.tracks[0].state, "receiving", "the encoder reports packets even before a long segment is flushed");
+  assert.ok(session.tracks[0].firstPacketMs !== undefined);
   const stop = () => ask("session.stop", { recordingId: "rec-1" });
   const [first, repeated] = await Promise.all([stop(), stop()]);
   assert.equal(first.body.state, "stopped");
@@ -116,7 +115,7 @@ for (const [segmentSeconds, shutdown] of [[1, false], [600, false], [600, true]]
   else assert.equal(track.segments.length, 1, "the last segment is the whole recording");
   assert.ok(track.segments.every((segment) => segment.state === "valid"), JSON.stringify(track.segments));
   assert.ok(track.output?.playable, "the joined track plays");
-  assert.ok(Math.abs(track.output!.durationMs - 3000) <= 100, `duration ${track.output!.durationMs}`);
+  assert.ok(Math.abs(track.output!.durationMs - seconds * 1000) <= 100, `duration ${track.output!.durationMs}`);
   assert.equal((await allocate()).body.target.port, target.port, "the drained port can be reused");
   assert.equal(track.output!.mediaType, "audio/ogg");
   assert.equal(sha256(readFileSync(join(directory, "rec-1", track.output!.name))), track.output!.sha256);
@@ -161,6 +160,29 @@ test("a large encoded window is shortened while retaining its overlap and final 
   assert.deepEqual(prepared.entries.map(window => [window.startMs, window.object.durationMs]), [[0, 31_000], [1000, 61_000]]);
   assert.equal(prepared.durationMs, 62_000);
   assert.equal(readdirSync(directory).some(file => file.endsWith(".pcm")), false);
+});
+
+test("an empty native microphone has no playable output or confirmed first packet (RAT-21)", { skip: !usable && "FFmpeg is not installed" }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "recorder-empty-"));
+  const port = 50000 + 2 * Math.floor(Math.random() * 400);
+  const recorder = createRecorder({ directory, receiveIp: "127.0.0.1", ports: [port, port + 1], segmentSeconds: 600,
+    ffmpeg, ffprobe, capacity: { sessions: 1, tracks: 1 } });
+  t.after(async () => { await recorder.close(); rmSync(directory, { recursive: true, force: true }); });
+  await recorder.handle("session.open", { recordingId: "empty", operationId: "open", workspace: "acme", mode: "audio" });
+  await recorder.handle("track.add", { recordingId: "empty", operationId: "add", trackId: "mic", kind: "audio" });
+  await recorder.handle("track.start", { recordingId: "empty", trackId: "mic", rtpParameters: {
+    codecs: [{ mimeType: "audio/opus", payloadType: 100, clockRate: 48000, channels: 2 }], encodings: [{ ssrc: 1234 }] } });
+  assert.equal((await recorder.handle("session.get", { recordingId: "empty" })).tracks[0].firstPacketMs, undefined);
+  await recorder.handle("session.stop", { recordingId: "empty" });
+  const finish = () => recorder.handle("session.finalize", { recordingId: "empty", operationId: "finish" });
+  let result = await finish();
+  while (result.state === "running") result = await finish();
+  assert.equal(result.state, "done");
+  if (result.state !== "done") return;
+  const [track] = result.manifest.tracks;
+  assert.equal(track.firstPacketMs, undefined);
+  assert.equal(track.output, undefined);
+  assert.equal(track.segments.some(part => part.object?.playable), false);
 });
 
 test("an unavailable encoder never acknowledges a ready receiver or crashes the recorder (RAT-19)", async t => {

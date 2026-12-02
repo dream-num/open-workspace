@@ -1,15 +1,18 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
+
+export interface ExtractionPoint { kind: "Decision" | "ActionItem"; assignee?: { id: string; anchor?: PassageAnchor } }
 
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
   read(resource: ResourceRef): Promise<(PassageSnapshot & { extraction?: {
-    subject: { type: string; resource: ResourceRef }; assignees: ReadonlyMap<string, string>;
+    subject: { type: string; resource: ResourceRef };
+    points: ReadonlyMap<string, ExtractionPoint>;
   } }) | undefined>;
   events: readonly string[];
   /** Supported containers and their containing places. Checks only identifiers, never opening their content. */

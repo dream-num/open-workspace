@@ -3,7 +3,7 @@ import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ArtifactPermissions, MeetingTranscriptSource } from "@open-workspace/server-core/call-permissions";
-import type { IndexedSource } from "@open-workspace/server-core/knowledge";
+import type { ExtractionPoint, IndexedSource } from "@open-workspace/server-core/knowledge";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { MeetingSummaryRecord, MeetingSummaryRepository } from "./repository.ts";
@@ -28,7 +28,7 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
   const revision = (row: MeetingSummaryRecord) => String(row.revision);
   return {
     module: "minutes",
-    events: ["minutes.summary.ready", "minutes.summary.edited", "transcription.transcript.ready", "recording.recording.deleted"],
+    events: ["minutes.summary.ready", "minutes.summary.edited", "transcription.transcript.ready", "transcription.transcript.corrected", "recording.recording.deleted"],
     async affected(event) {
       if (event.type.startsWith("minutes.summary.")) return event.subject ? [ref(event.workspace, event.subject)] : [];
       const data = event.data as { transcript?: string; call?: string };
@@ -57,7 +57,7 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
       const transcript = await current(row, context);
       if (!transcript) return;
       const meeting = { workspace: row.workspace, type: "rtc.call", id: row.call };
-      const assignees = new Map<string, string>();
+      const points = new Map<string, ExtractionPoint>();
       const passages: SourcePassage[] = [];
       const task = await tasks.get(row.task);
       let updatedAt = task?.endedAt ?? task?.createdAt ?? 0;
@@ -65,13 +65,20 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
         const citation = point.evidence[0];
         if (!citation || !point.text.trim()) continue;
         const key = String(item), owner = point.assigneeId ?? point.suggestedOwner?.user;
-        if (point.kind === "action" && owner && !point.ownerCleared) assignees.set(key, owner);
-        if (point.edited) updatedAt = Math.max(updatedAt, point.edited.at);
         const href = "#/meet/minutes/" + encodeURIComponent(row.id) + "/" + item + "/" + row.revision;
-        passages.push({ key, text: point.text, language: transcript.language || "und",
-          anchor: { kind: "minutes", item, revision: row.revision, segmentId: citation.segmentId, startMs: citation.startMs, endMs: citation.endMs, href } });
+        const anchor = (evidence: typeof citation, index = 0) => ({ kind: "minutes" as const, item, revision: row.revision,
+          segmentId: evidence.segmentId, startMs: evidence.startMs, endMs: evidence.endMs, href: index ? href + "/" + index : href });
+        if (point.kind === "decision") points.set(key, { kind: "Decision" });
+        if (point.kind === "action") {
+          const ownerSegment = point.assigneeId ? undefined : point.suggestedOwner?.segmentId;
+          const selected = ownerSegment ? point.evidence.findIndex(e => e.segmentId === ownerSegment) : -1;
+          const assignee = owner && !point.ownerCleared ? { id: owner, anchor: selected > 0 ? anchor(point.evidence[selected], selected) : undefined } : undefined;
+          points.set(key, { kind: "ActionItem", assignee });
+        }
+        if (point.edited) updatedAt = Math.max(updatedAt, point.edited.at);
+        passages.push({ key, text: point.text, language: transcript.language || "und", anchor: anchor(citation) });
       }
-      return { resource, places: [meeting], passages, updatedAt, revision: revision(row), extraction: { subject: { type: "Meeting", resource: meeting }, assignees } };
+      return { resource, places: [meeting], passages, updatedAt, revision: revision(row), extraction: { subject: { type: "Meeting", resource: meeting }, points } };
     },
     async readableRevisions(context, resources) {
       const readable = new Map<string, string | undefined>();

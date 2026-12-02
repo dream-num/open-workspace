@@ -27,13 +27,14 @@ export function meetingExtraction(store: KnowledgeRepository, sources: ReadonlyM
   return async ({ resource, revision, generation }: ExtractionJob, context: ExecutionContext, signal: AbortSignal) => {
     if (context.actor.kind !== "system" || resource.workspace !== context.workspace) throw new WorkspaceError("forbidden", "Extraction requires the workspace index worker.");
     const source = sources.get(resource.type);
-    if (!models || !source || !await enabled(resource.workspace) || !await store.needsExtraction(resource, generation, revision)) return;
+    if (!models || !source || !await enabled(resource.workspace) || await store.extractionGeneration(resource, revision) !== generation) return;
     const snapshot = await source.read(resource), extraction = snapshot?.extraction;
     if (!snapshot || !extraction || snapshot.revision !== revision || extraction.subject.type !== "Meeting" || extraction.subject.resource.workspace !== context.workspace) return;
-    if ((await models.available(knowledgeExtractionUse, context)).state !== "ready") return;
+    const availability = await models.available(knowledgeExtractionUse, context);
+    if (availability.state !== "ready") throw new WorkspaceError("not_configured", availability.reason ?? "The meeting extraction model is unavailable.");
     const authorize = async () => {
       signal.throwIfAborted();
-      if (!await enabled(resource.workspace) || !await store.needsExtraction(resource, generation, revision) ||
+      if (!await enabled(resource.workspace) || await store.extractionGeneration(resource, revision) !== generation ||
         (await source.read(resource))?.revision !== revision || !await store.enabled(resource.workspace, source.module, snapshot.places))
         throw new WorkspaceError("precondition_failed", "The meeting notes or their indexing permission changed.");
     };
@@ -41,25 +42,27 @@ export function meetingExtraction(store: KnowledgeRepository, sources: ReadonlyM
     const facts = new Map<string, GraphFact>();
     try {
       // Batches contain ordinary notes only. The service supplies all ids, links, owners and media positions.
-      for (let offset = 0; offset < snapshot.passages.length; offset += 12) {
-        const batch = snapshot.passages.slice(offset, offset + 12);
+      const candidates = snapshot.passages.filter(point => extraction.points.has(point.key));
+      for (let offset = 0; offset < candidates.length; offset += 12) {
+        const batch = candidates.slice(offset, offset + 12);
         await authorize();
         const result = await models.generate({ use: knowledgeExtractionUse, output, priority: "batch", signal, authorize,
-          messages: [{ role: "system", content: prompt }, { role: "user", content: JSON.stringify(batch.map((point, i) => ({ point: i + 1, text: point.text }))) }] }, context);
+          messages: [{ role: "system", content: prompt }, { role: "user", content: JSON.stringify(batch.map((point, i) => ({ point: i + 1, kind: extraction.points.get(point.key)!.kind, text: point.text }))) }] }, context);
         for (const observation of (result.output as { observations: Observation[] }).observations) {
           const point = batch[observation.point - 1];
           const quote = observation.quote.trim(), kind = observation.kind;
-          if (!point || !quote || !point.text.includes(quote) || !["Decision", "ActionItem"].includes(kind) || !Number.isFinite(observation.confidence)) continue;
-          const passage = { id: passageId(resource, point.key), anchor: point.anchor, revision };
+          const declaration = point && extraction.points.get(point.key);
+          if (!point || !declaration || kind !== declaration.kind || !quote || !point.text.includes(quote) ||
+            !Number.isFinite(observation.confidence) || observation.confidence < 0 || observation.confidence > 1) continue;
+          const passage = { id: passageId(resource, point.key), revision };
           const id = createHash("sha256").update(JSON.stringify(["observation", context.workspace, kind, passage.id, quote])).digest("hex");
           const entity = { id, type: kind, resource, passage: passage.id, quote };
-          const add = (type: string, to: GraphEntity) => {
+          const add = (type: string, to: GraphEntity, anchor = point.anchor) => {
             const id = relationId(context.workspace, type, entity.id, to.id);
-            facts.set(id, { id, type, from: entity, to, module: source.module, origin: "model", evidence: { passage, confidence: observation.confidence } });
+            facts.set(id, { id, type, from: entity, to, module: source.module, origin: "model", evidence: { passage: { ...passage, anchor }, confidence: observation.confidence } });
           };
           add(kind === "Decision" ? "decidedIn" : "followsFrom", meeting);
-          const owner = extraction.assignees.get(point.key);
-          if (kind === "ActionItem" && owner) add("assignedTo", entityOf(context.workspace, "Person", { principal: owner }));
+          if (kind === "ActionItem" && declaration.assignee) add("assignedTo", entityOf(context.workspace, "Person", { principal: declaration.assignee.id }), declaration.assignee.anchor);
         }
       }
       await authorize();

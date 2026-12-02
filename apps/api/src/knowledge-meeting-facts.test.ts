@@ -34,10 +34,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   await ok("models.use.update", { use: "knowledge.answer", expectedVersion: 0, model: { connection, model: "gpt-4.1" }, fallbacks: [] });
   await ok("models.feature.enable", { feature: "knowledge.answers", expectedVersion: 0 });
   const decision = "The budget review moved to noon.";
-  const { recording, script } = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port,
-    [{ kind: "decision", text: decision, segments: ["mic-1:2"], due: null, owner: null }]);
+  const { recording, script, notes: fixtureNotes } = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port,
+    [{ kind: "decision", text: decision, segments: ["mic-1:2"], due: null, owner: null },
+      { kind: "disagreement", text: "A proposal to close the office is still disputed.", segments: ["mic-1:2"], due: null, owner: null }]);
   const { transcript } = await ok("transcription.transcript.create", { recording });
   await t.waitFor(async () => assert.equal((await ok("transcription.transcript.get", { transcript })).state, "ready"), { timeout: 15000 });
+  // This action cites two passages. Only the second one contains the person's name.
+  assert.ok((await fetch("http://127.0.0.1:" + stub.port + "/stub/reset", { method: "POST" })).ok);
+  fixtureNotes.items[0].segments = ["mic-1:2", "mic-1:0"];
+  await script("gpt-4.1", { text: JSON.stringify(fixtureNotes) });
   const { summary } = await ok("minutes.summary.generate", { transcript });
   await t.waitFor(async () => assert.equal((await ok("minutes.summary.get", { summary })).state, "ready"), { timeout: 15000 });
   const notes = await ok("minutes.summary.get", { summary });
@@ -46,14 +51,27 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
     ...phrases.map((quote, i) => ({ point: i + 1, kind: i === 2 ? "Decision" : "ActionItem", quote, confidence: 0.91 })),
     { point: 3, kind: "ActionItem", quote: "Send payroll to the whole organization", confidence: 1 },
     { point: 15, kind: "Decision", quote: decision, confidence: 0.8 },
+    { point: 3, kind: "ActionItem", quote: decision, confidence: 1 },
+    { point: 4, kind: "Decision", quote: "close the office", confidence: 1 },
   ] }) });
   const asks = async () => ((await (await fetch("http://127.0.0.1:" + stub.port + "/stub/requests")).json()) as { model?: string }[]).filter(r => r.model === model);
   const search = async (type: string, query: string, who = ada): Promise<KnowledgeEntity[]> => (await ok("knowledge.entity.search", { type, query }, who)).entities;
   await t.waitFor(async () => assert.equal((await ok("knowledge.search", { module: "minutes", query: "noon" })).passages.length, 1), { timeout: 15000 });
   assert.equal((await asks()).length, 0);
   await respond();
+  gate = async () => {
+    gate = undefined;
+    await ok("admin.setting.change", { key: "knowledge.privateEmbeddings", value: false, expectedVersion: 0 });
+    await t.waitFor(async () => {
+      const jobs = await app.database.work.tasks.list({ workspace: "default", queue: "knowledge.index", limit: 100 });
+      assert.ok(jobs.some(job => job.state === "done" && (job.input as { type?: string; version?: string }).type === "minutes.summary"
+        && (job.input as { version?: string }).version === "privacy:1"));
+    }, { timeout: 15000 });
+  };
   await ok("admin.setting.change", { key: "knowledge.extractMeetings", value: true, expectedVersion: 0 });
   await t.waitFor(async () => assert.equal((await search("Decision", "noon")).length, 1), { timeout: 20000 });
+  assert.equal((await asks()).length, 1);
+  assert.equal((await app.database.work.tasks.list({ workspace: "default", queue: "knowledge.extract", limit: 10 })).length, 1);
   const [decided] = await search("Decision", "noon");
   const [report] = await search("ActionItem", "report");
   const [forecast] = await search("ActionItem", "staffing");
@@ -64,8 +82,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   assert.equal(d.entities[0].type, "Meeting");
   assert.deepEqual(a.relations.map(r => r.type).sort(), ["assignedTo", "followsFrom"]);
   assert.deepEqual(a.entities.filter(e => e.type === "Person").map(e => e.principal), ["bob"]);
+  const ownerAnchor = a.relations.find(r => r.type === "assignedTo")?.sources[0].passage?.anchor;
+  assert.ok(ownerAnchor?.kind === "minutes");
+  assert.deepEqual([ownerAnchor.segmentId, ownerAnchor.href], ["mic-1:0", "#/meet/minutes/" + summary + "/0/" + notes.revision + "/1"]);
   assert.deepEqual((await graph(forecast.id)).relations.map(r => r.type), ["followsFrom"]);
   assert.deepEqual(await search("ActionItem", "noon"), []);
+  assert.deepEqual(await search("Decision", "office"), []);
   const source = d.relations[0].sources[0];
   assert.deepEqual([source.origin, source.confidence, source.resource.id, source.passage?.revision], ["model", 0.91, summary, String(notes.revision)]);
   const passage = await ok("knowledge.passage.get", { id: source.passage!.id });
@@ -109,6 +131,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   await ok("admin.setting.change", { key: "knowledge.extractMeetings", value: false, expectedVersion: 1 });
   assert.deepEqual(await search("Decision", "noon"), []);
   assert.equal((await ok("knowledge.search", { query: "noon", module: "minutes" })).passages.length, 1);
+  const original = await ok("transcription.transcript.get", { transcript });
+  await ok("transcription.transcript.edit", { transcript, expectedRevision: original.revision, segmentId: "mic-1:1", text: "Prepare the revised staffing forecast." });
+  assert.deepEqual((await ok("knowledge.search", { query: "noon", module: "minutes" })).passages, []);
+  await t.waitFor(async () => assert.equal(await app.database.knowledge.passage("default", passage.id), undefined), { timeout: 15000 });
+  await script("gpt-4.1", { text: JSON.stringify(fixtureNotes) });
+  const next = await ok("minutes.summary.generate", { transcript });
+  await t.waitFor(async () => assert.equal((await ok("knowledge.search", { query: "noon", module: "minutes" })).passages[0]?.resource.id, next.summary), { timeout: 15000 });
   await ok("recording.recording.delete", { recording });
   assert.deepEqual((await ok("knowledge.search", { query: "noon", module: "minutes" })).passages, []);
 });

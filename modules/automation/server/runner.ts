@@ -27,6 +27,7 @@ import { requestPage, type RequestRef } from "@open-workspace/core/request";
 import { askFirst, askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import { organizationTaskReviewReason } from "@open-workspace/server-core/service-accounts";
 import { filled, stepInput } from "./engine.ts";
 import { addDuration } from "./durations.ts";
 import type { AutomationRepository, DocumentFlow, DocumentRun, RunActor, RunWait, StepRecord } from "./repository.ts";
@@ -783,7 +784,7 @@ export function startRunner(options: RunnerOptions) {
             if (organizationAction && !run.reviewActivation && (await repository.documentFlow(run.workspace, run.flow))?.service?.reviewActivation)
               throw new WorkspaceError("forbidden", "This service task now requires organization review. Start a new run.");
             const consequential = run.reviewActivation && organizationAction;
-            const authorized = consequential ? askFirst(once, "A human reviewer must approve this organization task.") : once;
+            const authorized = consequential ? askFirst(once, organizationTaskReviewReason) : once;
             output = await registry.execute(parsed.id, input, { ...authorized, ...(preview ? { preview: true as const } : {}) });
           }
           await record({ ...base, state: "done", attempt, startedAt: started, durationMs: now() - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });

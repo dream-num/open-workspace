@@ -130,7 +130,7 @@ test("only an addressed final from the employee's meeting microphone creates a p
     await review.click();
     const request = await approval;
     await expect(request.getByText("Waiting for a decision", { exact: true })).toBeVisible();
-    await request.getByRole("button", { name: "Allow this once", exact: true }).click();
+    await request.getByRole("button", { name: "Approve scheduling", exact: true }).click();
     await expect(request.getByText("Approved", { exact: true })).toBeVisible();
     await request.close();
     await page.bringToFront();

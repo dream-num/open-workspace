@@ -51,9 +51,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": access an
   };
   const drive = (await ok("drive.drive.create", { name: "Sales" })).id;
   await ok("drive.drive.member.add", { id: drive, userId: "grace", role: "manager" });
-  const request = async (name: string, shared = true, role = "editor") => {
+  const request = async (name: string, shared = true, role = "editor", message?: string) => {
     const file = (await ok("drive.folder.create", { name, ...(shared && { folder: drive }) })).id;
-    const asked: WorkspaceRequest = await ok("drive.access.request", { id: file, role }, employee);
+    const asked: WorkspaceRequest = await ok("drive.access.request", { id: file, role, ...(message && { message }) }, employee);
     return { file, asked };
   };
   const grant = async (file: string) => (await ok("drive.access.get", { id: file })).grants.find((entry: { subject: { id?: string } }) => entry.subject.id === "bob");
@@ -80,7 +80,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": access an
     return late;
   };
 
-  const denied = await request("Declined while the other manager was deciding");
+  // Identical words entered by an employee remain their note, even when the app uses those words for system reviews.
+  const note = "A human reviewer must approve this organization task.";
+  const denied = await request("Declined while the other manager was deciding", true, "editor", note);
+  const read = await ok("workspace.request.get", { id: denied.asked.id }, manager);
+  assert.deepEqual([read.message, read.systemMessage], [note, undefined]);
   const late = await afterAdmission(denied.asked.id, async () => {
     assert.equal((await decide(denied.asked.id, "decline")).status, 200);
   });

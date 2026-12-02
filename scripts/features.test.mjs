@@ -105,7 +105,7 @@ test("two independently registered connectors load through a fresh composition w
     write(root, `modules/${id}/server/index.ts`, `export const ${name} = { manifest: { id: "${id}" } };\n`);
   }
   for (const name of ["one", "two"]) {
-    write(root, `connectors/${name}/package.json`, { name: `@x/${name}`, type: "module", exports: { "./provider": "./provider.ts" },
+    write(root, `connectors/${name}/package.json`, { name: `@x/${name}`, type: "module", exports: { "./provider": { require: "./not-selected.cjs", import: "./provider.ts", default: "./fallback.js" } },
       openWorkspace: { server: [{ export: name, from: "./provider", order: 5 }] } });
     write(root, `connectors/${name}/provider.ts`, `export const ${name} = { manifest: { id: "${name}" } };\n`);
   }
@@ -115,4 +115,21 @@ test("two independently registered connectors load through a fresh composition w
   const { installed } = await import(pathToFileURL(join(root, "apps/api/src/modules.ts")).href);
   assert.deepEqual(installed.map(entry => entry.manifest.id), ["identity", "drive", "one", "two"]);
   for (const app of ["api", "web"]) assert.deepEqual(JSON.parse(readFileSync(join(root, `apps/${app}/package.json`), "utf8")).dependencies, {});
+});
+
+test("registration honors client export conditions and refuses invalid public targets", context => {
+  const root = workspace(context);
+  const path = "modules/drive/client/package.json";
+  const manifest = JSON.parse(readFileSync(join(root, path), "utf8"));
+  const selected = complete(loadFeatures(root), []);
+  const client = mode => moduleLists(root, selected, mode).written.find(entry => entry.file === "apps/web/src/apps/modules.ts").text;
+  manifest.exports = { ".": { node: "./server.ts", browser: { development: "./dev.ts", default: "./browser.ts" }, default: "./fallback.ts" } };
+  for (const name of ["dev", "browser"]) write(root, `modules/drive/client/${name}.ts`, "export const drive = {};\n");
+  write(root, path, manifest);
+  assert.match(client("development"), /drive\/client\/dev\.ts/);
+  assert.match(client("production"), /drive\/client\/browser\.ts/);
+  for (const invalid of ["./sub/../public.ts", "././public.ts", "./node_modules/public.ts", "./sub\\\\file.ts", "./%2e%2e/private.ts", "./a%2fb.ts"]) {
+    write(root, path, { ...manifest, exports: { ".": invalid } });
+    assert.equal(moduleLists(root, selected).problems.length, 1, invalid);
+  }
 });

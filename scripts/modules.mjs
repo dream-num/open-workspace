@@ -16,7 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installedFeatures, loadFeatures } from "./features.mjs";
-import { readManifest, workspacePackages } from "./workspace.mjs";
+import { buildMode, contributionSource, readManifest, workspacePackages } from "./workspace.mjs";
 
 const sides = {
   server: { file: "apps/api/src/modules.ts", type: "ServerModule", typeFrom: "@open-workspace/server-core/module", name: "installed",
@@ -58,23 +58,14 @@ function serverLabels(root, selected, entries) {
   ];
 }
 
-/** The exported workspace file a contribution names. A manifest cannot register a sibling's implementation. */
-function contributionSource(dir, manifest, item) {
-  const subpath = item.from ?? ".";
-  const target = typeof manifest.exports === "string" && subpath === "." ? manifest.exports : manifest.exports?.[subpath];
-  if (typeof target !== "string" || !target.startsWith("./") || target.includes("\\\\")) return undefined;
-  const source = posix.join(dir, target);
-  return source.startsWith(dir + "/") ? source : undefined;
-}
-
 /** Only the generated composition entry may import the public file registered for its side. */
 export function registeredImport(file, target, dir, manifest) {
   return Object.entries(sides).some(([side, rules]) => rules.file === file &&
-    manifest.openWorkspace?.[side]?.some(item => contributionSource(dir, manifest, item) === target));
+    manifest.openWorkspace?.[side]?.some(item => ["development", "production"].some(mode => contributionSource(dir, manifest, item, side, mode) === target)));
 }
 
 /** The server, client and Admin registries for one selection; tracked manifests and the lockfile belong to pnpm. */
-export function moduleLists(root, selected) {
+export function moduleLists(root, selected, mode = buildMode()) {
   const problems = [];
   const entries = { server: [], client: [], admin: [] };
   for (const dir of workspacePackages(root)) {
@@ -84,7 +75,7 @@ export function moduleLists(root, selected) {
     for (const side of Object.keys(described)) {
       if (!sides[side]) { problems.push(`${dir}: "openWorkspace" has "${side}", which is not "server", "client" or "admin".`); continue; }
       for (const item of described[side]) {
-        const source = contributionSource(dir, manifest, item);
+        const source = contributionSource(dir, manifest, item, side, mode);
         if (!source) { problems.push(`${dir}: "openWorkspace" names ${item.from ?? "."}, which must export a file in its package.`); continue; }
         if (!/^[A-Za-z_$][\w$]*$/.test(item.export ?? "")) problems.push(`${dir}: "openWorkspace" needs "export", the name of what the package exports.`);
         if (!Number.isFinite(item.order)) problems.push(`${dir}: "openWorkspace" gives ${item.export} no "order".`);

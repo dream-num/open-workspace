@@ -1,7 +1,7 @@
 // The workspace's packages, as pnpm-workspace.yaml lists them: a path, or a pattern with `*` for one directory. A
 // directory without a package.json is not a package yet: a part that has only its plan is skipped, as pnpm skips it.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 export function workspacePatterns(root) {
   const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
@@ -37,3 +37,37 @@ export function workspacePackages(root) {
 }
 
 export const readManifest = (root, dir) => JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8"));
+
+/** Use the first matching export condition in declaration order, as an ESM import does. */
+function exportTarget(value, conditions) {
+  if (typeof value === "string" || value === null) return value;
+  if (Array.isArray(value)) {
+    for (const alternative of value) {
+      const found = exportTarget(alternative, conditions);
+      if (found !== undefined) return found;
+    }
+  } else if (value && typeof value === "object") {
+    for (const [condition, branch] of Object.entries(value)) {
+      if (condition !== "default" && !conditions.includes(condition)) continue;
+      const found = exportTarget(branch, conditions);
+      if (found !== undefined) return found;
+    }
+  }
+}
+
+/** Resolve an ESM contribution's exported implementation for its consuming side. */
+export function contributionSource(dir, manifest, item, side, mode = buildMode()) {
+  const subpath = item.from ?? ".";
+  const exports = manifest.exports;
+  const mapped = exports && typeof exports === "object" && Object.keys(exports).some(key => key.startsWith("."));
+  const value = mapped ? exports[subpath] : subpath === "." ? exports : undefined;
+  const conditions = side === "server" ? ["node", "node-addons", "import", "module-sync"] : ["browser", "module", "import", mode];
+  const target = exportTarget(value, conditions);
+  if (typeof target !== "string" || !target.startsWith("./")) return undefined;
+  let parts;
+  try { parts = target.slice(2).split("/").map(decodeURIComponent); } catch { return undefined; }
+  if (parts.some(part => !part || part === "." || part === ".." || part.toLowerCase() === "node_modules" || /[\\/]/.test(part))) return undefined;
+  return posix.join(dir, target);
+}
+
+export const buildMode = () => process.env.NODE_ENV ?? (process.env.npm_lifecycle_event === "dev" ? "development" : "production");

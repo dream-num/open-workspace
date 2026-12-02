@@ -22,12 +22,17 @@ const summaryInput = object({ summary: id });
 const input = object({ summary: id, expectedRevision: revision, recipients: { type: "array", uniqueItems: true, minItems: 1, items: id }, text: { type: "string", minLength: 1, maxLength: REQUEST_INPUT_MAX } });
 const base = { module: "copilot", version: 1, kind: "command", openWorld: false, execution: "inline", idempotent: true, requires: { scopes: ["read", "write"] } } as const;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const sameRecipients = (left: string[], right: string[]) => left.length === right.length && left.every((person, index) => person === right[index]);
 interface Delivery { summary: string; expectedRevision: number; recipients: string[]; text: string }
 const unavailable = () => new WorkspaceError("conflict", "The meeting, its approved text or its current attendees changed. Review the current distribution.");
 
 export function meetingDistribution(options: { work: Work; registry: CapabilityRegistry; repository: CopilotRepository; memberships?: Memberships; requests?: Requests; notifications?: Notifications; minutes(): MeetingMinutesSource | undefined }): Capability[] {
   const { registry, work, memberships, requests, notifications, repository } = options;
   requests?.registerReviewInput(capability, ({ recipients, text }) => ({ recipients, text }));
+  async function employees(workspace: string, attendees: string[]) {
+    const roles = await memberships?.roles?.(workspace, attendees);
+    return attendees.filter(person => roles?.has(person) && roles.get(person) !== "guest");
+  }
   async function current(context: ExecutionContext, id: string) {
     if (!memberships || !notifications || !requests || !options.minutes()?.withOrganizerExport) return;
     const source = await readForConfirmation(registry, "minutes.summary.get", { summary: id }, context) as MeetingSummary;
@@ -37,22 +42,21 @@ export function meetingDistribution(options: { work: Work; registry: CapabilityR
     if (recording.origin.type !== "meet.meeting") return;
     const attendance = await readForConfirmation(registry, "meet.attendance.get", { meeting: recording.origin.id, call: recording.callId }, context) as AttendanceReport;
     if (attendance.state !== "ready") return;
-    const people = [...new Set(attendance.attendees.map(row => row.user))].filter(person => person !== context.actor.id).sort();
-    const roles = await memberships.roles?.(context.workspace, people);
-    const recipients = people.filter(person => roles?.has(person) && roles.get(person) !== "guest");
+    const attendees = [...new Set(attendance.attendees.map(row => row.user))].filter(person => person !== context.actor.id).sort();
+    const recipients = await employees(context.workspace, attendees);
     if (!recipients.length) return;
     const names = new Map((await memberships.people(context.workspace, recipients)).map(person => [person.id, person.name]));
     const text = source.structuredResult.filter(point => point.kind === "decision" || point.kind === "action").map(point => "• " + point.text).join("\n");
     const delivery: Delivery = { summary: id, expectedRevision: source.revision, recipients, text };
     if (!text || Buffer.byteLength(JSON.stringify(delivery)) > REQUEST_INPUT_MAX) return;
-    return { delivery, confirmation: { shown: { recipients: recipients.map(person => names.has(person) && names.get(person) !== person ? names.get(person) + " (" + person + ")" : person), targetVersion: String(source.revision) },
+    return { delivery, attendees, confirmation: { shown: { recipients: recipients.map(person => names.has(person) && names.get(person) !== person ? names.get(person) + " (" + person + ")" : person), targetVersion: String(source.revision) },
       bound: { summary: id, revision: source.revision, recipients, digest: digest(text), organizer: context.actor.id } } };
   }
   async function checked(context: ExecutionContext, input: Delivery) {
     const source = await current(context, input.summary);
     if (!source || source.delivery.expectedRevision !== input.expectedRevision || source.delivery.text !== input.text ||
-        source.delivery.recipients.length !== input.recipients.length || source.delivery.recipients.some((person, index) => person !== input.recipients[index])) throw unavailable();
-    return source.confirmation;
+        !sameRecipients(source.delivery.recipients, input.recipients)) throw unavailable();
+    return source;
   }
   async function offer(context: ExecutionContext, summary: string) {
     if (await work.idle(context) || !await repository.agent(context.workspace, context.actor.id)) return {};
@@ -81,16 +85,17 @@ export function meetingDistribution(options: { work: Work; registry: CapabilityR
       acts: [{ act: "export", resource: "minutes.summary", target: "summary" }, { act: "notify", resource: "minutes.summary", target: "summary", reaches: ["people"] }],
       description: "Send the exact approved meeting highlights to the currently verified attending employees through native workspace notifications. Requires the organizer's approval. Source access stays unchanged.",
       input, output: object({ recipients: { type: "integer", minimum: 1 } }) },
-      confirmation: (input, context) => checked(context, input as unknown as Delivery),
+      confirmation: async (input, context) => (await checked(context, input as unknown as Delivery)).confirmation,
       async run(input, context) {
         if (!confirmedActOf(context) || !notifications) throw new WorkspaceError("forbidden", "The organizer must approve the named attendees and the message before sending.");
         const delivery = input as unknown as Delivery;
-        holdToConfirmed(context, await checked(context, delivery));
+        const verified = await checked(context, delivery);
+        holdToConfirmed(context, verified.confirmation);
         const source = options.minutes();
         if (!source?.withOrganizerExport) throw unavailable();
         return source.withOrganizerExport(context, delivery.summary, delivery.expectedRevision, async () => {
-          const roles = await memberships?.roles?.(context.workspace, delivery.recipients);
-          if (delivery.recipients.some(person => !roles?.has(person) || roles.get(person) === "guest")) throw unavailable();
+          // A finished call's attendance is fixed. A former guest can become an employee while the organizer is approving.
+          if (!sameRecipients(await employees(context.workspace, verified.attendees), delivery.recipients)) throw unavailable();
           await notifications.notify(context, { recipients: delivery.recipients, app: "copilot", category: "message", key: "meeting-highlights:" + delivery.summary + ":" + delivery.expectedRevision,
             title: { id: "copilot.notify.attendeeHighlights" }, body: { id: "copilot.notify.approvedHighlightsContents", params: { text: delivery.text } } });
           return { recipients: delivery.recipients.length };

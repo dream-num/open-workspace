@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -121,8 +122,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const labelled = (await ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, label: label.id }, grace)).messages;
     assert.deepEqual(labelled.map((message) => [message.subject, message.labels]), [["Kickoff", [label.id]]]);
     const star = { mailbox: BOB, message: inbox[0].id, starred: true };
-    assert.deepEqual(await tool("mail_message_star", star, grace), star);
-    await ok("mail.message.star", star, grace);
+    const publish = events.publish.bind(events);
+    const outage = t.mock.method(events, "publish", async (...args: Parameters<Events["publish"]>) => {
+      const event = await publish(...args);
+      if (args[1] === "mail.message.starred") throw new WorkspaceError("unavailable", "Test outbox interruption.", { retryable: true });
+      return event;
+    });
+    try { assert.equal((await capability("mail.message.star", star, grace)).status, 503); } finally { outage.mock.restore(); }
+    assert.equal((await ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB }, grace)).messages[0].starred, true, "the provider committed before the interruption");
+    assert.equal((await events.list({ workspace: "default", type: "mail.message.starred", limit: 10 })).length, 0);
+    assert.deepEqual(await Promise.all([tool("mail_message_star", star, grace), ok("mail.message.star", star, grace)]), [star, star]);
     assert.equal((await capability("mail.message.star", { ...star, starred: false }, ada)).status, 403);
     assert.equal((await capability("mail.message.star", { ...star, message: "missing" }, grace)).status, 404);
     assert.deepEqual((await ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, label: label.id }, grace)).messages.map(m => [m.starred, m.unread, m.labels]), [[true, true, [label.id]]]);
@@ -189,7 +198,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const reader = await activate(grace), stranger = await activate(ada);
     const runs = (flow: string, actor: Headers) => ok<{ state: string }[]>("automation.run.list", { flow, format: "document" }, actor);
     await ok("mail.message.star", { ...star, starred: false }, grace);
-    await ok("mail.message.star", star, grace);
+    await Promise.all([ok("mail.message.star", star, grace), tool("mail_message_star", star, grace)]);
     await t.waitFor(async () => {
       await events.dispatch();
       await tasks.tick();

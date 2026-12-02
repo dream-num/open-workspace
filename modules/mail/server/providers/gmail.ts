@@ -177,15 +177,15 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: messages, ...(seen ? { removeLabelIds: ["UNREAD"] } : { addLabelIds: ["UNREAD"] }) }),
       });
     },
-    async star(workspace, access, id, starred) {
+    async star(workspace, access, id, change) {
       const path = `/messages/${encodeURIComponent(id)}`;
       const message = await api<GmailMessage>(workspace, access, `${path}?format=minimal&fields=id,labelIds`);
-      if (Boolean(message.labelIds?.includes("STARRED")) === starred) return false;
-      await api(workspace, access, `${path}/modify`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify(starred ? { addLabelIds: ["STARRED"] } : { removeLabelIds: ["STARRED"] }),
+      await change(Boolean(message.labelIds?.includes("STARRED")), async next => {
+        await api(workspace, access, `${path}/modify`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify(next ? { addLabelIds: ["STARRED"] } : { removeLabelIds: ["STARRED"] }),
+        });
       });
-      return true;
     },
     async download(workspace, access, attachment: MailAttachment) {
       const at = attachment.blobId.indexOf("/");

@@ -1,4 +1,5 @@
 import { proofreadingChanges } from "./proofreading.ts";
+import { messageStars } from "./stars.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -171,6 +172,7 @@ export function createMail(deps: {
 }) {
   const { settings, provider, repository } = deps;
   const now = deps.now ?? Date.now;
+  const setMessageStar = messageStars(repository, deps.events, now);
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const fetchRemote = deps.fetchRemote ?? remoteFetcher();
 
@@ -893,10 +895,18 @@ export function createMail(deps: {
 
     async star(context: ExecutionContext, input: { mailbox: string; message: string; starred: boolean }) {
       const { mailbox, access } = await use(context, input.mailbox, "modify");
-      const result = { mailbox: mailbox.address, message: input.message, starred: input.starred };
-      const changed = await able(mailbox, "stars", "star")(context.workspace, access, input.message, input.starred);
-      if (changed) await deps.events?.publish(context, "mail.message.starred", result, { subject: mailbox.address });
-      return result;
+      const scope: string[] = [mailbox.provider];
+      if (mailbox.provider === "imap") {
+        const binding = (await repository.bindings(context.workspace, access.owner)).find(row => row.address === mailbox.address && row.provider === "imap");
+        if (!binding?.server) throw new WorkspaceError("not_found", "The connected IMAP account is no longer available.");
+        scope.push(binding.server.imap.host, String(binding.server.imap.port), binding.server.user);
+      }
+      const star = able(mailbox, "stars", "star");
+      return setMessageStar(context, scope, { ...input, mailbox: mailbox.address }, async change => {
+        const checked = await use(context, input.mailbox, "modify");
+        if (checked.mailbox.provider !== mailbox.provider) throw new WorkspaceError("conflict", "The mailbox provider changed. Reload this mailbox.");
+        await star(context.workspace, checked.access, input.message, change);
+      });
     },
 
     /** A file of a message, checked against the message each time it is read (MAIL-061). */

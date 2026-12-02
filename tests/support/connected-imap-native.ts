@@ -187,7 +187,7 @@ export async function qualifyConnectedImap(t: TestContext, engine: "sqlite" | "p
   assert.equal(flagged.status, 200, flagged.body.message);
   const after = await viaJmap();
   assert.deepEqual([after?.starred, after?.unread], [true, before.unread]);
-  assert.equal(await client.star({ address: bob }, before.id, false), true);
+  await client.star({ address: bob }, before.id, async (current, set) => { assert.equal(current, true); await set(false); });
   const cleared = (await site.capability("mail.thread.get", { mailbox: bob, message: viaImap.id }, owner)).body.messages[0];
   assert.deepEqual([cleared.starred, cleared.unread], [false, before.unread]);
   // IMAP and an independently signed-in JMAP client must agree about the same native Drafts folder.

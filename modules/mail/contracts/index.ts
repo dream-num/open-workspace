@@ -503,6 +503,8 @@ export interface MailProviderState { configured: boolean; ready: boolean; reason
  * A provider. Calls name the organization and the mailbox; whether the caller may use that mailbox is the module's to
  * check before it asks (MAIL-004), so a provider never decides access.
  */
+export type MailStarChange = (starred: boolean, set: (next: boolean) => Promise<void>) => Promise<void>;
+
 export interface MailProvider {
   readonly kind: MailProviderKind;
   readonly abilities: MailAbilities;
@@ -524,8 +526,8 @@ export interface MailProvider {
   thread(workspace: string, mailbox: MailboxAccess, message: string): Promise<MailThread | undefined>;
   /** Marks messages read or unread. */
   mark(workspace: string, mailbox: MailboxAccess, messages: string[], seen: boolean): Promise<void>;
-  /** Sets the flag without changing the other flags. Returns whether the provider flag changed. */
-  star?(workspace: string, mailbox: MailboxAccess, message: string, starred: boolean): Promise<boolean>;
+  /** Read just the flag and offer a setter that preserves all other flags of this message. */
+  star?(workspace: string, mailbox: MailboxAccess, message: string, change: MailStarChange): Promise<void>;
   /** The bytes of a file of a message. */
   download(workspace: string, mailbox: MailboxAccess, attachment: MailAttachment): Promise<Uint8Array>;
   /** Shared mailboxes at the provider (MAIL-024): made, a member added or taken away, and given up. */

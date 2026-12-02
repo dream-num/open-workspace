@@ -345,7 +345,7 @@ export function imapProvider(credentials: MailCredentials) {
         }
       });
     },
-    async star(workspace, access, id, starred) {
+    async star(workspace, access, id, change) {
       const place = placeOf(id);
       return within(workspace, access, async (session) => {
         const flags = async () => {
@@ -356,10 +356,10 @@ export function imapProvider(credentials: MailCredentials) {
           return flags;
         };
         if (await session.select(place.folder) !== place.validity) throw new WorkspaceError("not_found", "The message's folder has changed.");
-        if ((await flags()).includes("\\flagged") === starred) return false;
-        await session.store([place.uid], starred, "\\Flagged");
-        if ((await flags()).includes("\\flagged") !== starred) throw new WorkspaceError("forbidden", "The IMAP server did not change this message's flag.");
-        return true;
+        await change((await flags()).includes("\\flagged"), async next => {
+          await session.store([place.uid], next, "\\Flagged");
+          if ((await flags()).includes("\\flagged") !== next) throw new WorkspaceError("forbidden", "The IMAP server did not change this message's flag.");
+        });
       });
     },
     async download(workspace, access, attachment: MailAttachment) {

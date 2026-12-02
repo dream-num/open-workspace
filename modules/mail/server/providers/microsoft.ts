@@ -184,15 +184,15 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
     async mark(workspace, access, messages, seen) {
       for (const id of messages) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ isRead: seen }) }, "change mail in");
     },
-    async star(workspace, access, id, starred) {
+    async star(workspace, access, id, change) {
       const path = `${root(access)}/messages/${encodeURIComponent(id)}`;
       const message = await json<GraphMessage>(workspace, access, `${path}?$select=flag`, {}, "read");
-      if ((message.flag?.flagStatus === "flagged") === starred) return false;
-      await json(workspace, access, path, {
-        method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ flag: { flagStatus: starred ? "flagged" : "notFlagged" } }),
-      }, "change mail in");
-      return true;
+      await change(message.flag?.flagStatus === "flagged", async next => {
+        await json(workspace, access, path, {
+          method: "PATCH", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ flag: { flagStatus: next ? "flagged" : "notFlagged" } }),
+        }, "change mail in");
+      });
     },
     /** The message in its MIME form, which Graph gives as the message's $value (MAIL-040). */
     async original(workspace, access, id) {

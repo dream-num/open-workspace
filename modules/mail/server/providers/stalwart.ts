@@ -2,7 +2,7 @@ import { readMailEvents } from "./jmap-events.ts";
 import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
+  DeliveryStatus, MailAbilities, MailStarChange, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
   MailSummary, MailThread, OutgoingDraft, OutgoingMessage, RecipientOutcome, ReportedDelivery, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
@@ -576,13 +576,11 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const missing = Object.keys(answer.notUpdated ?? {});
       if (missing.length) throw new WorkspaceError("not_found", `The mailbox has no message ${missing.join(", ")}.`);
     },
-    async star(access: MailboxAccess, id: string, starred: boolean) {
+    async star(access: MailboxAccess, id: string, change: MailStarChange) {
       const where = await reach(access);
       const [email] = await memberships(where, [id]);
       if (!email) throw new WorkspaceError("not_found", "The mailbox has no such message.");
-      if (Boolean(email.keywords?.$flagged) === starred) return false;
-      await update(where, { [id]: { "keywords/$flagged": starred ? true : null } });
-      return true;
+      await change(Boolean(email.keywords?.$flagged), next => update(where, { [id]: { "keywords/$flagged": next ? true : null } }));
     },
     /** E2: each folder with how many messages it holds and how many are unread (RFC 8621's Mailbox counts), and the labels. */
     async folders(access: MailboxAccess): Promise<MailFolderList> {
@@ -1104,7 +1102,7 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
     async watchInbox(workspace, mailbox, signal, listening, changed) { return (await client(workspace)).watchInbox(mailbox, signal, listening, changed); },
     async search(workspace, mailbox, query) { return (await client(workspace)).search(mailbox, query); },
     async thread(workspace, mailbox, id) { return (await client(workspace)).thread(mailbox, id); },
-    async star(workspace, mailbox, id, starred) { return (await client(workspace)).star(mailbox, id, starred); },
+    async star(workspace, mailbox, id, change) { return (await client(workspace)).star(mailbox, id, change); },
     async mark(workspace, mailbox, ids, seen) { return (await client(workspace)).mark(mailbox, ids, seen); },
     async download(workspace, mailbox, attachment) { return (await client(workspace)).download(mailbox, attachment); },
     async createShared(workspace, address, name) { return (await client(workspace)).createShared(address, name); },

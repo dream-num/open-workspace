@@ -1,5 +1,5 @@
-import { checkedAudioSeconds } from "./repository.ts";
-import type { FeatureArrival, FeatureSetting, KindDefault, ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
+import { checkedAudioSeconds, modelsWithBudgets } from "./repository.ts";
+import type { FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelConnection, ModelEntry, ModelsRepository, ModelStore, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
  * Connections, models, uses and usage in memory: the repository's second implementation, for tests. `pending` stands
@@ -10,10 +10,42 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     connections: new Map<string, ModelConnection>(), models: [] as ModelEntry[], defaults: new Map<string, KindDefault>(),
     uses: new Map<string, UseSetting>(), usage: [] as UsageRecord[], features: new Map<string, FeatureSetting>(),
     arrivals: new Map<string, FeatureArrival>(), pending: new Set(options.pending ?? []),
+    holds: new Map<string, ModelBudgetReservation>(), receipts: new Map<string, string>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const byId = (left: { id: string; createdAt: number }, right: { id: string; createdAt: number }) => left.createdAt - right.createdAt || left.id.localeCompare(right.id);
-  const store: ModelsRepository = {
+  const store: ModelStore = {
+    async hold(_period, id) { const found = state.holds.get(id); return found && copy(found); },
+    async putHold(hold) { state.holds.set(hold.id, copy(hold)); },
+    async removeHold(_period, id) { state.holds.delete(id); },
+    async receipt(_period, id) {
+      const usage = state.receipts.get(id);
+      const found = state.usage.find(entry => entry.id === usage);
+      return found && copy(found);
+    },
+    async charge(id, usage) {
+      await store.addUsage(usage);
+      state.receipts.set(id, usage.id);
+    },
+    async totals(hold) {
+      const totals = { organization: 0, person: 0, line: 0 };
+      const count = (actor: string, meter: UsageRecord["meter"], amount: number) => {
+        totals.organization += amount;
+        if (actor === hold.actor) {
+          totals.person += amount;
+          if (meter === hold.meter) totals.line += amount;
+        }
+      };
+      const end = new Date(hold.month);
+      end.setUTCMonth(end.getUTCMonth() + 1);
+      for (const row of state.usage) {
+        if (row.workspace === hold.workspace && row.at >= hold.month && row.at < end.getTime()) count(row.actor.id, row.meter, row.costMicros ?? 0);
+      }
+      for (const row of state.holds.values()) {
+        if (row.workspace === hold.workspace && row.month === hold.month && row.expiresAt > hold.at) count(row.actor, row.meter, row.estimateMicros);
+      }
+      return totals;
+    },
     async connections() { return [...state.connections.values()].sort(byId).map(copy); },
     async connection(id) { const found = state.connections.get(id); return found && copy(found); },
     async putConnection(connection) { state.connections.set(connection.id, copy(connection)); },
@@ -45,7 +77,11 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     async uses(workspace) { return [...state.uses.values()].filter((use) => use.workspace === workspace).sort((left, right) => left.use.localeCompare(right.use)).map(copy); },
     async use(workspace, use) { const found = state.uses.get(`${workspace}\u0000${use}`); return found && copy(found); },
     async putUse(setting) { state.uses.set(`${setting.workspace}\u0000${setting.use}`, copy(setting)); },
-    async addUsage(record) { checkedAudioSeconds(record.audioSeconds); state.usage.push(copy(record)); },
+    async addUsage(record) {
+      checkedAudioSeconds(record.audioSeconds);
+      if (state.usage.some(entry => entry.id === record.id)) throw new Error("Model usage already exists.");
+      state.usage.push(copy(record));
+    },
     async usage(workspace, { use, outcome, meter, before, limit }) {
       return state.usage
         .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome) && (!meter || record.meter === meter))
@@ -73,8 +109,8 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     async putArrival(arrival) { state.arrivals.set(arrival.feature, copy(arrival)); },
     async pendingMoves() { return [...state.pending].sort(); },
     async moved(workspace) { state.pending.delete(workspace); },
-    async spent(workspace, since, actor) {
-      return state.usage.filter((record) => record.workspace === workspace && record.at >= since && (!actor || record.actor.id === actor))
+    async spent(workspace, since, actor, meter) {
+      return state.usage.filter((record) => record.workspace === workspace && record.at >= since && (actor === undefined || record.actor.id === actor) && (meter === undefined || record.meter === meter))
         .reduce((sum, record) => sum + (record.costMicros ?? 0), 0);
     },
     async spentByMeter(workspace, since) {
@@ -84,10 +120,18 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
       }
       return lines;
     },
-    async atomically(change) {
-      const before = structuredClone(state);
-      try { return await change(store); } catch (error) { state = before; throw error; }
-    },
+    atomically: (_parts, change) => change(store),
   };
-  return store;
+  let turn = Promise.resolve();
+  return modelsWithBudgets({
+    ...store,
+    atomically(_parts, change) {
+      const result = turn.then(async () => {
+        const before = structuredClone(state);
+        try { return await change(store); } catch (error) { state = before; throw error; }
+      });
+      turn = result.then(() => {}, () => {});
+      return result;
+    },
+  });
 }

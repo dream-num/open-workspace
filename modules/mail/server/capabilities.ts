@@ -150,7 +150,7 @@ const summarySchema: JsonSchema = {
       properties: { at: { type: "integer", description: "The instant, in milliseconds since 1970." }, offset: { type: "string", pattern: "^[+-]\\d{2}:\\d{2}$", description: "The offset of the sender's clock, such as +08:00, where the provider keeps it." } },
     },
     preview: { type: "string", description: "The start of its text." },
-    unread: { type: "boolean" }, hasAttachment: { type: "boolean" },
+    unread: { type: "boolean" }, starred: { type: "boolean" }, hasAttachment: { type: "boolean" },
     labels: { type: "array", items: { type: "string" }, description: "The labels it carries, by their ids as mail.folder.list names them." },
   },
 };
@@ -484,6 +484,16 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         output: { type: "object", required: ["mailbox", "messages", "seen"], properties: { mailbox: { type: "string" }, messages: { type: "array", items: { type: "string" } }, seen: { type: "boolean" } } },
       },
       run: (input: Input, context: ExecutionContext) => mail.mark(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "mail.message.star",
+        acts: [{ act: "edit", resource: "mail.message", target: "message", reaches: ["outside"] }],
+        description: "Sets or clears the star on one message in a writable mailbox. Preserves its other flags and publishes mail.message.starred when the star changes.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "starred"], properties: { mailbox: mailboxField, message: messageField, starred: { type: "boolean", description: "True to star, false to remove the star." } } },
+        output: { type: "object", required: ["mailbox", "message", "starred"], properties: { mailbox: { type: "string" }, message: { type: "string" }, starred: { type: "boolean" } } },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.star(context, input as never),
     },
     {
       definition: {

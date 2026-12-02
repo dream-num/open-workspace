@@ -6,9 +6,12 @@
   "description": "Contacts on the server",
   "exports": {
     ".": "./index.ts",
+    "./repository": "./repository.ts",
     "./structures": "./structures.ts"
   },
   "dependencies": {
+    "@open-workspace/contacts-contracts": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },

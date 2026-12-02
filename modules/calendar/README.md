@@ -2,6 +2,8 @@
 
 Calendar registers `calendar.occurrence.due` for Flow meeting offsets. Its payload identifies the calendar, event, recurrence and timing. The Flow worker schedules only subscribed occurrences and verifies the current Calendar view when each is due.
 
+Employees can set one private advance reminder per event or series, from its start to one week before. Calendar rechecks current access and occurrence time when the workspace worker delivers it. Programs can subscribe to their own `calendar.reminder.changed` events and read the current lead with `calendar.event.get`. Timed events can repeat in minutes or hours. Both timed and all-day events support daily intervals and larger periods, including monthly date and weekday patterns.
+
 Calendars, events, free and busy, invitations; and Open Calendar's switch between the calendar and its to-dos, which the module `todos` keeps ([decision 0029](../../docs/decisions/0029-calendar-and-todos.md)).
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).

@@ -33,6 +33,8 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 /** What the calendar tells, by language: English complete and Chinese beside it (GLB-021). */
 export const invitationTexts = {
   "en-US": {
+    "calendar.reminder.title": "{named, select, yes {{title}} other {Calendar event}}",
+    "calendar.reminder.when": "{allDay, select, yes {All day on {start}} other {Starts {start}}}",
     "calendar.invitation.new": "{actor} invited you to {hasTitle, select, yes {“{title}”} other {an event}}",
     "calendar.invitation.changed": "{actor} changed the time of {hasTitle, select, yes {“{title}”} other {an event}}",
     "calendar.invitation.cancelled": "{actor} cancelled {hasTitle, select, yes {“{title}”} other {an event}}",
@@ -42,6 +44,8 @@ export const invitationTexts = {
     "calendar.invitation.cancelledOccurrence": "{actor} cancelled one occurrence of {hasTitle, select, yes {“{title}”} other {an event}}",
   },
   "zh-CN": {
+    "calendar.reminder.title": "{named, select, yes {{title}} other {日程提醒}}",
+    "calendar.reminder.when": "{allDay, select, yes {{start}，全天} other {{start}开始}}",
     "calendar.invitation.new": "{actor}邀请您参加{hasTitle, select, yes {“{title}”} other {一个活动}}",
     "calendar.invitation.changed": "{actor}更改了{hasTitle, select, yes {“{title}”} other {一个活动}}的时间",
     "calendar.invitation.cancelled": "{actor}取消了{hasTitle, select, yes {“{title}”} other {一个活动}}",

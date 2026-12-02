@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -51,12 +51,15 @@ for (const engine of ["sqlite", "postgres"]) test(`${engine}: install-time selec
         assert.deepEqual(features.filter(id => selected.has(id)), expected);
         const clientList = written.find(row => row.file === "apps/web/src/apps/modules.ts").text;
         for (const product of ["meet", "chat"]) {
-          assert.equal(clientList.includes(`"@open-workspace/${product}-client"`), expected.includes(product));
+          assert.equal(clientList.includes(`/modules/${product}/client/`), expected.includes(product));
         }
         // Import the actual generated entry, without modifying the installation shared with other tests.
         await symlink(join(root, "apps/api/node_modules"), join(directory, "node_modules"), "junction");
         const entry = join(directory, "modules.mts");
-        await writeFile(entry, written.find(row => row.file === "apps/api/src/modules.ts").text);
+        const registry = written.find(row => row.file === "apps/api/src/modules.ts");
+        const location = dirname(join(root, registry.file));
+        const isolated = registry.text.replace(/from "(\.[^"]+)"/g, (_match, relative) => `from "${pathToFileURL(resolve(location, relative)).href}"`);
+        await writeFile(entry, isolated);
         const { installed } = await import(pathToFileURL(entry).href);
         const config = readConfig({
           WORKSPACE_DATA: directory, WORKSPACE_WORKER: "off",

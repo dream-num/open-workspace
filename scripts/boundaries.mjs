@@ -19,6 +19,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, posix, resolve } from "node:path";
+import { registeredImport } from "./modules.mjs";
 import { workspacePackages } from "./workspace.mjs";
 
 const root = resolve(process.argv[2] ?? fileURLToPath(new URL("..", import.meta.url)));
@@ -131,7 +132,11 @@ for (const file of places.flatMap((directory) => walk(directory))) {
   for (const [, specifier] of text.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g)) {
     if (specifier.startsWith(".")) {
       const target = posix.normalize(posix.join(posix.dirname(file), specifier));
-      if (!target.startsWith(`${from.dir}/`)) problems.push(`${file}: imports ${specifier}, outside ${from.name}. Use the package's name and what it exports`);
+      if (!target.startsWith(`${from.dir}/`)) {
+        const to = ownerOf(target);
+        if (!to || refusal(from, to) || !registeredImport(file, target, to.dir, to.manifest))
+          problems.push(`${file}: imports ${specifier}, outside ${from.name}. Use the package's name and what it exports`);
+      }
     } else if (specifier.startsWith(SCOPE)) {
       const name = specifier.split("/").slice(0, 2).join("/");
       const subpath = `.${specifier.slice(name.length)}`;

@@ -2,7 +2,7 @@ import { readMailEvents } from "./jmap-events.ts";
 import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
+  DeliveryStatus, MailAbilities, MailStarChange, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
   MailSummary, MailThread, OutgoingDraft, OutgoingMessage, RecipientOutcome, ReportedDelivery, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
@@ -38,7 +38,7 @@ const STALWART = "urn:stalwart:jmap";
 /** What Stalwart can do, as the workspace uses it (MAIL-001). Delivery status and push come with E4 and K2. */
 export const stalwartAbilities: MailAbilities = {
   sharedMailboxes: true, sendAs: true, deliveryStatus: true, serverSearch: true, push: true, original: true, manageAccounts: true,
-  drafts: true, labels: true, archive: true, trash: true, counts: true, threadHistory: true,
+  drafts: true, labels: true, archive: true, trash: true, counts: true, stars: true, threadHistory: true,
 };
 
 type Invocation = [string, Record<string, unknown>, string];
@@ -304,6 +304,8 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     if (!Object.keys(patches).length) return;
     const answer = result(await jmap(where, [["Email/set", { accountId: where.accountId, update: patches }, "u"]]), "u") as { notUpdated?: Record<string, { type: string; description?: string }> };
     const missing = Object.entries(answer.notUpdated ?? {});
+    if (missing.some(([, why]) => why.type === "forbidden")) throw new WorkspaceError("forbidden", "The mail server does not allow changing these messages.");
+    if (missing.some(([, why]) => why.type === "notFound")) throw new WorkspaceError("not_found", "The mailbox no longer has these messages.");
     if (missing.length) throw unavailable(`The mail server would not change ${missing.map(([id, why]) => `${id} (${why.description ?? why.type})`).join(", ")}.`);
   }
   const labelOf = (box: JmapMailbox): MailLabel => ({ id: box.id, name: box.name, total: box.totalEmails ?? 0, unread: box.unreadEmails ?? 0 });
@@ -311,7 +313,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   const summary = (email: JmapEmail, isLabel?: (id: string) => boolean): MailSummary => ({
     id: email.id, ...(email.messageId?.[0] ? { messageId: email.messageId[0] } : {}), from: emails(email.from)[0] ?? "", to: emails(email.to),
     subject: email.subject ?? "", receivedAt: Date.parse(email.receivedAt), ...(sentDateOfJmap(email.sentAt) ? { sent: sentDateOfJmap(email.sentAt) } : {}),
-    preview: email.preview ?? "", unread: !email.keywords?.$seen,
+    preview: email.preview ?? "", unread: !email.keywords?.$seen, starred: Boolean(email.keywords?.$flagged),
     ...(email.threadId ? { threadId: email.threadId } : {}), hasAttachment: Boolean(email.hasAttachment),
     ...(isLabel ? { labels: Object.keys(email.mailboxIds ?? {}).filter((id) => email.mailboxIds![id] && isLabel(id)) } : {}),
   });
@@ -573,6 +575,12 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const answer = result(responses, "u", "Email/set") as { notUpdated?: Record<string, { type: string }> };
       const missing = Object.keys(answer.notUpdated ?? {});
       if (missing.length) throw new WorkspaceError("not_found", `The mailbox has no message ${missing.join(", ")}.`);
+    },
+    async star(access: MailboxAccess, id: string, change: MailStarChange) {
+      const where = await reach(access);
+      const [email] = await memberships(where, [id]);
+      if (!email) throw new WorkspaceError("not_found", "The mailbox has no such message.");
+      await change(Boolean(email.keywords?.$flagged), next => update(where, { [id]: { "keywords/$flagged": next ? true : null } }));
     },
     /** E2: each folder with how many messages it holds and how many are unread (RFC 8621's Mailbox counts), and the labels. */
     async folders(access: MailboxAccess): Promise<MailFolderList> {
@@ -1094,6 +1102,7 @@ export function stalwartProvider(connectionOf: (workspace: string) => Promise<St
     async watchInbox(workspace, mailbox, signal, listening, changed) { return (await client(workspace)).watchInbox(mailbox, signal, listening, changed); },
     async search(workspace, mailbox, query) { return (await client(workspace)).search(mailbox, query); },
     async thread(workspace, mailbox, id) { return (await client(workspace)).thread(mailbox, id); },
+    async star(workspace, mailbox, id, change) { return (await client(workspace)).star(mailbox, id, change); },
     async mark(workspace, mailbox, ids, seen) { return (await client(workspace)).mark(mailbox, ids, seen); },
     async download(workspace, mailbox, attachment) { return (await client(workspace)).download(mailbox, attachment); },
     async createShared(workspace, address, name) { return (await client(workspace)).createShared(address, name); },

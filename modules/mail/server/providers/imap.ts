@@ -20,7 +20,7 @@ import { smtpCheck, smtpSend } from "./smtp-client.ts";
 
 export const imapAbilities: MailAbilities = {
   sharedMailboxes: false, sendAs: false, deliveryStatus: false, serverSearch: true, push: true, original: true, manageAccounts: false,
-  drafts: true, labels: false, archive: true, trash: true, counts: true, threadHistory: false,
+  drafts: true, labels: false, archive: true, trash: true, counts: true, stars: true, threadHistory: false,
 };
 export const imapReasons: Partial<Record<keyof MailAbilities, string>> = {
   sharedMailboxes: "A server reached by IMAP has no shared mailboxes the workspace can find.",
@@ -118,7 +118,7 @@ export function imapProvider(credentials: MailCredentials) {
       const at = Date.parse(String(map.get("INTERNALDATE") ?? "")) || 0;
       return {
         id: idOf({ folder, validity, uid }), ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
-        subject: parsed.header("subject") ?? "", receivedAt: at, at, ...(sentDateOf(parsed.header("date")) ? { sent: sentDateOf(parsed.header("date")) } : {}), preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), hasAttachment: attached(map.get("BODYSTRUCTURE")),
+        subject: parsed.header("subject") ?? "", receivedAt: at, at, ...(sentDateOf(parsed.header("date")) ? { sent: sentDateOf(parsed.header("date")) } : {}), preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), starred: flags.includes("\\flagged"), hasAttachment: attached(map.get("BODYSTRUCTURE")),
       };
     });
   }
@@ -142,7 +142,7 @@ export function imapProvider(credentials: MailCredentials) {
         cc: addressesOf(parsed.header("cc")), bcc: addressesOf(parsed.header("bcc")), replyTo: addressesOf(parsed.header("reply-to")), subject: parsed.header("subject") ?? "",
         receivedAt: Date.parse(String(map.get("INTERNALDATE") ?? "")) || 0, ...(sentDateOf(parsed.header("date")) ? { sent: sentDateOf(parsed.header("date")) } : {}),
         ...(languagesOf(parsed.header("content-language")) ? { language: languagesOf(parsed.header("content-language")) } : {}),
-        preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), text: parsed.text,
+        preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), starred: flags.includes("\\flagged"), text: parsed.text,
         attachments: parsed.attachments.map((file) => ({ blobId: `${id}/${file.part}`, name: file.name, type: file.type, size: file.size, ...(file.cid ? { cid: file.cid } : {}), ...(file.inline ? { inline: true } : {}) })),
         ...(parsed.html ? { html: parsed.html } : {}), hasAttachment: parsed.attachments.length > 0,
         inReplyTo: messageIdsOf(parsed.header("in-reply-to")), references: messageIdsOf(parsed.header("references")), draft: flags.includes("\\draft"),
@@ -343,6 +343,23 @@ export function imapProvider(credentials: MailCredentials) {
           const validity = await session.select(folder);
           await session.store(places.filter((place) => place.validity === validity).map((place) => place.uid), seen, "\\Seen");
         }
+      });
+    },
+    async star(workspace, access, id, change) {
+      const place = placeOf(id);
+      return within(workspace, access, async (session) => {
+        const flags = async () => {
+          const entries = await session.fetch([place.uid], "UID FLAGS");
+          const entry = entries.find(item => Number(item.get("UID")) === place.uid);
+          const flags = entry && flagsOf(entry);
+          if (!flags || flags.includes("\\deleted")) throw new WorkspaceError("not_found", "The mailbox has no such message.");
+          return flags;
+        };
+        if (await session.select(place.folder) !== place.validity) throw new WorkspaceError("not_found", "The message's folder has changed.");
+        await change((await flags()).includes("\\flagged"), async next => {
+          await session.store([place.uid], next, "\\Flagged");
+          if ((await flags()).includes("\\flagged") !== next) throw new WorkspaceError("forbidden", "The IMAP server did not change this message's flag.");
+        });
       });
     },
     async download(workspace, access, attachment: MailAttachment) {

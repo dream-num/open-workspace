@@ -1,6 +1,6 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { activityOutcomes, failureKinds, sourceKinds, workStates } from "@open-workspace/copilot-contracts";
+import { activityOutcomes, budgetPeriods, failureKinds, sourceKinds, workStates } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { CallDecision, ConfigureCalling } from "./conversation.ts";
 import { agentCallStates, conversationChanged, highlightFormats, highlightSources, type HighlightFormat, type HighlightPreferences } from "@open-workspace/copilot-contracts";
@@ -71,10 +71,11 @@ const activity: JsonSchema = {
     resource: { ...ref, description: "What it made or changed." },
   },
 };
+const budgetPeriod: JsonSchema = { type: "string", enum: [...budgetPeriods], description: "Budget period of a budget failure. A day follows the employee's time zone and a month follows UTC. Older daily failures omit it." };
 const failure: JsonSchema = {
   type: "object", required: ["id", "kind", "code", "message", "paused", "count", "firstAt", "lastAt"],
   properties: {
-    id: { type: "string" }, kind: { type: "string", enum: [...failureKinds] }, code: { type: "string", description: "The error code programs read." }, message: { type: "string" },
+    id: { type: "string" }, kind: { type: "string", enum: [...failureKinds] }, budgetPeriod, code: { type: "string", description: "The error code programs read." }, message: { type: "string" },
     subject: { type: "string", description: "What it could not reach, by name." },
     action: { type: "object", required: ["kind"], properties: { kind: { type: "string", enum: ["requestAccess", "tellAdministrator", "openSettings", "retry"] }, resource: ref }, description: "What the person can do about it." },
     routine: { type: "string" }, paused: { type: "boolean", description: "The routine is paused until the cause is gone." },
@@ -88,7 +89,7 @@ const status: JsonSchema = {
     proactive: { type: "object", required: ["on", "level"], properties: { on: { type: "boolean" }, level: { type: "string", description: "Which level set proactive mode." }, locked: { type: "boolean" } } },
     state: { type: "string", enum: [...workStates] }, reason: { type: "string" },
     current: { type: "array", items: { type: "object", required: ["run", "prompt", "startedAt", "state"], properties: { run: { type: "string" }, prompt: { type: "string" }, startedAt: { type: "number" }, state: { type: "string", enum: ["running", "waiting"] } } } },
-    nextWake: { type: "number" }, lastWake: { type: "number" }, stoppedAt: { type: "number" },
+    wakeSchedule: { type: "string", description: "The effective recurring check interval (RFC 5545 FREQ and INTERVAL)." }, nextWake: { type: "number" }, lastWake: { type: "number" }, stoppedAt: { type: "number" },
     budget: { type: "object", required: ["day", "used", "limit"], properties: { day: { type: "string" }, used: { type: "integer" }, limit: { type: "integer" } }, description: "Today's model calls against the daily budget." },
     hours: {
       type: "object", required: ["timeZone", "workingDays", "hours", "source", "working"], description: "The working hours the agent keeps, from the person's calendar or the defaults.",
@@ -121,7 +122,7 @@ export const workEvents: EventDefinition[] = [
   {
     type: "copilot.agent.failed", version: 1, resource: AGENT_RESOURCE,
     description: "An agent's work failed for a new cause, said once and not once per wake, or a routine that kept failing was paused. Read it with copilot.agent.status.",
-    data: agentData({ failure: { type: "string" }, kind: { type: "string", enum: [...failureKinds] }, code: { type: "string" }, routine: { type: "string" }, paused: { type: "boolean" } }, ["failure", "kind", "code"]),
+    data: agentData({ failure: { type: "string" }, kind: { type: "string", enum: [...failureKinds] }, budgetPeriod, code: { type: "string" }, routine: { type: "string" }, paused: { type: "boolean" } }, ["failure", "kind", "code"]),
   },
 ];
 

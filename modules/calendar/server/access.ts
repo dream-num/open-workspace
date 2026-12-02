@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
-import type { AccessLevel } from "./definitions.ts";
+import { reminderResource, type AccessLevel } from "./definitions.ts";
 import { inviteesOf, type CalendarRecord, type CalendarRepository, type EventRecord } from "./repository.ts";
 
 /*
@@ -33,6 +33,10 @@ export function levelOfRole(role: Role | undefined): Exclude<AccessLevel, "freeB
 const rankOf = (level: AccessLevel | undefined) => level === undefined ? -1 : ["freeBusy", "read", "write", "manage"].indexOf(level);
 export const atLeast = (level: AccessLevel | undefined, needed: AccessLevel) => rankOf(level) >= rankOf(needed);
 
+export function hidesDetails(record: EventRecord, reach: { level?: AccessLevel; invited: boolean }, person: string): boolean {
+  return record.visibility === "private" && reach.level === "read" && !reach.invited && !record.attendees.includes(person);
+}
+
 /** A person's own calendar: `primary:<id>`. It exists for every member, kept once it is first changed. */
 export const primaryId = (person: string) => `primary:${person}`;
 export const primaryOwner = (id: string) => id.startsWith("primary:") ? id.slice("primary:".length) : undefined;
@@ -56,7 +60,8 @@ export interface CalendarAccess {
   authorization?: Authorization;
 }
 
-export function calendarAccess(repository: CalendarRepository, authorization: Authorization | undefined, nameOf: (workspace: string, person: string) => Promise<string | undefined>): CalendarAccess {
+export function calendarAccess(repository: CalendarRepository, authorization: Authorization | undefined, nameOf: (workspace: string, person: string) => Promise<string | undefined>,
+  activePerson: (workspace: string, person: string) => Promise<boolean>): CalendarAccess {
   async function calendar(workspace: string, id: string): Promise<CalendarRecord | undefined> {
     const kept = await repository.calendar(workspace, id);
     if (kept) return kept;
@@ -71,6 +76,14 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
     authorization!.check(context, ref(context.workspace, type, id), "read").then((reach) => reach.role, () => undefined);
 
   if (authorization) {
+    authorization.register({
+      type: reminderResource,
+      async resolve(workspace, ids, context) {
+        const id = context.actor.id;
+        if (context.actor.kind !== "person" || !ids.includes(id) || !await activePerson(workspace, id)) return new Map();
+        return new Map([[id, { owner: id, parents: [] }]]);
+      },
+    });
     authorization.register({
       type: CALENDAR,
       async resolve(workspace, ids, context) {

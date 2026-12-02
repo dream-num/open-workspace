@@ -123,7 +123,16 @@ export function bookingValues(b: GuestAppointmentRecord) {
   return [b.workspace, b.id, b.calendar, b.schedule, b.publicId, b.requestId, b.manageHash, Date.parse(b.start), Date.parse(b.end), Number(b.cancelled), JSON.stringify(b)];
 }
 
-export const calendarTables = ["calendar_business_calendars", "calendar_business_calendar_versions", "calendar_calendars", "calendar_events", "calendar_event_attendees", "calendar_appointment_schedules", "calendar_guest_bookings"] as const;
+const reminderTable = `CREATE TABLE calendar_event_reminders (
+  workspace_id TEXT NOT NULL, event_id TEXT NOT NULL, person_id TEXT NOT NULL,
+  minutes INTEGER NOT NULL CHECK (minutes BETWEEN 0 AND 10080), selection TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, event_id, person_id),
+  FOREIGN KEY (workspace_id, event_id) REFERENCES calendar_events (workspace_id, id) ON DELETE CASCADE
+);
+CREATE INDEX calendar_reminders_person ON calendar_event_reminders (workspace_id, person_id, event_id);`;
+export const eventReminderMigration: Migration = { id: 311, name: "each person's lead time for a Calendar event", sqlite: reminderTable, postgres: reminderTable };
+
+export const calendarTables = ["calendar_business_calendars", "calendar_business_calendar_versions", "calendar_calendars", "calendar_events", "calendar_event_attendees", "calendar_appointment_schedules", "calendar_guest_bookings", "calendar_event_reminders"] as const;
 
 export interface CalendarRow { workspace_id: string; id: string; owner_id: string; is_primary: number | boolean; data: string; version: number | string; created_at: number | string; updated_at: number | string }
 export const calendarValues = (calendar: CalendarRecord) => {

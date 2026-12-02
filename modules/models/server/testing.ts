@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import { writeVoiceSessionAudit } from "./voice-audit.ts";
-import type { ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
+import type { ModelBudgetReservation, ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
 
 /* What every store of the models module does, run against each (memory here, both databases in platform/database). */
 
@@ -187,6 +187,75 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.deepEqual(await store.spentByMeter("other", 0), { conversation: 8_000 });
     assert.deepEqual(await store.spentByMeter("nobody", 0), {});
     assert.equal(await store.spent("default", 0), 7_500, "every line counts against the organization's budget");
+  });
+
+  const month = Date.UTC(2026, 11, 1);
+  const hold = (id: string, estimateMicros: number, change: Partial<ModelBudgetReservation> = {}): ModelBudgetReservation => ({
+    id, workspace: "default", actor: "ada", meter: "conversation", month, at: month + 1, expiresAt: month + 100, estimateMicros, ...change,
+  });
+
+  test(`${name}: model budgets count existing usage and unexpired reservations by organization, person, line and UTC month`, async () => {
+    const store = await make();
+    const grace = { id: "grace", name: "Grace", kind: "person" as const };
+    await store.addUsage(record("november", { at: month - 1, meter: "conversation", costMicros: 500 }));
+    await store.addUsage(record("ada-chat", { at: month, meter: "conversation", costMicros: 25 }));
+    await store.addUsage(record("grace-chat", { at: month, actor: grace, meter: "conversation", costMicros: 10 }));
+    await store.addUsage(record("ada-work", { at: month, meter: "onItsOwn", costMicros: 20 }));
+    await store.addUsage(record("neighbor", { at: month, workspace: "other", meter: "conversation", costMicros: 900 }));
+    assert.equal(await store.spent("default", month, "ada", "conversation"), 25);
+    assert.equal(await store.spent("default", month, undefined, "conversation"), 35);
+
+    const limits = { organization: 95, person: 70, line: 40 };
+    const chat = hold("chat", 15);
+    assert.equal(await store.reserveBudget(chat, limits), undefined, "the last exact-fit estimate is admitted");
+    assert.equal(await store.reserveBudget({ ...chat }, limits), undefined, "retrying the same reservation spends nothing twice");
+    assert.equal(await store.reserveBudget(hold("zero", 0), limits), "line");
+    assert.equal(await store.reserveBudget(hold("work", 10, { meter: "onItsOwn" }), limits), undefined);
+    assert.equal(await store.reserveBudget(hold("full-person", 0, { meter: "onItsOwn" }), limits), "person");
+    assert.equal(await store.reserveBudget(hold("grace", 15, { actor: "grace" }), limits), undefined);
+    assert.equal(await store.reserveBudget(hold("full-org", 0, { actor: "grace" }), limits), "organization");
+    assert.equal(await store.reserveBudget(hold("expires-now", 15, { at: chat.expiresAt, expiresAt: chat.expiresAt + 5 }), limits), undefined);
+
+    const jan = Date.UTC(2027, 0, 1);
+    const january = hold("january", 40, { at: jan, month: jan, expiresAt: jan + 100 });
+    assert.equal(await store.reserveBudget(january, limits), undefined);
+    await store.settleBudget(january.id, record("january-charge", { at: jan, meter: "conversation", costMicros: 40 }));
+    assert.equal(await store.reserveBudget(hold("december-late", 15, { at: month + 200, expiresAt: jan + 100 }), limits), undefined, "later months do not count against December");
+    assert.equal(await store.reserveBudget({ ...january, id: "full-january", estimateMicros: 1 }, limits), "line");
+    assert.equal(await store.reserveBudget(hold("no-budget", 0), { organization: 0 }), "organization");
+  });
+
+  test(`${name}: model budget admission, settlement and retry cannot double-charge, lose a paid attempt or keep a failed hold`, async () => {
+    const store = await make();
+    const limits = { organization: 20 };
+    const choices = [hold("request-a", 20), hold("request-b", 20)];
+    const admitted = await Promise.all(choices.map(reservation => store.reserveBudget(reservation, limits)));
+    assert.deepEqual(admitted.filter(Boolean), ["organization"]);
+    const winner = choices[admitted.indexOf(undefined)];
+    const paid = record("one-charge", { at: winner.at, meter: winner.meter, costMicros: 8 });
+    await assert.rejects(store.atomically(async inside => {
+      await inside.settleBudget(winner.id, paid);
+      throw new Error("Connection failed before commit.");
+    }), /before commit/);
+    assert.equal(await store.spent("default", month), 0);
+    assert.equal(await store.reserveBudget(hold("blocked", 1), limits), "organization");
+    await assert.rejects(store.settleBudget(winner.id, { ...paid, meter: "onItsOwn" }), /does not match/);
+    await Promise.all([store.settleBudget(winner.id, paid), store.settleBudget(winner.id, paid)]);
+    assert.equal(await store.spent("default", month), 8);
+    assert.equal((await store.usage("default", { limit: 10 })).length, 1);
+    await assert.rejects(store.settleBudget(winner.id, { ...paid, costMicros: 5 }), /different usage/);
+    await assert.rejects(store.reserveBudget(winner, limits), /already settled/);
+
+    const fallback = hold("fallback", 12);
+    assert.equal(await store.reserveBudget(fallback, limits), undefined);
+    await assert.rejects(store.settleBudget(fallback.id, paid), "an existing usage id cannot pay two reservations");
+    assert.equal(await store.reserveBudget(hold("still-held", 1), limits), "organization");
+    const failure = record("provider-declined", { at: fallback.at, meter: fallback.meter, costMicros: undefined, outcome: "failed" });
+    await store.settleBudget(fallback.id, failure);
+    await store.settleBudget(fallback.id, failure);
+    assert.equal(await store.spent("default", month), 8);
+    assert.equal(await store.reserveBudget(hold("after-failure", 12), limits), undefined);
+    assert.equal((await store.usage("default", { outcome: "failed", limit: 10 })).length, 1);
   });
 
   test(`${name}: what is changed together is kept together, or not at all`, async () => {

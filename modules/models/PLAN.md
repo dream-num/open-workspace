@@ -29,6 +29,8 @@ Proves: AI-01 to AI-03, in `apps/api/src/models.test.ts` (HTTP and MCP) and `tes
 
 ## A2: Policies and budgets
 
+AGP-073 adds separate optional monthly amounts for a person's conversations and autonomous work. The shared reservation contract runs on SQLite and PostgreSQL and the Models policy scenarios exercise the public administration entry points.
+
 Needs: A1, W4, W5, G9.
 
 1. Models allowed by organization, a person's own choice where allowed. Done: `models.policy.allowedModels`, `models.policy.personalChoice`, `models.personal.get` and `.set` for uses declared `personal`

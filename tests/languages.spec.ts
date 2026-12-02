@@ -54,12 +54,14 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
   await page.goto("/#/meet");
   await expect(page.locator(".mh-code input")).toHaveAttribute("placeholder", "输入会议代码或链接");
   for (const entry of await missing(page)) found.set(entry.id, entry);
-  // The apps that are planned: the launcher's names and what each page says is coming.
-  for (const app of ["contacts", "sites"]) {
-    await page.goto(`/#/${app}`);
-    await expect(page.locator(".ph-planned h1")).toContainText("即将推出");
-    for (const entry of await missing(page)) found.set(entry.id, entry);
-  }
+  await page.goto("/#/contacts");
+  await expect(page.getByRole("heading", { name: "我的联系人" })).toBeVisible();
+  await page.getByRole("button", { name: "创建联系人" }).first().click();
+  await expect(page.getByRole("dialog")).toContainText("姓名读音");
+  for (const entry of await missing(page)) found.set(entry.id, entry);
+  await page.goto("/#/sites");
+  await expect(page.locator(".ph-template").first()).toBeVisible();
+  for (const entry of await missing(page)) found.set(entry.id, entry);
   // Mail is built (E2): this server has no mail server, and Web Mail says so.
   await page.goto("/#/mail");
   await expect(page.locator(".ml-empty h1")).toHaveText("邮件尚未设置");

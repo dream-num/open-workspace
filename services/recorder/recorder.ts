@@ -1,3 +1,5 @@
+import type { Writable } from "node:stream";
+import { fenceWriter, type CaptureWriter } from "./writers.ts";
 import { prepareSpeechWindows } from "./speech-windows.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -53,7 +55,7 @@ export interface RecorderOptions {
   prepareSpeechWindows?: typeof prepareSpeechWindows;
 }
 
-interface Run { startNumber: number; startedMs: number; ended?: "stopped" | "cut" }
+interface Run { startNumber: number; startedMs: number; writer?: CaptureWriter; ended?: "stopped" | "cut" }
 interface Track {
   trackId: string; kind: "audio" | "video"; state: RecorderTrack["state"]; port: number; reason?: string;
   codec?: MediaRtpCodec; container?: (typeof containers)[string]; sdp?: string; process?: ChildProcess; bound?: boolean; starting?: Promise<void>; stopping?: Promise<void>;
@@ -63,6 +65,9 @@ interface Session {
   recordingId: string; workspace: string; mode: string; openedAt: number; state: RecorderSession["state"]; stoppedMs?: number;
   tracks: Map<string, Track>; folder: string; opening?: Promise<void>; writing?: Promise<void>; final?: Promise<RecorderManifest>; failed?: string; manifest?: RecorderManifest; discarding?: Promise<void>;
 }
+
+const writerList = (folder: string, track: string, token: string) => join(folder, `${track}.${token}.csv`);
+const segmentPattern = (folder: string, track: string, extension: string) => join(folder, `${track}.%06d.${extension}`);
 
 export function createRecorder(options: RecorderOptions) {
   const now = options.now ?? Date.now;
@@ -108,6 +113,13 @@ export function createRecorder(options: RecorderOptions) {
         for (const track of saved.tracks) {
           const container = containers[track.codec.mimeType.toLowerCase()];
           if (!container || !ID.test(track.id) || !track.runs.length || !track.runs.every(run => Number.isSafeInteger(run.startNumber) && Number.isFinite(run.startedMs))) throw invalid("Invalid capture metadata.");
+          for (const run of track.runs) {
+            if (!run.ended && run.writer) {
+              if (!/^[a-f0-9-]{36}$/.test(run.writer.token)) throw invalid("Invalid capture writer token.");
+              try { await fenceWriter(run.writer, writerList(folder, track.id, run.writer.token), segmentPattern(folder, track.id, container.extension)); }
+              catch { throw new RecorderRefusal("unavailable", "The previous capture writer could not be safely stopped."); }
+            }
+          }
           const cut = track.runs.some(run => !run.ended);
           const runs = track.runs.map(run => ({ ...run, ended: run.ended ?? "cut" as const }));
           tracks.set(track.id, { ...track, trackId: track.id, state: "stopped", port: 0, container, runs, interrupted: track.interrupted + Number(cut) });
@@ -124,12 +136,13 @@ export function createRecorder(options: RecorderOptions) {
         sessions.set(entry.name, { recordingId: entry.name, workspace: saved.workspace, mode: saved.mode, openedAt: saved.openedAt, folder, tracks, stoppedMs,
           state: manifest ? "finalized" : "stopped", manifest });
       } catch (error) {
+        if (error instanceof RecorderRefusal && error.code === "unavailable") throw error;
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") log("A recording checkpoint could not be recovered: " + entry.name);
       }
     }
   }
   let loading: Promise<void> | undefined;
-  const load = () => loading ??= restore();
+  const load = () => loading ??= restore().catch(error => { loading = undefined; throw error; });
 
   const portsInUse = () => new Set([...sessions.values()].flatMap((session) => [...session.tracks.values()].filter((track) => track.state !== "stopped" && track.state !== "failed").map((track) => track.port)));
   function port() {
@@ -178,12 +191,15 @@ export function createRecorder(options: RecorderOptions) {
     }
     const run: Run = { startNumber, startedMs: elapsed(session) };
     track.runs.push(run);
-    await checkpoint(session);
     if (track.stopping || session.state !== "open") throw new RecorderRefusal("conflict", "This track stopped.");
-    const pattern = join(session.folder, `${track.trackId}.%06d.${track.container!.extension}`);
-    const child = spawn(options.ffmpeg, ["-stdin", "-hide_banner", "-nostats", "-loglevel", "verbose", "-protocol_whitelist", "file,udp,rtp,srtp,crypto",
-      "-i", join(session.folder, `${track.trackId}.sdp`), "-map", "0", "-c", "copy", "-f", "segment", "-segment_time", String(options.segmentSeconds),
-      "-segment_format", track.container!.format, "-segment_start_number", String(startNumber), "-reset_timestamps", "1", pattern], { stdio: ["pipe", "ignore", "pipe"] });
+    const token = randomUUID();
+    const pattern = segmentPattern(session.folder, track.trackId, track.container!.extension);
+    const child = spawn(options.ffmpeg, ["-stdin", "-hide_banner", "-nostats", "-loglevel", "verbose", "-protocol_whitelist", "pipe,udp,rtp,srtp,crypto",
+      "-f", "sdp", "-i", "pipe:3", "-map", "0", "-c", "copy", "-f", "segment", "-segment_time", String(options.segmentSeconds),
+      "-segment_format", track.container!.format, "-segment_start_number", String(startNumber), "-segment_list", writerList(session.folder, track.trackId, token),
+      "-segment_list_type", "csv", "-reset_timestamps", "1", pattern], { stdio: ["pipe", "ignore", "pipe", "pipe"] });
+    const input = child.stdio[3] as Writable;
+    input.on("error", () => {}); // The encoder may exit while its SDP is still waiting for the checkpoint.
     track.process = child;
     track.bound = false;
     child.stdin.on("error", (error: NodeJS.ErrnoException) => { if (error.code !== "EPIPE") log(error.message); });
@@ -205,6 +221,14 @@ export function createRecorder(options: RecorderOptions) {
         tail = text.slice(-160);
       });
       child.once("error", () => fail("FFmpeg could not start for this track."));
+      if (child.pid) {
+        run.writer = { pid: child.pid, owner: process.pid, token };
+        // A crash before this write closes the empty input pipe. That child cannot bind or record untracked media.
+        void checkpoint(session).then(() => {
+          if (track.stopping || session.state !== "open") child.kill("SIGKILL");
+          else input.end(track.sdp);
+        }, () => { child.kill("SIGKILL"); fail("The capture writer could not be checkpointed."); });
+      }
       child.once("close", code => {
         clearTimeout(timeout);
         if (track.process !== child) return;
@@ -250,8 +274,7 @@ export function createRecorder(options: RecorderOptions) {
     }
   }
   async function startTrack(session: Session, track: Track, parameters: MediaRtpParameters, srtp?: MediaSrtpParameters) {
-    const sdp = sdpOf(track, parameters, srtp);
-    await writeFile(join(session.folder, `${track.trackId}.sdp`), sdp, { mode: 0o600 });
+    track.sdp = sdpOf(track, parameters, srtp);
     if (track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
     try { await capture(session, track); }
     catch (error) {

@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
+import { createSocket } from "node:dgram";
+import { setTimeout as wait } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { test } from "node:test";
 import { RECORDER_RPC, recorderRpcSigningText, type RecorderRpc, type RecorderRpcMethod } from "@open-workspace/core/recorder-service";
+import { fenceWriter } from "./writers.ts";
 import { prepareSpeechWindows } from "./speech-windows.ts";
 import { recorderObjects } from "./objects.ts";
 import { createRecorder } from "./recorder.ts";
@@ -192,12 +195,19 @@ test("a restarted recorder recovers verified segments and the cut on their origi
   const started = await ask("track.start", { recordingId: "meeting", trackId: "mic", rtpParameters: {
     codecs: [{ mimeType: "audio/opus", payloadType: 100, clockRate: 48000, channels: 2 }], encodings: [{ ssrc: 1234 }] } });
   assert.equal(started.body.ready, true);
-  const sender = spawn(ffmpeg, ["-v", "error", "-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "4",
+  const sender = spawn(ffmpeg, ["-v", "error", "-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "30",
     "-c:a", "libopus", "-payload_type", "100", "-ssrc", "1234", "-f", "rtp", `rtp://127.0.0.1:${target.port}?rtcpport=${target.rtcpPort}`], { stdio: "ignore" });
-  const [code] = await once(sender, "close");
-  assert.equal(code, 0);
+  const sending = once(sender, "close");
+  t.after(async () => { if (sender.exitCode === null && sender.signalCode === null) sender.kill("SIGKILL"); await sending; });
   const folder = join(directory, "meeting");
-  assert.ok(readdirSync(folder).filter(name => name.endsWith(".ogg")).length >= 2);
+  const parts = () => readdirSync(folder).filter(name => name.endsWith(".ogg")).sort().map(name => {
+    const file = statSync(join(folder, name)); return [name, file.size, file.mtimeMs];
+  });
+  for (let tries = 0; parts().length < 3 && tries < 170; tries++) await wait(50);
+  assert.ok(parts().length >= 3, "capture is receiving continuous RTP at the time of the interruption");
+  const competing = createRecorder({ directory, receiveIp: "127.0.0.1", ports: [base, base + 1], segmentSeconds: 1, ffmpeg, ffprobe, capacity: { sessions: 1, tracks: 1 } });
+  await assert.rejects(competing.handle("session.get", { recordingId: "meeting" }), { code: "unavailable" }, "another recorder must not take over a live owner's writer");
+  await competing.close();
   const stopped = once(service, "close");
   service.kill("SIGKILL");
   await stopped;
@@ -206,6 +216,18 @@ test("a restarted recorder recovers verified segments and the cut on their origi
     const info = await recovered.handle("session.get", { recordingId: "meeting" });
     assert.equal(info.state, "stopped");
     assert.equal(info.tracks[0].interrupted, 1);
+    const atRecovery = parts();
+    await wait(1600);
+    assert.deepEqual(parts(), atRecovery, "the old encoder cannot append or roll another segment after recovery");
+    assert.equal(sender.exitCode, null, "the RTP sender is still sending");
+    for (const port of [target.port, target.rtcpPort!]) {
+      const socket = createSocket("udp4");
+      try {
+        await new Promise<void>((resolve, reject) => { socket.once("error", reject); socket.bind(port, target.ip, resolve); });
+      } finally { socket.close(); }
+    }
+    sender.kill("SIGKILL");
+    await sending;
     const finish = () => recovered.handle("session.finalize", { operationId: "check", recordingId: "meeting" });
     let result = await finish();
     while (result.state === "running") result = await finish();
@@ -266,4 +288,10 @@ test("a native H.264 source exports a playable Matroska video (RTC-042)", { skip
   const file = await recorder.objectPath("meeting", track.output!.name);
   const probe = spawnSync(ffprobe, ["-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "json", file!], { encoding: "utf8" });
   assert.deepEqual(JSON.parse(probe.stdout).streams[0], { codec_name: "h264", width: 128, height: 72 });
+});
+
+test("recovery ignores a reused PID whose command line does not name the private capture", async () => {
+  const token = randomBytes(18).toString("hex");
+  await fenceWriter({ pid: process.pid, owner: process.ppid, token }, join(tmpdir(), token + ".csv"), join(tmpdir(), token + ".%06d.ogg"));
+  assert.ok(process.pid > 0);
 });

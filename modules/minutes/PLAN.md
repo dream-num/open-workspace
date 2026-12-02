@@ -7,6 +7,8 @@
 
 L3 adds the separate, opt-in meeting-action Flow, owner matching against cited speech, and a two-way link between authorized minutes and Tasks. See the [Tasks plan](../todos/PLAN.md).
 
+KAT-07 exercises meeting minutes as a Knowledge source. The organizer can correct an action owner, withdraw access and open the recording through a revision-bound citation.
+
 RAT-36 covers installation with and without this feature. See the [requirements and acceptance scenarios](../../docs/requirements-rtc-meet.md).
 
 Organization-controlled meeting minutes use the organizer’s retained grant for the model and private Smart Doc. The recording, speech and minutes queues can complete in separate worker processes.

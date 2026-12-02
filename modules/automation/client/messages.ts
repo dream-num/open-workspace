@@ -465,6 +465,7 @@ export default {
   "flows.range.watch": "Watch",
   "flows.range.fixed": "Fixed cells, rows or columns",
   "flows.range.address": "Range (B2:D20, C:C or 3:7)",
+  "flows.folder.container": "Folder or shared drive",
   "flows.offset.calendar": "Calendar",
   "flows.offset.event": "Event ID (optional)",
   "flows.offset.anchor": "Meeting time",

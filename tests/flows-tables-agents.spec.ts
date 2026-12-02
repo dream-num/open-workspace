@@ -30,6 +30,21 @@ test.describe("Tables and agents in Flows", () => {
     for (const flow of await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })) await request.post(`${SERVER}/workspace-api/capabilities/automation.flow.delete`, { data: { id: flow.id } });
   });
 
+  test("a person chooses a direct Drive folder for a content-change starter", async ({ page, request }) => {
+    const folder = await capability<{ id: string }>(request, "drive.folder.create", { name: "Invoices" });
+    const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: {
+      document: head("invoices", "Changed invoices"), do: [{ keep: { set: { changed: true } } }],
+    } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    await page.locator('[data-pointer="starter"]').click();
+    const panel = page.getByRole("complementary", { name: "Step" });
+    await panel.getByLabel("Starts").selectOption("files.folder.item.edited");
+    await panel.getByLabel("Folder or shared drive").selectOption({ label: "Invoices" });
+    await expect.poll(async () => (await capability<{ definition: { schedule?: { on?: { one?: { with?: { subject?: string } } } } } }>(request, "automation.flow.get", { id: flow.id })).definition.schedule?.on?.one?.with?.subject).toBe(folder.id);
+    await page.getByRole("switch").click();
+    await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  });
+
   test("a person watches committed changes in one named range", async ({ page, request }) => {
     const target = await orders(request);
     const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: { document: head("changes", "Changed prices"), do: [{ note: { set: { matched: true } } }] } });

@@ -10,6 +10,7 @@ import { connectionStepIds } from "@open-workspace/automation-contracts/connecti
 import { durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { isSheetRangeEvent, sheetWatch, type SheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
+import { isContainer, isFolderItemEvent } from "@open-workspace/core/files";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import type { CalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
@@ -780,6 +781,18 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
   </>;
 }
 
+function FolderStarterField({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
+  const t = useT();
+  const folders = useLoaded(api.folders, []);
+  const filter = definition.schedule!.on!.one!.with;
+  const value = filter.subject ?? (filter.data as { folder?: string } | undefined)?.folder;
+  return <label className="fl-field">{t("flows.folder.container")}<select value={typeof value === "string" ? value : ""}
+    onChange={event => onChange({ ...definition, schedule: { on: { one: { with: { type: filter.type, subject: event.target.value } } } } })}>
+    <option value="">{t("flows.panel.choose")}</option>
+    {folders.value?.filter(file => isContainer(file.kind)).map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+  </select></label>;
+}
+
 function CalendarOffsetFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
   const t = useT();
   const calendars = useLoaded(api.calendars, []);
@@ -886,9 +899,10 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
       </div>}
       {type === chatMessageCreated && <ChatStarterFields definition={definition} onChange={onChange}/>}
       {type === ownMentionReceived && <MentionStarterFields definition={definition} onChange={onChange}/>}
+      {isFolderItemEvent(type) && <FolderStarterField definition={definition} onChange={onChange}/>}
       {isSheetRangeEvent(type) && <SheetRangeFields definition={definition} onChange={onChange}/>}
       {type === calendarOccurrenceDue.type && <CalendarOffsetFields definition={definition} onChange={onChange}/>}
-      {starter && type !== TABLE_RECORD_ADDED && !isSheetRangeEvent(type) && type !== calendarOccurrenceDue.type && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
+      {starter && type !== TABLE_RECORD_ADDED && !isFolderItemEvent(type) && !isSheetRangeEvent(type) && type !== calendarOccurrenceDue.type && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.panel.filterLead")}</p>
         {Object.entries(((starter.data as Schema).properties ?? {}) as Record<string, Schema>).filter(([, schema]) => ["string", "number", "boolean"].some((kind) => typesOf(schema).includes(kind))).map(([field]) => {
           const data = (filter?.data ?? {}) as Record<string, unknown>;

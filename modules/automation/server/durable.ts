@@ -3,12 +3,13 @@ import { needsPersonalActivation, personalMentionEvent } from "@open-workspace/a
 import type { ChatAnnouncements } from "@open-workspace/server-core/chat-posts";
 import { reviewedAnnouncement } from "./announcement.ts";
 import { randomUUID } from "node:crypto";
-import { decisionOperations, decisionSteps, durableEvents, type FlowDecision } from "@open-workspace/automation-contracts/durable";
+import { decisionOperations, decisionSteps, durableEvents, waitUntilStep, type FlowDecision } from "@open-workspace/automation-contracts/durable";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { epochMilliseconds, isInstant } from "@open-workspace/intl/time";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { LocalizationResolver } from "@open-workspace/server-core/localization";
@@ -41,7 +42,7 @@ export interface DurableOptions {
   repository: AutomationRepository;
   tasks: Tasks;
   events: Events;
-  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext">;
+  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext" | "timeWait">;
   authorizeGoal?(context: ExecutionContext): Promise<void>;
   announcements?: () => ChatAnnouncements | undefined;
   serviceAccounts?: ServiceAccounts;
@@ -223,6 +224,16 @@ export function startDurable(options: DurableOptions) {
   const flowsOnly = { automation: "Not a step of flows: a decision is a person's answer, and a flow does not answer its own." } as const;
 
   const capabilities: Capability[] = [
+    capability({
+      ...base, ...waitUntilStep, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, channels: ["automation"],
+      acts: [{ act: "read", resource: "automation.run" }],
+      leftOut: {
+        http: "Create a flow with this step and start the flow through automation.flow.run.",
+        cli: "Add the wait to a flow definition and run it with open-workspace automation flow run.",
+        mcp: "Add the wait to a flow definition with automation_flow_create and start it with automation_flow_run.",
+      },
+      description: "Pause the flow until a UTC date and time from its input or an earlier step. A past date continues immediately.",
+    }, () => { throw new WorkspaceError("unsupported", "Waiting until a date runs inside a flow."); }),
     capability<Record<string, unknown>>({
       ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, channels: ["automation"], leftOut: stepOnly,
       id: decisionSteps.ask.id, input: decisionSteps.ask.input, output: decisionSteps.ask.output,
@@ -278,5 +289,16 @@ export function startDurable(options: DurableOptions) {
   }
 
   const announcement = reviewedAnnouncement(() => options.announcements?.(), ask, (run, step) => repository.waitOf(run, step), options.owners, options.localize, options.authorizeGoal);
-  return { capabilities: [...capabilities, announcement.capability], steps: { [decisionSteps.ask.id]: ask, [announcementReviewStep]: announcement.engine } as Readonly<Record<string, EngineStep>>, standing };
+  const until: EngineStep = async ({ run, key, input }) => {
+    const held = await runner.timeWait(run, key, async () => {
+      const at = (input as { at?: unknown })?.at;
+      if (!isInstant(at)) throw new WorkspaceError("invalid_input", "Give a UTC date and time ending in Z.");
+      const target = epochMilliseconds(at);
+      const days = await options.waitDays(run.workspace);
+      if (target - now() > days * DAY) throw new WorkspaceError("precondition_failed", `The date exceeds your organization's ${days}-day limit for a wait.`);
+      return target;
+    });
+    return held.awaiting ? { awaiting: held.awaiting } : { output: { until: held.until } };
+  };
+  return { capabilities: [...capabilities, announcement.capability], steps: { [decisionSteps.ask.id]: ask, [announcementReviewStep]: announcement.engine, [waitUntilStep.id]: until } as Readonly<Record<string, EngineStep>>, standing };
 }

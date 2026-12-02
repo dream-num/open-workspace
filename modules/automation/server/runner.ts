@@ -332,6 +332,22 @@ export function startRunner(options: RunnerOptions) {
     return added ? made : (await repository.waitOf(run.id, key))!;
   }
 
+  /** Keep the first deadline across retries, including when the step's input depends on the clock. */
+  async function timeWait(run: DocumentRun, key: string, deadline: () => Promise<number> | number) {
+    let held = await repository.waitOf(run.id, key);
+    if (!held) held = await hold(run, key, { kind: "time", until: await deadline() });
+    if (held.state === "pending" && now() >= held.until) {
+      await repository.settleWait(held.id, "received", now());
+      held = (await repository.waitOf(run.id, key))!;
+    }
+    const { until, createdAt } = held;
+    const awaiting: EngineAwait | undefined = held.state !== "pending" ? undefined : {
+      for: "time", until, reason: `Waiting until ${new Date(until).toISOString()}.`,
+      came: async () => now() >= until || (await repository.waitOf(run.id, key))?.state !== "pending",
+    };
+    return { until, createdAt, awaiting };
+  }
+
   /** The zone a wait's days are counted in: the flow's schedule's, fixed when it was turned on, or the one its document names; else UTC. */
   async function zoneOf(run: DocumentRun, definition: FlowDocument) {
     const flow = run.mode === "live" ? await repository.documentFlow(run.workspace, run.flow) : undefined;
@@ -561,24 +577,18 @@ export function startRunner(options: RunnerOptions) {
       async function waitFor(name: string, task: FlowTask & { wait: unknown }, pointer: string, key: string, iteration: number[]): Promise<Flow> {
         const known = recorded.get(key);
         if (known?.state === "done") return { kind: "next" };
-        let held = await repository.waitOf(run.id, key);
-        if (!held) {
+        const { until, createdAt, awaiting } = await timeWait(run, key, () => {
           const parts = durationParts(task.wait);
           if (!parts) throw new Stop("failed", fail("invalid_input", `${name} does not say how long to wait: give an ISO 8601 duration such as PT1H, or days, hours, minutes and seconds.`));
           const from = now();
           const until = addDuration(time, from, parts, zone);
           const refused = tooLong(name, until - from);
           if (refused) throw refused;
-          held = await hold(run, key, { kind: "time", until });
-        }
-        if (held.state === "pending" && now() >= held.until) {
-          await repository.settleWait(held.id, "received", now());
-          held = (await repository.waitOf(run.id, key))!;
-        }
-        if (held.state !== "pending") { await done(name, pointer, key, iteration, { until: held.until }); return { kind: "next" }; }
-        const until = held.until;
-        return waiting(name, pointer, key, iteration, { for: "time", until, reason: `Waiting until ${new Date(until).toISOString()}.`,
-          came: async () => now() >= until || (await repository.waitOf(run.id, key))?.state !== "pending" }, held.createdAt);
+          return until;
+        });
+        if (awaiting) return waiting(name, pointer, key, iteration, awaiting, createdAt);
+        await done(name, pointer, key, iteration, { until });
+        return { kind: "next" };
       }
 
       /**
@@ -943,7 +953,7 @@ export function startRunner(options: RunnerOptions) {
     },
   });
 
-  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, begin };
+  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, timeWait, begin };
 }
 
 /** Between a step's key and the request it waits for, in the key of that wait: one wait for each request a step asks. */

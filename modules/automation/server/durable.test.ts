@@ -11,7 +11,7 @@ import { createEvents } from "@open-workspace/server-core/events";
 import { memoryOutbox } from "@open-workspace/server-core/events/repository";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
-import { namesOf, readFlow, removeTask, variablesAt, walk } from "@open-workspace/automation-contracts/tree";
+import { exportAs, namesOf, readFlow, removeTask, variablesAt, walk, withListFilter } from "@open-workspace/automation-contracts/tree";
 import { addDuration } from "./durations.ts";
 import { startDurable } from "./durable.ts";
 import { memoryAutomation } from "./memory.ts";
@@ -121,6 +121,54 @@ test("EVT-04: a run waits a day at nine in New York, survives a restart while it
   await second.work();
   assert.equal((await at.run(id)).state, "done");
   assert.deepEqual(at.calls, ["before", "after"], "the step that changed something before the wait is not done again");
+});
+
+test("a visual list filter runs through set and gives a later loop only matching items", async () => {
+  const at = world();
+  const on = at.server();
+  const filter = withListFilter({ set: {}, export: exportAs("matched") }, { list: "${ $context.source.tasks }", when: "${ .owner == \"Bob\" }" });
+  const id = await at.start(on, [
+    { source: { set: { tasks: [{ owner: "Bob", text: "report" }, { owner: "Ada", text: "budget" }] }, export: exportAs("source") } },
+    { matched: filter },
+    { send: { for: { each: "item", in: "${ $context.matched.items }" }, do: [{ record: note("${ $item.text }") }] } },
+  ]);
+  await on.work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual(at.calls, ["report"]);
+});
+
+test("a date from an earlier step survives a restart and wakes the run once", async () => {
+  const at = world();
+  const first = at.server();
+  const date = "2026-03-10T08:25:00Z";
+  const id = await at.start(first, [
+    { before: note("before") },
+    { deadline: { set: { at: date }, export: { as: "${ $context + { deadline: . } }" } } },
+    { pause: { call: "automation.time.until:1@default", with: { at: "${ $context.deadline.at }" } } },
+    { after: note("after") },
+  ]);
+  await first.work();
+  assert.equal((await at.steps(id)).pause.awaiting?.until, Date.parse(date));
+  const second = at.server();
+  at.clock.set("2026-03-10T08:24:59.999Z");
+  await second.work();
+  assert.equal((await at.run(id)).state, "waiting");
+  at.clock.set(date);
+  await second.work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual((await at.steps(id)).pause.output, { until: Date.parse(date) });
+  assert.deepEqual(at.calls, ["before", "after"]);
+});
+
+test("past dates continue immediately and invalid or over-limit dates fail before the next step", async () => {
+  const at = world();
+  const on = at.server();
+  for (const [date, state] of [["2026-03-05T10:00:00Z", "done"], ["2026-02-31T10:00:00Z", "failed"], ["2026-05-01T10:00:00Z", "failed"]]) {
+    const id = await at.start(on, [{ pause: { call: "automation.time.until:1@default", with: { at: date } } }, { after: note(date) }]);
+    await on.work();
+    assert.equal((await at.run(id)).state, state, date);
+  }
+  assert.deepEqual(at.calls, ["2026-03-05T10:00:00Z"]);
 });
 
 test("EVT-04: a run waits for an event its filter takes, and only one that came after it began to wait", async () => {

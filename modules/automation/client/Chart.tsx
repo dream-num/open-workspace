@@ -3,12 +3,12 @@ import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter } from "@open-workspace/automation-contracts";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
-import { readFlow, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
+import { listFilterOf, readFlow, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
 import { appName, apps } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { Bell, Bolt, Sparkles, ChevronDown, ChevronRight, CircleAlert, Clock3, GitBranch, GripVertical, Hand, Info, Play, Plus, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
-import { decisionSteps, durationParts } from "@open-workspace/automation-contracts/durable";
+import { decisionSteps, durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { ADD_RECORD, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { agentSteps } from "@open-workspace/automation-contracts/agents";
 import { AGENT_STEP, agentStarterOf } from "@open-workspace/automation-contracts/judgment";
@@ -80,6 +80,7 @@ export function stepName(fn: string, t: (id: string) => string) {
   const id = fn.split(":")[0];
   if (id === chatFlowSend) return t("flows.chatMessage.send");
   if (id === decisionSteps.ask.id) return t("flows.step.ask");
+  if (id === waitUntilStep.id) return t("flows.step.waitUntil");
   // The steps of tables and of agents (F4) by their own names.
   if (id === tableSteps.find.id) return t("flows.step.findRecords");
   if (id === ADD_RECORD) return t("flows.step.addRecord");
@@ -276,7 +277,11 @@ export function Chart(props: ChartProps) {
           <ol className="fl-seq">{sequence(node.recovery, node.handler)}</ol>
         </section>
       </div>;
-      case "set": return card(node, <Play size={20}/>, t("flows.step.set"), undefined, valueLine((node.task as { set: unknown }).set, t).slice(0, 120));
+      case "set": {
+        const filter = listFilterOf(node.task);
+        return filter ? card(node, <GitBranch size={20}/>, t("flows.step.filter"), undefined, valueLine(filter.list, t))
+          : card(node, <Play size={20}/>, t("flows.step.set"), undefined, valueLine((node.task as { set: unknown }).set, t).slice(0, 120));
+      }
       case "raise": return card(node, <CircleAlert size={20}/>, t("flows.step.raise"), undefined, "");
       case "unknown": return card(node, <CircleAlert size={20}/>, node.name, undefined, t("flows.chart.unknown", { kind: node.what }));
     }

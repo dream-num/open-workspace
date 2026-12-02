@@ -16,11 +16,7 @@ const previewTypes = {
 /** Only the calendar operations that resolve the concrete event and its time before the person decides. */
 export function calendarAction(request: WorkspaceRequest) {
   if (request.kind !== "confirmation" || !request.shown?.calendar) return;
-  switch (request.capability) {
-    case "calendar.event.create": return "create";
-    case "calendar.event.update": return "update";
-    case "calendar.event.delete": return "delete";
-  }
+  return /^calendar\.event\.(create|update|delete)$/.exec(request.capability ?? "")?.[1];
 }
 
 export function FactList({ rows }: { rows: [string, ReactNode][] }) {

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
-  indexingTargetProperties, knowledgeAnswerUse, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeGraphCapabilities,
+  indexingTargetProperties, knowledgeAnswerUse, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities,
   type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -16,6 +16,7 @@ import { INDEXING_CONTROLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS } from "@open-w
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
+import { meetingExtraction, type ExtractionJob } from "./extraction.ts";
 import { knowledgeAnswers } from "./answer.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
@@ -34,9 +35,15 @@ export const knowledge: ServerModule = {
     } }, { type: "knowledge.ontology.changed", version: 1, description: "The organization saved, published or restored a set of knowledge mappings.",
       data: { type: "object", required: ["revision", "published", "action"], properties: { revision: { type: "integer" }, published: { type: "integer" }, action: { enum: ["draft", "publish", "restore"] } } } }],
     configuration: [{ key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
-      label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." }],
+      label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." },
+      { key: "knowledge.extractMeetings", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
+        label: "Extract decisions and actions from meeting minutes", description: "Use the configured knowledge extraction model to index cited observations from meeting minutes. Turning this off removes its observations." },
+      { key: "knowledge.privateExtraction", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
+        label: "Keep meeting knowledge extraction private", description: "Send meeting minutes for knowledge extraction only to connections marked private." }],
     models: [
       { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch", sends: ["files"] },
+      { privateConnectionSetting: "knowledge.privateExtraction", id: knowledgeExtractionUse, kind: "chat", needs: ["structured-output"], priority: "batch",
+        label: "Meeting knowledge extraction", description: "Identifies decisions and actions in authorized meeting minutes with quoted evidence.", sends: ["recordings", "documents"] },
       { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on.", sends: ["typed", "documents", "messages"] },
     ],
     // Decision 0054. Indexing runs by itself on every change, so the quick set-up never proposes it ticked; the
@@ -44,6 +51,8 @@ export const knowledge: ServerModule = {
     aiFeatures: [
       { id: "knowledge.index", name: "Search by meaning", uses: [knowledgeEmbeddingUse], runs: "itself",
         description: "Indexes the passages of files and messages with an embedding model as they change, so that search finds them by meaning." },
+      { id: "knowledge.meetingFacts", name: "Decisions and commitments from meetings", uses: [knowledgeExtractionUse], runs: "itself",
+        description: "Extracts cited decisions and action items when the organization enables meeting knowledge extraction." },
       { id: "knowledge.answers", name: "Answers from your workspace", uses: [knowledgeAnswerUse], runs: "asked", proposed: true,
         description: "Answers a person's question from the passages they may read, sending the question and those passages." },
     ],
@@ -64,7 +73,9 @@ export const knowledge: ServerModule = {
       new Set((await services.get(CONFIGURATION).value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
     const index = knowledgeService(store, types, () => secretKey(host.config.secretKey, join(host.config.data, "secret.key")), services.find(MODELS),
       (id, context) => graph.require(id, context));
-    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off });
+    const extractionEnabled = async (workspace: string) => await host.isOn(workspace, { fresh: true })
+      && await services.get(CONFIGURATION).value<boolean>("knowledge.extractMeetings", { organization: workspace }) === true;
+    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionEnabled });
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES));
     const answers = knowledgeAnswers(index, services.find(MODELS));
     services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal, persona) {
@@ -77,12 +88,25 @@ export const knowledge: ServerModule = {
     } });
     const tasks = services.get(TASKS);
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
+    const models = services.find(MODELS);
+    const extract = meetingExtraction(store, types, models, extractionEnabled);
+    tasks.defineQueue({ name: "knowledge.extract", concurrency: 2, organizationShare: 1, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50 });
+    tasks.define({ kind: "knowledge.resource.extract", queue: "knowledge.extract", description: "Index cited decisions and actions from the current minutes.",
+      run: (input: ExtractionJob, { context, signal }) => extract(input, context, signal) });
+    async function indexResource(resource: ResourceRef, context: ExecutionContext, signal: AbortSignal, facts?: GraphFact[]) {
+      const job = await index.index(resource, context, signal, facts);
+      if (!job || !models || !await extractionEnabled(resource.workspace)) return;
+      const generation = await store.extractionGeneration(resource, job.revision);
+      if (generation === undefined || (await models.available(knowledgeExtractionUse, context)).state !== "ready") return;
+      const task = await tasks.enqueue("knowledge.resource.extract", { ...job, generation }, context, { idempotencyKey: JSON.stringify(["knowledge.extract.v1", resource, generation]) });
+      if (task.state === "failed") await tasks.retry(task.id);
+    }
     tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", description: "Update the passages of a changed resource.",
       // `facts`: what the event that asked for this said for certain, with this resource as its source (KG2).
       async run({ facts = [], ...resource }: ResourceRef & { facts?: GraphFact[] }, { context, signal }) {
         if (context.actor.kind !== "system" || resource.workspace !== context.workspace) throw new Error("The indexing task does not own this resource.");
         try {
-          await index.index(resource, context, signal, facts);
+          await indexResource(resource, context, signal, facts);
         } catch (error) {
           // A source that changed under the indexing ends this attempt for good where only text is at stake, since the
           // newer change brings its own task. That task does not carry these facts, so they are handed over again.
@@ -106,7 +130,7 @@ export const knowledge: ServerModule = {
         for (const resource of page.resources) {
           signal.throwIfAborted();
           if (resource.workspace !== context.workspace || resource.type !== type) throw new Error("The source listed a resource outside its workspace.");
-          await index.index(resource, context, signal);
+          await indexResource(resource, context, signal);
         }
         if (page.nextCursor) await backfill(context.workspace, type, version, page.nextCursor);
       },
@@ -117,10 +141,24 @@ export const knowledge: ServerModule = {
         for (const [type, source] of types) if (source.module === target.module) await backfill(context.workspace, type, "scope:" + version);
       }
     }));
-    services.get(CONFIGURATION).onChange("knowledge", async (scope, at, changes) => {
+    tasks.define({ kind: "knowledge.extraction.clear", queue: "knowledge.index", description: "Withdraw model observations after the organization turns extraction off.",
+      async run({ version }: { version: string }, { context }) {
+        if (context.actor.kind !== "system") throw new WorkspaceError("forbidden", "Only the knowledge worker withdraws observations.");
+        await store.forgetExtractions(context.workspace, "minutes");
+        if (await extractionEnabled(context.workspace)) await backfill(context.workspace, "minutes.summary", version);
+      },
+    });
+    services.get(CONFIGURATION).onChange("knowledge", async (scope, at, changes, reader, context) => {
+      if (scope !== "organization" || !at.organization) return;
       const privacy = changes.find(change => change.key === "knowledge.privateEmbeddings");
-      if (scope !== "organization" || !at.organization || !privacy) return;
-      for (const type of types.keys()) await backfill(at.organization, type, "privacy:" + privacy.state.version);
+      if (privacy) for (const type of types.keys()) await backfill(at.organization, type, "privacy:" + privacy.state.version);
+      const extraction = changes.find(change => change.key === "knowledge.extractMeetings" || change.key === "knowledge.privateExtraction");
+      if (extraction && types.has("minutes.summary")) {
+        const version = extraction.key + ":" + extraction.state.version + ":" + (context?.requestId ?? extraction.state.changedAt);
+        if ((await reader.resolve("knowledge.extractMeetings", at)).value === true) await backfill(at.organization, "minutes.summary", version);
+        else await tasks.enqueue("knowledge.extraction.clear", { version }, { workspace: at.organization, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: version },
+          { idempotencyKey: version });
+      }
     });
     host.app.addHook("onReady", async () => {
       const unchecked = ontology.sourceTypes().filter(type => !types.has(type));
@@ -132,18 +170,24 @@ export const knowledge: ServerModule = {
       }
     });
     services.get(EVENTS).subscribe({
-      name: "knowledge.models", types: ["models.use.changed", "models.connection.changed"],
+      name: "knowledge.models", types: ["models.use.changed", "models.connection.changed", "models.feature.changed", "models.policy.changed"],
       wants(event) {
-        const data = event.data as { use?: string; kind?: string; change?: string; fields?: string[] };
-        return event.type === "models.use.changed" ? data.use === knowledgeEmbeddingUse || data.kind === "embedding"
+        const data = event.data as { use?: string; kind?: string; change?: string; fields?: string[]; feature?: string; scope?: string };
+        if (event.type === "models.policy.changed") return data.scope === "organization";
+        if (event.type === "models.feature.changed") return data.feature === "knowledge.meetingFacts" && data.change === "enabled";
+        return event.type === "models.use.changed" ? data.use === knowledgeEmbeddingUse || data.use === knowledgeExtractionUse || data.kind === "embedding" || data.kind === "chat"
           : data.change === "removed" || Boolean(data.fields?.some(field => ["private", "address", "enabled", "models"].includes(field)));
       },
       async handle(event) {
-        const shared = event.type === "models.connection.changed" || (event.data as { kind?: string }).kind === "embedding";
-        const organizations = shared ? await store.workspaceIds() : [event.workspace];
-        for (const workspace of organizations) {
+        const data = event.data as { use?: string; kind?: string };
+        const connection = event.type === "models.connection.changed";
+        const shared = connection || Boolean(data.kind);
+        const embeddings = connection || data.kind === "embedding" || data.use === knowledgeEmbeddingUse;
+        for (const workspace of shared ? await store.workspaceIds() : [event.workspace]) {
+          const extraction = (connection || event.type === "models.feature.changed" || event.type === "models.policy.changed" || data.kind === "chat" || data.use === knowledgeExtractionUse) && await extractionEnabled(workspace);
           for (const [type, source] of types) {
-            if ((await source.existing(workspace, undefined, 1)).resources.length) await backfill(workspace, type, event.id);
+            if ((embeddings || extraction && type === "minutes.summary") && (await source.existing(workspace, undefined, 1)).resources.length)
+              await backfill(workspace, type, event.id);
           }
         }
       },

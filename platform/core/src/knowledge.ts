@@ -11,7 +11,8 @@ export type PassageAnchor =
   | { kind: "paragraph"; start: number; segmentId?: string }
   | { kind: "cell"; sheetId: string; row: number; column: number }
   | { kind: "slide"; slideId: string; elementId?: string }
-  | { kind: "message"; conversation: string; thread?: string };
+  | { kind: "message"; conversation: string; thread?: string }
+  | { kind: "minutes"; item: number; revision: number; segmentId: string; startMs: number; endMs: number; href: string };
 
 /** A source-owned key identifies the same passage within this resource when the source is indexed again. */
 export interface SourcePassage {
@@ -76,6 +77,7 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "cell" }, sheetId: nonempty, row: offset, column: offset }),
   object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),
   object({ kind: { const: "message" }, conversation: nonempty, thread: nonempty }, ["kind", "conversation"]),
+  object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: nonempty, startMs: offset, endMs: offset, href: { type: "string", pattern: "^#/meet/minutes/" } }),
 ] };
 
 export const knowledgePassageSchema = object({
@@ -115,12 +117,13 @@ export const knowledgeCapabilities = {
  * caller may read and two ends the caller may see, and an entity only through such a source.
  */
 
-/** Where a fact was taken from. `module`: a module's event stated it; a model's reading of the text comes with KG3. */
+/** A module declaration or a model observation with a quoted passage of the source revision. */
 export interface KnowledgeSource {
   resource: ResourceRef;
-  origin: "module";
+  origin: "module" | "model";
+  confidence?: number;
   /** The passage that is the source as a whole, its name or its text, to read with `knowledge.passage.get`. */
-  passage?: { id: string; anchor: PassageAnchor };
+  passage?: { id: string; anchor: PassageAnchor; revision?: string };
 }
 
 export interface KnowledgeEntity {
@@ -212,8 +215,8 @@ export interface KnowledgeAnswer {
 }
 
 const sourceSchema = object({
-  resource, origin: { type: "string", enum: ["module"] },
-  passage: object({ id: nonempty, anchor: passageAnchorSchema }),
+  resource, origin: { type: "string", enum: ["module", "model"] }, confidence: { type: "number", minimum: 0, maximum: 1 },
+  passage: object({ id: nonempty, anchor: passageAnchorSchema, revision: nonempty }, ["id", "anchor"]),
 }, ["resource", "origin"]);
 export const knowledgeEntitySchema = object({
   id: nonempty, type: nonempty, name: { type: "string" }, resource, principal: nonempty, sources: { type: "array", items: sourceSchema },
@@ -270,6 +273,7 @@ export const knowledgeMappingCapabilities = {
 } satisfies Record<string, CapabilityDefinition>;
 
 export const knowledgeAnswerUse = "knowledge.answer";
+export const knowledgeExtractionUse = "knowledge.extract";
 
 export const knowledgeGraphCapabilities = {
   describe: {

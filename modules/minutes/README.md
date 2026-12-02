@@ -2,6 +2,8 @@
 
 Minutes of a meeting written by a model from its transcript, with evidence for every point and a person's edits kept.
 
+With Knowledge installed, employees can find cited points in minutes they may read. A decision or action returned by Knowledge opens the corresponding point with its original recording time. After an edit, a new search returns the current citation.
+
 Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery steps are in [PLAN.md](PLAN.md).
 
 In the minutes reader, **Share meeting evidence** gives a selected employee viewer access to the full minutes, transcript and recording. The person sharing needs permission on all three. Selecting **Remove viewer access** withdraws the employee's direct viewer grants. Existing editor and manager roles are preserved.

@@ -21,7 +21,7 @@ export function entityOf(workspace: string, type: string, of: { resource: Resour
   if ("resource" in of) return { id: hash(["entity", workspace, type, "resource", ...identity(of.resource)]), type, resource: of.resource };
   return { id: hash(["entity", workspace, type, "principal", of.principal]), type, principal: of.principal };
 }
-const relationId = (workspace: string, type: string, from: string, to: string) => hash(["relation", workspace, type, from, to]);
+export const relationId = (workspace: string, type: string, from: string, to: string) => hash(["relation", workspace, type, from, to]);
 
 /** An id an event carries: a string that is not empty, or a number. */
 const idIn = (data: Record<string, unknown>, field: string) => {

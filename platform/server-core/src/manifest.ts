@@ -50,8 +50,8 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (!modelKinds.includes(use.kind)) problems.push(`${manifest.id}: the use ${use.id} is of the kind ${use.kind}, which is not one of ${modelKinds.join(", ")}.`);
       if (use.privateConnectionSetting !== undefined) {
         const setting = manifest.configuration?.find(entry => entry.key === use.privateConnectionSetting);
-        if (use.kind !== "embedding" || !setting || setting.type !== "boolean" || !setting.scopes.includes("organization")) {
-          problems.push(`${manifest.id}: the private connection setting of ${use.id} must be its own organization boolean for an embedding use.`);
+        if ((use.kind !== "embedding" && use.kind !== "chat") || !setting || setting.type !== "boolean" || !setting.scopes.includes("organization")) {
+          problems.push(`${manifest.id}: the private connection setting of ${use.id} must be its own organization boolean for an embedding or chat use.`);
         }
       }
       for (const kind of use.sends ?? []) {

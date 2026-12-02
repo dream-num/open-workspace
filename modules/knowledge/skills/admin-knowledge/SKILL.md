@@ -49,6 +49,13 @@ Nothing, unless a private model connection is to be added for embeddings: that i
 | `conflict` | Someone changed it since it was read: read again |
 | `forbidden` | The caller is not an owner or administrator of the organization |
 
+## Cited meeting decisions and actions
+
+1. In Admin › Apps › AI models, test a chat connection, select a model for `knowledge.extract` and turn on **Decisions and commitments from meetings**.
+2. Read `setting:knowledge.privateExtraction`. Its default requires a private connection. If the organization chooses an external provider, explain that each request contains the selected minutes passages and apply the organization's decision about where those passages may go.
+3. Enable `setting:knowledge.extractMeetings` in Admin › Apps › Knowledge or use `capability:admin.setting.change` with the current version. The worker indexes existing and edited minutes. Search for a decision in the ontology examples and open its cited point. Check it with an employee who already has access.
+4. Turn `setting:knowledge.extractMeetings` off to withdraw observations. The separate indexing control for Minutes also removes its searchable passages.
+
 ## Undo
 
 ### Organization mappings

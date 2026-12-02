@@ -15,6 +15,7 @@ import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/ico
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
 import { SetupList } from "./setup-list";
 import Indexing from "./indexing";
+import Ontology from "./ontology";
 import "./admin.css";
 
 /*
@@ -343,7 +344,9 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     {settings && !pageId && (!deploymentLanguages || words) && (module || words) && <>
       <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
-      {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <Indexing key={principal.workspace.id} workspace={principal.workspace.id}/>}
+      {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <div key={principal.workspace.id}>
+        <Indexing workspace={principal.workspace.id}/><Ontology/>
+      </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)

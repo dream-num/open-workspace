@@ -1,0 +1,78 @@
+import { useEffect, useState } from "react";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { translateText, useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+import type { DescribedRelation, DescribedType, EntityNeighbourhood, EntitySearchResult, OntologyDescription } from "@open-workspace/core/knowledge";
+
+/** A sample is queried with the viewer's own access, including when opening a relation. */
+function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
+  const t = useT();
+  const [words, setWords] = useState("");
+  const [query, setQuery] = useState("");
+  const [sample, setSample] = useState<EntitySearchResult>();
+  const [entity, setEntity] = useState("");
+  const [related, setRelated] = useState<EntityNeighbourhood>();
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    let current = true;
+    setSample(undefined); setEntity(""); setFailure("");
+    if (query) void callCapability<EntitySearchResult>("knowledge.entity.search", { query, limit: 8, ...("resources" in entry ? { type: entry.id } : {}) })
+      .then(value => { if (current) setSample(value); }, error => { if (current) setFailure(errorText(error)); });
+    return () => { current = false; };
+  }, [entry, query]);
+  useEffect(() => {
+    let current = true;
+    setRelated(undefined);
+    if (entity) void callCapability<EntityNeighbourhood>("knowledge.entity.related", { id: entity, limit: 10, ...("events" in entry ? { relations: [entry.id] } : {}) })
+      .then(value => { if (current) setRelated(value); }, error => { if (current) setFailure(errorText(error)); });
+    return () => { current = false; };
+  }, [entry, entity]);
+  return <>
+    <form onSubmit={event => { event.preventDefault(); setQuery(words.trim()); }}>
+      <label>{t("admin.ontology.examples")} <input className="ad-input" value={words} onChange={event => setWords(event.target.value)}/></label>
+      <button className="ad-button" disabled={!words.trim()}>{t("admin.ontology.find")}</button>
+    </form>
+    {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
+    {sample && (sample.entities.length ? <label>{t("admin.ontology.example")} <select className="ad-input" value={entity} onChange={event => { setFailure(""); setEntity(event.target.value); }}>
+      <option value="">{t("admin.ontology.choose")}</option>
+      {sample.entities.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
+    </select></label> : <p role="status">{t("admin.ontology.empty")}</p>)}
+    {related && (related.relations.length ? <ul>{related.relations.map(relation => {
+      const ends = [related.entity, ...related.entities];
+      const name = (id: string) => { const item = ends.find(each => each.id === id); return item?.name || item?.type || id; };
+      return <li key={relation.id}>{name(relation.from)} → {relation.type} → {name(relation.to)}</li>;
+    })}</ul> : <p role="status">{t("admin.ontology.noRelations")}</p>)}
+  </>;
+}
+
+export default function Ontology() {
+  const t = useT();
+  const [catalog, setCatalog] = useState<OntologyDescription>();
+  const [chosen, setChosen] = useState("");
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    let current = true;
+    void callCapability<OntologyDescription>("knowledge.ontology.describe", {}).then(value => {
+      if (current) { setCatalog(value); setChosen(value.types[0]?.id ?? value.relations[0]?.id ?? ""); }
+    }, error => { if (current) setFailure(errorText(error)); });
+    return () => { current = false; };
+  }, []);
+  const entry = catalog?.types.find(item => item.id === chosen) ?? catalog?.relations.find(item => item.id === chosen);
+  return <section aria-label={t("admin.ontology.title")}>
+    <h2>{t("admin.ontology.title")}</h2>
+    {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
+    {catalog && <div className="ad-card">
+      <label>{t("admin.ontology.term")} <select className="ad-input" value={chosen} onChange={event => setChosen(event.target.value)}>
+        <optgroup label={t("admin.ontology.types")}>{catalog.types.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>
+        <optgroup label={t("admin.ontology.relations")}>{catalog.relations.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>
+      </select></label>
+      {entry && <>
+        <p>{entry.description}</p>
+        <p>{t("admin.ontology.declared", { module: translateText(`admin.module.${entry.module}`, entry.module) })}</p>
+        {"resources" in entry && entry.resources.length > 0 && <p>{t("admin.ontology.resources", { names: entry.resources.join(", ") })}</p>}
+        {"events" in entry && entry.events.length > 0 && <p>{t("admin.ontology.events", { names: entry.events.join(", ") })}</p>}
+        <Examples key={entry.id} entry={entry}/>
+      </>}
+    </div>}
+  </section>;
+}

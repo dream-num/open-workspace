@@ -65,6 +65,12 @@ test("KAT-05: an administrator turns off indexing of a space in Admin, and its m
     // The administrator is not in the space: Admin names it and switches it, and never finds its messages.
     expect(await found(hedy)).toBe(0);
     await visit(hedy, "#/admin/knowledge");
+    const ontology = hedy.getByRole("region", { name: "Knowledge ontology" });
+    await ontology.getByLabel("Entity type or relation").selectOption("authorOf");
+    await expect(ontology.getByText(/Source events:/)).toContainText("chat.message.created");
+    await ontology.getByLabel("Search your accessible examples").fill(word);
+    await ontology.getByRole("button", { name: "Find examples" }).click();
+    await expect(ontology.getByRole("status")).toHaveText("No accessible examples match this search.");
     const controls = hedy.getByRole("region", { name: "Content indexing", exact: true });
     await controls.getByLabel("Content source").selectOption({ label: "Chat" });
     await expect(controls.getByRole("checkbox", { name: "Index content from Chat" })).toBeChecked();

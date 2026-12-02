@@ -6,6 +6,8 @@ The existing Open Workspace Admin pages remain the design reference for implemen
 
 ## What follows the console
 
+In Apps › Knowledge, the ontology uses the console's existing cards, labeled selects and search fields. Source events and sample queries are specific to the workspace knowledge graph. Samples use the active administrator's ordinary resource access.
+
 | Part | Google Admin console | Here |
 | --- | --- | --- |
 | Product bar | Product mark and name, a search box for users, groups and settings, the apps launcher, the account | The bar of the product home pages: the Admin mark and name, "Search settings", the language switch, the launcher, the account |

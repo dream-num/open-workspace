@@ -1,5 +1,18 @@
 // Admin's messages in Simplified Chinese.
 export default {
+  "admin.ontology.title": "知识本体",
+  "admin.ontology.term": "实体类型或关系",
+  "admin.ontology.types": "实体类型",
+  "admin.ontology.relations": "关系",
+  "admin.ontology.declared": "声明来源：{module}",
+  "admin.ontology.resources": "来源资源：{names}",
+  "admin.ontology.events": "来源事件：{names}",
+  "admin.ontology.examples": "搜索你可访问的样例",
+  "admin.ontology.find": "查找样例",
+  "admin.ontology.example": "样例",
+  "admin.ontology.choose": "选择一个样例",
+  "admin.ontology.empty": "没有找到你可访问的匹配样例。",
+  "admin.ontology.noRelations": "该样例没有你可访问的匹配关系。",
   "admin.indexing.inherited": "上级文件夹、共享云端硬盘或整个来源已关闭索引。",
   "admin.indexing.place": "为“{name}”中的内容建立索引",
   "admin.indexing.more": "显示更多结果",

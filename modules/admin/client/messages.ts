@@ -1,5 +1,18 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.ontology.title": "Knowledge ontology",
+  "admin.ontology.term": "Entity type or relation",
+  "admin.ontology.types": "Entity types",
+  "admin.ontology.relations": "Relations",
+  "admin.ontology.declared": "Declared by {module}",
+  "admin.ontology.resources": "Source resources: {names}",
+  "admin.ontology.events": "Source events: {names}",
+  "admin.ontology.examples": "Search your accessible examples",
+  "admin.ontology.find": "Find examples",
+  "admin.ontology.example": "Example",
+  "admin.ontology.choose": "Choose an example",
+  "admin.ontology.empty": "No accessible examples match this search.",
+  "admin.ontology.noRelations": "No accessible relations match this example.",
   "admin.indexing.inherited": "Indexing is off for a containing folder, shared drive or the entire source.",
   "admin.indexing.place": "Index content in {name}",
   "admin.indexing.more": "Show more results",

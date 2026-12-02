@@ -46,3 +46,25 @@ export const made = (page: Page): Promise<{ source: string; id: string }[]> => p
     return answer ? [{ source: entry.sent.payload.source ?? "", id: answer }] : [];
   });
 });
+
+/** A changing tab selected by the test; the meeting still publishes its real video track. */
+export async function shareTestTab(page: Page) {
+  await page.addInitScript(() => {
+    if (!navigator.mediaDevices) return;
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640; canvas.height = 360;
+      const pen = canvas.getContext("2d")!;
+      let frame = 0;
+      const draw = () => { pen.fillStyle = `hsl(${frame++ % 360} 80% 50%)`; pen.fillRect(0, 0, 640, 360); };
+      draw();
+      const timer = setInterval(draw, 100);
+      const stream = canvas.captureStream(10);
+      const [shared] = stream.getVideoTracks();
+      const stop = shared.stop.bind(shared);
+      shared.stop = () => { clearInterval(timer); stop(); document.documentElement.dataset.shared = "stopped"; };
+      document.documentElement.dataset.shared = "live";
+      return stream;
+    };
+  });
+}

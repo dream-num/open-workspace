@@ -631,7 +631,7 @@ export function createCallMedia({ repository, configuration, permissions, events
       try {
         const made = await client.settled("exit.create", { callId, epoch: exit.mediaEpoch, endpointId: exit.recorder, operationId: exit.operationId,
           producerHandle: object.handle, target: exit.target, ...(exit.srtp ? { srtp: exit.srtp } : {}) });
-        return { exit: made.exitHandle, kind: made.kind, rtpParameters: made.rtpParameters };
+        return { exit: made.exitHandle, kind: made.kind, rtpParameters: made.rtpParameters, ...(made.sendSrtp && { sendSrtp: made.sendSrtp }) };
       } catch (error) { throw exitFailure(error); }
     },
     async resume(workspace, callId, recorder, epoch, exit) {

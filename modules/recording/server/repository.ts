@@ -21,6 +21,8 @@ export interface TrackRecord extends RecordingTrack {
   exitOperation: string;
   /** Whether the exit was resumed, which happens once the recorder said it is ready (RTC-038). */
   resumed?: boolean;
+  /** After a missed recorder heartbeat, verify that this media exit still exists before renewing it. */
+  checkExit?: boolean;
   /** Paused at the last look, for the marks of muting. */
   paused?: boolean;
 }

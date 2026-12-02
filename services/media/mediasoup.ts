@@ -161,7 +161,7 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
         },
         async createExit({ producer, target, srtp }) {
           const plain = await router.createPlainTransport({
-            listenInfo: { protocol: "udp", ip: options.listenIp === "0.0.0.0" || options.listenIp === "::" ? "127.0.0.1" : options.listenIp },
+            listenInfo: { protocol: "udp", ip: options.listenIp },
             rtcpMux: target.rtcpPort === undefined, comedia: false,
             ...(srtp ? { enableSrtp: true, srtpCryptoSuite: srtp.cryptoSuite } : {}),
           });
@@ -170,6 +170,7 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
               ...(srtp ? { srtpParameters: { cryptoSuite: srtp.cryptoSuite, keyBase64: srtp.keyBase64 } } : {}) }));
             const consumer = await asked(() => plain.consume({ producerId: producer.id, rtpCapabilities: router.rtpCapabilities, paused: true }));
             const exit: EngineExit = {
+              ...(srtp && plain.srtpParameters?.cryptoSuite === srtp.cryptoSuite && { sendSrtp: { cryptoSuite: srtp.cryptoSuite, keyBase64: plain.srtpParameters.keyBase64 } }),
               id: consumer.id, kind: consumer.kind, rtpParameters: consumer.rtpParameters as EngineExit["rtpParameters"],
               async resume() { await consumer.resume(); if (consumer.kind === "video") await consumer.requestKeyFrame(); },
               close() { plain.close(); },

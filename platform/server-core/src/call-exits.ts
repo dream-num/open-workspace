@@ -53,7 +53,7 @@ export interface CallExits {
   /** The call's tracks now. `undefined` when the call has no media service configured. */
   tracks(workspace: string, call: string): Promise<CallTracks | undefined>;
   /** Makes a paused exit of a track, or answers the one this operation made. `not_found` when the track is gone. */
-  open(workspace: string, call: string, exit: OpenExit): Promise<{ exit: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters }>;
+  open(workspace: string, call: string, exit: OpenExit): Promise<{ exit: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters; sendSrtp?: MediaSrtpParameters }>;
   resume(workspace: string, call: string, recorder: string, mediaEpoch: number, exit: string): Promise<void>;
   close(workspace: string, call: string, recorder: string, mediaEpoch: number, exit: string): Promise<void>;
   /** Keeps a recorder session's exits going for `seconds`. Answers `false` when the call's room is not at that epoch. */

@@ -141,6 +141,8 @@ export interface Tasks {
   get(id: string): Promise<TaskView | undefined>;
   /** A completion receipt for the owning module's exact input. Waiting work needs no queue-position lookup. */
   completed(id: string, workspace: string, kind: string, input: unknown): Promise<TaskView | undefined>;
+  /** The original input of a person's refused task, for its owning module to settle the exact private resource. */
+  refusedInput(id: string, workspace: string, kind: string): Promise<unknown>;
   /** An owning module can authorize access to a private result, for its original principal only. */
   ownedTask(id: string, caller: ExecutionContext, required?: Scope): Promise<{ kind: string; state: TaskView["state"]; checkpoint: unknown } | undefined>;
   list(filter: TaskFilter): Promise<TaskView[]>;
@@ -549,6 +551,10 @@ export function createTasks(options: TaskOptions): Tasks {
         }
         throw error;
       }
+    },
+    async refusedInput(id, workspace, kind) {
+      const task = await repository.get(id);
+      if (task?.workspace === workspace && task.kind === kind && task.actor.kind === "person" && task.state === "failed" && task.error?.code === "forbidden") return task.input;
     },
     async completed(id, workspace, kind, input) {
       const task = await repository.get(id);

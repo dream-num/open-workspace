@@ -56,7 +56,7 @@ Univer has no native SDK, so an app draws lists, navigation and notifications na
 | Uploads | Resumable: a file is sent in parts, each acknowledged with its offset, so a phone that loses its network goes on where it stopped | Built: tus 1.0 after `drive.upload.start` (K4) | K4, with W11 |
 | Documents | The page's mobile editors in a WebView, opened with a short-lived embedded session for one file (MOD-02): `identity.embed.session.create` with the app's token, `/embed/editor?host=app`, and the messages `ready`, `open`, `saved`, `error`, `close` and `closed` over the app's bridge ([guide](../guides/embedding.md#in-a-native-apps-webview)) | Built | K5, with W10 |
 | Lists that change | A change feed with a cursor, so an app asks what changed since it last looked | Not built | W9 |
-| Chat and calls | Their own protocols, written as public protocols from their first package: the chat provider's, and the call signaling with its conformance kit ([requirements](../requirements-rtc-meet.md#6-signaling-media-and-network)) | Not built | M1, R3, R10 |
+| Chat and calls | The chat provider's protocol and the [call signaling conformance kit](../protocols/rtc/README.md) | Call signaling v1/v2 interoperate with Meet; native device verification uses the operator's installed apps | M1, R3, R10 |
 
 ## 3. Compatibility
 

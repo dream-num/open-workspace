@@ -57,6 +57,7 @@ export async function startPushServices({ port = 0, apnsPort = 0 } = {}) {
   const fcmKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const secret = () => randomBytes(12).toString("hex");
   const credentials = {
+    manufacturerCalls: secret(),
     apns: { keyId: "STANDIN123", teamId: "TEAM456789", key: apnsKey.privateKey.export({ type: "pkcs8", format: "pem" }) },
     fcm: { project: "stand-in-project", email: "push@stand-in-project.iam.gserviceaccount.com", key: fcmKey.privateKey.export({ type: "pkcs8", format: "pem" }) },
     huawei: { appId: "100200300", secret: secret() },
@@ -129,6 +130,14 @@ export async function startPushServices({ port = 0, apnsPort = 0 } = {}) {
       if (path === "/stub/refused") return json(response, 200, refused);
       if (path === "/stub/setup") return json(response, 200, setup());
       const raw = await text(request);
+      if (path === "/manufacturer-calls" && request.method === "POST") {
+        if (request.headers.authorization !== `Bearer ${credentials.manufacturerCalls}`) return json(response, 401, {});
+        const { service, token, appId, payload, check, workspace } = JSON.parse(raw);
+        if (check === "ows.native-calls.v1" && workspace && !token) return json(response, 200, { protocol: check });
+        if (!/^[0-9a-f]{64}$/.test(request.headers["idempotency-key"] ?? "") || !appId || !payload?.call) return json(response, 400, {});
+        received({ service, token, payload, type: "manufacturer-call", key: request.headers["idempotency-key"] });
+        return json(response, 202, {});
+      }
       if (path === "/stub/reset" && request.method === "POST") { pushes = []; refused = []; scripts.clear(); return json(response, 200, {}); }
       if (path === "/stub/script" && request.method === "POST") {
         const { token, responses } = parsed(raw) ?? {};
@@ -277,6 +286,7 @@ export async function startPushServices({ port = 0, apnsPort = 0 } = {}) {
   function setup() {
     return {
       endpoints: {
+        "notifications.oemCalls.endpoint": `${base}/manufacturer-calls`,
         "notifications.apns.endpoint": `http://127.0.0.1:${actualApns}`, "notifications.apns.sandboxEndpoint": `http://127.0.0.1:${actualApns}`,
         "notifications.fcm.endpoint": `${base}/fcm`, "notifications.fcm.tokenEndpoint": `${base}/fcm/token`,
         "notifications.huawei.endpoint": `${base}/huawei`, "notifications.huawei.tokenEndpoint": `${base}/huawei/oauth2/v3/token`,
@@ -289,6 +299,7 @@ export async function startPushServices({ port = 0, apnsPort = 0 } = {}) {
         "notifications.oppo.appKey": credentials.oppo.appKey, "notifications.vivo.appId": credentials.vivo.appId, "notifications.vivo.appKey": credentials.vivo.appKey,
       },
       secrets: {
+        "notifications.oemCalls.token": credentials.manufacturerCalls,
         "notifications.apns.key": credentials.apns.key,
         "notifications.fcm.serviceAccount": JSON.stringify({ type: "service_account", project_id: credentials.fcm.project, client_email: credentials.fcm.email, private_key: credentials.fcm.key }),
         "notifications.huawei.appSecret": credentials.huawei.secret, "notifications.honor.clientSecret": credentials.honor.secret, "notifications.xiaomi.appSecret": credentials.xiaomi.secret,

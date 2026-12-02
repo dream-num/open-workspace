@@ -144,6 +144,13 @@ export interface NotificationPreferences {
 export const pushServices = ["apns", "fcm", "huawei", "honor", "xiaomi", "oppo", "vivo"] as const;
 export type PushService = (typeof pushServices)[number];
 
+export interface PushTestDelivery {
+  device: string;
+  name: string;
+  service: PushService;
+  state: "pending" | "accepted" | "gone" | "failed" | "disabled";
+}
+
 /** What an app sends to register the device it runs on. */
 export interface DeviceRegistration {
   service: PushService;

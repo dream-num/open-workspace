@@ -1,5 +1,5 @@
 import { agentFaceSchema } from "@open-workspace/core/agent-face";
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { PUSH_PAYLOAD_VERSION, pushServices, type DeviceRegistration } from "@open-workspace/core/notification";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { NotificationsService } from "./service.ts";
@@ -108,14 +108,23 @@ const definitions = {
     input: object({ device: { type: "string", description: "The device, as notifications.device.list gives it." } }, ["device"]),
     output: device,
   },
+  gateway: {
+    ...query, id: "notifications.gateway.check", channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true,
+    acts: [{ act: "read", resource: "workspace.deployment", reaches: ["outside"] }],
+    description: "Verifies the configured native call gateway's credentials and protocol for an administrator. The check contains no device token and rings no phones.",
+    input: object({}), output: answer({ state: { enum: ["ready", "incomplete", "unavailable", "rejected"] } }),
+  },
   status: {
     ...query, id: "notifications.status.get", acts: [{ act: "read", resource: "workspace.deployment" }],
-    description: "Answers which push services the caller's organization can send through now, whether it sends to phones at all, and the version of the push payload, so that an app registers with a service that is set up (notifications.device.register).",
-    input: object({}),
+    description: "Lists push services with configured credentials, the organization's switch and the payload version. Supply a test notification of your own to see each provider's delivery receipt.",
+    input: object({ test: { type: "string", minLength: 1, description: "A notification from notifications.notification.test." } }),
     output: answer({
       push: { type: "boolean", description: "Whether the organization sends notifications to phones." },
       services: answer(Object.fromEntries(pushServices.map((service) => [service, { type: "boolean" }]))), payloadVersion: { type: "integer" },
-    }),
+      manufacturerCalls: answer({ enabled: { type: "boolean" }, configured: { type: "boolean" } }),
+      test: { type: "array", items: answer({ device: { type: "string" }, name: { type: "string" }, service: { type: "string", enum: [...pushServices] },
+        state: { type: "string", enum: ["pending", "accepted", "gone", "failed", "disabled"] } }) },
+    }, ["push", "services", "payloadVersion"]),
   },
 } satisfies Record<string, CapabilityDefinition>;
 
@@ -123,6 +132,7 @@ export function notificationCapabilities(service: NotificationsService, pushAllo
   return [
     { definition: definitions.list, run: (input, context) => service.list(context, input) },
     { definition: definitions.count, run: (_input, context) => service.count(context) },
+    { definition: definitions.gateway, run: async (_input, context) => ({ state: await service.checkManufacturerCalls(context) }) },
     { definition: definitions.read, run: (input, context) => service.read(context, input) },
     { definition: definitions.remove, run: (input, context) => service.remove(context, (input as { ids: string[] }).ids) },
     {
@@ -130,12 +140,12 @@ export function notificationCapabilities(service: NotificationsService, pushAllo
       async run(_input, context) {
         const at = Date.now();
         const key = `test:${context.actor.id}:${context.requestId}`;
-        const { told } = await service.notify(context, {
+        let notification = "";
+        await service.notify(context, {
           recipients: [context.actor.id], includeActor: true, app: "notifications", category: "test", key, title: { id: "notifications.test.title" },
           body: { id: "notifications.test.body", params: { time: { instant: new Date(at).toISOString(), style: "time" } } }, link: "/#/notifications",
-        });
-        const sent = told.length ? (await service.list(context, { limit: 1, app: "notifications" })).notifications[0]?.id ?? "" : "";
-        return { notification: sent };
+        }, { stored: id => { notification = id; } });
+        return { notification };
       },
     },
     { definition: definitions.preferences, run: (_input, context) => service.preferences(context) },
@@ -146,7 +156,8 @@ export function notificationCapabilities(service: NotificationsService, pushAllo
     { definition: definitions.revoke, run: (input, context) => service.revoke(context, (input as { device: string }).device) },
     {
       definition: definitions.status,
-      run: async (_input, context) => ({ push: await pushAllowed(context.workspace), services: await service.services(context.workspace), payloadVersion: PUSH_PAYLOAD_VERSION }),
+      run: async (input, context) => ({ push: await pushAllowed(context.workspace), services: await service.services(context.workspace), manufacturerCalls: await service.manufacturerCalls(context.workspace), payloadVersion: PUSH_PAYLOAD_VERSION,
+        ...(typeof input.test === "string" ? { test: await service.testDeliveries(context, input.test) } : {}) }),
     },
   ];
 }

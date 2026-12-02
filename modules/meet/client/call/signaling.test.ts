@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SIGNALING_PROTOCOL, SIGNALING_ROUTE, type SignalingEvent } from "@open-workspace/core/call-signaling";
+import { SIGNALING_PROTOCOL, SIGNALING_ROUTE, signalingProtocols, type SignalingEvent } from "@open-workspace/core/call-signaling";
 import { openSignaling, SignalingRefused, type SignalingSocket } from "./signaling.ts";
 
 /** A socket a test drives: what was sent on it, and the server's side of it. */
 function socket() {
   const sent: Record<string, unknown>[] = [];
-  const opened: { route?: string; protocol?: string } = {};
+  const opened: { route?: string; protocols?: string[] } = {};
   const fake: SignalingSocket & { closedWith?: number } = {
-    send: (text) => void sent.push(JSON.parse(text)), close(code) { fake.closedWith = code; },
+    protocol: SIGNALING_PROTOCOL, send: (text) => void sent.push(JSON.parse(text)), close(code) { fake.closedWith = code; },
     onopen: null, onmessage: null, onclose: null, onerror: null,
   };
   return {
     fake, sent, opened,
-    make: (route: string, protocol: string) => { Object.assign(opened, { route, protocol }); return fake; },
+    make: (route: string, protocols: string[]) => { Object.assign(opened, { route, protocols }); return fake; },
     say: (message: unknown) => fake.onmessage?.({ data: typeof message === "string" ? message : JSON.stringify(message) }),
   };
 }
@@ -26,7 +26,7 @@ test("a request is answered by its id, carries the session's call, endpoint and 
   const changes: SignalingEvent[] = [];
   const closed: unknown[] = [];
   const signaling = openSignaling({ callId: "call", endpointId: "desk", mediaEpoch: 3, socket: wire.make, id, onChanges: (event) => changes.push(event), onClosed: (error) => closed.push(error) });
-  assert.deepEqual(wire.opened, { route: SIGNALING_ROUTE, protocol: SIGNALING_PROTOCOL });
+  assert.deepEqual(wire.opened, { route: SIGNALING_ROUTE, protocols: signalingProtocols.map(entry => entry.protocol) });
   const first = signaling.request("transport.create", { direction: "send" }), second = signaling.request("session.sync", {}, "my-operation");
   assert.equal(wire.sent.length, 0, "nothing is sent before the connection is open");
   wire.fake.onopen?.({});

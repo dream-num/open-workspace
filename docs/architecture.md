@@ -579,6 +579,8 @@ The notifications module renders inbox entries in each reader’s language and t
 
 ## 25. Calls, meetings and their records
 
+Native apps and Meet share a negotiated, per-connection signaling protocol. The workspace serves v1 and v2 simultaneously. Its notification worker routes invitations through the registered device provider and applies the organization's native manufacturer gateway policy. A signed-in device reconciles outstanding invitations against RTC after a withdrawal, lost connection or restart. The [client contract and deployment matrix](protocols/rtc/README.md) identify which checks run locally and which require physical phones.
+
 *Answers RTC-001 to RTC-060 of the requirements on calls, Meet and meeting records.*
 
 Calls are shared: Chat and Meet both use the `rtc` module, and each works without the other (RTC-001). `rtc` owns the call (`CallSession`, invitations, participants, endpoints) and enforces the workspace's rules on signaling and on every media object; Chat owns starting a call from a conversation, and Meet owns what makes a call a meeting. Recording, transcription and minutes are modules of their own, each a feature chosen at install, each with its own actions and states (RTC-027, RTC-060).

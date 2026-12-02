@@ -743,8 +743,8 @@ export function createWork(options: WorkOptions) {
         return { skipped: "The organization has replaced this scheduled check." };
       }
     }
-    // Tasks queued before the interval picker did not carry a slot; use their original schedule when available.
-    if (scheduled && input.slot === undefined && work.wakeSchedule && run.task.runAfter !== undefined && run.task.runAfter !== work.nextWake)
+    // Legacy tasks have no slot. Once a replacement is published only the tagged task may run.
+    if (scheduled && input.slot === undefined && work.wakeSchedule)
       return { skipped: "This scheduled check has been replaced." };
     const next = async () => scheduled ? plan(context).catch(() => undefined) : undefined;
     const idle = await idleBecause(context, work);

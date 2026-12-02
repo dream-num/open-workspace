@@ -190,6 +190,10 @@ async function world(options: Options = {}) {
   const choose = (key: string, value: unknown) => configuration.change(key, "user", { organization: "acme", user: "ada" }, { value, expectedVersion: 0, actor: "ada" });
   return {
     registry, repository, configuration, work, runs, agent, executed, ownWork, holds, configured, calls, told, published, subscribers, tasks, requests, handTask, waiting, choose, kinds,
+    async scheduledWake() {
+      const state = await repository.work(ada.workspace, ada.actor.id);
+      return work.wake({ person: ada.actor.id, reason: "schedule", slot: state?.nextWake, rule: state?.wakeSchedule?.rule }, wakeOf(ada));
+    },
     /** Runs what the queue has due now, a proposal's task among them. */
     async turn() { await tasks.tick(); await tasks.idle(); },
     set script(next: typeof script) { script = next; },
@@ -288,7 +292,7 @@ test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050
   const world_ = await world();
   for (let wake = 0; wake < 30; wake++) {
     world_.at(TUESDAY_10 + wake * 15 * 60_000 % (6 * 60 * 60_000));
-    assert.deepEqual(await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada)), { calls: 0 });
+    assert.deepEqual(await world_.scheduledWake(), { calls: 0 });
   }
   assert.deepEqual(world_.calls, [], "no model was called");
   // A wake with something new calls the main model once, after the fast one sorted it.
@@ -401,7 +405,7 @@ test("the ten-minute default inherits saved minutes, replans live and leaves obs
   assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=10");
   const first = await w.work.plan(ada);
   assert.ok(first && first > w.now && first <= w.now + 10 * 60_000);
-  const original = (await w.waiting()).find(job => job.kind === WAKE)!;
+  await w.tasks.enqueue(WAKE, { person: "ada", reason: "schedule" }, ada, { runAfter: first, priority: "batch", idempotencyKey: "pre-upgrade-task" });
   await w.configuration.change("copilot.agentWakeMinutes", "organization", place, { actor: "admin", expectedVersion: 0, value: 90 });
   assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=90");
   const saved = await w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: 0, value: "FREQ=WEEKLY;INTERVAL=2" });
@@ -413,7 +417,8 @@ test("the ten-minute default inherits saved minutes, replans live and leaves obs
   await subscriber.handle(changed);
   assert.equal((await w.waiting()).filter(job => job.runAfter === expected).length, 1);
   w.at(first);
-  await w.kinds.get(WAKE)!.run(original.input, { ...wakeOf(ada), task: original });
+  await w.turn();
+  assert.ok((await w.tasks.list({ workspace: "acme", queue: QUEUE, states: ["done"], limit: 100 })).filter(task => task.kind === WAKE).length >= 2);
   assert.equal((await w.work.status(ada)).lastWake, undefined);
   assert.deepEqual(w.calls, []);
   await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=MINUTELY;INTERVAL=4" }), /five minutes/);
@@ -618,17 +623,17 @@ test("a routine that loses access says so once with a button, is paused after fi
     },
     probe: async () => readable,
   });
-  for (let week = 0; week < 5; week++) await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  for (let week = 0; week < 5; week++) await world_.scheduledWake();
   const [failure] = (await world_.work.status(ada)).failures;
   assert.deepEqual([failure.kind, failure.subject, failure.count, failure.paused, failure.routine, failure.action?.kind], ["noAccess", "Sales 2026", 5, true, "weeklyReport", "requestAccess"]);
   assert.equal(world_.told.length, 1, "one notification for the cause");
   assert.deepEqual(world_.told[0].title, { id: "copilot.notify.failure.noAccess", params: { agent: world_.agent.name, subject: "Sales 2026" } });
-  await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  await world_.scheduledWake();
   assert.equal(runs, 5, "a paused routine does not run");
   readable = true;
-  await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  await world_.scheduledWake();
   assert.deepEqual((await world_.work.status(ada)).failures, [], "access given back resumes it");
-  await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  await world_.scheduledWake();
   assert.equal(runs, 6);
 });
 

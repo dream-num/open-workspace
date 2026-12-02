@@ -102,7 +102,7 @@ export interface StoredNotice {
   due?: DueTodo;
   report?: string;
   /** Native Chat notification ids only. Zero dismisses this delivery, a future timestamp snoozes it. */
-  highlight?: { notifications: string[]; hiddenUntil?: number; outputs?: Partial<Record<import("@open-workspace/copilot-contracts").HighlightFormat, { revision: string; id: string }>> };
+  highlight?: { notifications: string[]; hiddenUntil?: number; outputs?: Partial<Record<string, { revision: string; id: string }>> };
   followup?: import("./mail-followups.ts").Followup;
 }
 

@@ -24,6 +24,11 @@ export const privateChatPrefix = "agent-chat-";
 export const personalAgentSession = (person: string) => privateChatPrefix + createHash("sha256").update(person).digest("hex");
 const callback = "copilot.agent.callback";
 const resumeHighlight = "copilot.agent.highlight.resume";
+const outputKey = (format: HighlightFormat, revision: string) => format + ":" + revision;
+function savedOutput(highlight: StoredNotice["highlight"], format: HighlightFormat, revision: string) {
+  const receipt = highlight?.outputs?.[outputKey(format, revision)] ?? highlight?.outputs?.[format];
+  return receipt?.revision === revision ? receipt : undefined;
+}
 const defaultCalling: AgentCallingSettings = { enabled: false, onProposal: false, version: 0 };
 export type ConfigureCalling = Omit<AgentCallingSettings, "version"> & { expectedVersion: number };
 export type CallDecision = "accept" | "decline" | "end";
@@ -106,8 +111,8 @@ export function createConversation(options: {
     const revision = highlight.length ? highlightRevision(highlight) : undefined;
     const outputs: NonNullable<AgentNotice["highlightOutputs"]> = [];
     for (const format of highlightFormats) {
-      const output = entry.highlight?.outputs?.[format];
-      if (!revision || output?.revision !== revision) continue;
+      const output = revision && savedOutput(entry.highlight, format, revision);
+      if (!output) continue;
       if (await readableOutput(context, format, output.id)) outputs.push({ id: output.id, format });
     }
     return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title,
@@ -260,8 +265,8 @@ export function createConversation(options: {
       }
       if (!sources.length || highlightRevision(sources) !== revision)
         throw new WorkspaceError("conflict", "These messages changed. Open the current highlight before creating an output.");
-      const previous = entry.highlight.outputs?.[format];
-      if (previous?.revision === revision) {
+      const previous = savedOutput(entry.highlight, format, revision);
+      if (previous) {
         if (!await readableOutput(context, format, previous.id)) throw new WorkspaceError("not_found", "Your previously created output is unavailable.");
         return { id: previous.id, format };
       }
@@ -274,7 +279,7 @@ export function createConversation(options: {
       return repository.atomically(async store => {
         const latest = await store.notice(workspace, session, id);
         if (!latest?.highlight) return { id: made.id, format };
-        const highlight = { ...latest.highlight, outputs: { ...latest.highlight.outputs, [format]: { revision, id: made.id } } };
+        const highlight = { ...latest.highlight, outputs: { ...latest.highlight.outputs, [outputKey(format, revision)]: { revision, id: made.id } } };
         if (!await store.changeNotice(workspace, session, latest, { ...latest, highlight }))
           throw new WorkspaceError("conflict", "Your Chat highlight changed. Open it again.");
         return { id: made.id, format };

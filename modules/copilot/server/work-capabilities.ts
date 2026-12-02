@@ -88,7 +88,7 @@ const status: JsonSchema = {
     proactive: { type: "object", required: ["on", "level"], properties: { on: { type: "boolean" }, level: { type: "string", description: "Which level set proactive mode." }, locked: { type: "boolean" } } },
     state: { type: "string", enum: [...workStates] }, reason: { type: "string" },
     current: { type: "array", items: { type: "object", required: ["run", "prompt", "startedAt", "state"], properties: { run: { type: "string" }, prompt: { type: "string" }, startedAt: { type: "number" }, state: { type: "string", enum: ["running", "waiting"] } } } },
-    nextWake: { type: "number" }, lastWake: { type: "number" }, stoppedAt: { type: "number" },
+    wakeSchedule: { type: "string", description: "The effective recurring check interval (RFC 5545 FREQ and INTERVAL)." }, nextWake: { type: "number" }, lastWake: { type: "number" }, stoppedAt: { type: "number" },
     budget: { type: "object", required: ["day", "used", "limit"], properties: { day: { type: "string" }, used: { type: "integer" }, limit: { type: "integer" } }, description: "Today's model calls against the daily budget." },
     hours: {
       type: "object", required: ["timeZone", "workingDays", "hours", "source", "working"], description: "The working hours the agent keeps, from the person's calendar or the defaults.",

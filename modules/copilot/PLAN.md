@@ -101,6 +101,8 @@ Coverage: `server/work.test.ts` checks time, consent and recovery around request
 
 ## WA2: Proactive runs
 
+Organization-wide recurring checks default to ten minutes. A calendar interval, working-time adjustments and stale-queue suppression are exercised in the WA2 work tests.
+
 WSA-001, WSA-011, WSA-040 and VOI-023. The employee's personal Chat session receives proactive messages. Private calling defaults off. Only an employee-selected callback time or the rule for a pending proposal can ring. The server checks the employee's current preferences again when the worker delivers and when the employee answers. Accepting a call leaves the underlying approval pending. Removing the session erases its messages, and a retried worker cannot restore a cleared callback. `server/work.test.ts`, `apps/api/src/agent-work.test.ts` and `apps/api/src/live.test.ts` cover the worker, SQLite and PostgreSQL, and owner-only live delivery.
 
 Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-workspace-agent.md), [0033](../../docs/decisions/0033-flows-and-the-agent.md).

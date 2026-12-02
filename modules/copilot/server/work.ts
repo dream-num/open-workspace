@@ -9,7 +9,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  AGENT_PAGE, AUTONOMOUS_USE, DAILY_BUDGET_SETTING, FAILURES_BEFORE_PAUSE, PROACTIVE_RULE, TRIAGE_USE, WAKE_MINUTES_SETTING,
+  AGENT_PAGE, AUTONOMOUS_USE, DAILY_BUDGET_SETTING, FAILURES_BEFORE_PAUSE, PROACTIVE_RULE, TRIAGE_USE, WAKE_MINUTES_SETTING, WAKE_SCHEDULE_SETTING,
   type ActivityOutcome, type ActivityView, type AgentStatus, type CurrentWork, type FailureAction, type FailureKind, type FailureView,
   type WorkSource, type WorkState,
 } from "@open-workspace/copilot-contracts";
@@ -30,7 +30,8 @@ import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstH
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { dayOf, effectiveWorkingHours, isWorking, nextWorking, workingToday } from "./hours.ts";
+import { nextScheduledWake, normalizeWakeSchedule } from "./wake-schedule.ts";
+import { dayOf, effectiveWorkingHours, isWorking, workingToday } from "./hours.ts";
 import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredNotice, StoredWork } from "./repository.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -70,7 +71,6 @@ export const QUEUE = "copilot.agents";
 /** Events on any source within this window are taken in one wake (WSA-057). */
 export const BURST_MS = 60_000;
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
 /** What a wake takes at once; the rest waits for the next wake (what may wait in all is not bounded yet: DESIGN.md, Open). */
 const INBOX_TAKEN = 50;
 /** How much of an event's data the model reads as data. */
@@ -80,8 +80,8 @@ const EVENT_TEXT = 600;
 export const workDefaults = {
   /** Model calls a day: the requests a day Google's Gemini API gives Gemini 2.5 Flash on its free tier. */
   dailyBudget: 250,
-  /** One look an hour within working hours. No product publishes such an interval; see DESIGN.md, Open. */
-  wakeMinutes: 60,
+  /** The minute interval inherited until the organization chooses a calendar schedule. */
+  wakeMinutes: 10,
 };
 
 /** The settings of the agent's work, each a published default administrators change. */
@@ -93,8 +93,13 @@ export const workSettings: ServerConfigDefinition[] = [
   },
   {
     key: WAKE_MINUTES_SETTING, version: 1, type: "integer", default: workDefaults.wakeMinutes, minimum: 5, maximum: 1440, scopes: ["organization"], effect: "live",
-    label: "Agent looks on its own every (minutes)",
-    description: "How often each agent looks at what changed on its own within its person's working hours, besides waking when something concerns its person. Each agent's looks are spread over the interval.",
+    label: "Agent check interval in minutes",
+    description: "The interval inherited by the recurring check schedule until an administrator chooses another frequency.",
+  },
+  {
+    key: WAKE_SCHEDULE_SETTING, version: 1, type: "string", repeatInterval: { fallbackMinutes: WAKE_MINUTES_SETTING }, normalize: normalizeWakeSchedule,
+    scopes: ["organization"], effect: "live", label: "Scheduled agent checks",
+    description: "How often personal agents check for work during each employee's working hours. Relevant workspace events can also wake an agent.",
   },
 ];
 
@@ -155,7 +160,6 @@ export interface WorkOptions {
 }
 
 type Values = Record<string, unknown>;
-const hash = (text: string) => createHash("sha256").update(text).digest().readUInt32BE(0);
 const clip = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit)}…`;
 const firstSentence = (text: string) => (/^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 200);
 const view = <T extends { workspace: string; person: string }>(entry: T) => {
@@ -230,6 +234,7 @@ export function createWork(options: WorkOptions) {
 
   const at = (context: ExecutionContext) => placesOf(context.workspace, context.actor.id);
   const zoneOf = (context: ExecutionContext) => context.localization?.timeZone ?? "UTC";
+  const wakeSchedule = async (context: ExecutionContext) => await configuration.value<string>(WAKE_SCHEDULE_SETTING, at(context)) ?? "FREQ=MINUTELY;INTERVAL=10";
   const numberSetting = async (key: string, context: ExecutionContext, fallback: number) => await configuration.value<number>(key, at(context)) ?? fallback;
   const personContext = (workspace: string, person: string, name = person): ExecutionContext => ({
     workspace, actor: { id: person, name, kind: "person" }, scopes: ["read", "write"], channel: "automation", requestId: randomUUID(),
@@ -504,25 +509,19 @@ export function createWork(options: WorkOptions) {
     if (!tasks) return undefined;
     context.localization ??= await options.localize?.(subjectOf(context));
     const person = context.actor.id;
-    const work = await workOf(context.workspace, person, zoneOf(context));
-    if (work.stoppedAt !== undefined) return undefined;
-    const interval = Math.max(5, await numberSetting(WAKE_MINUTES_SETTING, context, workDefaults.wakeMinutes)) * MINUTE;
-    const offset = hash(`${context.workspace}\n${person}`) % interval;
-    let slot = Math.floor((from - offset) / interval) * interval + offset + interval;
     const hours = await effectiveWorkingHours(registry, context, from);
-    const openNow = isWorking(hours, from);
-    if (!openNow || !isWorking(hours, slot) || (!afterWake && dayOf(slot, hours.timeZone) !== dayOf(from, hours.timeZone))) {
-      // A short opening can both begin and end before the next ordinary wake. A startup sweep can still use the current opening.
-      const start = nextWorking(hours, openNow && afterWake ? slot : from, time);
-      if (start === undefined) slot = from + DAY;
-      else {
-        const spread = start + (offset % Math.min(interval, 60 * MINUTE));
-        slot = dayOf(start, hours.timeZone) === dayOf(spread, hours.timeZone) && isWorking(hours, spread) ? spread : start;
-      }
-    }
-    await tasks.enqueue(WAKE, { person, reason: "schedule" }, context, { runAfter: slot, priority: "batch", idempotencyKey: `schedule:${person}:${slot}:${work.resumedAt ?? 0}`, maxAttempts: 24 });
-    await changeWork(context.workspace, person, (current) => ({ ...current, nextWake: slot }), zoneOf(context));
-    return slot;
+    return repository.atomically(async store => {
+      const work = await store.work(context.workspace, person) ?? { workspace: context.workspace, person, day: dayOf(from, hours.timeZone), calls: 0, version: 0 };
+      if (work.stoppedAt !== undefined) return undefined;
+      const rule = await wakeSchedule(context);
+      const anchor = work.wakeSchedule?.rule === rule ? work.wakeSchedule.anchor : from;
+      const slot = nextScheduledWake(rule, anchor, from, `${context.workspace}\n${person}`, hours, time, afterWake);
+      if (!await store.putWork({ ...work, nextWake: slot, wakeSchedule: { rule, anchor }, version: work.version + 1 }, work.version))
+        throw new WorkspaceError("conflict", "The agent's schedule changed while planning a check.", { retryable: true });
+      await tasks.enqueue(WAKE, { person, reason: "schedule", slot, rule }, context, { runAfter: slot, priority: "batch",
+        idempotencyKey: `schedule:${person}:${slot}:${rule}:${anchor}:${work.resumedAt ?? 0}`, maxAttempts: 24 });
+      return slot;
+    });
   }
 
   /** Wakes the agent for what just changed: bursts within a window are one wake, at its end (WSA-057). */
@@ -727,7 +726,7 @@ export function createWork(options: WorkOptions) {
   }
 
   /** One wake of the agent: the task's body. */
-  async function wake(input: { person: string; reason: "schedule" | "event" | "person" }, run: TaskRun) {
+  async function wake(input: { person: string; reason: "schedule" | "event" | "person"; slot?: number; rule?: string }, run: TaskRun) {
     const { context } = run;
     const { workspace } = context;
     const person = context.actor.id;
@@ -737,6 +736,16 @@ export function createWork(options: WorkOptions) {
     context.localization ??= await options.localize?.(subjectOf(context));
     const work = await workOf(workspace, person, zoneOf(context));
     const scheduled = input.reason === "schedule";
+    if (scheduled && input.slot !== undefined) {
+      if (input.slot !== work.nextWake) return { skipped: "This scheduled check has been replaced." };
+      if (input.rule !== await wakeSchedule(context)) {
+        await plan(context, now(), false);
+        return { skipped: "The organization has replaced this scheduled check." };
+      }
+    }
+    // Tasks queued before the interval picker did not carry a slot; use their original schedule when available.
+    if (scheduled && input.slot === undefined && work.wakeSchedule && run.task.runAfter !== undefined && run.task.runAfter !== work.nextWake)
+      return { skipped: "This scheduled check has been replaced." };
     const next = async () => scheduled ? plan(context).catch(() => undefined) : undefined;
     const idle = await idleBecause(context, work);
     if (idle) {
@@ -926,7 +935,7 @@ export function createWork(options: WorkOptions) {
     return {
       agent: { id: agent.id, name: agent.name, label: agentLabel(agent.name, context.actor.name) },
       proactive: { on: mode.on, level: mode.level, ...(mode.locked ? { locked: true } : {}) },
-      state, reason, current,
+      state, reason, current, wakeSchedule: await wakeSchedule(context),
       ...(work.nextWake !== undefined && !idle ? { nextWake: work.nextWake } : {}), ...(work.lastWake !== undefined ? { lastWake: work.lastWake } : {}),
       ...(work.stoppedAt !== undefined ? { stoppedAt: work.stoppedAt } : {}),
       budget: { day, used: work.day === day ? work.calls : 0, limit: await numberSetting(DAILY_BUDGET_SETTING, context, workDefaults.dailyBudget) },
@@ -982,6 +991,22 @@ export function createWork(options: WorkOptions) {
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
       tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
       tasks.define({ kind: PARTNER_WORK, queue: QUEUE, description: "Offer the inviter a shared to-do after the accepted partner arrives.", run: partnerProposal });
+      events?.subscribe({
+        name: "copilot.scheduled-checks", types: ["copilot.policy.changed", "copilot.agent.created"],
+        async handle(event) {
+          const data = event.data as { scope?: string; user?: string; rules?: string[] };
+          const created = event.type === "copilot.agent.created";
+          if (!created && !data.rules?.some(key => key === PROACTIVE_RULE || key === WAKE_SCHEDULE_SETTING || key === WAKE_MINUTES_SETTING)) return;
+          const people = created || data.scope === "person" ? [data.user ?? event.actorid] : (await repository.agents(event.workspace)).map(agent => agent.person);
+          for (const person of people) {
+            const context = personContext(event.workspace, person);
+            if (!await agentOf(event.workspace, person) || !(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
+            const work = await repository.work(event.workspace, person);
+            if (work?.nextWake !== undefined && work.nextWake > now() && work.wakeSchedule?.rule === await wakeSchedule(context)) continue;
+            await plan(context, now(), false);
+          }
+        },
+      });
       if (options.memberships?.partnerForWork && options.requests) events?.subscribe({
         name: "copilot.invited-partner", types: [invitationEntered.type],
         async handle(event) {

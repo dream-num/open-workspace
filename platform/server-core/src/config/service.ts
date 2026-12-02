@@ -257,7 +257,12 @@ export function createConfiguration(options: {
   const readerOf = (store: Reader, lookup: GroupLookup = groupsAt, transactional = false): ConfigReader => ({
     async resolve(key, at = {}) {
       const definition = known(key);
-      return combine(definition, await layers(definition, at, undefined, store, lookup, transactional));
+      const effective = combine(definition, await layers(definition, at, undefined, store, lookup, transactional));
+      if (effective.value !== undefined || !definition.repeatInterval) return effective;
+      const fallback = known(definition.repeatInterval.fallbackMinutes);
+      const minutes = combine(fallback, await layers(fallback, at, undefined, store, lookup, transactional));
+      if (typeof minutes.value !== "number") return effective;
+      return { ...effective, source: minutes.source, value: `FREQ=MINUTELY;INTERVAL=${minutes.value}` };
     },
     async stored(key, scope, at) {
       const definition = known(key);

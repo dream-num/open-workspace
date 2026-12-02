@@ -72,6 +72,32 @@ async function openLauncher(page: Page) {
 }
 const agentPage = (page: Page) => page.getByRole("main", { name: "Agent" });
 
+test("an administrator chooses a calendar interval for the checks employees see on the Agent page", async ({ page, request }, info) => {
+  await agentOf(request);
+  const key = "copilot.agentWakeSchedule";
+  const setting = async () => {
+    const result = await capability(request, "admin.setting.list", { scope: "organization" });
+    return (result.body as { key: string; own: { version: number; value?: string } }[]).find(row => row.key === key)!.own;
+  };
+  const original = await setting();
+  try {
+    await page.goto("/#/admin/copilot");
+    const row = page.getByRole("region", { name: "Scheduled agent checks" });
+    await row.getByRole("button", { name: "Change", exact: true }).click();
+    await row.getByRole("combobox", { name: "Repeat unit" }).selectOption("WEEKLY");
+    await row.getByRole("spinbutton", { name: "Repeat every" }).fill("2");
+    await info.attach("organization-recurring-check-controls", { body: await row.screenshot(), contentType: "image/png" });
+    await row.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(row.getByText("Every 2 weeks", { exact: true })).toBeVisible();
+    await page.goto("/#/agent");
+    await expect(agentPage(page).getByText("Scheduled checks every 2 weeks", { exact: true })).toBeVisible();
+  } finally {
+    const saved = await setting();
+    if (saved.version !== original.version) expect((await capability(request, "admin.setting.change",
+      { key, value: original.value, expectedVersion: saved.version })).status).toBe(200);
+  }
+});
+
 test("with proactive mode on, the launcher has an Agent entry under the agent's name and face, and its page shows its state, work, proposals, activity, outputs, budget and settings; off, the entry goes (WAT-19)", async ({ page, request }) => {
   const agent = await agentOf(request);
   await ownRule(request, "copilot.agentProactive", true);

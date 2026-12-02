@@ -394,6 +394,45 @@ for (const [entry, start] of [
   assert.equal(w.told.length, 1);
 });
 
+test("the ten-minute default inherits saved minutes, replans live and leaves obsolete wakes idle", async () => {
+  const w = await world();
+  const place = { organization: "acme" };
+  const rule = "copilot.agentWakeSchedule";
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=10");
+  const first = await w.work.plan(ada);
+  assert.ok(first && first > w.now && first <= w.now + 10 * 60_000);
+  const original = (await w.waiting()).find(job => job.kind === WAKE)!;
+  await w.configuration.change("copilot.agentWakeMinutes", "organization", place, { actor: "admin", expectedVersion: 0, value: 90 });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=90");
+  const saved = await w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: 0, value: "FREQ=WEEKLY;INTERVAL=2" });
+  const subscriber = w.subscribers.find(entry => entry.name === "copilot.scheduled-checks")!;
+  const changed = { type: "copilot.policy.changed", workspace: "acme", actorid: "admin", data: { scope: "organization", rules: [rule] } } as EventEnvelope;
+  await subscriber.handle(changed);
+  const expected = (await w.work.status(ada)).nextWake!;
+  assert.equal(new Date(expected).toISOString().slice(0, 10), "2026-12-08");
+  await subscriber.handle(changed);
+  assert.equal((await w.waiting()).filter(job => job.runAfter === expected).length, 1);
+  w.at(first);
+  await w.kinds.get(WAKE)!.run(original.input, { ...wakeOf(ada), task: original });
+  assert.equal((await w.work.status(ada)).lastWake, undefined);
+  assert.deepEqual(w.calls, []);
+  await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=MINUTELY;INTERVAL=4" }), /five minutes/);
+  await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=DAILY;COUNT=1" }), /only FREQ/);
+  await w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=90");
+});
+
+test("monthly checks keep the 31st across a short month and stay in local working hours across DST", async () => {
+  const w = await world({ start: Date.parse("2026-01-31T18:00:00Z"), calendar: { timeZone: "America/New_York", workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }] } });
+  await w.configuration.change("copilot.agentWakeSchedule", "organization", { organization: "acme" }, { actor: "admin", expectedVersion: 0, value: "FREQ=MONTHLY" });
+  const first = await w.work.plan(ada);
+  assert.equal(new Date(first!).toISOString().slice(0, 13), "2026-02-02T14");
+  const march = await w.work.plan(ada, first!);
+  assert.equal(new Date(march!).toISOString().slice(0, 13), "2026-03-31T13");
+  const may = await w.work.plan(ada, march!);
+  assert.equal(new Date(may!).toISOString().slice(0, 13), "2026-06-01T13");
+});
+
 test("wakes keep to working hours, asked of the calendar when it is there, and are spread over the hour (WSA-014, WSA-057)", async () => {
   const plain = await world();
   plain.at("2026-11-24T20:00:00Z");
@@ -413,6 +452,7 @@ test("wakes keep to working hours, asked of the calendar when it is there, and a
 
   // Many agents planned at once wake at minutes of their own, not on the hour.
   const spread = await world();
+  await spread.configuration.change("copilot.agentWakeMinutes", "organization", { organization: "acme" }, { actor: "admin", expectedVersion: 0, value: 60 });
   const minutes = new Set<number>();
   for (let person = 0; person < 40; person++) {
     const at = await spread.work.plan({ ...ada, actor: { id: `p${person}`, name: `P${person}`, kind: "person" } }, TUESDAY_10, true);

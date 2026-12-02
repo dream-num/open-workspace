@@ -1,5 +1,7 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.work.checkInterval": "Scheduled checks every {interval}",
+  "copilot.work.nextCheck": "Next check at {time} ({zone})",
   "copilot.daily.title": "Daily report in Chat",
   "copilot.daily.recipient": "Recipient",
   "copilot.daily.source": "Report source",

@@ -44,7 +44,7 @@ export interface Recurrence {
 
 const DAYS: Record<string, WeekDay> = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 7 };
 const DAY_NAMES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-const FREQUENCIES: Frequency[] = ["MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
+export const frequencies: readonly Frequency[] = ["MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 
 function integers(part: string, text: string, minimum: number, maximum: number, zero = true): number[] {
   return text.split(",").map((entry) => {
@@ -72,7 +72,7 @@ export function parseRecurrence(rule: string): Recurrence {
   const take = (name: string) => { const value = parts.get(name); parts.delete(name); return value; };
   const freq = take("FREQ") as Frequency | undefined;
   if (freq === ("SECONDLY" as string)) unsupported("A rule that repeats every second is not supported: the shortest step is a minute.");
-  if (!freq || !FREQUENCIES.includes(freq)) invalid(`"${rule}" names no FREQ this knows: one of ${FREQUENCIES.join(", ")}.`);
+  if (!freq || !frequencies.includes(freq)) invalid(`"${rule}" names no FREQ this knows: one of ${frequencies.join(", ")}.`);
   const recurrence: Recurrence = { freq, interval: 1, weekStart: 1 };
   const interval = take("INTERVAL");
   if (interval !== undefined) recurrence.interval = integers("INTERVAL", interval, 1, 100_000)[0];
@@ -139,6 +139,21 @@ export function formatRecurrence(recurrence: Recurrence): string {
 const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 /** How many periods in a row may give nothing before a rule is taken to have ended: 31 February never comes. */
 const EMPTY_PERIODS = 2000;
+
+/** An interval picker supports the FREQ and INTERVAL parts of an RRULE. */
+export function parseRepeatInterval(rule: string): Recurrence {
+  const parts = rule.trim().replace(/^RRULE:/i, "").split(";");
+  if (parts.some(part => !/^(?:FREQ=[A-Z]+|INTERVAL=[1-9][0-9]*)$/i.test(part))) invalid("A repeat interval accepts only FREQ and a positive INTERVAL.");
+  return parseRecurrence(rule);
+}
+
+const intervalUnits: Record<Frequency, string> = { MINUTELY: "minute", HOURLY: "hour", DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" };
+
+/** A localized duration for a simple repeat interval, including the plural form of the unit. */
+export function repeatIntervalLabel(rule: string, locale: string): string {
+  const { freq, interval } = parseRepeatInterval(rule);
+  return new Intl.NumberFormat(locale, { style: "unit", unit: intervalUnits[freq], unitDisplay: "long" }).format(interval);
+}
 
 /** The days of one month a monthly or yearly rule picks. */
 function daysOfMonth(recurrence: Recurrence, year: number, month: number, startDay: number): number[] {

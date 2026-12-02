@@ -2,7 +2,7 @@ import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { copilotRunStarted, copilotSessionRemoved, runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
-import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE } from "@open-workspace/copilot-contracts";
+import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE, WAKE_MINUTES_SETTING, WAKE_SCHEDULE_SETTING } from "@open-workspace/copilot-contracts";
 import { AGENT_RUNS, PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -218,7 +218,7 @@ export const copilot: ServerModule = {
     });
 
     configuration.onChange("copilot", async (scope, _at, changes, _reader, context) => {
-      const rules = changes.map(({ key }) => key).filter((key) => agentRuleKeys.includes(key));
+      const rules = changes.map(({ key }) => key).filter((key) => agentRuleKeys.includes(key) || key === WAKE_MINUTES_SETTING || key === WAKE_SCHEDULE_SETTING);
       if (rules.length && context && events && (scope === "user" || scope === "organization" || scope === "group")) {
         await events.publish(context, "copilot.policy.changed", { scope: scope === "user" ? "person" : scope, rules, ...(scope === "user" ? { user: context.actor.id } : {}) });
       }

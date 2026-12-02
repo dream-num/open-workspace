@@ -77,6 +77,28 @@ async function workspace(context: TestContext, db: Record<string, string>, modul
   return { ...server, ada, ok, tool, until, idle };
 }
 
+copilotScenario("an organization's recurring checks reach its employees over HTTP and MCP and preserve legacy minutes", async (context, db) => {
+  const { ada, ok, tool, capability, person } = await workspace(context, db);
+  const bob = await person("bob", "member");
+  await ok("copilot.agent.get", {}, bob);
+  const key = "copilot.agentWakeSchedule";
+  const inherited = () => ok<{ wakeSchedule: string }>("copilot.agent.status", {}, bob).then(status => status.wakeSchedule);
+  assert.equal(await inherited(), "FREQ=MINUTELY;INTERVAL=10");
+  await ok("admin.setting.change", { key: "copilot.agentWakeMinutes", value: 90, expectedVersion: 0 }, ada);
+  const settings = await ok<{ key: string; effective: { value: string; source: string } }[]>("admin.setting.list", { scope: "organization" }, ada);
+  assert.deepEqual(settings.find(setting => setting.key === key)?.effective, { key, source: "organization", value: "FREQ=MINUTELY;INTERVAL=90" });
+  const edit = { key, value: "FREQ=MONTHLY;INTERVAL=2", expectedVersion: 0 };
+  assert.equal((await capability("admin.setting.change", edit, bob)).status, 403);
+  assert.equal((await tool("admin_setting_change", edit, ada)).isError, true, "MCP administration is opt-in");
+  await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, ada);
+  const saved = await tool<{ own: { version: number } }>("admin_setting_change", edit, ada);
+  assert.equal(saved.isError, undefined, JSON.stringify(saved.value));
+  assert.equal(await inherited(), edit.value);
+  assert.equal((await tool<{ wakeSchedule: string }>("copilot_agent_status", {}, bob)).value.wakeSchedule, edit.value);
+  await ok("admin.setting.change", { key, expectedVersion: saved.value.own.version }, ada);
+  assert.equal(await inherited(), "FREQ=MINUTELY;INTERVAL=90");
+});
+
 copilotScenario("a product declares who should see an assignment and the secretary rechecks the source after reassignment", async (context, db) => {
   const { ok, ada, person, database, until } = await workspace(context, db);
   const bob = await person("bob", "member");

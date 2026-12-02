@@ -106,7 +106,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [saving, setSaving] = useState(false);
   useEffect(() => { void members().then(setDirectory); }, []);
   const zones = useMemo(() => { try { return Intl.supportedValuesOf("timeZone"); } catch { return [zone]; } }, [zone]);
-  const repeats = startDate ? repeatChoices(startDate as PlainDate) : [];
+  const repeats = startDate ? repeatChoices(startDate as PlainDate, !allDay) : [];
   const repeating = editableRepeat(rule);
   const known = repeats.find((entry) => entry.rule === (repeating?.base ?? rule));
 
@@ -210,7 +210,12 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
           <span aria-hidden>–</span>
           {!allDay && <input type="time" aria-label={t("calendar.endTime")} value={endTime} required onChange={(change) => setEndTime(change.target.value)}/>}
           <input type="date" aria-label={t("calendar.endDate")} value={endDate} min={startDate} required onChange={(change) => setEndDate(change.target.value)}/>
-          <label className="cal-check"><input type="checkbox" checked={allDay} onChange={(change) => setAllDay(change.target.checked)}/> {t("calendar.allDay")}</label>
+          <label className="cal-check"><input type="checkbox" checked={allDay} onChange={change => {
+            setAllDay(change.target.checked);
+            if (change.target.checked && (repeating?.parsed.freq === "MINUTELY" || repeating?.parsed.freq === "HOURLY")) {
+              setRule(null); setIntervalText("1");
+            }
+          }}/> {t("calendar.allDay")}</label>
         </div>
       </div>
       {!allDay && <div className="cal-row"><Globe size={20} aria-hidden/>

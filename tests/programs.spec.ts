@@ -104,7 +104,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "calendar_appointment_available", "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_reserve", "calendar_appointment_update", "calendar_appointment_withdraw", "calendar_booking_cancel", "calendar_booking_get",
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
     // Answering an invitation, for the whole event or one occurrence, or by a mail program's iTIP reply (G7).
-    "calendar_event_respond",
+    "calendar_event_respond", "calendar_reminder_set",
     "calendar_freebusy_query", "calendar_access_list", "calendar_access_share", "calendar_access_remove",
     // To-dos, shown as Tasks beside the calendar: lists, to-dos and their pending, planned blocks, steps and assigning (L2).
     "todos_list_list", "todos_list_create", "todos_list_update", "todos_list_delete", "todos_list_access", "todos_list_share", "todos_list_unshare",

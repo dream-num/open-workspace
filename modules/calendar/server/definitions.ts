@@ -415,6 +415,7 @@ export const eventOperations = {
 } satisfies Record<string, CapabilityDefinition>;
 
 const calendarResource = "calendar.calendar";
+export const reminderResource = "calendar.reminders";
 const changedCalendar = (type: string, description: string): EventDefinition => ({
   type, version: 1, resource: calendarResource, description,
   data: { type: "object", additionalProperties: false, required: ["calendar"], properties: { calendar: calendarId, version: { type: "integer" }, fields: { type: "array", items: { type: "string" }, description: "The fields that changed." } } },
@@ -432,6 +433,13 @@ const changedEvent = (type: string, description: string): EventDefinition => ({
 });
 
 export const calendarEvents = {
+  reminderChanged: {
+    type: "calendar.reminder.changed", version: 1, resource: reminderResource, audience: "actor", flowSubjectRead: true,
+    description: "Your private reminder for a Calendar event was enabled, updated or disabled. Read its current lead with calendar.event.get while you can read the event.",
+    data: { type: "object", additionalProperties: false, required: ["event", "change"], properties: {
+      event: eventId, change: { type: "string", enum: ["enabled", "updated", "disabled"] },
+    } },
+  },
   occurrenceDue: calendarOccurrenceDue,
   calendarCreated: changedCalendar("calendar.calendar.created", "A person made a new calendar of their own."),
   calendarUpdated: changedCalendar("calendar.calendar.updated", "A calendar's name, description, color, time zone or what the organization sees of it changed."),

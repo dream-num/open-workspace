@@ -208,9 +208,9 @@ export function eventCapabilities(options: {
     }
     return { time: { kind: "zoned", start, end, timeZone, dst }, defaults };
   }
-  function checkedRule(rule: string): string {
+  function checkedRule(rule: string, kind: EventTime["kind"]): string {
     const text = rule.trim().replace(/^RRULE:/i, "");
-    parseRecurrence(text);
+    parseRecurrence(text, kind);
     return text;
   }
   async function checkedAttendees(workspace: string, ids: string[]): Promise<string[]> {
@@ -449,7 +449,7 @@ export function eventCapabilities(options: {
   async function createEvent(input: EventInput & { time: TimeInput }, context: ExecutionContext, guard?: (store: CalendarRepository) => Promise<boolean>) {
     const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
     const { time: when, defaults } = eventTime(input.time, context);
-    const recurrence = input.recurrence ? checkedRule(input.recurrence) : undefined;
+    const recurrence = input.recurrence ? checkedRule(input.recurrence, when.kind) : undefined;
     const attendees = await checkedAttendees(context.workspace, input.attendees ?? []);
     const id = randomUUID();
     const series: EventSeries = { uid: `${id}@open-workspace`, time: when, ...(recurrence ? { recurrence } : {}) };
@@ -604,11 +604,12 @@ export function eventCapabilities(options: {
       if (before.version !== input.expectedVersion) throw new WorkspaceError("conflict", `The event is at version ${before.version}. Read it again and make the change from there.`);
       const target = input.calendar && input.calendar !== before.calendar ? (await access.require(context, input.calendar, "write")).calendar : undefined;
       const changedTime = input.time ? eventTime(input.time, context) : undefined;
-      const recurrence = input.recurrence === undefined ? undefined : input.recurrence === null ? null : checkedRule(input.recurrence);
+      const recurrence = input.recurrence === undefined ? undefined : input.recurrence === null ? null : checkedRule(input.recurrence, (changedTime?.time ?? before.series.time).kind);
       const attendees = input.attendees ? await checkedAttendees(context.workspace, input.attendees) : undefined;
       const series = before.series;
       const repeats = Boolean(series.recurrence || series.rdates?.length);
       let scope = repeats ? input.scope ?? "all" : "all";
+      if (scope !== "this" && changedTime?.time.kind === "allDay" && series.time.kind !== "allDay" && recurrence === undefined && series.recurrence) checkedRule(series.recurrence, "allDay");
       const at = now();
       const fields = Object.keys(input).filter((key) => !["event", "expectedVersion", "scope", "recurrenceId", "reminderMinutes"].includes(key));
       if (!fields.length && input.reminderMinutes !== undefined) {

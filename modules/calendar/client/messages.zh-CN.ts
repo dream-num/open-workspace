@@ -113,6 +113,8 @@ export default {
   "calendar.reminder.save": "保存我的提醒",
   "calendar.repeat": "重复",
   "calendar.repeat.daily": "每天",
+  "calendar.repeat.hourly": "每小时",
+  "calendar.repeat.minutely": "每分钟",
   "calendar.repeat.monthDate": "每月的同一日期",
   "calendar.repeatInterval": "每隔",
   "calendar.repeatUnit": "{unit, select, DAILY {天} WEEKLY {周} MONTHLY {个月} YEARLY {年} HOURLY {小时} other {分钟}}",

@@ -58,6 +58,7 @@ test("a month's cell lists the all-day events covering it first, then the timed 
 
 test("the repetition menu names Google Calendar's choices for the day an event starts", () => {
   assert.deepEqual(repeatChoices("2026-11-26").map((choice) => choice.rule), [null, "FREQ=DAILY", "FREQ=WEEKLY;BYDAY=TH", "FREQ=MONTHLY;BYDAY=4TH", "FREQ=MONTHLY", "FREQ=YEARLY", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"]);
+  assert.deepEqual(repeatChoices("2026-11-26", true).slice(1, 3).map(choice => choice.rule), ["FREQ=MINUTELY", "FREQ=HOURLY"]);
   assert.equal(repeatChoices("2026-11-30")[3].rule, "FREQ=MONTHLY;BYDAY=-1MO");
   assert.equal(editableRepeat("FREQ=WEEKLY;INTERVAL=3;BYDAY=TH")?.base, "FREQ=WEEKLY;BYDAY=TH");
   assert.equal(editableRepeat("FREQ=MONTHLY;COUNT=4;INTERVAL=2")?.parsed.count, 4);

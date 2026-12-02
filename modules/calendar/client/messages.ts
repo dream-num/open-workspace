@@ -113,6 +113,8 @@ export default {
   "calendar.reminder.save": "Save my reminder",
   "calendar.repeat": "Repeat",
   "calendar.repeat.daily": "Daily",
+  "calendar.repeat.hourly": "Hourly",
+  "calendar.repeat.minutely": "Every minute",
   "calendar.repeat.monthDate": "Monthly on the same date",
   "calendar.repeatInterval": "Repeat every",
   "calendar.repeatUnit": "{unit, select, DAILY {{count, plural, one {day} other {days}}} WEEKLY {{count, plural, one {week} other {weeks}}} MONTHLY {{count, plural, one {month} other {months}}} YEARLY {{count, plural, one {year} other {years}}} HOURLY {{count, plural, one {hour} other {hours}}} other {{count, plural, one {minute} other {minutes}}}}",

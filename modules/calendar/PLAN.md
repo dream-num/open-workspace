@@ -20,7 +20,7 @@ Needs: W5, W7, G4.
 2. The grid following Google Calendar: day, week and month, the small month, the event dialog. Done
 3. Creating and changing events, free and busy, details visible apart from busy. Done
 4. The `calendar.*` capabilities and events, over HTTP, MCP, the command line and flows. Done
-5. The event editor saves repeat intervals and personal reminder leads. The durable worker follows moves, deletions, personal settings, access, declined invitations and viewer time-zone changes. Verified in `apps/api/src/calendar-reminders.test.ts` on both databases and in `tests/calendar-reminders.spec.ts`.
+5. The event editor saves repeat intervals and personal reminder leads. The durable worker follows moves, deletions, personal settings, access, declined invitations and viewer time-zone changes. Verified in `apps/api/src/calendar-reminders.test.ts` on both databases and in `tests/calendar-reminders.spec.ts`. `apps/api/src/calendar-reminder-events.test.ts` checks actor-only history and Flow delivery for changes to personal reminders.
 
 Proves: AT-36, GAT-14 to GAT-17, through HTTP and MCP on both databases (`apps/api/src/calendar.test.ts`) and in the page (`tests/calendar.spec.ts`).
 

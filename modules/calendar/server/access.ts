@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
-import type { AccessLevel } from "./definitions.ts";
+import { reminderResource, type AccessLevel } from "./definitions.ts";
 import { inviteesOf, type CalendarRecord, type CalendarRepository, type EventRecord } from "./repository.ts";
 
 /*
@@ -75,6 +75,12 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
     authorization!.check(context, ref(context.workspace, type, id), "read").then((reach) => reach.role, () => undefined);
 
   if (authorization) {
+    authorization.register({
+      type: reminderResource,
+      async resolve(_workspace, ids, context) {
+        return new Map(ids.filter(id => context.actor.kind === "person" && id === context.actor.id).map(id => [id, { owner: id, parents: [] }]));
+      },
+    });
     authorization.register({
       type: CALENDAR,
       async resolve(workspace, ids, context) {

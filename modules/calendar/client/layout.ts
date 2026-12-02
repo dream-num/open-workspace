@@ -138,13 +138,14 @@ export function editableRepeat(rule: string | null) {
 }
 
 /** The repetition choices of Google Calendar's menu, as RRULEs for an event starting on a date. */
-export function repeatChoices(date: PlainDate): { id: string; rule: string | null }[] {
+export function repeatChoices(date: PlainDate, timed = false): { id: string; rule: string | null }[] {
   const days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
   const { day } = parsePlainDate(date);
   const weekDay = weekDayOf(date);
   const nth = Math.ceil(day / 7);
   return [
     { id: "none", rule: null },
+    ...(timed ? [{ id: "minutely", rule: "FREQ=MINUTELY" }, { id: "hourly", rule: "FREQ=HOURLY" }] : []),
     { id: "daily", rule: "FREQ=DAILY" },
     { id: "weekly", rule: `FREQ=WEEKLY;BYDAY=${days[weekDay - 1]}` },
     { id: "monthly", rule: `FREQ=MONTHLY;BYDAY=${nth > 4 ? -1 : nth}${days[weekDay - 1]}` },

@@ -66,7 +66,7 @@ Read in the owner's Business Plus test organization ([references.md](references.
 
 ## Private reminders and repeat intervals
 
-In the event editor, choose a repeat pattern and an interval. Monthly events can follow either their date or their weekday. The reminder row follows the notification and number controls measured above. Choose one of the usual leads or enter a number of minutes up to one week. An invited reader can change their own reminder in the event popover. Calendar delivers through the workspace notification inbox, including while the Calendar page is closed. The interaction is exercised in `tests/calendar-reminders.spec.ts`.
+In the event editor, choose a repeat pattern and an interval. Timed events offer minutes and hours. Choosing an all-day event resets a sub-day repeat so the user can pick a date-based rule. Monthly events can follow either their date or their weekday. The reminder row follows the notification and number controls measured above. Choose one of the usual leads or enter a number of minutes up to one week. An invited reader can change their own reminder in the event popover. Calendar delivers through the workspace notification inbox, including while the Calendar page is closed. The interaction is exercised in `tests/calendar-reminders.spec.ts`.
 
 ## In the workspace
 

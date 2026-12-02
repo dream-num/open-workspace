@@ -52,6 +52,26 @@ test("a Calendar user chooses a repeat interval and changes their private remind
     await expect.poll(async () => (await call("calendar.event.get", target)).reminderMinutes).toBe(10);
     expect((await call("calendar.event.get", target)).version).toBe(saved.version);
 
+    await page.goto(server.origin + "/#/calendar/day/2027-01-13");
+    await side.getByRole("button", { name: "Create", exact: true }).click();
+    await side.getByRole("menuitem", { name: "Event", exact: true }).click();
+    await draft.getByLabel("Add title").fill("Recurring check-in");
+    await draft.getByLabel("Start date").fill("2027-01-13");
+    await draft.getByLabel("Start time").fill("09:00");
+    await draft.getByLabel("End time").fill("09:15");
+    const repeat = draft.getByLabel("Repeat", { exact: true });
+    await repeat.selectOption("minutely");
+    await draft.getByLabel("All day", { exact: true }).check();
+    await expect(repeat).toHaveValue("none");
+    await expect(repeat.locator("option[value=hourly], option[value=minutely]")).toHaveCount(0);
+    await draft.getByLabel("All day", { exact: true }).uncheck();
+    await repeat.selectOption("hourly");
+    await draft.getByRole("spinbutton", { name: /Repeat every/ }).fill("2");
+    await draft.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(draft).toHaveCount(0);
+    const hours = await call("calendar.event.list", { from: "2027-01-13T08:00:00Z", to: "2027-01-13T14:00:00Z" });
+    expect(hours.occurrences.filter((row: { title: string }) => row.title === "Recurring check-in").map((row: { start: string }) => row.start.slice(11, 16))).toEqual(["09:00", "11:00", "13:00"]);
+
     // The user's selection is also delivered by this server's live worker with no Calendar tab open.
     const now = Date.now();
     const item = await call("calendar.event.create", { title: "Starting soon", reminderMinutes: 5,

@@ -9,6 +9,7 @@ import type { LocalizationResolver } from "@open-workspace/server-core/localizat
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import { hidesDetails, type CalendarAccess } from "./access.ts";
+import { calendarEvents } from "./definitions.ts";
 import type { CalendarRepository, EventRecord, EventReminder } from "./repository.ts";
 
 const PLAN = "calendar.reminder.plan", SEND = "calendar.reminder.send";
@@ -35,13 +36,19 @@ export function eventReminders(deps: {
 
   async function save(store: CalendarRepository, context: ExecutionContext, event: string, minutes: number | null) {
     if (context.actor.kind !== "person") throw new WorkspaceError("forbidden", "Only a person can choose their own Calendar reminder.");
-    if (minutes === null) { await store.removeReminder(context.workspace, event, context.actor.id); return; }
-    if (!await available(context.workspace)) throw new WorkspaceError("not_enabled", "Notifications are turned off in this workspace.");
     const previous = await store.reminder(context.workspace, event, context.actor.id);
-    if (previous?.minutes === minutes) return;
+    if ((previous?.minutes ?? null) === minutes) return;
+    const changed = (change: "enabled" | "updated" | "disabled") => events.publish(context, calendarEvents.reminderChanged.type, { event, change }, { subject: context.actor.id });
+    if (minutes === null) {
+      await store.removeReminder(context.workspace, event, context.actor.id);
+      await changed("disabled");
+      return;
+    }
+    if (!await available(context.workspace)) throw new WorkspaceError("not_enabled", "Notifications are turned off in this workspace.");
     const pref = { person: context.actor.id, minutes, selection: randomUUID() };
     await store.saveReminder(context.workspace, event, pref);
     await plan(context, event, pref, pref.selection);
+    await changed(previous ? "updated" : "enabled");
   }
   async function current(context: ExecutionContext, input: Saved) {
     if (!await deps.enabled(context.workspace) || !await available(context.workspace)) return;

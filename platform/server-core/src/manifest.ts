@@ -26,6 +26,9 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (!Number.isInteger(event.version) || event.version < 1) problems.push(`${manifest.id}: the event ${event.type} needs a version, a whole number from 1.`);
       if (event.data?.type !== "object") problems.push(`${manifest.id}: the data of the event ${event.type} is described as an object.`);
       if (!event.description?.trim()) problems.push(`${manifest.id}: the event ${event.type} says what happened in its description.`);
+      if (event.audience === "actor" && (!event.resource || !event.flowSubjectRead)) {
+        problems.push(`${manifest.id}: the private event ${event.type} needs a resource and Flow subject read checks.`);
+      }
       if (event.attention) {
         const { people, read } = event.attention;
         const fields = event.data?.properties ?? {};

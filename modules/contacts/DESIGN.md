@@ -1,38 +1,23 @@
-# Contacts: technical design
+# Contacts design
 
-How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built unless the README's "Today" line says so.
+## Data and access
 
-## Shape
+Migration 312 adds `personal_contacts` on SQLite and PostgreSQL. Its primary key is the organization, address-book owner and opaque contact id. The public model lives in [contracts](contracts/index.ts). Every update specifies the contact version it reviewed. Both database adapters serialize writes and commit the contact and its events together. The database move order includes the new table. No existing workspace data needs rewriting.
 
-`contracts/` (models, service interface, capability and event definitions), `server/`, `client/`.
+A signed-in member, or an authorized program acting for that person, can use that person's `contacts.list` resource. A guest has no personal address book. Creating a contact never creates an account, a directory member or a resource grant. The identifier of a contact from another book is unavailable to the caller, including organization administrators.
 
-## Contracts
+The page, HTTP, MCP, CLI and Flow use the same capability registry. The four created, updated, deleted and merged events declare the actor as their audience. The event has the address-book owner as its subject and carries contact identifiers and revisions. Private event subscriptions, browser replay, administrator event reports and Flow runs apply the audience before exposing it.
 
-A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
+## International data
 
-```ts
-interface ContactsProvider { supports: { write: boolean }; search(context, text): Promise<Page<Contact>> }
-```
+The original display name is kept whole. Optional given, family, prefix and suffix fields describe only what the person or provider supplied. A supplied reading is searchable without replacing the name. The public phone records preserve the typed number. An explicit international number can also have an E.164 form. Different extensions stay distinct. Postal addresses keep their country, street lines, optional regional fields and any supplied formatted address. A birthday is a calendar month and day with an optional year; February 29 is a valid birthday when no year was supplied.
 
-Built with G7 ([server/structures.ts](server/structures.ts); GLB-049): `PersonName` (the full name as written, parts only as given, `order` for writing it from its parts, `phonetic` for how it reads), `PhoneNumber` (as typed, `e164` only where written with a plus and its country code), `PostalAddress` (ISO 3166-1 country, lines as written, the optional parts of each country, `formatted` as on an envelope). P1 stores contacts in them and turns a provider's records into them first.
+## Providers and conflicts
 
-## Data
+The native address book supports lookup, search, update, deletion and manual merge. Its vCard import source reads UTF-8 text in vCard 3.0 and 4.0 through `contacts.source.import`. It accepts FN, N, EMAIL, TEL, ADR and BDAY and keeps the upstream UID. A missing UID uses the hash of the unfolded source record. An unchanged file can therefore be safely processed again. A malformed supported field rejects the whole import before any rows are created. Unknown fields are ignored. Supported addresses need a two-letter country in ADR or its CC parameter. Binary and quoted-printable encodings of supported fields are outside this importer's scope. [vCard 3.0](https://www.rfc-editor.org/rfc/rfc2426) and [vCard 4.0](https://www.rfc-editor.org/rfc/rfc6350).
 
-In the workspace database, in both of its forms, every row with its workspace.
+A duplicate suggestion requires a matching whole name, email or explicit international phone. The owner chooses which contact to keep. The kept name and birthday take precedence. A missing birthday is taken from the other contact, and both sets of distinct emails, phones, addresses and source references survive. The two versions must still match when the merge runs. It emits an update for the surviving entry, deletion for the absorbed entry, and a merge referencing both.
 
-- `contacts` (workspace, owner, name, addresses, source)
+## Interface and provider scope
 
-## How it works
-
-- A contact is not a member and cannot sign in.
-
-## Interface
-
-Follows Google Contacts: the list, the detail pane, the merge suggestions.
-
-The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
-
-## Open
-
-- Sources to merge
-- Phone numbers are not checked against each country's numbering plan, and none is given a country code: that needs a numbering-plan library or service, which the install does not have (decision 0016)
+The list, details, editing and review of one suggested duplicate follow the [measured Google Contacts screens](../../docs/ui/contacts.md). Import is a file operation. There is no live CardDAV, Google People or Microsoft Graph synchronization in this provider.

@@ -60,7 +60,7 @@ export interface Events {
   get(id: string): Promise<EventEnvelope | undefined>;
   /** A stable ordering for consent and event-driven work across machines. */
   position(workspace: string, id: string): Promise<string | undefined>;
-  list(filter: { workspace: string; type?: string; before?: string; limit: number }): Promise<EventEnvelope[]>;
+  list: OutboxRepository["list"];
 }
 
 export const EVENTS = token<Events>("workspace.events", "events and their delivery");
@@ -177,6 +177,7 @@ export function createEvents(options: {
         ...(publishOptions.subject ? { subject: publishOptions.subject } : {}), time: new Date(at).toISOString(),
         datacontenttype: "application/json", data: JSON.parse(JSON.stringify(data)), typeversion: found.definition.version,
         workspace: context.workspace, module: found.module, ...(found.definition.resource ? { resourcetype: found.definition.resource } : {}),
+        ...(found.definition.audience && { audience: found.definition.audience }),
         actorid: context.actor.id, actorkind: context.actor.kind, requestid: context.requestId,
         correlationid: context.correlationId ?? context.requestId, causationid: context.causationId ?? context.requestId,
       };

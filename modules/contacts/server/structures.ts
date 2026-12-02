@@ -1,5 +1,6 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { LocaleTag } from "@open-workspace/core/localization";
+import type { PersonName, PhoneNumber, PostalAddress } from "@open-workspace/contacts-contracts";
+export { phoneKinds, type PersonName, type PhoneNumber, type PostalAddress } from "@open-workspace/contacts-contracts";
 
 /*
  * Names, phone numbers and postal addresses in international structures (G7, GLB-049), the shapes P1's contacts are
@@ -17,48 +18,6 @@ import type { LocaleTag } from "@open-workspace/core/localization";
  *
  * Data from a provider or a vendor's SDK is turned into these types first, keeping its own fields where they are known.
  */
-
-export interface PersonName {
-  /** The name in full, as its person writes it. Shown as it is; never put together from guessed parts. */
-  full: string;
-  given?: string;
-  family?: string;
-  middle?: string;
-  prefix?: string;
-  suffix?: string;
-  /** How it reads, where its script does not say: furigana, pinyin, a romanization the person chose. */
-  phonetic?: { full?: string; given?: string; family?: string };
-  /** Which part comes first when the name is written from its parts. */
-  order?: "givenFirst" | "familyFirst";
-  /** The language the name is written in, where known. */
-  language?: LocaleTag;
-}
-
-export const phoneKinds = ["mobile", "work", "home", "fax", "other"] as const;
-export interface PhoneNumber {
-  /** As it was typed or came from its source. */
-  value: string;
-  /** `+8613800138000`: only where the value was written with a plus and its country code. */
-  e164?: string;
-  kind?: (typeof phoneKinds)[number];
-}
-
-export interface PostalAddress {
-  /** ISO 3166-1 alpha-2, such as JP or DE. */
-  country: string;
-  /** Street, building and the rest, line by line, as written. */
-  lines: string[];
-  locality?: string;
-  dependentLocality?: string;
-  region?: string;
-  postalCode?: string;
-  sortingCode?: string;
-  /** The whole address as it is written on an envelope, where it came that way. */
-  formatted?: string;
-  /** The language and script it is written in, such as ja-JP or ja-Latn. */
-  language?: LocaleTag;
-  kind?: "home" | "work" | "other";
-}
 
 const invalid = (message: string): never => { throw new WorkspaceError("invalid_input", message); };
 const trimmed = (value: string | undefined) => value?.replace(/\s+/g, " ").trim() || undefined;
@@ -93,7 +52,7 @@ export function checkedName(input: Partial<PersonName>): PersonName {
 /** A phone number as typed, with its E.164 form beside it only where it was written with a plus and its country code. */
 export function phoneOf(value: string, kind?: PhoneNumber["kind"]): PhoneNumber {
   const typed = trimmed(value);
-  if (!typed) return invalid("A phone number has some digits.");
+  if (!typed || !/\d/.test(typed)) return invalid("A phone number has some digits.");
   if (!/^[+\d\s().\-/]+$|^[+\d\s().\-/]+\s*(ext\.?|x)\s*\d+$/i.test(typed!)) invalid(`"${typed}" is not a phone number: it has more than digits, spaces and + ( ) - . /.`);
   const digits = typed!.replace(/\s*(ext\.?|x)\s*\d+$/i, "").replace(/[\s().\-/]/g, "");
   const e164 = /^\+[1-9]\d{6,14}$/.test(digits) ? digits : undefined;

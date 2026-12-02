@@ -12,6 +12,7 @@ test("a personal attention declaration names its source and only fields its prod
   const declared = event("review.item.assigned", { resource: "review.item", data: { type: "object", properties: { reviewer: { type: "string" } } },
     attention: { people: ["reviewer"], read: { capability: "review.item.get", argument: "item" } } });
   assert.deepEqual(manifestProblems([module({ id: "review", events: [declared] })]), []);
+  assert.match(manifestProblems([module({ id: "review", events: [{ ...declared, attention: { people: ["reviewer"], read: { capability: "review.item.get", argument: "item", people: [] } } }] })])[0], /attention/);
   assert.match(manifestProblems([module({ id: "review", events: [{ ...declared, attention: { people: ["absent"], read: { capability: "files.file.get", argument: "id" } } }] })])[0], /attention/);
 });
 

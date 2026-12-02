@@ -283,7 +283,7 @@ Then register it in its package.json ([Registering a module](#registering-a-modu
 
 ### Waking someone's personal secretary
 
-A product can declare `attention` on an event with a resource. For example, `todos.item.assigned` names `people: ["to"]` and `read: { capability: "todos.item.get", argument: "item" }`. The event subject identifies the source. The named fields hold member IDs or lists of IDs. Admission and delivery each reopen the subject through the product's query as the recipient's own secretary. The queue stores the event and resource references. A revoked source is dropped before triage.
+A product can declare `attention` on an event with a resource. For example, `todos.item.assigned` names `people: ["to"]` and `read: { capability: "todos.item.get", argument: "item", people: ["assignedTo"] }`. The event subject identifies the source. The named fields hold member IDs, person objects or lists of either. Admission and delivery each reopen the subject through the product's query as the recipient's own secretary. Optional `read.people` fields identify the current recipients in that result. A shared list can remain readable after reassignment while the original employee's reminder is dropped. The queue stores the event and resource references.
 
 ### What a module knows for the knowledge graph
 

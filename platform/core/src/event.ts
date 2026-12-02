@@ -22,7 +22,7 @@ export interface EventDefinition {
   /** The type of resource the event is about, such as `drive.file`, when it is about one. */
   resource?: string;
   /** Personal secretaries may follow the named recipients. Read the subject through this product query with the employee's current permissions. */
-  attention?: { people: string[]; read: { capability: string; argument: string } };
+  attention?: { people: string[]; read: { capability: string; argument: string; /** Current recipient fields in the query result, when membership can change. */ people?: string[] } };
   /**
    * The JSON Schema of the event's data. An event refers to what changed instead of carrying it: ids, a version,
    * the names of the fields that changed. Whoever needs the content reads it with their own permission.

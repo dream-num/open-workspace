@@ -173,18 +173,9 @@ const view = <T extends { workspace: string; person: string }>(entry: T) => {
 /** The fields of an event's data that name the people it concerns. */
 const personFields = ["user", "userId", "person", "people", "recipients", "to", "mention", "mentioned", "mentions", "assignee", "attendees", "invitees", "members"];
 
-/**
- * The people named by an event, excluding its initiator. A completed private minutes job belongs to its requester.
- */
-export function concerned(event: EventEnvelope, fields: readonly string[] = personFields): string[] {
-  if (event.module === "copilot" || event.correlationid?.startsWith("copilot.") || !event.data || typeof event.data !== "object") return [];
-  if (event.module === "chat" && event.type === chatNotification) {
-    const data = event.data as Values;
-    return event.subject && typeof data.notification === "string" && ["direct", "mention", "thread"].includes(String(data.reason)) ? [event.subject] : [];
-  }
-  if (event.module === "minutes" && event.type === "minutes.summary.ready")
-    return event.actorkind === "person" && event.subject && (event.data as Values).summary === event.subject ? [event.actorid] : [];
+function namedPeople(data: unknown, fields: readonly string[]) {
   const found = new Set<string>();
+  if (!data || typeof data !== "object") return found;
   const add = (value: unknown) => {
     if (typeof value === "string" && value) found.add(value);
     else if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -193,10 +184,23 @@ export function concerned(event: EventEnvelope, fields: readonly string[] = pers
     }
   };
   for (const field of fields) {
-    const value = (event.data as Values)[field];
+    const value = (data as Values)[field];
     if (Array.isArray(value)) value.slice(0, 500).forEach(add);
     else add(value);
   }
+  return found;
+}
+
+/** The people named by an event, excluding its initiator. A completed private minutes job belongs to its requester. */
+export function concerned(event: EventEnvelope, fields: readonly string[] = personFields): string[] {
+  if (event.module === "copilot" || event.correlationid?.startsWith("copilot.") || !event.data || typeof event.data !== "object") return [];
+  if (event.module === "chat" && event.type === chatNotification) {
+    const data = event.data as Values;
+    return event.subject && typeof data.notification === "string" && ["direct", "mention", "thread"].includes(String(data.reason)) ? [event.subject] : [];
+  }
+  if (event.module === "minutes" && event.type === "minutes.summary.ready")
+    return event.actorkind === "person" && event.subject && (event.data as Values).summary === event.subject ? [event.actorid] : [];
+  const found = namedPeople(event.data, fields);
   found.delete(event.actorid);
   return [...found];
 }
@@ -672,8 +676,8 @@ export function createWork(options: WorkOptions) {
     if (!registry.definitions().some(op => op.id === read.capability && op.kind === "query" && op.effect === "none")) return false;
     try {
       const actor = await routineActor(context);
-      await registry.execute(read.capability, { [read.argument]: source.resource.id }, actor);
-      return true;
+      const current = await registry.execute(read.capability, { [read.argument]: source.resource.id }, actor);
+      return !read.people || namedPeople(current, read.people).has(context.actor.id);
     } catch (error) {
       if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "not_configured", "unauthenticated"].includes(error.code)) return false;
       throw error;

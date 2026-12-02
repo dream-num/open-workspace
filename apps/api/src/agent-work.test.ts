@@ -82,7 +82,9 @@ copilotScenario("a product declares who should see an assignment and the secreta
   const bob = await person("bob", "member");
   await person("grace", "member");
   await ok("copilot.agent.get", {}, bob);
-  const item = await ok<{ id: string }>("todos.item.create", { title: "Confidential meeting assignment" }, ada);
+  const list = await ok<{ id: string }>("todos.list.create", { title: "Shared project" }, ada);
+  await ok("todos.list.share", { list: list.id, subject: { kind: "user", id: "bob" }, level: "read" }, ada);
+  const item = await ok<{ id: string }>("todos.item.create", { list: list.id, title: "Confidential meeting assignment" }, ada);
   await ok("todos.item.assign", { item: item.id, to: "bob" }, ada);
   const pending = () => database.copilot.inbox("default", "bob", 50);
   const received = await until(pending, found => found.some(row => row.declaredSource && row.source.resource?.id === item.id), "the named recipient's secretary got the assignment");
@@ -92,7 +94,9 @@ copilotScenario("a product declares who should see an assignment and the secreta
   const legacy = { ...source, id: "legacy-" + source.id, declaredSource: undefined, text: JSON.stringify({ type: source.source.name, subject: item.id, data: { to: "bob", note: "old assignment payload" } }) };
   await database.copilot.addInbox(legacy);
   await ok("todos.item.assign", { item: item.id, to: "grace" }, ada);
-  const visible = await ok<{ id: string }>("todos.item.create", { title: "Still assigned to Bob" }, bob);
+  assert.equal((await ok<{ assignedTo: { id: string } }>("todos.item.get", { item: item.id }, bob)).assignedTo.id, "grace");
+  const visible = await ok<{ id: string }>("todos.item.create", { title: "Still assigned to Bob" }, ada);
+  await ok("todos.item.assign", { item: visible.id, to: "bob" }, ada);
   const stillAssigned = { ...legacy, id: "visible-" + source.id, source: { ...source.source, resource: { ...source.source.resource!, id: visible.id } } };
   await database.copilot.addInbox(stillAssigned);
   await ok("copilot.agent.wake", {}, bob);

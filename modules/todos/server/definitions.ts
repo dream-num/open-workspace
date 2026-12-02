@@ -391,7 +391,7 @@ export const todoEvents = {
     itemData({ next: { type: "string", description: "The next occurrence of a repeating to-do." }, skipped: { type: "boolean" } })),
   reopened: changedItem("todos.item.reopened", "A finished to-do was opened again."),
   assigned: { ...changedItem("todos.item.assigned", "A to-do was given to a member; it waits in their pending.", itemData({ to: { type: "string" } }, ["to"])),
-    attention: { people: ["to"], read: { capability: "todos.item.get", argument: "item" } } },
+    attention: { people: ["to"], read: { capability: "todos.item.get", argument: "item", people: ["assignedTo"] } } },
   deleted: { type: "todos.item.deleted", version: 1, resource: LIST, description: "A to-do was deleted, with its steps, from a list.", data: itemData() } satisfies EventDefinition,
   listCreated: { type: "todos.list.created", version: 1, resource: LIST, description: "A person made a list of to-dos.", data: listData } satisfies EventDefinition,
   listChanged: { type: "todos.list.changed", version: 1, resource: LIST, description: "A list of to-dos was renamed by its owner.", data: listData } satisfies EventDefinition,

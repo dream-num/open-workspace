@@ -29,9 +29,11 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (event.attention) {
         const { people, read } = event.attention;
         const fields = event.data?.properties ?? {};
+        const fieldName = (name: unknown) => typeof name === "string" && /^[A-Za-z][A-Za-z0-9_]*$/.test(name);
+        const currentPeople = read?.people;
         if (!event.resource || !Array.isArray(people) || !people.length || people.some(field => typeof field !== "string" || !Object.hasOwn(fields, field))
           || !read || typeof read.capability !== "string" || !own(read.capability) || !EVENT_TYPE.test(read.capability)
-          || typeof read.argument !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(read.argument))
+          || !fieldName(read.argument) || (currentPeople !== undefined && (!Array.isArray(currentPeople) || !currentPeople.length || !currentPeople.every(fieldName))))
           problems.push(`${manifest.id}: attention for ${event.type} needs a resource, declared person fields and a source reader in the module.`);
       }
       // Only a module's own types can collide: another's name is wrong already.

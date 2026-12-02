@@ -9,6 +9,7 @@ import {
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import { durationParts } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
+import { isSheetRangeEvent, sheetWatch, type SheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
 import { chatMessageCreated, chatStarter, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import { useSession } from "@open-workspace/client-core/account";
@@ -299,6 +300,44 @@ type TableValue = { file?: string; sheet?: string; table?: string; name?: string
 /** A spreadsheet's id from what a person pastes: the id itself, or a link whose last part it is. */
 const fileIdOf = (given: string) => given.trim().split(/[/#?&=]/).filter(Boolean).pop() ?? "";
 
+function SpreadsheetChoice({ value, onOpen }: { value?: string; onOpen(file: string): void }) {
+  const t = useT(), id = useId();
+  const [file, setFile] = useState(value ?? "");
+  const open = () => onOpen(fileIdOf(file));
+  return <div className="fl-field">
+    <label htmlFor={id}>{t("flows.table.file")} *</label>
+    <p className="fl-field-hint">{t("flows.table.fileHint")}</p>
+    <div className="fl-pair">
+      <input id={id} value={file} onChange={(e) => setFile(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(); } }}/>
+      <button type="button" className="fl-text-button" onClick={open}>{t("flows.table.open")}</button>
+    </div>
+  </div>;
+}
+
+function SheetRangeFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
+  const t = useT();
+  const watch = sheetWatch(definition)!;
+  const type = definition.schedule!.on!.one!.with.type;
+  const ranges = useLoaded(() => watch.file ? api.tables(watch.file) : Promise.resolve(undefined), [watch.file]);
+  const change = ({ file, sheet, name, address }: SheetWatch) => onChange({
+    ...definition, document: { ...definition.document, metadata: { ...definition.document.metadata, sheetRange: name ? { name } : { address: address ?? "" } } },
+    schedule: { on: { one: { with: { type, subject: file, data: { sheetId: sheet } } } } },
+  });
+  return <div className="fl-object">
+    <SpreadsheetChoice value={watch.file} onOpen={(file) => change({ file, sheet: "" })}/>
+    {Boolean(ranges.error) && <p className="fl-field-problem">{t("flows.table.unreadable")}</p>}
+    <label className="fl-field">{t("flows.range.worksheet")}<select value={watch.sheet} disabled={!ranges.value} onChange={(e) => change({ file: watch.file, sheet: e.target.value })}>
+      <option value="">{t("flows.panel.choose")}</option>
+      {ranges.value?.sheets.map((sheet) => <option value={sheet.id} key={sheet.id}>{sheet.name}</option>)}
+    </select></label>
+    <label className="fl-field">{t("flows.range.watch")}<select disabled={!watch.sheet} value={watch.name ?? ""} onChange={(e) => change({ ...watch, name: e.target.value })}>
+      <option value="">{t("flows.range.fixed")}</option>
+      {ranges.value?.names.filter((name) => name.sheet === watch.sheet).map((name) => <option value={name.id} key={name.id}>{name.name} · {name.range}</option>)}
+    </select></label>
+    {!watch.name && <label className="fl-field">{t("flows.range.address")}<input disabled={!watch.sheet} value={watch.address ?? ""} placeholder="B2:D20" onChange={(e) => change({ ...watch, address: e.target.value })}/></label>}
+  </div>;
+}
+
 /**
  * The spreadsheet and its table or named range (F4), chosen by name from what office.range.list answers as the person
  * choosing: a table is kept by the ids that stay through renames, never by its cells' addresses.
@@ -306,7 +345,6 @@ const fileIdOf = (given: string) => given.trim().split(/[/#?&=]/).filter(Boolean
 function TableChoice({ value, onChange, problem }: { value: TableValue; onChange(next: TableValue): void; problem?: FlowFinding }) {
   const t = useT();
   const id = useId();
-  const [file, setFile] = useState(value.file ?? "");
   const ranges = useLoaded(() => value.file ? api.tables(value.file) : Promise.resolve(undefined), [value.file]);
   const sheetName = (sheet: string | null) => ranges.value?.sheets.find((entry) => entry.id === sheet)?.name ?? "";
   const choices = [
@@ -315,15 +353,7 @@ function TableChoice({ value, onChange, problem }: { value: TableValue; onChange
   ];
   const chosen = value.table ? `table:${value.table}` : value.name ? `name:${value.name}` : "";
   return <>
-    <div className="fl-field">
-      <label htmlFor={`${id}-file`}>{t("flows.table.file")} *</label>
-      <p className="fl-field-hint">{t("flows.table.fileHint")}</p>
-      <div className="fl-pair">
-        <input id={`${id}-file`} value={file} onChange={(event) => setFile(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onChange({ file: fileIdOf(file) || undefined }); } }}/>
-        <button type="button" className="fl-text-button" onClick={() => onChange({ file: fileIdOf(file) || undefined })}>{t("flows.table.open")}</button>
-      </div>
-    </div>
+    <SpreadsheetChoice value={value.file} onOpen={(file) => onChange({ file: file || undefined })}/>
     <div className={`fl-field ${problem ? "invalid" : ""}`}>
       <label htmlFor={`${id}-table`}>{t("flows.table.table")} *</label>
       <select id={`${id}-table`} value={chosen} disabled={!value.file || !ranges.value} onChange={(event) => {
@@ -740,7 +770,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         <select id="fl-starter" value={type ?? ""} onChange={(event) => {
           const next = { ...definition };
           // Only the agent starter keeps a condition beside the events it watches.
-          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
+          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, sheetRange: _range, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
           next.document = { ...definition.document, metadata };
           if (event.target.value === JUDGED) {
             next.schedule = { on: { any: [] } };
@@ -771,7 +801,8 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
       </div>}
       {type === chatMessageCreated && <ChatStarterFields definition={definition} onChange={onChange}/>}
       {type === ownMentionReceived && <MentionStarterFields definition={definition} onChange={onChange}/>}
-      {starter && type !== TABLE_RECORD_ADDED && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
+      {isSheetRangeEvent(type) && <SheetRangeFields definition={definition} onChange={onChange}/>}
+      {starter && type !== TABLE_RECORD_ADDED && !isSheetRangeEvent(type) && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.panel.filterLead")}</p>
         {Object.entries(((starter.data as Schema).properties ?? {}) as Record<string, Schema>).filter(([, schema]) => ["string", "number", "boolean"].some((kind) => typesOf(schema).includes(kind))).map(([field]) => {
           const data = (filter?.data ?? {}) as Record<string, unknown>;

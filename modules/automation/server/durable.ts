@@ -41,7 +41,7 @@ export interface DurableOptions {
   repository: AutomationRepository;
   tasks: Tasks;
   events: Events;
-  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext">;
+  runner: Pick<ReturnType<typeof startRunner>, "wake" | "runContext" | "taskContext" | "readableEvent">;
   authorizeGoal?(context: ExecutionContext): Promise<void>;
   announcements?: () => ChatAnnouncements | undefined;
   serviceAccounts?: ServiceAccounts;
@@ -109,7 +109,7 @@ export function startDurable(options: DurableOptions) {
     async handle(event) {
       for (const wait of await waitingFor(event)) {
         const run = await repository.documentRun(wait.workspace, wait.run);
-        if (!run) continue;
+        if (!run || !await runner.readableEvent(runner.runContext(run), event)) continue;
         await settle(wait, "received", runner.runContext(run, event.id), event);
       }
     },

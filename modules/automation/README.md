@@ -2,6 +2,8 @@
 
 Flows across modules, and later Workspace Script.
 
+An Office range starter observes committed edits (`office.sheet.range.edited`) or changes in cell values (`office.sheet.range.changed`). Set `schedule.on.one.with.subject` to the file ID and `data.sheetId` to the stable worksheet ID. Set `document.metadata.sheetRange` to `{"address":"B2:D9"}`, a whole row or column such as `{"address":"C:C"}`, or `{"name":"<defined-name-id>"}` from `office.range.list`. A matching revision starts one run with coordinates and source IDs. The run checks worksheet access again before each step.
+
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
 | | |

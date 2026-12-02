@@ -105,6 +105,29 @@ async function outsideAgent(context: TestContext) {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: a committed Office edit starts the matching named-range Flow over HTTP and MCP`, async (context) => {
+    const { ok, done, turnOn, events, ada, bob } = await workspace(context, engine);
+    const book = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Budget", rows: [[1, 2]] }, ada)).id;
+    const target = await done<{ sheet: { id: string }; name: { id: string } }>("office_range_name", { id: book, range: "A1", name: "Budget" }, ada);
+    const type = "office.sheet.range.changed";
+    assert.ok((await ok<{ type: string }[]>("automation.starter.list", {}, ada)).some((starter) => starter.type === type));
+    const definition: FlowDocument = {
+      document: head("budget", "Budget changed", { sheetRange: { name: target.name.id } }),
+      schedule: { on: { one: { with: { type, subject: book, data: { sheetId: target.sheet.id } } } } },
+      do: [{ record: { set: { revision: "${ $workflow.input[0].data.revision }" } } }],
+    };
+    const flow = await done<FlowView>("automation_flow_create", { definition }, ada);
+    await turnOn(flow);
+    const other = await ok<FlowView>("automation.flow.create", { definition }, bob);
+    const denied = await ok<{ findings: { code: string }[] }>("automation.flow.verify", { id: other.id, revision: other.draftRevision }, bob);
+    assert.ok(denied.findings.some((finding) => finding.code === "sheet_range"));
+    await ok("office.sheet.write", { id: book, cell: "B1", rows: [[3]] }, ada);
+    await until(() => events(type), (page) => page.some((event) => event.id === book));
+    const runs = () => ok<{ state: string }[]>("automation.run.list", { format: "document", flow: flow.id }, ada);
+    assert.deepEqual(await runs(), []);
+    await ok("office.sheet.write", { id: book, cell: "A1", rows: [[4]] }, ada);
+    assert.deepEqual((await until(runs, (entries) => entries.some((run) => run.state === "done"))).map((run) => run.state), ["done"]);
+  });
   test(`${engine}: F4 a flow on a spreadsheet's table starts once for a record added after it was turned on, read as its owner; Find records over HTTP and MCP`, async (context) => {
     const { ok, done, tool, capability, ada, bob, run, events, turnOn } = await workspace(context, engine);
     const book = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Orders", rows: [["Name", "Amount"], ["Ada", 10]] }, ada)).id;

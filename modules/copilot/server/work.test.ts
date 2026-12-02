@@ -237,6 +237,38 @@ test("a private Chat digest waits for work, resumes a snooze once, and keeps a d
   assert.deepEqual(w.calls, []);
 });
 
+test("an older Chat highlight export finishing last preserves the output of the current revision", async () => {
+  const w = await world({ documents: { metadata: async (_caller, id) => ({ id, name: id, kind: "doc", mine: true }) } });
+  let message = "First wording";
+  let start!: () => void, finish!: () => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const release = new Promise<void>(resolve => { finish = resolve; });
+  w.registry.register([
+    { definition: definitionOf("chat.notification.get", "none"), run: async () => ({ conversation: "dm", message: "m", at: w.now }) },
+    { definition: definitionOf("chat.message.get", "none"), run: async () => ({ id: "m", text: message, sender: { name: "Grace" }, assistantRelation: { kind: "direct", answered: false } }) },
+    { definition: definitionOf("office.document.create", "write"), run: async input => {
+      if ((input as { text: string }).text.includes("First wording")) { start(); await release; return { id: "old" }; }
+      return { id: "current" };
+    } },
+  ]);
+  const conversation = w.work.conversation;
+  await conversation.configureHighlights(ada, { sources: ["direct"], minutes: 1, version: 0 });
+  await w.repository.atomically(store => conversation.deliver(store, ada, w.agent, { id: "notice", at: w.now, kind: "work", highlight: { notifications: ["n"] } }, "work"));
+  const card = async () => (await conversation.read(ada)).notices[0];
+  const first = (await card()).highlightRevision!;
+  const older = conversation.createHighlightOutput(ada, "notice", first, "doc");
+  try {
+    await started;
+    message = "Current wording";
+    const latest = (await card()).highlightRevision!;
+    assert.notEqual(latest, first);
+    assert.equal((await conversation.createHighlightOutput(ada, "notice", latest, "doc")).id, "current");
+  } finally { finish(); }
+  assert.equal((await older).id, "old");
+  assert.deepEqual((await card()).highlightOutputs, [{ format: "doc", id: "current" }]);
+  assert.equal((await conversation.createHighlightOutput(ada, "notice", (await card()).highlightRevision!, "doc")).id, "current");
+});
+
 test("private work delivered by agent id resolves the current employee's name", async () => {
   const { work, repository, agent, now } = await world();
   const stored = await repository.agent(ada.workspace, ada.actor.id);

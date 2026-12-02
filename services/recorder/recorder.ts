@@ -2,7 +2,7 @@ import { prepareSpeechWindows } from "./speech-windows.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { recorderObjects } from "./objects.ts";
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MediaRtpCodec, MediaRtpParameters, MediaSrtpParameters } from "@open-workspace/core/media-service";
 import {
@@ -16,7 +16,7 @@ import {
  * finalize, each segment probed, the playable ones joined into one file per track and that file probed again.
  *
  * - A track listens on a pair of ports from the configured range: RTP on the even one, RTCP on the next, as the
- *   SDP it is given says. It is ready once its FFmpeg runs, which is when the workspace resumes the exit.
+ *   SDP it is given says. The workspace resumes the exit only after FFmpeg opens its receiver.
  * - An FFmpeg that stops while its track records is a segment cut short: it is started again on the same ports, its
  *   segments numbered on, and the cut is counted. Segments are kept whatever happens; finalizing decides.
  * - Times are milliseconds from the session's start by this process's clock, as the protocol says.
@@ -56,12 +56,12 @@ export interface RecorderOptions {
 interface Run { startNumber: number; startedMs: number; ended?: "stopped" | "cut" }
 interface Track {
   trackId: string; kind: "audio" | "video"; state: RecorderTrack["state"]; port: number; reason?: string;
-  codec?: MediaRtpCodec; container?: (typeof containers)[string]; sdp?: string; process?: ChildProcess; starting?: Promise<void>; stopping?: Promise<void>;
+  codec?: MediaRtpCodec; container?: (typeof containers)[string]; sdp?: string; process?: ChildProcess; bound?: boolean; starting?: Promise<void>; stopping?: Promise<void>;
   prepareSpeech?: boolean; firstPacketMs?: number; endMs?: number; runs: Run[]; interrupted: number;
 }
 interface Session {
   recordingId: string; workspace: string; mode: string; openedAt: number; state: RecorderSession["state"]; stoppedMs?: number;
-  tracks: Map<string, Track>; folder: string; final?: Promise<RecorderManifest>; failed?: string; manifest?: RecorderManifest; discarding?: Promise<void>;
+  tracks: Map<string, Track>; folder: string; opening?: Promise<void>; writing?: Promise<void>; final?: Promise<RecorderManifest>; failed?: string; manifest?: RecorderManifest; discarding?: Promise<void>;
 }
 
 export function createRecorder(options: RecorderOptions) {
@@ -74,6 +74,62 @@ export function createRecorder(options: RecorderOptions) {
   const operations = new Map<string, { method: string; answer: unknown }>();
   const elapsed = (session: Session) => now() - session.openedAt;
   const log = options.log ?? (() => undefined);
+
+  // Only capture metadata is checkpointed. Exit addresses, SRTP keys and the private SDP never enter this record.
+  const checkpointName = "capture.json";
+  function snapshot(session: Session, manifest = session.manifest) {
+    return {
+      version: 1, ...(manifest && { manifest }), workspace: session.workspace, mode: session.mode, openedAt: session.openedAt, elapsedMs: elapsed(session), stoppedMs: session.stoppedMs,
+      tracks: [...session.tracks.values()].filter(track => track.codec && track.runs.length).map(track => ({
+        id: track.trackId, kind: track.kind, codec: { mimeType: String(track.codec!.mimeType), clockRate: Number(track.codec!.clockRate), channels: track.codec!.channels },
+        prepareSpeech: track.prepareSpeech, firstPacketMs: track.firstPacketMs, endMs: track.endMs, runs: track.runs, interrupted: track.interrupted,
+      })),
+    };
+  }
+  function checkpoint(session: Session, manifest?: RecorderManifest) {
+    const content = JSON.stringify(snapshot(session, manifest));
+    const path = join(session.folder, checkpointName);
+    session.writing = (session.writing ?? Promise.resolve()).catch(() => {}).then(async () => {
+      await writeFile(path + ".tmp", content, { mode: 0o600 });
+      await rename(path + ".tmp", path);
+    });
+    return session.writing;
+  }
+  async function restore() {
+    await mkdir(options.directory, { recursive: true, mode: 0o700 });
+    for (const entry of await readdir(options.directory, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !ID.test(entry.name)) continue;
+      const folder = join(options.directory, entry.name);
+      try {
+        const saved: ReturnType<typeof snapshot> = JSON.parse(await readFile(join(folder, checkpointName), "utf8"));
+        if (saved.version !== 1 || !Number.isFinite(saved.openedAt) || !Number.isFinite(saved.elapsedMs) || !Array.isArray(saved.tracks)) continue;
+        const tracks = new Map<string, Track>();
+        let duration = saved.elapsedMs;
+        for (const track of saved.tracks) {
+          const container = containers[track.codec.mimeType.toLowerCase()];
+          if (!container || !ID.test(track.id) || !track.runs.length || !track.runs.every(run => Number.isSafeInteger(run.startNumber) && Number.isFinite(run.startedMs))) throw invalid("Invalid capture metadata.");
+          const cut = track.runs.some(run => !run.ended);
+          const runs = track.runs.map(run => ({ ...run, ended: run.ended ?? "cut" as const }));
+          tracks.set(track.id, { ...track, trackId: track.id, state: "stopped", port: 0, container, runs, interrupted: track.interrupted + Number(cut) });
+          await rm(join(folder, track.id + ".sdp"), { force: true });
+        }
+        if (saved.stoppedMs === undefined) {
+          for (const file of await readdir(folder, { withFileTypes: true })) {
+            const part = /^([A-Za-z0-9_-]+)\.\d{6,}\./.exec(file.name);
+            if (file.isFile() && part && tracks.has(part[1])) duration = Math.max(duration, (await stat(join(folder, file.name))).mtimeMs - saved.openedAt);
+          }
+        }
+        const stoppedMs = saved.stoppedMs ?? Math.max(0, Math.round(duration));
+        const manifest = saved.manifest?.recordingId === entry.name && Array.isArray(saved.manifest.tracks) ? saved.manifest : undefined;
+        sessions.set(entry.name, { recordingId: entry.name, workspace: saved.workspace, mode: saved.mode, openedAt: saved.openedAt, folder, tracks, stoppedMs,
+          state: manifest ? "finalized" : "stopped", manifest });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") log("A recording checkpoint could not be recovered: " + entry.name);
+      }
+    }
+  }
+  let loading: Promise<void> | undefined;
+  const load = () => loading ??= restore();
 
   const portsInUse = () => new Set([...sessions.values()].flatMap((session) => [...session.tracks.values()].filter((track) => track.state !== "stopped" && track.state !== "failed").map((track) => track.port)));
   function port() {
@@ -111,40 +167,84 @@ export function createRecorder(options: RecorderOptions) {
       ...(srtp ? [`a=crypto:1 ${srtp.cryptoSuite} inline:${srtp.keyBase64}`] : []), "a=recvonly", "",
     ].join("\r\n");
   }
-  function capture(session: Session, track: Track) {
-    const startNumber = track.runs.reduce((count, run) => Math.max(count, run.startNumber + 1000), 0);
+  async function capture(session: Session, track: Track, restarting = false) {
+    let startNumber = 0;
+    if (track.runs.length) {
+      startNumber = track.runs.at(-1)!.startNumber + 1;
+      for (const name of await readdir(session.folder)) {
+        const number = name.startsWith(track.trackId + ".") && /\.(\d{6,})\./.exec(name);
+        if (number) startNumber = Math.max(startNumber, Number(number[1]) + 1);
+      }
+    }
     const run: Run = { startNumber, startedMs: elapsed(session) };
     track.runs.push(run);
+    await checkpoint(session);
+    if (track.stopping || session.state !== "open") throw new RecorderRefusal("conflict", "This track stopped.");
     const pattern = join(session.folder, `${track.trackId}.%06d.${track.container!.extension}`);
-    const child = spawn(options.ffmpeg, ["-stdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file,udp,rtp,srtp,crypto",
+    const child = spawn(options.ffmpeg, ["-stdin", "-hide_banner", "-nostats", "-loglevel", "verbose", "-protocol_whitelist", "file,udp,rtp,srtp,crypto",
       "-i", join(session.folder, `${track.trackId}.sdp`), "-map", "0", "-c", "copy", "-f", "segment", "-segment_time", String(options.segmentSeconds),
       "-segment_format", track.container!.format, "-segment_start_number", String(startNumber), "-reset_timestamps", "1", pattern], { stdio: ["pipe", "ignore", "pipe"] });
     track.process = child;
+    track.bound = false;
     child.stdin.on("error", (error: NodeJS.ErrnoException) => { if (error.code !== "EPIPE") log(error.message); });
-    child.stderr?.on("data", (chunk: Buffer) => log(`ffmpeg ${session.recordingId}/${track.trackId}: ${chunk.toString().trim()}`));
-    child.once("exit", (code) => {
-      if (track.process !== child) return;
-      track.process = undefined;
-      if (track.stopping || session.state !== "open") {
-        run.ended = code === 0 ? "stopped" : "cut";
-        if (run.ended === "cut") track.interrupted++;
-        return;
-      }
-      // Its input stopped without being asked to: the segment is cut there, and capture goes on in a new one.
-      run.ended = "cut";
-      track.interrupted++;
-      if (track.interrupted > 20) { track.state = "failed"; track.reason = "FFmpeg kept stopping."; return; }
-      setTimeout(() => { if (session.state === "open" && !track.stopping && track.state !== "failed") capture(session, track); }, 500).unref();
+    await new Promise<void>((resolve, reject) => {
+      let bound = false, tail = "";
+      const fail = (message: string) => reject(new RecorderRefusal("unavailable", message));
+      const timeout = setTimeout(() => { fail("FFmpeg did not open this track's receiver in time."); child.kill("SIGKILL"); }, 8000);
+      // SDP's RTP demuxer reports the jitter buffer after it has opened the RTP and RTCP sockets, before any packet.
+      // Do not forward verbose FFmpeg output: it may include the SRTP key from the private SDP.
+      child.stderr.on("data", (chunk: Buffer) => {
+        if (bound) return;
+        const text = tail + chunk.toString();
+        if (/(?:^|\n)\[sdp @ [^\]]+\] setting jitter buffer size to \d+\r?\n/.test(text)) {
+          bound = true;
+          track.bound = true;
+          clearTimeout(timeout);
+          resolve();
+        }
+        tail = text.slice(-160);
+      });
+      child.once("error", () => fail("FFmpeg could not start for this track."));
+      child.once("close", code => {
+        clearTimeout(timeout);
+        if (track.process !== child) return;
+        track.process = undefined;
+        track.bound = false;
+        if (!bound) fail("FFmpeg stopped before it opened this track's receiver.");
+        if (track.stopping || session.state !== "open") {
+          run.ended = code === 0 ? "stopped" : "cut";
+          if (run.ended === "cut") track.interrupted++;
+          return;
+        }
+        run.ended = "cut";
+        track.interrupted++;
+        if ((!bound && !restarting) || track.interrupted > 20) {
+          track.state = "failed";
+          track.reason = bound || restarting ? "FFmpeg kept stopping." : "FFmpeg could not open this track's receiver.";
+          return;
+        }
+        // Preserve prior segments and restart on the same ports for an exit already sending to this track.
+        setTimeout(() => {
+          if (session.state === "open" && !track.stopping && track.state !== "failed") {
+            void capture(session, track, true).catch(error => log(error.message));
+          }
+        }, 500).unref();
+      });
     });
   }
   /** Notices a track's first packet by its first segment's first bytes. */
   async function watchFirst(session: Session, track: Track) {
     while (track.firstPacketMs === undefined && session.state === "open" && (track.state === "ready" || track.state === "receiving")) {
-      const files = (await readdir(session.folder).catch(() => [] as string[])).filter((name) => name.startsWith(track.trackId + ".") && !name.endsWith(".sdp"));
+      const files = (await readdir(session.folder).catch(() => [] as string[])).filter((name) => name.startsWith(track.trackId + ".") && /\.\d{6,}\./.test(name));
       for (const name of files) {
         const size = (await stat(join(session.folder, name)).catch(() => undefined))?.size ?? 0;
         if (track.stopping) return;
-        if (size > 0) { track.firstPacketMs = elapsed(session); track.state = "receiving"; return; }
+        if (size > 0) {
+          track.firstPacketMs = elapsed(session);
+          track.state = "receiving";
+          await checkpoint(session);
+          return;
+        }
       }
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
@@ -153,16 +253,18 @@ export function createRecorder(options: RecorderOptions) {
     const sdp = sdpOf(track, parameters, srtp);
     await writeFile(join(session.folder, `${track.trackId}.sdp`), sdp, { mode: 0o600 });
     if (track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
-    capture(session, track);
-    // Ready once FFmpeg runs and has bound its ports; a quarter of a second covers its start on the light tier's machine.
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    if (!track.process) throw new RecorderRefusal("unavailable", "FFmpeg did not start for this track.");
+    try { await capture(session, track); }
+    catch (error) {
+      if (!track.stopping) { track.state = "failed"; track.reason = "FFmpeg could not open this track's receiver."; }
+      throw error;
+    }
     if (track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
     track.state = "ready";
-    void watchFirst(session, track);
+    void watchFirst(session, track).catch(() => log("A first-packet checkpoint could not be written."));
   }
-  function halt(track: Track, at: number) {
+  function halt(session: Session, track: Track, at: number) {
     if (track.stopping) return track.stopping;
+    if (track.state === "stopped") return Promise.resolve();
     track.endMs = at;
     const child = track.process;
     // A quiet SDP input can take FFmpeg's default ten-second read timeout to return and write the last container trailer.
@@ -174,6 +276,7 @@ export function createRecorder(options: RecorderOptions) {
     });
     track.stopping = Promise.all([exited, track.starting?.catch(() => undefined)]).then(() => {
       if (track.state !== "failed") track.state = "stopped";
+      if (track.runs.length) return checkpoint(session);
     });
     return track.stopping;
   }
@@ -196,17 +299,19 @@ export function createRecorder(options: RecorderOptions) {
     const tracks = [];
     for (const track of session.tracks.values()) {
       if (!track.container) continue;
-      const files = names.filter((name) => name.startsWith(track.trackId + ".") && name.endsWith("." + track.container!.extension) && /\.\d{6}\./.test(name)).sort();
+      const files = names.filter((name) => name.startsWith(track.trackId + ".") && name.endsWith("." + track.container!.extension) && /\.\d{6,}\./.test(name)).sort();
       const segments: RecorderSegment[] = [];
       const cursor = new Map<number, number>();
       for (const [position, name] of files.entries()) {
-        const number = Number(/\.(\d{6})\./.exec(name)![1]);
+        const number = Number(/\.(\d{6,})\./.exec(name)![1]);
         const run = [...track.runs].reverse().find((candidate) => candidate.startNumber <= number) ?? track.runs[0];
         const object = await objectOf(session.folder, name, track.container.mediaType);
         const startMs = cursor.get(run.startNumber) ?? Math.max(run.startedMs, track.firstPacketMs ?? run.startedMs);
         const endMs = startMs + object.durationMs;
         cursor.set(run.startNumber, endMs);
-        const last = !files.slice(position + 1).some((other) => { const next = Number(/\.(\d{6})\./.exec(other)![1]); return next >= run.startNumber && next < run.startNumber + 1000; });
+        const nextRun = track.runs[track.runs.indexOf(run) + 1];
+        const nextFile = files[position + 1];
+        const last = !nextFile || (!!nextRun && Number(/\.(\d{6,})\./.exec(nextFile)![1]) >= nextRun.startNumber);
         // FFmpeg opens the next segment at a boundary; when capture was stopped on purpose that last one may hold no
         // media at all. It is no loss, and is not listed.
         if (!object.playable && object.durationMs === 0 && last && run.ended === "stopped") continue;
@@ -240,7 +345,7 @@ export function createRecorder(options: RecorderOptions) {
       session.state = "stopped";
     }
     const stoppedMs = session.stoppedMs;
-    return Promise.all([...session.tracks.values()].map(track => halt(track, stoppedMs)));
+    return Promise.all([...session.tracks.values()].map(track => halt(session, track, stoppedMs)));
   }
   const once = async <T>(operationId: unknown, method: string, work: () => Promise<T>): Promise<T> => {
     const id = idOf(operationId, "operationId").slice(0, 64);
@@ -262,12 +367,24 @@ export function createRecorder(options: RecorderOptions) {
       const recordingId = idOf(request.recordingId, "recordingId");
       const known = sessions.get(recordingId);
       if (known?.discarding) throw new RecorderRefusal("conflict", "This recording is being discarded.");
-      if (known) return view(known);
+      if (known) {
+        if (known.workspace !== request.workspace || known.mode !== (request.mode ?? "audio")) throw new RecorderRefusal("conflict", "This recording belongs to another session.");
+        await known.opening;
+        return view(known);
+      }
       if (sessions.size >= options.capacity.sessions) throw new RecorderRefusal("capacity", "This recorder records as many sessions as it may.");
       const folder = join(options.directory, recordingId);
-      await mkdir(folder, { recursive: true });
       const session: Session = { recordingId, workspace: String(request.workspace ?? ""), mode: String(request.mode ?? "audio"), openedAt: now(), state: "open", tracks: new Map(), folder };
       sessions.set(recordingId, session);
+      try {
+        // An unknown legacy or corrupt directory can still contain private files. Never overwrite it with a new take.
+        session.opening = mkdir(folder, { mode: 0o700 }).then(() => checkpoint(session));
+        await session.opening;
+      } catch (error) {
+        sessions.delete(recordingId);
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new RecorderRefusal("conflict", "This recording already has an unrecovered directory.");
+        throw error;
+      }
       return view(session);
     },
     "track.add"(request) {
@@ -286,7 +403,11 @@ export function createRecorder(options: RecorderOptions) {
     async "track.start"(request) {
       const session = sessionOf(request.recordingId), track = trackOf(session, request.trackId);
       if (session.state !== "open" || track.stopping) throw new RecorderRefusal("conflict", "This track stopped.");
-      if (track.state !== "allocated") return { ready: true };
+      if (track.state === "failed") throw new RecorderRefusal("unavailable", track.reason ?? "This receiver failed.");
+      if (track.state !== "allocated") {
+        if (track.bound) return { ready: true };
+        throw new RecorderRefusal("unavailable", "This receiver is restarting.");
+      }
       const parameters = request.rtpParameters as MediaRtpParameters;
       if (!parameters || typeof parameters !== "object") throw invalid("rtpParameters is an object.");
       track.starting ??= startTrack(session, track, parameters, request.srtp as MediaSrtpParameters | undefined)
@@ -297,11 +418,11 @@ export function createRecorder(options: RecorderOptions) {
     async "track.stop"(request) {
       const session = sessionOf(request.recordingId), track = trackOf(session, request.trackId);
       if (track.stopping || track.state === "failed") return { stopped: false };
-      void halt(track, elapsed(session));
+      void halt(session, track, elapsed(session)).catch(() => log("A stopped track could not be checkpointed."));
       return { stopped: true };
     },
     async "session.get"(request) { return view(sessionOf(request.recordingId)); },
-    async "session.stop"(request) { const session = sessionOf(request.recordingId); void stopAll(session); return view(session); },
+    async "session.stop"(request) { const session = sessionOf(request.recordingId); void stopAll(session).catch(() => log("A stopped session could not be checkpointed.")); return view(session); },
     async "session.finalize"(request): Promise<RecorderFinal> {
       const session = sessionOf(request.recordingId);
       const stopped = stopAll(session);
@@ -309,7 +430,11 @@ export function createRecorder(options: RecorderOptions) {
       if (session.failed) return { state: "failed", reason: session.failed };
       if (!session.final) {
         session.state = "finalizing";
-        session.final = stopped.then(() => finish(session));
+        session.final = stopped.then(() => finish(session)).then(async manifest => {
+          // A workspace that received this manifest can finish copying its objects after the recorder restarts.
+          await checkpoint(session, manifest);
+          return manifest;
+        });
         session.final.then((manifest) => { session.manifest = manifest; session.state = "finalized"; }, (error: Error) => { session.failed = error.message; });
       }
       // Answered now when it is quick; otherwise the workspace's queue asks again.
@@ -348,18 +473,21 @@ export function createRecorder(options: RecorderOptions) {
     async handle<Method extends RecorderRpcMethod>(method: Method, request: unknown): Promise<RecorderRpc[Method]["response"]> {
       if (shutdown.signal.aborted) throw new RecorderRefusal("unavailable", "The recorder is shutting down.");
       if (!request || typeof request !== "object" || Array.isArray(request)) throw invalid("The request is an object.");
+      await load();
       return handlers[method](request as Record<string, unknown>);
     },
     /** Where a finished object of a session is, when it is one the manifest names. */
-    objectPath(recordingId: string, name: string): string | undefined {
+    async objectPath(recordingId: string, name: string): Promise<string | undefined> {
+      await load();
       const session = sessions.get(recordingId);
       if (!session?.manifest || session.discarding) return undefined;
       const named = session.manifest.tracks.some((track) => track.output?.name === name || track.segments.some((segment) => segment.object?.name === name) ||
         track.speechWindows?.entries.some(window => window.object.name === name));
-      return named && !name.includes("/") ? join(session.folder, name) : undefined;
+      return named && /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$/.test(name) && name !== checkpointName && !name.endsWith(".sdp") ? join(session.folder, name) : undefined;
     },
     async close() {
       shutdown.abort();
+      await loading;
       for (const session of sessions.values()) {
         await stopAll(session);
         await session.final?.catch(() => undefined);

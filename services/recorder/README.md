@@ -29,6 +29,8 @@ Set `WORKSPACE_RECORDING_SECRET` to the secret configured in the workspace befor
 - UDP ports the media service can reach: two a track, from `WORKSPACE_RECORDING_PORTS`.
 - Disk for the segments of the sessions it records at once, until the workspace has copied and discarded them.
 
+The recorder acknowledges each track when the SDP input has opened its RTP and RTCP sockets. A failed launch or bind is reported to the workspace before media starts.
+
 ## Run beside the workspace
 
 ```sh
@@ -64,7 +66,7 @@ The contract is [`platform/core/src/recorder-service.ts`](../../platform/core/sr
 | --- | --- |
 | Only the workspace is answered | Every request signed with the secret, its timestamp within 60 seconds, its nonce once; the answer signed over the nonce |
 | A track is received where the workspace allowed | The recorder answers the address and ports; the workspace checks them against `recording.exitAddresses` before it asks the media service for an exit, and the media service checks them again |
-| Media starts when the recorder can take it | `track.start` answers once FFmpeg runs with the track's SDP, a quarter of a second after it started; only then is the exit resumed |
+| Media starts when the recorder can take it | `track.start` answers when FFmpeg's SDP input opens its RTP and RTCP sockets; only then is the exit resumed |
 | Nothing is transcoded | FFmpeg copies the codec it receives into its container |
 | A cut is a cut | An FFmpeg that stops while its track records closes that segment, which finalizing reports `interrupted`; capture goes on in a new segment on the same ports |
 | Finalizing is checked | Every segment is probed; the playable ones are joined; the joined file is probed again. A track whose joining failed says why, and its playable segments are still delivered |
@@ -78,11 +80,15 @@ node --experimental-strip-types --test recorder.test.ts
 
 It sends three seconds of Opus over RTP, lets the sender go quiet, then stops the recording. Both one-second segments and the default ten-minute segment must preserve all three seconds in the signed file. Repeated start and stop requests share one capture, and its ports become available after FFmpeg finishes writing. The test requires FFmpeg with libopus. The workspace's API tests use [a recorder fixture](../../tests/support/recorder.ts).
 
+## Interrupted capture and private network recording
+
+Keep the recorder's private directory on persistent storage. It checkpoints source metadata when capture starts, when the first segment arrives, and when a track stops. A restarted recorder reopens each indexed capture stopped. The workspace closes its exits and finalization probes its surviving segments. Playable pieces keep their original offsets and the last cut appears in the timeline. A legacy directory without capture metadata is preserved for its operator. A second recorder process must use its own directory.
+
+To verify an encrypted exit, give the recorder its reachable private IPv4 address in `WORKSPACE_RECORDING_RECEIVE_IP`. Allow that exact address on the workspace (`WORKSPACE_RECORDING_EXIT_ADDRESSES`) and the media node (`WORKSPACE_RTC_EXIT_ADDRESSES`). The media node's listen address must route to it. The signed media and recorder control connections carry SRTP key material. Protect these management links with TLS or an encrypted private tunnel between machines. The media node returns its outbound parameters for the receiving track. An incompatible media node leaves the exit closed and the recording reports the reason. The native desktop scenario in [recording-drive.spec.ts](../../tests/recording-drive.spec.ts) starts participant microphones and a camera, plays a selected camera frame and checks the current Drive grant on an old range URL.
+
 ## Not here yet
 
-- SRTP is passed to FFmpeg as the SDP's `a=crypto` line and has not been tried against a media service's SRTP exit.
 - A composed layout of several tracks (RTC-037: shown only once it is delivered).
-- Readiness by FFmpeg's bound socket rather than by a short wait after it started.
 - Capacity measured on the target hardware (RTC-036, R9).
 
 

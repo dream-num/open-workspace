@@ -57,7 +57,7 @@ export interface RecorderFormat { kind: "audio" | "video"; codec: string; mediaT
 export interface RecorderNode {
   protocol: number;
   nodeId: string;
-  /** This start of the recorder: sessions opened under another one are gone. */
+  /** This process start. An earlier capture can be recovered stopped when its private recording directory is intact. */
   bootId: string;
   /** The program that writes, and its version: FFmpeg's build is in the license inventory (RTC-054). */
   engine: { name: string; version: string };

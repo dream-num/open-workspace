@@ -140,6 +140,12 @@ Needs: AP1. [Decision 0069](../../docs/decisions/0069-agent-delegation-and-confi
 
 ## WA3 meeting preparation
 
+A private Chat highlight can open the same task for a Calendar work block or put an editable suggestion in the original Chat composer. The employee sends the reply. A colleague's request for a private document appears only in the owner's private conversation. [Personal requests on both databases](../../apps/api/src/agent-flows.test.ts)
+
+Employees can confirm a daily direct report for one colleague, source, local time and expiry. Calendar working-day delivery follows the employee's calendar. My agents records the rule version behind the delivery. [Daily reports](../../apps/api/src/personal-daily-report.test.ts)
+
+A shared meeting has one set of minutes. Each secretary reads it with its own employee's access. Personal rules can confirm eligible action items. The organizer reviews the attending employees and the exact text before distributing decisions and actions. [Personal task rules](../../apps/api/src/personal-task-rules.test.ts) · [Attendee distribution](../../apps/api/src/meeting-distribution.test.ts)
+
 WAT-07 uses an employee's own Calendar attendance, working hours and current agent permissions. The worker keeps a private receipt for each occurrence and its actual start. A rescheduled occurrence receives a fresh source-linked Smart Doc. [HTTP, MCP and both SQL engines](../../apps/api/src/meeting-prep.test.ts) cover source access and rescheduling. [The browser scenario](../../tests/meeting-prep.spec.ts) opens the private document from Calendar.
 
 ## WA4: The agent and flows

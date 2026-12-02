@@ -1,11 +1,18 @@
-import type { MailBindingRecord, MailDeliveryRecord, MailImportRecord, MailRepository, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
+import type { MailBindingRecord, MailDeliveryRecord, MailImportRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
 
 /** Mail's store in memory, for tests and a server without a database. The databases keep the same contract (testing.ts). */
 export function memoryMail(): MailRepository {
-  let state = { imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[], members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[] };
+  let state = { stars: new Map<string, MailStarOperation>(), imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[], members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[] };
   const copy = <T>(value: T): T => structuredClone(value);
   const sendKey = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const store: MailRepository = {
+    async starOperation(workspace, id) { return copy(state.stars.get(sendKey(workspace, id))); },
+    async putStarOperation(workspace, id, expected, next) {
+      const key = sendKey(workspace, id);
+      if ((state.stars.get(key)?.version ?? null) !== expected) return false;
+      if (next) state.stars.set(key, copy(next)); else state.stars.delete(key);
+      return true;
+    },
     async importRecord(workspace, id) { return copy(state.imports.get(sendKey(workspace, id))); },
     async imports(workspace) { return copy([...state.imports.values()].filter((row) => row.workspace === workspace).sort((a, b) => a.id.localeCompare(b.id))); },
     async putImport(record, expected) {
@@ -109,7 +116,7 @@ export function memoryMail(): MailRepository {
       return gone.length;
     },
     async atomically(change) {
-      const before = { imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared), members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries) };
+      const before = { stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared), members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries) };
       try { return await change(store); } catch (problem) { state = before; throw problem; }
     },
   };

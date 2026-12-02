@@ -129,7 +129,14 @@ const mailImports = `CREATE TABLE mail_imports (
 );`;
 export const mailImportMigration: Migration = { id: 285, name: "private per-workspace mail migration jobs", sqlite: mailImports, postgres: mailImports };
 
-export const mailTables = ["mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery"] as const;
+const mailStarOperations = `CREATE TABLE mail_star_operations (
+  workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+  id TEXT NOT NULL, revision TEXT NOT NULL, record TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, id)
+);`;
+export const mailStarMigration: Migration = { id: 313, name: "recover pending provider message flag changes", sqlite: mailStarOperations, postgres: mailStarOperations };
+
+export const mailTables = ["mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery"] as const;
 
 type Big = number | string;
 export interface MailBindingRow {

@@ -10,6 +10,22 @@ const send = (id: string, change: Partial<MailSendRecord> = {}): MailSendRecord 
 });
 
 export function mailRepositoryContract(name: string, make: () => MailRepository | Promise<MailRepository>) {
+  test(`${name}: concurrent message flag claims elect one writer and a stale owner cannot remove it`, async () => {
+    const store = await make();
+    const origin = { actor: { id: "reader", kind: "person" as const, name: "Reader" }, requestId: "original" };
+    const initial = { version: "first", event: "event", starred: true, changing: false, leaseUntil: 10, origin };
+    assert.equal(await store.putStarOperation("default", "message", null, initial), true);
+    assert.equal(await store.starOperation("other", "message"), undefined);
+    const left = { ...initial, version: "left", changing: true }, right = { ...left, version: "right" };
+    const saved = await Promise.all([left, right].map(next => store.putStarOperation("default", "message", "first", next)));
+    assert.equal(saved.filter(Boolean).length, 1);
+    assert.equal(await store.putStarOperation("default", "message", "first"), false);
+    const winner = saved[0] ? left : right;
+    assert.deepEqual(await store.starOperation("default", "message"), winner);
+    assert.equal(await store.putStarOperation("default", "message", winner.version), true);
+    assert.equal(await store.starOperation("default", "message"), undefined);
+  });
+
   test(`${name}: migration records are scoped to their workspace and updates require the current revision`, async () => {
     const store = await make();
     const job = { id: "job", workspace: "default", archive: "private-job", createdBy: "owner", sourceOwner: "ada", source: "ada@old.test",

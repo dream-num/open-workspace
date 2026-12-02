@@ -13,7 +13,7 @@ import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
-  Search, Send, ShieldCheck, SlidersHorizontal, Tag, Trash2, X,
+  Search, Send, ShieldCheck, SlidersHorizontal, Star, Tag, Trash2, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
 import { AddMailbox } from "./AddMailbox";
@@ -231,12 +231,28 @@ function LabelsMenu({ labels, carried, onToggle, onCreate }: { labels: MailLabel
   </div>;
 }
 
-function Row({ message, href, view, locale, labels, onOpen }: { message: MailSummary; href: string; view: View; locale: string; labels?: MailLabel[]; onOpen?: () => void }) {
+type ChangeStar = (message: MailSummary) => Promise<void>;
+
+function MessageStar({ message, change }: { message: MailSummary; change?: ChangeStar }) {
+  const t = useT();
+  const [pending, setPending] = useState(false);
+  if (!change && message.starred === undefined) return null;
+  const label = change ? t(message.starred ? "mail.web.unstar" : "mail.web.star") : t(message.starred ? "mail.web.starred" : "mail.web.unstarred");
+  return <button type="button" className="ml-round small ml-star" aria-label={label} title={label} aria-pressed={Boolean(message.starred)}
+    disabled={pending || !change} onClick={async () => {
+      if (!change) return;
+      setPending(true);
+      try { await change(message); } finally { setPending(false); }
+    }}><Star size={20} fill={message.starred ? "currentColor" : "none"} aria-hidden="true"/></button>;
+}
+
+function Row({ message, href, view, locale, labels, changeStar, onOpen }: { message: MailSummary; href: string; view: View; locale: string; labels?: MailLabel[]; changeStar?: ChangeStar; onOpen?: () => void }) {
   const t = useT();
   const zone = useReaderZone();
   const who = view === "sent" || view === "drafts" ? t("mail.web.toWhom", { to: message.to.join(", ") || t("mail.web.noRecipients") }) : message.from;
   const named = (message.labels ?? []).map((id) => labels?.find((label) => label.id === id)?.name).filter((name): name is string => Boolean(name));
   return <li className={`ml-row ${message.unread ? "unread" : ""}`}>
+    <MessageStar message={message} change={changeStar}/>
     <a href={href} onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined}>
       <span className="ml-row-who">{view === "drafts" && <span className="ml-draft-mark">{t("mail.web.draftMark")} </span>}{who}</span>
       <span className="ml-row-what">{named.map((name) => <span key={name} className="ml-chip">{name}</span>)}<span className="ml-row-subject">{message.subject || t("mail.web.noSubject")}</span>
@@ -269,8 +285,8 @@ function MessageTimes({ message, locale }: { message: MailMessage; locale: strin
   </span>;
 }
 
-function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, back, labels, onMove, onLabel, onCreateLabel }: {
-  thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string;
+function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, back, labels, onMove, onLabel, onCreateLabel, changeStar }: {
+  thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string; changeStar?: ChangeStar;
   labels?: MailLabel[]; onMove: (to: MailMove) => void; onLabel: (label: string, on: boolean) => void; onCreateLabel: () => void;
   onReply: (message: MailMessage, all: boolean) => void; onForward: (message: MailMessage) => void; onForwardAttached: (message: MailMessage) => void;
   onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onDownloadMessage: (message: MailMessage) => void; onUnread: () => void;
@@ -314,6 +330,7 @@ function Conversation({ thread, mailbox, locale, onReply, onForward, onForwardAt
         </div>
         <MessageTimes message={message} locale={locale}/>
         <div className="ml-message-actions">
+          <MessageStar message={message} change={changeStar}/>
           <button type="button" className="ml-round small" onClick={() => onDownloadMessage(message)} aria-label={t("mail.read.downloadMessage")} title={t("mail.read.downloadMessage")}><Download size={18}/></button>
           <button type="button" className="ml-round small" onClick={() => setOriginal(message.id)} aria-label={t("mail.read.showOriginal")} title={t("mail.read.showOriginal")}><FileCode size={18}/></button>
           {canSend && <button type="button" className="ml-round small" onClick={() => onForwardAttached(message)} aria-label={t("mail.read.forwardAttached")} title={t("mail.read.forwardAttached")}><Paperclip size={18}/></button>}
@@ -542,6 +559,15 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (!address) return;
     void mailApi.attachment(address, message.id, file).then((answer) => download(blobOf(answer.content, answer.type), answer.name), (failure) => setNotice(errorText(failure)));
   };
+  const changeStar: ChangeStar | undefined = address && current?.abilities?.some(entry => entry.ability === "stars" && entry.available) ? async message => {
+    const starred = !message.starred;
+    try {
+      await mailApi.star(address, message.id, starred);
+      if (answers.mailbox !== address) return;
+      setList(shown => shown?.mailbox === address ? { ...shown, messages: shown.messages.map(item => item.id === message.id ? { ...item, starred } : item) } : shown);
+      setThread(shown => shown?.mailbox === address ? { ...shown, messages: shown.messages.map(item => item.id === message.id ? { ...item, starred } : item) } : shown);
+    } catch (error) { if (answers.mailbox === address) setNotice(errorText(error)); }
+  } : undefined;
   const markUnread = () => {
     if (!address || !thread) return;
     void mailApi.mark(address, [thread.messages[thread.messages.length - 1].id], false).then(() => go({ ...place, mailbox: address, message: undefined }), (failure) => setNotice(errorText(failure)));
@@ -692,7 +718,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
         {!listProblem && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
-        {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread}
+        {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} changeStar={changeStar} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread}
           labels={counted?.labels} onMove={move} onLabel={labelThread} onCreateLabel={() => setNaming({ then: (label) => labelThread(label.id, true) })}/>}
         {!listProblem && !place.message && <>
           <div className="ml-toolbar">
@@ -708,7 +734,7 @@ export default function WebMail({ app, route }: AppPageProps) {
           {!list && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
           {list && !listed.length && <p className="ml-empty">{t(place.view === "search" ? "mail.web.nothingFound" : `mail.web.empty.${place.view}`)}</p>}
           {listed.length > 0 && <ul className="ml-list" aria-label={t("mail.web.messages")}>
-            {listed.map((message) => <Row key={message.id} message={message} view={place.view} locale={locale} href={routeOf({ ...place, mailbox: address, message: message.id })}
+            {listed.map((message) => <Row key={message.id} message={message} changeStar={changeStar} view={place.view} locale={locale} href={routeOf({ ...place, mailbox: address, message: message.id })}
               labels={counted?.labels}
               onOpen={place.view === "drafts" && keepsDrafts && current?.rights.sendAs ? () => openDraft(message.id) : undefined}/>)}
           </ul>}

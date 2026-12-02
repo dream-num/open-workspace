@@ -112,6 +112,17 @@ async function signIn(url: string) {
 const control = (stand: { http: string }, path: string, body: object) => fetch(`${stand.http}/control/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const imapServer = (stand: { imap: number; smtp: number }) => ({ imap: { host: "127.0.0.1", port: stand.imap, security: "none" as const }, smtp: { host: "127.0.0.1", port: stand.smtp, security: "none" as const } });
 
+async function checkStar(mail: ReturnType<typeof setUp>["mail"], context: ReturnType<typeof as>, mailbox: string, id: string) {
+  const before = (await mail.thread(context, { mailbox, message: id })).messages.find(item => item.id === id)!;
+  assert.equal(before.starred, false);
+  for (const starred of [true, true, false]) {
+    assert.deepEqual(await mail.star(context, { mailbox, message: id, starred }), { mailbox, message: id, starred });
+    const read = (await mail.thread(context, { mailbox, message: id })).messages.find(item => item.id === id)!;
+    assert.deepEqual([read.starred, read.unread, read.labels], [starred, before.unread, before.labels]);
+    assert.equal((await mail.search(context, { mailbox, folder: "inbox" })).messages.find(item => item.id === id)?.starred, starred);
+  }
+}
+
 test("IMAP keeps drafts and their files in the provider and counts its folders", async t => {
   const stand = await launch(t);
   const { mail, accounts } = setUp(stand);
@@ -208,6 +219,9 @@ test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, read and sent fro
 
   const inbox = await mail.search(grace, { mailbox: GRACE, folder: "inbox" });
   assert.deepEqual(inbox.messages.map((message) => message.subject), ["Lunch", "Quarterly plan"]);
+  await checkStar(mail, grace, GRACE, inbox.messages[1].id);
+  const stale = Buffer.from("INBOX\nexpired\n1").toString("base64url");
+  await assert.rejects(mail.star(grace, { mailbox: GRACE, message: stale, starred: true }), { code: "not_found" });
   assert.equal(inbox.messages[1].hasAttachment, true);
   assert.equal(inbox.messages[1].unread, true);
   // G7: its own Date with the sender's offset, apart from when the server took it in.
@@ -288,6 +302,7 @@ test("MAT-06: a Gmail mailbox bound through the organization's application, read
   await control(stand, "deliver", { provider: "gmail", to: "ada@gmail.test", from: "carol@example.com", subject: "Welcome to Gmail", text: "Hello Ada", file: { name: "notes.txt", content: "notes" } });
   const inbox = await mail.search(ada, { mailbox: "ada@gmail.test", folder: "inbox" });
   assert.deepEqual(inbox.messages.map((message) => [message.subject, message.from, message.unread]), [["Welcome to Gmail", "carol@example.com", true]]);
+  await checkStar(mail, ada, "ada@gmail.test", inbox.messages[0].id);
   assert.equal((await mail.search(ada, { mailbox: "ada@gmail.test", from: "carol", hasAttachment: true })).messages.length, 1);
   const thread = await mail.thread(ada, { mailbox: "ada@gmail.test", message: inbox.messages[0].id });
   assert.equal(thread.messages[0].text, "Hello Ada");
@@ -335,6 +350,7 @@ test("MAT-07: a Microsoft 365 mailbox and a shared mailbox it gives, sent as whe
   await control(stand, "deliver", { provider: "microsoft", to: "team@contoso.test", from: "customer@example.com", subject: "Order 42", text: "Where is my order?" });
   const inbox = await mail.search(ada, { mailbox: "team@contoso.test" });
   assert.deepEqual(inbox.messages.map((message) => message.subject), ["Order 42"]);
+  await checkStar(mail, ada, "team@contoso.test", inbox.messages[0].id);
   assert.equal((await mail.search(ada, { mailbox: "team@contoso.test", text: "order", from: "customer" })).messages.length, 1);
   const thread = await mail.thread(ada, { mailbox: "team@contoso.test", message: inbox.messages[0].id });
   assert.equal(thread.messages[0].text, "Where is my order?");

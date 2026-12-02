@@ -90,6 +90,10 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     await expect(folders.getByRole("link", { name: /Inbox/ })).toContainText("1");
     await expect(folders.getByLabel("1 unread")).toBeVisible();
 
+    await list.getByRole("button", { name: "Star message" }).click();
+    await expect(list.getByRole("button", { name: "Remove star" })).toHaveAttribute("aria-pressed", "true");
+    await expect(folders.getByLabel("1 unread")).toBeVisible();
+
     // A label made from the conversation's Labels menu is put on it and listed in the navigation.
     const conversation = await list.getByRole("link", { name: /Quarterly numbers/ }).getAttribute("href");
     expect(conversation).toBeTruthy();
@@ -98,6 +102,10 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     await expect(ada.getByRole("alert")).toBeVisible();
     await ada.evaluate(route => { location.hash = route; }, conversation!);
     await expect(ada.getByRole("heading", { name: "Quarterly numbers", level: 2 })).toBeVisible();
+    await ada.getByRole("button", { name: "Remove star" }).click();
+    await expect(ada.getByRole("button", { name: "Star message" })).toHaveAttribute("aria-pressed", "false");
+    await ada.reload();
+    await expect(ada.getByRole("button", { name: "Star message" })).toHaveAttribute("aria-pressed", "false");
     await ada.getByRole("button", { name: "Labels" }).click();
     await ada.getByRole("menu", { name: "Label as:" }).getByRole("menuitem", { name: "Create new label" }).click();
     const naming = ada.getByRole("dialog", { name: "New label" });

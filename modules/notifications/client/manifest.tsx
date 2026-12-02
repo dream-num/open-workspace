@@ -6,7 +6,7 @@ import { Bell } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("notifications", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
-export const pushDiagnostics: AdminPage = { id: "notifications.push", name: "Mobile push", section: "apps", order: 48,
+export const pushDiagnostics: AdminPage = { id: "notifications.push", section: "apps", name: "Mobile push", order: 48,
   messages: "notifications", Page: lazy(() => import("./PushDiagnostics")) };
 
 /**

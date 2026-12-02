@@ -57,7 +57,6 @@ export default {
   "notifications.push.gateway.rejected": "The gateway refused the credentials or protocol. Check its configuration.",
   "notifications.push.gatewayMissing": "Manufacturer calls are enabled but the gateway URL or bearer token is missing.",
   "notifications.push.gatewayOff": "Manufacturer calls use ordinary push. Enable a dedicated gateway for approved native call channels.",
-  "notifications.admin.notifications.push.name": "Mobile push",
   "notifications.push.credentials": "Provider credentials",
   "notifications.push.statusNote": "Credential status shows which providers have all required settings. Send a test to check the connection.",
   "notifications.push.configure": "Configure provider credentials",

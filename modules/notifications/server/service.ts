@@ -379,6 +379,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
   }
 
   return {
+    available: async workspace => await options.isOn?.(workspace) ?? true,
     catalog(module, messages) {
       renderer.catalog(module, messages);
       sources.add(module);

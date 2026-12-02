@@ -33,6 +33,7 @@ import { postgresConfig } from "../postgres/config.ts";
 import { postgresCopilot } from "../postgres/copilot.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
+import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
 import { postgresModels } from "../postgres/models.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
@@ -77,6 +78,12 @@ after(async () => { await (await server)?.stop(); });
 
 const directories: string[] = [];
 after(() => { for (const directory of directories) removeTestDirectory(directory); });
+
+function budgetHold(id: string, at: number): ModelBudgetReservation {
+  const date = new Date(at);
+  return { id, workspace: "default", actor: "u-ada", meter: "service", month: Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1),
+    at, expiresAt: at + 60_000, estimateMicros: 20 };
+}
 
 async function seeded() {
   const directory = mkdtempSync(join(tmpdir(), "workspace-move-"));
@@ -201,7 +208,9 @@ async function seeded() {
   await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
   await models.putFeature({ workspace: "default", feature: "minutes.notes", enabled: true, noticed: true, version: 1, changedAt: now, changedBy: "u-ada" });
   await models.putArrival({ feature: "minutes.notes", arrivedAt: now, announced: false });
-  await models.addUsage({
+  await models.reserveBudget(budgetHold("paid", now), {});
+  await models.reserveBudget(budgetHold("in-progress", now), {});
+  await models.settleBudget("paid", {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0, meter: "service",
   });
@@ -325,7 +334,7 @@ function expectedTables() {
     { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
-    { table: "models_usage", rows: 2 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
+    { table: "models_usage", rows: 2 }, { table: "models_budget_reservations", rows: 1 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
@@ -350,14 +359,14 @@ function expectedTables() {
     { table: "chat_upload_folders", rows: 0 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
-    { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 },
+    { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 },
     { table: "todo_lists", rows: 0 }, { table: "todos", rows: 0 }, { table: "todo_people", rows: 0 },
-    { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
+    { table: "personal_contacts", rows: 0 }, { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
-    { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
+    { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_message_pairs", rows: 1 }, { table: "chat_platform_deliveries", rows: 2 },
@@ -513,6 +522,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(movedUsage, await modelsBefore.usage("default", { limit: 10 }));
   assert.deepEqual(movedUsage.map(row => [row.id, row.audioSeconds]), [["u1", undefined], ["speech", 12.75]]);
   assert.equal(await modelsMoved.audioSeconds("default", now), 12.75);
+  const paid = movedUsage.find(row => row.id === "u1")!;
+  await modelsMoved.settleBudget("paid", paid);
+  assert.equal(await modelsMoved.spent("default", now, "u-ada", "service"), 15, "replaying a settled receipt after migration does not debit it again");
+  assert.equal(await modelsMoved.reserveBudget(budgetHold("after-move", now), { line: 35 }), "line", "the in-progress reservation still consumes the remaining budget");
+  await modelsMoved.settleBudget("in-progress", { ...paid, id: "finished-after-move", costMicros: 2 });
+  assert.equal(await modelsMoved.spent("default", now, "u-ada", "service"), 17);
   const [sitesBefore, sitesMoved] = [sqliteSites(source), postgresSites(target)];
   assert.deepEqual(await sitesMoved.project("default", "site"), await sitesBefore.project("default", "site"));
   assert.deepEqual(await sitesMoved.version("default", "site", 1), await sitesBefore.version("default", "site", 1));

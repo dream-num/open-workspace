@@ -1,4 +1,5 @@
 import { proofreadingChanges } from "./proofreading.ts";
+import { messageStars } from "./stars.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -171,6 +172,7 @@ export function createMail(deps: {
 }) {
   const { settings, provider, repository } = deps;
   const now = deps.now ?? Date.now;
+  const setMessageStar = messageStars(repository, deps.events, now);
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const fetchRemote = deps.fetchRemote ?? remoteFetcher();
 
@@ -267,7 +269,7 @@ export function createMail(deps: {
     if (mode !== "off") for (const binding of bindings) {
       if (ownsSettings(binding)) add(binding.address, context.actor.name || binding.address);
       if (binding.provider === "stalwart" && binding.kind === "delegated" && binding.retained && owned.has(binding.via ?? "")) {
-        const writable = ["sharedMailboxes", "sendAs", "manageAccounts", "drafts", "labels", "archive", "trash", "deliveryStatus"];
+        const writable = ["sharedMailboxes", "sendAs", "manageAccounts", "drafts", "labels", "archive", "trash", "deliveryStatus", "stars"];
         const available = abilitiesOf("stalwart").map(entry => writable.includes(entry.ability)
           ? { ...entry, available: false, reason: "This retained mailbox is read-only." } : entry);
         found.push({ address: binding.address, name: binding.address, provider: "stalwart", kind: "delegated",
@@ -473,7 +475,7 @@ export function createMail(deps: {
   /** Why a provider cannot do something, as it declares it (COM-08). */
   const reasonOf = (kind: MailProviderKind, ability: MailAbility) => REASONS[kind]?.[ability] ?? (kind === "stalwart" ? "Stalwart does not offer it." : "This provider does not offer it.");
   /** What a provider does for an ability, or `unsupported` with why where it does not. */
-  function able<K extends "folders" | "createLabel" | "renameLabel" | "deleteLabel" | "label" | "move" | "saveDraft" | "discardDraft">(mailbox: Mailbox, ability: MailAbility, method: K): NonNullable<MailProvider[K]> {
+  function able<K extends "star" | "folders" | "createLabel" | "renameLabel" | "deleteLabel" | "label" | "move" | "saveDraft" | "discardDraft">(mailbox: Mailbox, ability: MailAbility, method: K): NonNullable<MailProvider[K]> {
     const found = providerFor(mailbox.provider);
     const run = found[method];
     const unavailable = mailbox.abilities?.find(entry => entry.ability === ability && !entry.available);
@@ -889,6 +891,22 @@ export function createMail(deps: {
       await providerFor(mailbox.provider).mark(context.workspace, access, messages, input.seen);
       await deps.events?.publish(context, "mail.message.marked", { mailbox: mailbox.address, messages, seen: input.seen }, { subject: mailbox.address });
       return { mailbox: mailbox.address, messages, seen: input.seen };
+    },
+
+    async star(context: ExecutionContext, input: { mailbox: string; message: string; starred: boolean }) {
+      const { mailbox, access } = await use(context, input.mailbox, "modify");
+      const scope: string[] = [mailbox.provider];
+      if (mailbox.provider === "imap") {
+        const binding = (await repository.bindings(context.workspace, access.owner)).find(row => row.address === mailbox.address && row.provider === "imap");
+        if (!binding?.server) throw new WorkspaceError("not_found", "The connected IMAP account is no longer available.");
+        scope.push(binding.server.imap.host, String(binding.server.imap.port), binding.server.user);
+      }
+      const star = able(mailbox, "stars", "star");
+      return setMessageStar(context, scope, { ...input, mailbox: mailbox.address }, async change => {
+        const checked = await use(context, input.mailbox, "modify");
+        if (checked.mailbox.provider !== mailbox.provider) throw new WorkspaceError("conflict", "The mailbox provider changed. Reload this mailbox.");
+        await star(context.workspace, checked.access, input.message, change);
+      });
     },
 
     /** A file of a message, checked against the message each time it is read (MAIL-061). */

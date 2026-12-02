@@ -87,6 +87,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
       .map((action, index) => ({ action, id: created.id, version: index + 1 })));
   });
 
+  test(`${engine}: timed events repeat by the hour or minute while all-day series use whole days`, async t => {
+    const { app, grace, http, mcp } = await start(t);
+    const time = { kind: "zoned", timeZone: "UTC", start: "2028-01-12T09:00", end: "2028-01-12T09:05" };
+    const hourly = await mcp<EventView>("calendar.event.create", { title: "Every other hour", time, recurrence: "FREQ=HOURLY;INTERVAL=2;COUNT=3" });
+    const minutely = await http<EventView>("calendar.event.create", { title: "Quarter-hourly", time, recurrence: "FREQ=MINUTELY;INTERVAL=15;COUNT=3" });
+    const { occurrences } = await http<{ occurrences: Occurrence[] }>("calendar.event.list", { from: "2028-01-12T00:00:00Z", to: "2028-01-13T00:00:00Z" });
+    const starts = (event: EventView) => occurrences.filter(o => o.event === event.id).map(o => o.start.slice(11, 16));
+    assert.deepEqual(starts(hourly), ["09:00", "11:00", "13:00"]);
+    assert.deepEqual(starts(minutely), ["09:00", "09:15", "09:30"]);
+    const day = { kind: "allDay", start: "2028-01-12", end: "2028-01-13" };
+    for (const recurrence of ["FREQ=MINUTELY", "FREQ=HOURLY"]) {
+      assert.equal((await app.capability("calendar.event.create", { time: day, recurrence }, grace)).status, 400);
+    }
+    assert.equal((await app.capability("calendar.event.update", { event: hourly.id, expectedVersion: hourly.version, time: day }, grace)).status, 400);
+    const { event } = await mcp<{ event: EventView }>("calendar.event.update", { event: hourly.id, expectedVersion: hourly.version, time: day, recurrence: "FREQ=DAILY;INTERVAL=2" });
+    assert.equal(event.time.kind, "allDay");
+    const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:date-only-hourly", "DTSTART;VALUE=DATE:20280115", "DTEND;VALUE=DATE:20280116",
+      "RRULE:FREQ=HOURLY;INTERVAL=2", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+    const imported = await http<{ created: string[]; differences: { code: string }[] }>("calendar.event.import", { ics });
+    assert.ok(imported.differences.some(change => change.code === "recurrence_not_expanded"));
+    assert.equal((await http<EventView>("calendar.event.get", { event: imported.created[0] })).recurrence, "FREQ=HOURLY;INTERVAL=2");
+    const range = await http<{ occurrences: Occurrence[] }>("calendar.event.list", { from: "2028-01-15T00:00:00Z", to: "2028-01-18T00:00:00Z" });
+    assert.equal(range.occurrences.filter(o => o.event === imported.created[0]).length, 1);
+  });
+
   test(`${engine}: approval to edit a draft cannot cover a future published revision`, async t => {
     let release!: () => void, reached!: () => void, hold = false;
     const read = new Promise<void>(resolve => { reached = resolve; });

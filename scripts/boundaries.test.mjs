@@ -127,3 +127,17 @@ test("a connector answers the server core's interfaces, and only a server entry 
   assert.match(output, /@open-workspace\/drive-server \(module server\) depends on @open-workspace\/connector-storage \(connector\): a module server may not depend on a connector/);
   assert.match(output, /connectors\/storage\/index.ts: imports \.\.\/\.\.\/platform\/core\/src\/api.ts, outside @open-workspace\/connector-storage/);
 });
+
+test("only a generated registry can import the matching side's registered public source", context => {
+  const connector = { name: "@open-workspace/connector-test", exports: { "./provider": "./src/public.ts" }, openWorkspace: { server: [{ export: "provider", from: "./provider", order: 1 }] } };
+  const root = workspace(context, {
+    "apps/api": { name: "@open-workspace/api" }, "connectors/test": connector,
+  }, { "apps/api/src/modules.ts": 'import { provider } from "../../../connectors/test/src/public.ts";\n', "connectors/test/src/public.ts": "export const provider = {};\n" });
+  assert.ok(check(root).ok);
+  writeFileSync(join(root, "apps/api/src/other.ts"), 'import { provider } from "../../../connectors/test/src/public.ts";\n');
+  writeFileSync(join(root, "apps/api/src/modules.ts"), 'import { privateState } from "../../../connectors/test/src/private.ts";\n');
+  const { ok, output } = check(root);
+  assert.equal(ok, false);
+  assert.match(output, /other\.ts: imports .*public\.ts, outside/);
+  assert.match(output, /modules\.ts: imports .*private\.ts, outside/);
+});

@@ -118,7 +118,16 @@ export interface GuestAppointmentRecord {
   event: string; meeting: string; meetingCode: string; cancelled: boolean;
 }
 
+/** The lead belongs only to the person who selected it. Each new selection invalidates older queued work. */
+export interface EventReminder { person: string; minutes: number; selection: string }
+
 export interface CalendarRepository {
+  reminder(workspace: string, event: string, person: string): Promise<EventReminder | undefined>;
+  reminders(workspace: string, event: string): Promise<EventReminder[]>;
+  /** Events with a saved reminder, optionally for just one person changing their time zone. */
+  reminderEvents(workspace: string, person?: string): Promise<string[]>;
+  saveReminder(workspace: string, event: string, reminder: EventReminder): Promise<void>;
+  removeReminder(workspace: string, event: string, person: string): Promise<void>;
   /** The calendars a person owns, their own first, then by when they were made. */
   calendars(workspace: string, owner: string): Promise<CalendarRecord[]>;
   calendar(workspace: string, id: string): Promise<CalendarRecord | undefined>;
@@ -129,7 +138,7 @@ export interface CalendarRepository {
   events(workspace: string, calendars: string[], from: number, to: number): Promise<EventRecord[]>;
   /** The events a person is invited to whose occurrences can fall between two instants. */
   invitations(workspace: string, person: string, from: number, to: number): Promise<EventRecord[]>;
-  event(workspace: string, id: string): Promise<EventRecord | undefined>;
+  event(workspace: string, id: string, lock?: "update"): Promise<EventRecord | undefined>;
   /** The event of a calendar with a `uid`: an event that comes back, from an import, finds itself. */
   eventByUid(workspace: string, calendar: string, uid: string): Promise<EventRecord | undefined>;
   /** Adds an event or replaces it whole, its attendees with it. */
@@ -154,6 +163,8 @@ export interface CalendarRepository {
   managedBooking(manageHash: string): Promise<GuestAppointmentRecord | undefined>;
   bookingsIn(workspace: string, calendar: string, from: number, to: number): Promise<GuestAppointmentRecord[]>;
   putBooking(booking: GuestAppointmentRecord): Promise<void>;
+  /** Holds the current event and the sources of its access together while recording a personal notification. */
+  deliverAtomically?<T>(change: (store: CalendarRepository) => Promise<T>): Promise<T>;
   atomically<T>(change: (store: CalendarRepository) => Promise<T>): Promise<T>;
 }
 

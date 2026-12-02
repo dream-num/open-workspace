@@ -9,7 +9,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  AGENT_PAGE, AUTONOMOUS_USE, DAILY_BUDGET_SETTING, FAILURES_BEFORE_PAUSE, PROACTIVE_RULE, TRIAGE_USE, WAKE_MINUTES_SETTING,
+  AGENT_PAGE, AUTONOMOUS_USE, DAILY_BUDGET_SETTING, FAILURES_BEFORE_PAUSE, PROACTIVE_RULE, TRIAGE_USE, WAKE_MINUTES_SETTING, WAKE_SCHEDULE_SETTING,
   type ActivityOutcome, type ActivityView, type AgentStatus, type CurrentWork, type FailureAction, type FailureKind, type FailureView,
   type WorkSource, type WorkState,
 } from "@open-workspace/copilot-contracts";
@@ -30,7 +30,8 @@ import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstH
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { dayOf, effectiveWorkingHours, isWorking, nextWorking, workingToday } from "./hours.ts";
+import { nextScheduledWake, normalizeWakeSchedule } from "./wake-schedule.ts";
+import { dayOf, effectiveWorkingHours, isWorking, workingToday } from "./hours.ts";
 import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredNotice, StoredWork } from "./repository.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -70,7 +71,6 @@ export const QUEUE = "copilot.agents";
 /** Events on any source within this window are taken in one wake (WSA-057). */
 export const BURST_MS = 60_000;
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
 /** What a wake takes at once; the rest waits for the next wake (what may wait in all is not bounded yet: DESIGN.md, Open). */
 const INBOX_TAKEN = 50;
 /** How much of an event's data the model reads as data. */
@@ -80,8 +80,8 @@ const EVENT_TEXT = 600;
 export const workDefaults = {
   /** Model calls a day: the requests a day Google's Gemini API gives Gemini 2.5 Flash on its free tier. */
   dailyBudget: 250,
-  /** One look an hour within working hours. No product publishes such an interval; see DESIGN.md, Open. */
-  wakeMinutes: 60,
+  /** The minute interval inherited until the organization chooses a calendar schedule. */
+  wakeMinutes: 10,
 };
 
 /** The settings of the agent's work, each a published default administrators change. */
@@ -93,8 +93,13 @@ export const workSettings: ServerConfigDefinition[] = [
   },
   {
     key: WAKE_MINUTES_SETTING, version: 1, type: "integer", default: workDefaults.wakeMinutes, minimum: 5, maximum: 1440, scopes: ["organization"], effect: "live",
-    label: "Agent looks on its own every (minutes)",
-    description: "How often each agent looks at what changed on its own within its person's working hours, besides waking when something concerns its person. Each agent's looks are spread over the interval.",
+    label: "Agent check interval in minutes",
+    description: "The interval inherited by the recurring check schedule until an administrator chooses another frequency.",
+  },
+  {
+    key: WAKE_SCHEDULE_SETTING, version: 1, type: "string", repeatInterval: { fallbackMinutes: WAKE_MINUTES_SETTING }, normalize: normalizeWakeSchedule,
+    scopes: ["organization"], effect: "live", label: "Scheduled agent checks",
+    description: "How often personal agents check for work during each employee's working hours. Relevant workspace events can also wake an agent.",
   },
 ];
 
@@ -155,7 +160,6 @@ export interface WorkOptions {
 }
 
 type Values = Record<string, unknown>;
-const hash = (text: string) => createHash("sha256").update(text).digest().readUInt32BE(0);
 const clip = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit)}…`;
 const firstSentence = (text: string) => (/^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 200);
 const view = <T extends { workspace: string; person: string }>(entry: T) => {
@@ -230,6 +234,7 @@ export function createWork(options: WorkOptions) {
 
   const at = (context: ExecutionContext) => placesOf(context.workspace, context.actor.id);
   const zoneOf = (context: ExecutionContext) => context.localization?.timeZone ?? "UTC";
+  const wakeSchedule = async (context: ExecutionContext) => await configuration.value<string>(WAKE_SCHEDULE_SETTING, at(context)) ?? "FREQ=MINUTELY;INTERVAL=10";
   const numberSetting = async (key: string, context: ExecutionContext, fallback: number) => await configuration.value<number>(key, at(context)) ?? fallback;
   const personContext = (workspace: string, person: string, name = person): ExecutionContext => ({
     workspace, actor: { id: person, name, kind: "person" }, scopes: ["read", "write"], channel: "automation", requestId: randomUUID(),
@@ -268,16 +273,24 @@ export function createWork(options: WorkOptions) {
       }
       return { ...work, day, calls: calls + 1 };
     }, zoneOf(context));
+    return day;
   }
 
   /** The models module as the agent's own work calls it: within its budget, at batch priority, its refusals kept. */
   const budgeted: ModelService = {
     async generate(input, context): Promise<GenerateResult> {
       if (input.use !== AUTONOMOUS_USE && input.use !== TRIAGE_USE) return models.generate(input, context);
+      let day: string | undefined;
       try {
-        await spend(context);
+        day = await spend(context);
         return await models.generate({ ...input, priority: "batch" }, context);
       } catch (error) {
+        const detail = isWorkspaceError(error) && error.code === "rate_limited" ? error.toBody().detail : undefined;
+        if (day && typeof detail === "object" && detail.state === "budget" && detail.providerContacted === false) {
+          // The monthly limit rejected this attempt before any provider saw it. Refund only the day that reserved it.
+          await changeWork(context.workspace, context.actor.id, work =>
+            work.day === day && work.calls > 0 ? { ...work, calls: work.calls - 1 } : undefined);
+        }
         trouble.set(keyOf(context.workspace, context.actor.id), error);
         throw error;
       }
@@ -300,21 +313,25 @@ export function createWork(options: WorkOptions) {
     const person = context.actor.id;
     const existing = await repository.failure(workspace, person, key);
     const open = existing && existing.resolvedAt === undefined ? existing : undefined;
+    const monthly = key.startsWith("budget:month:");
+    const lastNotice = monthly ? existing : open;
     const count = (open?.count ?? 0) + 1;
     const stored: StoredFailure = {
-      workspace, person, key, id: open?.id ?? randomUUID(), kind: failure.kind, code: failure.code, message: failure.message,
+      workspace, person, key, id: lastNotice?.id ?? randomUUID(), kind: failure.kind, code: failure.code, message: failure.message,
+      ...(failure.kind === "budget" && { budgetPeriod: monthly ? "month" : "day" }),
       ...(failure.subject ? { subject: failure.subject } : {}), ...(failure.action ? { action: failure.action } : {}), ...(failure.routine ? { routine: failure.routine } : {}),
       paused: Boolean(failure.routine) && count >= FAILURES_BEFORE_PAUSE, count, firstAt: open?.firstAt ?? now(), lastAt: now(),
     };
     const agent = await agentOf(workspace, person);
+    const noticeKey = monthly ? `copilot.failure:${person}:${key}` : `copilot.failure:${stored.id}`;
     await repository.atomically(async (store) => {
       await store.putFailure(stored);
-      if (open || !agent) return;
-      // Said once for the cause, not once per wake (WAT-21): the notification's key is the failure's.
-      await events?.publish(context, "copilot.agent.failed", { agent: agent.id, failure: stored.id, kind: stored.kind, code: stored.code, ...(stored.routine ? { routine: stored.routine } : {}) }, { subject: agent.id });
+      if (lastNotice || !agent) return;
+      // The monthly key also identifies the same notice when two nodes encounter it together.
+      await events?.publish(context, "copilot.agent.failed", { agent: agent.id, failure: stored.id, kind: stored.kind, code: stored.code, ...(stored.budgetPeriod && { budgetPeriod: stored.budgetPeriod }), ...(stored.routine ? { routine: stored.routine } : {}) }, { subject: agent.id });
       await notifications?.notify(context, {
-        recipients: [person], includeActor: true, app: "copilot", category: "reminder", key: `copilot.failure:${stored.id}`, link: `/${AGENT_PAGE}`,
-        title: { id: `copilot.notify.failure.${stored.kind}`, params: { agent: agent.name, subject: stored.subject ?? "" } },
+        recipients: [person], includeActor: true, app: "copilot", category: "reminder", key: noticeKey, link: `/${AGENT_PAGE}`,
+        title: { id: `copilot.notify.failure.${monthly ? "monthlyBudget" : stored.kind}`, params: { agent: agent.name, subject: stored.subject ?? "" } },
       });
     });
     if (stored.paused && !open?.paused && agent) await events?.publish(context, "copilot.agent.failed", { agent: agent.id, failure: stored.id, kind: stored.kind, code: stored.code, routine: stored.routine!, paused: true }, { subject: agent.id });
@@ -504,25 +521,19 @@ export function createWork(options: WorkOptions) {
     if (!tasks) return undefined;
     context.localization ??= await options.localize?.(subjectOf(context));
     const person = context.actor.id;
-    const work = await workOf(context.workspace, person, zoneOf(context));
-    if (work.stoppedAt !== undefined) return undefined;
-    const interval = Math.max(5, await numberSetting(WAKE_MINUTES_SETTING, context, workDefaults.wakeMinutes)) * MINUTE;
-    const offset = hash(`${context.workspace}\n${person}`) % interval;
-    let slot = Math.floor((from - offset) / interval) * interval + offset + interval;
     const hours = await effectiveWorkingHours(registry, context, from);
-    const openNow = isWorking(hours, from);
-    if (!openNow || !isWorking(hours, slot) || (!afterWake && dayOf(slot, hours.timeZone) !== dayOf(from, hours.timeZone))) {
-      // A short opening can both begin and end before the next ordinary wake. A startup sweep can still use the current opening.
-      const start = nextWorking(hours, openNow && afterWake ? slot : from, time);
-      if (start === undefined) slot = from + DAY;
-      else {
-        const spread = start + (offset % Math.min(interval, 60 * MINUTE));
-        slot = dayOf(start, hours.timeZone) === dayOf(spread, hours.timeZone) && isWorking(hours, spread) ? spread : start;
-      }
-    }
-    await tasks.enqueue(WAKE, { person, reason: "schedule" }, context, { runAfter: slot, priority: "batch", idempotencyKey: `schedule:${person}:${slot}:${work.resumedAt ?? 0}`, maxAttempts: 24 });
-    await changeWork(context.workspace, person, (current) => ({ ...current, nextWake: slot }), zoneOf(context));
-    return slot;
+    return repository.atomically(async store => {
+      const work = await store.work(context.workspace, person) ?? { workspace: context.workspace, person, day: dayOf(from, hours.timeZone), calls: 0, version: 0 };
+      if (work.stoppedAt !== undefined) return undefined;
+      const rule = await wakeSchedule(context);
+      const anchor = work.wakeSchedule?.rule === rule ? work.wakeSchedule.anchor : from;
+      const slot = nextScheduledWake(rule, anchor, from, `${context.workspace}\n${person}`, hours, time, afterWake);
+      if (!await store.putWork({ ...work, nextWake: slot, wakeSchedule: { rule, anchor }, version: work.version + 1 }, work.version))
+        throw new WorkspaceError("conflict", "The agent's schedule changed while planning a check.", { retryable: true });
+      await tasks.enqueue(WAKE, { person, reason: "schedule", slot, rule }, context, { runAfter: slot, priority: "batch",
+        idempotencyKey: `schedule:${person}:${slot}:${rule}:${anchor}:${work.resumedAt ?? 0}`, maxAttempts: 24 });
+      return slot;
+    });
   }
 
   /** Wakes the agent for what just changed: bursts within a window are one wake, at its end (WSA-057). */
@@ -727,7 +738,7 @@ export function createWork(options: WorkOptions) {
   }
 
   /** One wake of the agent: the task's body. */
-  async function wake(input: { person: string; reason: "schedule" | "event" | "person" }, run: TaskRun) {
+  async function wake(input: { person: string; reason: "schedule" | "event" | "person"; slot?: number; rule?: string }, run: TaskRun) {
     const { context } = run;
     const { workspace } = context;
     const person = context.actor.id;
@@ -737,6 +748,16 @@ export function createWork(options: WorkOptions) {
     context.localization ??= await options.localize?.(subjectOf(context));
     const work = await workOf(workspace, person, zoneOf(context));
     const scheduled = input.reason === "schedule";
+    if (scheduled && input.slot !== undefined) {
+      if (input.slot !== work.nextWake) return { skipped: "This scheduled check has been replaced." };
+      if (input.rule !== await wakeSchedule(context)) {
+        await plan(context, now(), false);
+        return { skipped: "The organization has replaced this scheduled check." };
+      }
+    }
+    // Legacy tasks have no slot. Once a replacement is published only the tagged task may run.
+    if (scheduled && input.slot === undefined && work.wakeSchedule)
+      return { skipped: "This scheduled check has been replaced." };
     const next = async () => scheduled ? plan(context).catch(() => undefined) : undefined;
     const idle = await idleBecause(context, work);
     if (idle) {
@@ -836,7 +857,9 @@ export function createWork(options: WorkOptions) {
           const sourceItems = items.filter(item => prompt.items.includes(item.id));
           const sourceAt = Math.max(...sourceItems.map(item => item.at));
           const event = sourceItems.find(item => item.source.resource?.type === "calendar.event")?.source.resource;
-          const mayNotify = await conversation.active(context);
+          const idle = await idleBecause(context, await workOf(workspace, person, zoneOf(context)));
+          // An accepted call can use today's last slot. Its completed work still belongs in the person's thread.
+          const mayNotify = !idle || idle.state === "outOfBudget";
           await repository.atomically(async store => {
             const work = await store.work(workspace, person);
             if (mayNotify && (work?.conversationClearedAt === undefined || sourceAt > work.conversationClearedAt)) {
@@ -852,6 +875,11 @@ export function createWork(options: WorkOptions) {
       }
       await resolve(workspace, person, "model");
       await resolve(workspace, person, "work");
+      if (calls > 0) {
+        for (const failure of await repository.failures(workspace, person)) {
+          if (failure.kind === "budget") await resolve(workspace, person, failure.key);
+        }
+      }
       await next();
       return { calls, taken: items.length };
     } catch (error) {
@@ -859,7 +887,7 @@ export function createWork(options: WorkOptions) {
     }
   }
 
-  /** A wake that failed: a model out of reach is retried with backoff, said once; a spent budget waits for tomorrow. */
+  /** An unavailable model backs off. A budget refusal leaves the work for the next scheduled check. */
   async function failed(context: ExecutionContext, error: unknown, next: () => Promise<unknown>): Promise<never | { skipped: string }> {
     if (error instanceof WorkFailure) {
       const failure = await fail(context, "work", { kind: error.kind, code: error.code, message: error.message, ...(error.subject ? { subject: error.subject } : {}), ...(error.action ? { action: error.action } : {}) });
@@ -870,7 +898,8 @@ export function createWork(options: WorkOptions) {
     if (body?.code === "conflict") throw new RetryLater(body.message, MINUTE);
     const state = body?.detail && typeof body.detail === "object" ? (body.detail as Values).state : undefined;
     if (body?.code === "rate_limited" && (state === "agentBudget" || state === "budget")) {
-      await fail(context, `budget:${dayOf(now(), zoneOf(context))}`, { kind: "budget", code: "rate_limited", message: body.message });
+      const period = state === "budget" ? `month:${new Date(now()).toISOString().slice(0, 7)}` : dayOf(now(), zoneOf(context));
+      await fail(context, `budget:${period}`, { kind: "budget", code: "rate_limited", message: body.message });
       await next();
       return { skipped: body.message };
     }
@@ -918,21 +947,27 @@ export function createWork(options: WorkOptions) {
     const idle = await idleBecause(context, work);
     const hours = await effectiveWorkingHours(registry, context, now());
     const current = runs?.current(context.workspace, context.actor.id) ?? [];
+    const failures = (await repository.failures(context.workspace, context.actor.id)).map(entry => {
+      const failure = view(entry) as FailureView;
+      if (failure.kind === "budget" && !failure.budgetPeriod) failure.budgetPeriod = entry.key.startsWith("budget:month:") ? "month" : "day";
+      return failure;
+    });
+    const idleReason = failures.find(failure => failure.budgetPeriod === "month")?.message ?? "Waiting for something to do.";
     const working = isWorking(hours, now());
     const state: WorkState = idle?.state ?? (current.length ? "working" : working ? "idle" : "outsideHours");
-    const reason = idle?.reason ?? (current.length ? `Working on ${current.length === 1 ? "one task" : `${current.length} tasks`}.` : working ? "Waiting for something to do." : "Outside its person's working hours.");
+    const reason = idle?.reason ?? (current.length ? `Working on ${current.length === 1 ? "one task" : `${current.length} tasks`}.` : working ? idleReason : "Outside its person's working hours.");
     const day = dayOf(now(), zoneOf(context));
     const outputs = (await repository.activities(context.workspace, context.actor.id, { limit: 100 })).filter((entry) => entry.outcome === "done" && entry.resource && entry.undoneAt === undefined).slice(0, 20);
     return {
       agent: { id: agent.id, name: agent.name, label: agentLabel(agent.name, context.actor.name) },
       proactive: { on: mode.on, level: mode.level, ...(mode.locked ? { locked: true } : {}) },
-      state, reason, current,
+      state, reason, current, wakeSchedule: await wakeSchedule(context),
       ...(work.nextWake !== undefined && !idle ? { nextWake: work.nextWake } : {}), ...(work.lastWake !== undefined ? { lastWake: work.lastWake } : {}),
       ...(work.stoppedAt !== undefined ? { stoppedAt: work.stoppedAt } : {}),
       budget: { day, used: work.day === day ? work.calls : 0, limit: await numberSetting(DAILY_BUDGET_SETTING, context, workDefaults.dailyBudget) },
       hours: { timeZone: hours.timeZone, workingDays: hours.workingDays, hours: hours.hours, source: hours.source, working },
       waiting: (await waitingFor(context, agent.id).catch(() => [])).length,
-      failures: (await repository.failures(context.workspace, context.actor.id)).map((entry) => view(entry) as FailureView),
+      failures,
       outputs: outputs.map((entry) => view(entry) as ActivityView),
     };
   }
@@ -982,6 +1017,22 @@ export function createWork(options: WorkOptions) {
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
       tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
       tasks.define({ kind: PARTNER_WORK, queue: QUEUE, description: "Offer the inviter a shared to-do after the accepted partner arrives.", run: partnerProposal });
+      events?.subscribe({
+        name: "copilot.scheduled-checks", types: ["copilot.policy.changed", "copilot.agent.created"],
+        async handle(event) {
+          const data = event.data as { scope?: string; user?: string; rules?: string[] };
+          const created = event.type === "copilot.agent.created";
+          if (!created && !data.rules?.some(key => key === PROACTIVE_RULE || key === WAKE_SCHEDULE_SETTING || key === WAKE_MINUTES_SETTING)) return;
+          const people = created || data.scope === "person" ? [data.user ?? event.actorid] : (await repository.agents(event.workspace)).map(agent => agent.person);
+          for (const person of people) {
+            const context = personContext(event.workspace, person);
+            if (!await agentOf(event.workspace, person) || !(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
+            const work = await repository.work(event.workspace, person);
+            if (work?.nextWake !== undefined && work.nextWake > now() && work.wakeSchedule?.rule === await wakeSchedule(context)) continue;
+            await plan(context, now(), false);
+          }
+        },
+      });
       if (options.memberships?.partnerForWork && options.requests) events?.subscribe({
         name: "copilot.invited-partner", types: [invitationEntered.type],
         async handle(event) {

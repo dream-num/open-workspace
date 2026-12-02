@@ -57,7 +57,7 @@ const metered: ServerModule = {
         },
         async run(input, context) {
           const { use, text } = input as { use: string; text: string };
-          return { text: (await models.generate({ use: `meterfixture.${use}`, messages: [{ role: "user", content: text }] }, context)).text };
+          return { text: (await models.generate({ use: `meterfixture.${use}`, messages: [{ role: "user", content: text }], maxOutputTokens: 64 }, context)).text };
         },
       }],
     };
@@ -131,5 +131,32 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: each mode
     const records = await http<{ operation?: { use?: string; ending?: string; meter?: string } }[]>("admin.audit.list", { capability: "models.call" });
     assert.deepEqual(records.map((record) => [record.operation?.use, record.operation?.ending, record.operation?.meter]), [["meterfixture.own", "budget", "onItsOwn"]]);
     assert.equal((await http<any[]>("models.usage.list", { meter: "onItsOwn" })).length, 1, "the refused call made no attempt");
+  });
+
+  await t.test("the two monthly agent limits stop only the affected caller and line, including MCP tools", async () => {
+    const set = async (key: string, value?: number) => {
+      const { settings } = await tool<{ settings: { key: string; version: number }[] }>("models.policy.get", {});
+      const current = settings.find(entry => entry.key === key)!;
+      await tool("admin.setting.change", { key, expectedVersion: current.version, ...(value !== undefined ? { value } : {}) });
+    };
+    await set("models.budget.personMonthlyLimit");
+    await set("models.budget.ownWorkMonthlyLimit", 0);
+    await set("models.budget.conversationMonthlyLimit", 1);
+    const own = await api.capability("meterfixture.model.ask", { use: "own", text: "Check my work" }, hedy);
+    assert.deepEqual([own.status, own.body.detail?.state], [429, "budget"]);
+    assert.match((await tool("meterfixture.model.ask", { use: "talk", text: "Hello" })).text, /gpt-4\.1-mini/);
+    const { budget } = await tool("models.policy.get", {});
+    // The estimate of this short call is greater than 64 * 8 micros. Hedy has only 20 micros left.
+    await set("models.budget.conversationMonthlyLimit", (budget.meters.conversation + 20) / 1e6);
+    const talk = await api.capability("meterfixture.model.ask", { use: "talk", text: "Can I fit?" }, hedy);
+    assert.deepEqual([talk.status, talk.body.detail?.state], [429, "budget"]);
+    // The first person's spend cannot exhaust another person's allowance.
+    await set("models.budget.conversationMonthlyLimit", 0.000950);
+    assert.equal((await api.capability("meterfixture.model.ask", { use: "talk", text: "Hello" }, hedy)).status, 429);
+    const other = await api.person("clara", "member", "default", 600_000);
+    assert.match((await http("meterfixture.model.ask", { use: "talk", text: "Hello" }, other)).text, /gpt-4\.1-mini/);
+    const ownMcp = await api.mcp("tools/call", { name: toolName("meterfixture.model.ask"), arguments: { use: "own", text: "Check" } }, assistant.headers);
+    assert.equal(ownMcp.body.result.isError, true);
+    assert.equal((await tool<any[]>("models.usage.list", { meter: "onItsOwn" })).length, 1);
   });
 });

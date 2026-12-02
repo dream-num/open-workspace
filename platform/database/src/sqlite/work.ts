@@ -96,10 +96,14 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
     get: (id) => { const row = get.get(id) as { envelope: string } | undefined; return row && envelopeOf(row); },
     position: (workspace, id) => (position.get(workspace, id) as { position: string } | undefined)?.position,
     purge: (before) => void sql("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < ?").run(before),
-    list: ({ workspace, type, before, limit }) => {
+    list: ({ workspace, type, before, limit, reader }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (type) { where.push("type = ?"); values.push(type); }
+      if (reader) {
+        where.push("(json_extract(envelope,'$.audience') IS NOT 'actor' OR (json_extract(envelope,'$.actorkind') = 'person' AND json_extract(envelope,'$.actorid') = ?))");
+        values.push(reader.kind === "person" ? reader.id : null);
+      }
       if (before !== undefined) { where.push("seq < COALESCE((SELECT seq FROM outbox WHERE id = ?), 0)"); values.push(before); }
       return (sql(`SELECT envelope FROM outbox WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...values, limit) as { envelope: string }[]).map(envelopeOf);
     },

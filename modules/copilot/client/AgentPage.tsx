@@ -3,7 +3,8 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { DailyReport } from "./DailyReport";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
-import { useT } from "@open-workspace/client-core/i18n";
+import { repeatIntervalLabel } from "@open-workspace/intl/recurrence";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
 import { Check, CircleAlert, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
 import { CALENDAR_EVENT_RESOURCE, type FailureView } from "@open-workspace/copilot-contracts";
@@ -111,6 +112,7 @@ export default function AgentPage(props: AppPageProps) {
 
 function WorkPage({ app }: AppPageProps) {
   const t = useT();
+  const locale = useLocale();
   const { agent } = useAgent();
   const { status, error, load } = useWorkStatus();
   const { asked, load: loadAsked } = useAsked(status ? status.agent.id : undefined);
@@ -124,6 +126,7 @@ function WorkPage({ app }: AppPageProps) {
   };
   const time = (at: number) => new Date(at).toLocaleString();
   const waiting = (asked ?? []).filter((request) => request.state === "waiting" && request.mayDecide);
+  const heldByMonthlyBudget = status?.state === "idle" && status.failures.some(failure => failure.budgetPeriod === "month");
 
   return <div className="cp-page ag-page">
     <ProductBar app={app}/>
@@ -137,7 +140,7 @@ function WorkPage({ app }: AppPageProps) {
             <h1 className="ag-name">{status.agent.label}</h1>
             <p className="ag-state" data-state={status.state}>
               <span className="ag-chip">{t(`copilot.work.state.${status.state}`)}</span>
-              <span className="ag-reason">{t(`copilot.work.reason.${status.state}`, { name: status.agent.name })}</span>
+              <span className="ag-reason">{t(heldByMonthlyBudget ? "copilot.work.reason.monthlyBudget" : `copilot.work.reason.${status.state}`, { name: status.agent.name })}</span>
             </p>
           </div>
           <div className="ag-actions">
@@ -203,6 +206,8 @@ function WorkPage({ app }: AppPageProps) {
           <p className="ag-text">{t(status.hours.source === "calendar" ? "copilot.work.hoursCalendar" : "copilot.work.hoursDefault", {
             hours: status.hours.hours.map((segment) => `${segment.start}–${segment.end}`).join(", "), zone: status.hours.timeZone,
           })}</p>
+          {status.wakeSchedule && <p className="ag-text">{t("copilot.work.checkInterval", { interval: repeatIntervalLabel(status.wakeSchedule, locale) })}</p>}
+          {status.nextWake !== undefined && <p className="ag-text">{t("copilot.work.nextCheck", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: status.hours.timeZone }).format(status.nextWake), zone: status.hours.timeZone })}</p>}
           <MeetingPreparation/>
           <DailyReport/>
           <ApprovalRule/>
@@ -242,7 +247,7 @@ function Failure({ failure, name }: { failure: FailureView; name: string }) {
   return <li className="ag-row ag-failure">
     <CircleAlert size={18}/>
     <div className="ag-text">
-      <strong>{t(`copilot.work.failure.${failure.kind}`, { name, subject: failure.subject ?? "" })}</strong>
+      <strong>{t(`copilot.work.failure.${failure.budgetPeriod === "month" ? "monthlyBudget" : failure.kind}`, { name, subject: failure.subject ?? "" })}</strong>
       <span className="ag-detail">{t("copilot.work.failureCount", { count: failure.count })}{failure.paused ? ` · ${t("copilot.work.paused")}` : ""}</span>
     </div>
     {access && <a className="primary ag-button" href={access}>{t("copilot.work.askAccess")}</a>}

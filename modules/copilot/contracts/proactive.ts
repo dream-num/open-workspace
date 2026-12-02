@@ -19,6 +19,8 @@ export const TRIAGE_USE = "copilot.triage";
 export const DAILY_BUDGET_SETTING = "copilot.agentDailyBudget";
 /** How often the agent looks on its own within working hours, in minutes (WSA-014). */
 export const WAKE_MINUTES_SETTING = "copilot.agentWakeMinutes";
+/** Organization-wide recurring checks, expressed as an iCalendar frequency and interval. */
+export const WAKE_SCHEDULE_SETTING = "copilot.agentWakeSchedule";
 /** How many times in a row a routine may fail before it is paused (WAT-20: five failing weeks for a weekly one). */
 export const FAILURES_BEFORE_PAUSE = 5;
 /** The resource an event of the calendar is, as an act of the agent names what it made. */
@@ -56,6 +58,8 @@ export interface AgentStatus {
   current: CurrentWork[];
   /** When it looks next on its own, and when it last did. */
   nextWake?: number;
+  /** The effective organization interval, including an existing minute setting. */
+  wakeSchedule?: string;
   lastWake?: number;
   stoppedAt?: number;
   /** Today's spending against the budget, in model calls, in its person's time zone (WSA-015). */
@@ -110,11 +114,14 @@ export type FailureAction =
 
 export const failureKinds = ["noAccess", "unreadable", "modelUnavailable", "notConfigured", "budget", "moduleOff", "other"] as const;
 export type FailureKind = (typeof failureKinds)[number];
+export const budgetPeriods = ["day", "month"] as const;
 
 /** A failure of the agent's work, said once with a count, not once per wake (WSA-017, WAT-20, WAT-21). */
 export interface FailureView {
   id: string;
   kind: FailureKind;
+  /** A daily allowance uses the person's time zone and a monthly allowance uses UTC. Older daily failures omit this field. */
+  budgetPeriod?: (typeof budgetPeriods)[number];
   /** The code programs read (AGF-019). */
   code: ErrorCode;
   /** In words, for programs; the page says it in the person's language from `kind` and `subject`. */

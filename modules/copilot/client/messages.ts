@@ -1,5 +1,7 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.work.checkInterval": "Scheduled checks every {interval}",
+  "copilot.work.nextCheck": "Next check at {time} ({zone})",
   "copilot.daily.title": "Daily report in Chat",
   "copilot.daily.recipient": "Recipient",
   "copilot.daily.source": "Report source",
@@ -454,6 +456,8 @@ export default {
   "copilot.work.failure.modelUnavailable": "{name} cannot reach the organization's AI model; it tries again by itself",
   "copilot.work.failure.notConfigured": "{name} cannot work on its own: the organization has no AI model for it",
   "copilot.work.failure.budget": "{name} used today's budget",
+  "copilot.work.failure.monthlyBudget": "A monthly AI budget paused {name}'s work",
+  "copilot.work.reason.monthlyBudget": "{name} will retry the task held by the monthly AI budget at the next scheduled check.",
   "copilot.work.failure.moduleOff": "{name} needs an app that is turned off",
   "copilot.work.failure.other": "{name} could not finish its work",
   "copilot.work.activity": "Activity",

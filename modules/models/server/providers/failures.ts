@@ -1,4 +1,5 @@
 import { APICallError, JSONParseError, NoObjectGeneratedError, RetryError, TypeValidationError } from "ai";
+import type { ModelUsage } from "@open-workspace/server-core/models";
 
 /** Why a provider did not answer. `refused` and `failed` are its answer; `rate_limited` asks to come back later. */
 export class ProviderFailure extends Error {
@@ -6,13 +7,15 @@ export class ProviderFailure extends Error {
   readonly status?: number;
   readonly temporary: boolean;
   readonly retryAfterMs?: number;
-  constructor(kind: ProviderFailure["kind"], message: string, options: { status?: number; retryAfterMs?: number; temporary?: boolean } = {}) {
+  readonly usage?: ModelUsage;
+  constructor(kind: ProviderFailure["kind"], message: string, options: { status?: number; retryAfterMs?: number; temporary?: boolean; usage?: ModelUsage } = {}) {
     super(message);
     this.name = "ProviderFailure";
     this.kind = kind;
     this.status = options.status;
     this.temporary = options.temporary ?? false;
     this.retryAfterMs = options.retryAfterMs;
+    this.usage = options.usage;
   }
 }
 
@@ -32,10 +35,11 @@ export function retryAfterOf(headers: Record<string, string | undefined> | undef
 export function failureOf(error: unknown, signal?: AbortSignal): ProviderFailure {
   if (error instanceof ProviderFailure) return error;
   if (RetryError.isInstance(error)) return failureOf(error.lastError, signal);
-  if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) return new ProviderFailure("aborted", "The call was stopped.");
-  if (NoObjectGeneratedError.isInstance(error) && error.finishReason === "stop" && (JSONParseError.isInstance(error.cause) || TypeValidationError.isInstance(error.cause))) {
-    return new ProviderFailure("invalid_output", "The provider returned a value outside the requested schema.");
+  if (NoObjectGeneratedError.isInstance(error)) {
+    const invalid = error.finishReason === "stop" && (JSONParseError.isInstance(error.cause) || TypeValidationError.isInstance(error.cause));
+    return new ProviderFailure(invalid ? "invalid_output" : "failed", "The provider did not return a complete value matching the requested schema.", { usage: error.usage });
   }
+  if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) return new ProviderFailure("aborted", "The call was stopped.");
   if (APICallError.isInstance(error)) {
     const status = error.statusCode;
     if (status === 429) return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(error.responseHeaders) });

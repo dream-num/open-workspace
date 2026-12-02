@@ -24,6 +24,7 @@ In Admin › Apps › Mail, a signed-in administrator can reserve a dedicated St
 ## Offers to others
 
 - `mail.*` capabilities and events for flows. Each capability declares its grantable acts and resources. Downloading a complete message as an `.eml` file requires `export` on the message. Sending as a mailbox and forwarding a message both reach recipients and their mail systems (AGP-024, AGP-025).
+- A writable mailbox advertises `stars`. `mail.message.star` sets one message's JMAP `$flagged`, IMAP `\Flagged`, Gmail `STARRED` or Microsoft Graph follow-up flag. OWS publishes `mail.message.starred` with the mailbox address, message ID and resulting flag after it changes the provider flag. A short-lived message reservation (migration 313) serializes callers across API nodes. Before writing the provider, OWS records the intended change and its event ID. A retry reads the flag back and commits that event and the reservation removal together. Changes made directly in other mail clients appear on the next read. A Flow consuming the event rechecks the mailbox's read permission as the employee who enabled it.
 - Sending as a person or a shared mailbox, checked as the caller
 - Mailboxes advertise `threadHistory` when the provider supports conversations. `mail.thread.get` reports whether it returned the whole conversation. A reply using `ifUnanswered` requires that complete history.
 - The organization's Stalwart as its own mail server for the workspace's own mail, registered with `OUTBOUND_MAIL` ([guides/workspace-mail.md](../../docs/guides/workspace-mail.md))

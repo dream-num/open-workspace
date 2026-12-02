@@ -18,13 +18,15 @@ import { APPOINTMENT_MEETINGS, CALL_EVENTS } from "@open-workspace/server-core/c
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MODELS } from "@open-workspace/server-core/models";
 import { schedulingUse } from "./scheduling.ts";
-import { IDENTITY } from "@open-workspace/server-core/identity";
+import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { eventReminders } from "./reminders.ts";
 import { calendarAccess } from "./access.ts";
 import { appointmentCapabilities, scheduleChanged } from "./booking-schedules.ts";
 import { visitorBookingCapabilities } from "./visitor-booking.ts";
@@ -354,7 +356,7 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
     aiFeatures: [{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
@@ -369,7 +371,12 @@ export const calendar: ServerModule = {
     const memberships = services.find(MEMBERSHIPS);
     // Without the organization module there is one person, who is who they say.
     const nameOf = async (workspace: string, person: string) => memberships ? (await memberships.people(workspace, [person]))[0]?.name : person;
-    const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf);
+    const activePerson = async (workspace: string, person: string) => {
+      if (!memberships) return (await nameOf(workspace, person)) !== undefined;
+      if (person === LOCAL_USER && services.find(IDENTITY)?.methods().some(method => method.kind === "local")) return (await memberships.local()).id === workspace;
+      return (await memberships.of(person)).some(membership => membership.id === workspace);
+    };
+    const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf, activePerson);
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
     const busySources: BusySource[] = [];
     const publishedBookings = publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,
@@ -384,6 +391,8 @@ export const calendar: ServerModule = {
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("calendar", invitationTexts);
     const localization = services.find(LOCALIZATION);
+    const tasks = services.find(TASKS);
+    const reminders = notifications && tasks && eventReminders({ repository, access, events: services.get(EVENTS), tasks, time, notifications, resolve: localization?.resolve, enabled: workspace => context.isOn(workspace, { fresh: true }) });
     const invitations = notifications && createInvitations({
       notifications, time, ...(localization ? { resolve: localization.resolve } : {}),
       // Addresses for the iTIP object an invitation carries by mail (RFC 5546).
@@ -394,7 +403,7 @@ export const calendar: ServerModule = {
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

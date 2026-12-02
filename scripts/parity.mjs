@@ -72,11 +72,10 @@ export async function checkParity(definitions, loadCatalog) {
   if (features.some(feature => !selected.has(feature.id))) {
     const { installed } = await import("../apps/api/src/modules.ts");
     const installedIds = new Set(installed.map(module => module.manifest.id));
-    const fromApi = createRequire(join(root, "apps/api/package.json"));
     const { serverEntries } = moduleLists(root, new Set(features.map(feature => feature.id)));
     const extra = [];
     for (const entry of serverEntries) {
-      const exports = await import(pathToFileURL(fromApi.resolve(entry.from)).href);
+      const exports = await import(pathToFileURL(join(root, entry.source)).href);
       for (const module of [exports[entry.export]].flat()) {
         if (!installedIds.has(module.manifest.id) && !module.manifest.testing) extra.push(module);
       }

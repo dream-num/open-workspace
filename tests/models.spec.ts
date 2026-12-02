@@ -21,7 +21,7 @@ async function capability(request: APIRequestContext, id: string, input: object 
   return { status: response.status(), body: await response.json() };
 }
 const policyKeys = ["models.policy.allowedModels", "models.policy.personalChoice", "models.policy.privateData", "models.budget.monthlyLimit",
-  "models.budget.personMonthlyLimit", "models.budget.warnPercent", "models.budget.interactive"];
+  "models.budget.personMonthlyLimit", "models.budget.ownWorkMonthlyLimit", "models.budget.conversationMonthlyLimit", "models.budget.warnPercent", "models.budget.interactive"];
 /** Leaves the models as a deployment starts: no connection, every feature off, every use on and unassigned, no policy and no model of one's own. */
 async function clean(request: APIRequestContext) {
   await capability(request, "models.personal.set", { model: null });
@@ -289,8 +289,21 @@ test("the organization's policy: a person's own model falls back when no longer 
   await capability(request, "models.model.update", { connection, model: "gpt-4.1-mini", price: { input: 1000, output: 1000 } });
   expect((await summarize(request)).status).toBe(200);
   await page.getByLabel("Monthly budget (US dollars)").fill("0.01");
+  await page.getByLabel("Autonomous work per person per month (US dollars)").fill("1");
+  await page.getByLabel("Conversations per person per month (US dollars)").fill("3");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Budget reached")).toBeVisible();
+  const settings = (await capability(request, "models.policy.get")).body.settings;
+  expect(settings.find((entry: { key: string }) => entry.key === "models.budget.ownWorkMonthlyLimit").value).toBe(1);
+  expect(settings.find((entry: { key: string }) => entry.key === "models.budget.conversationMonthlyLimit").value).toBe(3);
+  const budgetForm = page.locator("form").filter({ has: page.getByLabel("Autonomous work per person per month (US dollars)") });
+  const ownField = page.getByLabel("Autonomous work per person per month (US dollars)");
+  const chatField = page.getByLabel("Conversations per person per month (US dollars)");
+  const [ownBounds, chatBounds] = await Promise.all([ownField.boundingBox(), chatField.boundingBox()]);
+  expect(ownBounds && chatBounds && (ownBounds.x + ownBounds.width <= chatBounds.x || ownBounds.y + ownBounds.height <= chatBounds.y)).toBe(true);
+  const screenshot = test.info().outputPath("personal-monthly-budgets.png");
+  await budgetForm.screenshot({ path: screenshot });
+  await test.info().attach("personal-monthly-budgets.png", { path: screenshot, contentType: "image/png" });
   const batch = await capability(request, "modelsfixture.text.summarize", { text: "Overnight", priority: "batch" });
   expect([batch.status, batch.body.code]).toEqual([429, "rate_limited"]);
   expect(batch.body.message).toContain("your organization's AI budget for this month is used up");

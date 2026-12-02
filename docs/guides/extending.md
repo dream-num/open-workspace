@@ -19,6 +19,8 @@ A company that only wants the workspace to carry its name, logo, color, font, co
 Admin › Apps › Overview takes a service's name and translations from its feature in `modules/<id>/module.json`. When a feature offers several services with different names, give its `openWorkspace.server` entry a `display` object in the same format (`name` and `translations[language].name`). The HTTP and MCP module catalogs include the names along with each service id.
 
 
+The module generator imports each contribution from the public file declared in the package’s own exports. Adding a contribution writes only the local generated registries. The entry app needs a manifest dependency only when its handwritten code imports a package. A new package can still add its own pnpm lockfile importer.
+
 A module says in its own package.json that it is there, and nothing else is edited by hand:
 
 ```jsonc
@@ -39,7 +41,7 @@ pnpm new:module tasks --server --client "Tasks" --icon ListChecks --order 70 \
   --description "Lists of things to do, with owners and dates." --zh-name "<the name in Chinese>"
 ```
 
-It writes `README.md`, `DESIGN.md`, `PLAN.md` and `module.json` when they are missing (a module's plan is kept as it is), `server/` with its package, manifest and `start`, and `client/` with its package, manifest, message catalogs and their test, then registers both and sets the README's "Today" line. Files that exist are left alone, so it can add a second side later. `--planned` makes a place without the module: the server lists it as `planned` and never starts it, and naming it in `WORKSPACE_MODULES` stops the server; the launcher shows the app greyed, and its page says what is coming ([PlannedApp](../../platform/client-core/src/home/PlannedApp.tsx)). Mail and Contacts, and every planned server module, are such places today. The first work package of a module removes `state: "planned"` from both manifests and writes what was a placeholder.
+It writes `README.md`, `DESIGN.md`, `PLAN.md` and `module.json` when they are missing (a module's plan is kept as it is), `server/` with its package, manifest and `start`, and `client/` with its package, manifest, message catalogs and their test, then registers both and sets the README's "Today" line. Files that exist are left alone, so it can add a second side later. `--planned` makes a place without the module: the server lists it as `planned` and never starts it, and naming it in `WORKSPACE_MODULES` stops the server; the launcher shows the app greyed, and its page says what is coming ([PlannedApp](../../platform/client-core/src/home/PlannedApp.tsx)). Media remains a planned server module. Mail and Contacts both serve their product capabilities and open their own pages. The first work package of a module removes `state: "planned"` from both manifests and writes what was a placeholder.
 
 ## On a phone
 

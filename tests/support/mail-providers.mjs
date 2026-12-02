@@ -319,6 +319,14 @@ async function gmailApi(request, response, path, url, user) {
     for (const recipient of [...addresses(all.to), ...addresses(all.cc), ...addresses(all.bcc)]) deliverRaw(recipient, delivered, me);
     return json(response, 200, { id: sent.id, threadId: sent.threadId, labelIds: sent.labelIds });
   }
+  const modify = /^\/messages\/([^/]+)\/modify$/.exec(path);
+  if (modify && request.method === "POST") {
+    const message = box.find(entry => entry.id === modify[1]);
+    if (!message) return json(response, 404, { error: { code: 404 } });
+    const body = JSON.parse(await readBody(request));
+    message.labelIds = [...new Set([...message.labelIds.filter(label => !(body.removeLabelIds ?? []).includes(label)), ...(body.addLabelIds ?? [])])];
+    return json(response, 200, view(message, "minimal"));
+  }
   if (path === "/messages/batchModify" && request.method === "POST") {
     const body = JSON.parse(await readBody(request));
     for (const message of box.filter((entry) => body.ids.includes(entry.id))) {
@@ -390,7 +398,7 @@ async function graphApi(request, response, path, url) {
     if (request.method === "PATCH") {
       const body = JSON.parse(await readBody(request));
       if (body.singleValueExtendedProperties) message.props = Object.fromEntries(body.singleValueExtendedProperties.map((entry) => [entry.id, entry.value]));
-      for (const key of ["isRead", "subject", "toRecipients", "ccRecipients", "bccRecipients", "from"]) if (body[key] !== undefined) message[key] = body[key];
+      for (const key of ["isRead", "flag", "subject", "toRecipients", "ccRecipients", "bccRecipients", "from"]) if (body[key] !== undefined) message[key] = body[key];
       if (body.body) message.body = { contentType: body.body.contentType.toLowerCase(), content: body.body.content };
       return json(response, 200, shown(message));
     }

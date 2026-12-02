@@ -329,7 +329,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Notebook research service with expanded allowance | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Gemini Notebook / Models | — | — | missing | No matching app-specific acceptance evidence identified. Google lists Higher level access. |
+| Notebook research service with expanded allowance | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Gemini Notebook / Models | — | — | missing | Google lists higher access to its external notebook service. This service is outside the OWS implementation scope. |
 
 ### AI allowances — Docs
 

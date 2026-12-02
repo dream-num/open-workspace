@@ -176,9 +176,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(refusals.map((record) => [record.outcome, record.actor.id, record.operation?.use, record.operation?.ending]),
       Array(3).fill(["rate_limited", "grace", "modelsfixture.summary", "budget"]));
 
-    // The soft limit: under the budget but past its warning share, calls go on and say so.
+    // Past the warning share, an expensive request must still fit in the remaining allowance.
     const spent = (await http<{ budget: { spentMicros: number } }>("models.policy.get", {}, olga)).budget.spentMicros;
     await setting("models.budget.monthlyLimit", (spent / 1e6) * 1.05);
+    const beforeReservation = (await asked()).length;
+    const tooLarge = await summarize("batch");
+    assert.deepEqual([tooLarge.status, tooLarge.body.detail?.providerContacted, (await asked()).length], [429, false, beforeReservation]);
+    // A cheaper call fits in the same remaining amount and retains the warning.
+    await http("models.model.update", { connection: outside, model: "gpt-4.1-mini", price: { input: 0.1, output: 0.1 } }, olga);
     const warned = await summarize("batch");
     assert.equal(warned.status, 200, JSON.stringify(warned.body));
     assert.match(warned.body.notices[0], /is 90% used or more/);

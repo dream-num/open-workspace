@@ -123,6 +123,8 @@ export interface StoredWork {
   /** When it was resumed last: a scheduled wake planned before then is not the current plan. */
   resumedAt?: number;
   nextWake?: number;
+  /** Fixed origin for calendar intervals; individual event wakes never move it. */
+  wakeSchedule?: { rule: string; anchor: number };
   lastWake?: number;
   /** The first-hour proposal already published for this agent, even after its queue task is removed. */
   firstHourRequest?: string;

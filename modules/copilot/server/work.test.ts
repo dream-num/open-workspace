@@ -28,6 +28,7 @@ import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import type { AgentProvider, AgentRun, AgentTask } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import { memoryCopilot } from "./memory.ts";
+import { notificationTexts } from "./notification-texts.ts";
 import { createPolicy, policySettings } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
@@ -68,7 +69,7 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; exceptions?: CalendarException[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; events?: EventDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { beforeModel?(input: GenerateInput): void | Promise<void>; partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; exceptions?: CalendarException[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; events?: EventDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
 
 async function world(options: Options = {}) {
   let clock = options.start ?? TUESDAY_10;
@@ -120,6 +121,7 @@ async function world(options: Options = {}) {
   const configured = new Set(["copilot.autonomous", ...(options.triage === false ? [] : ["copilot.triage"])]);
   const models = {
     async generate(input: GenerateInput) {
+      await options.beforeModel?.(input);
       calls.push(input.use);
       if (down) throw new WorkspaceError("unavailable", "The organization's model connection is out of reach.");
       if (input.output) return { text: "", output: { act: true, task: "Plan the reply." }, toolCalls: [], finish: "stop" as const, usage: {} };
@@ -190,6 +192,10 @@ async function world(options: Options = {}) {
   const choose = (key: string, value: unknown) => configuration.change(key, "user", { organization: "acme", user: "ada" }, { value, expectedVersion: 0, actor: "ada" });
   return {
     registry, repository, configuration, work, runs, agent, executed, ownWork, holds, configured, calls, told, published, subscribers, tasks, requests, handTask, waiting, choose, kinds,
+    async scheduledWake() {
+      const state = await repository.work(ada.workspace, ada.actor.id);
+      return work.wake({ person: ada.actor.id, reason: "schedule", slot: state?.nextWake, rule: state?.wakeSchedule?.rule }, wakeOf(ada));
+    },
     /** Runs what the queue has due now, a proposal's task among them. */
     async turn() { await tasks.tick(); await tasks.idle(); },
     set script(next: typeof script) { script = next; },
@@ -288,7 +294,7 @@ test("thirty wakes in a day with nothing new make no model call (WAT-11, WSA-050
   const world_ = await world();
   for (let wake = 0; wake < 30; wake++) {
     world_.at(TUESDAY_10 + wake * 15 * 60_000 % (6 * 60 * 60_000));
-    assert.deepEqual(await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada)), { calls: 0 });
+    assert.deepEqual(await world_.scheduledWake(), { calls: 0 });
   }
   assert.deepEqual(world_.calls, [], "no model was called");
   // A wake with something new calls the main model once, after the fast one sorted it.
@@ -394,6 +400,46 @@ for (const [entry, start] of [
   assert.equal(w.told.length, 1);
 });
 
+test("the ten-minute default inherits saved minutes, replans live and leaves obsolete wakes idle", async () => {
+  const w = await world();
+  const place = { organization: "acme" };
+  const rule = "copilot.agentWakeSchedule";
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=10");
+  const first = await w.work.plan(ada);
+  assert.ok(first && first > w.now && first <= w.now + 10 * 60_000);
+  await w.tasks.enqueue(WAKE, { person: "ada", reason: "schedule" }, ada, { runAfter: first, priority: "batch", idempotencyKey: "pre-upgrade-task" });
+  await w.configuration.change("copilot.agentWakeMinutes", "organization", place, { actor: "admin", expectedVersion: 0, value: 90 });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=90");
+  const saved = await w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: 0, value: "FREQ=WEEKLY;INTERVAL=2" });
+  const subscriber = w.subscribers.find(entry => entry.name === "copilot.scheduled-checks")!;
+  const changed = { type: "copilot.policy.changed", workspace: "acme", actorid: "admin", data: { scope: "organization", rules: [rule] } } as EventEnvelope;
+  await subscriber.handle(changed);
+  const expected = (await w.work.status(ada)).nextWake!;
+  assert.equal(new Date(expected).toISOString().slice(0, 10), "2026-12-08");
+  await subscriber.handle(changed);
+  assert.equal((await w.waiting()).filter(job => job.runAfter === expected).length, 1);
+  w.at(first);
+  await w.turn();
+  assert.ok((await w.tasks.list({ workspace: "acme", queue: QUEUE, states: ["done"], limit: 100 })).filter(task => task.kind === WAKE).length >= 2);
+  assert.equal((await w.work.status(ada)).lastWake, undefined);
+  assert.deepEqual(w.calls, []);
+  await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=MINUTELY;INTERVAL=4" }), /five minutes/);
+  await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=DAILY;COUNT=1" }), /only FREQ/);
+  await w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=90");
+});
+
+test("monthly checks keep the 31st across a short month and stay in local working hours across DST", async () => {
+  const w = await world({ start: Date.parse("2026-01-31T18:00:00Z"), calendar: { timeZone: "America/New_York", workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }] } });
+  await w.configuration.change("copilot.agentWakeSchedule", "organization", { organization: "acme" }, { actor: "admin", expectedVersion: 0, value: "FREQ=MONTHLY" });
+  const first = await w.work.plan(ada);
+  assert.equal(new Date(first!).toISOString().slice(0, 13), "2026-02-02T14");
+  const march = await w.work.plan(ada, first!);
+  assert.equal(new Date(march!).toISOString().slice(0, 13), "2026-03-31T13");
+  const may = await w.work.plan(ada, march!);
+  assert.equal(new Date(may!).toISOString().slice(0, 13), "2026-06-01T13");
+});
+
 test("wakes keep to working hours, asked of the calendar when it is there, and are spread over the hour (WSA-014, WSA-057)", async () => {
   const plain = await world();
   plain.at("2026-11-24T20:00:00Z");
@@ -413,6 +459,7 @@ test("wakes keep to working hours, asked of the calendar when it is there, and a
 
   // Many agents planned at once wake at minutes of their own, not on the hour.
   const spread = await world();
+  await spread.configuration.change("copilot.agentWakeMinutes", "organization", { organization: "acme" }, { actor: "admin", expectedVersion: 0, value: 60 });
   const minutes = new Set<number>();
   for (let person = 0; person < 40; person++) {
     const at = await spread.work.plan({ ...ada, actor: { id: `p${person}`, name: `P${person}`, kind: "person" } }, TUESDAY_10, true);
@@ -540,12 +587,107 @@ test("no agent spends past its daily budget; it says so and goes on tomorrow (WS
   assert.deepEqual((await world_.repository.inbox("acme", "ada", 10)).map((entry) => entry.id), ["t3", "t4"], "what was not done waits; what was done is not done twice");
   const status = await world_.work.status(ada);
   assert.deepEqual([status.state, status.budget.used, status.budget.limit], ["outOfBudget", 3, 3]);
-  assert.deepEqual(status.failures.map((failure) => [failure.kind, failure.count]), [["budget", 1]]);
+  assert.deepEqual(status.failures.map(failure => [failure.kind, failure.budgetPeriod, failure.count]), [["budget", "day", 1]]);
+  const daily = await world_.repository.failure("acme", "ada", `budget:${status.budget.day}`);
+  assert.ok(daily);
+  const { budgetPeriod: _period, ...legacy } = daily;
+  await world_.repository.putFailure(legacy);
+  assert.equal((await world_.work.status(ada)).failures[0].budgetPeriod, "day");
+  assert.ok(world_.told.some(notice => notice.title.id === "copilot.notify.failure.budget"));
   // The next day it goes on with what waited.
   world_.at(TUESDAY_10 + 24 * 60 * 60_000);
   await world_.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
   assert.equal(world_.calls.length, 5);
   assert.deepEqual(await world_.repository.inbox("acme", "ada", 10), []);
+});
+
+test("a monthly refusal keeps the original work for its next scheduled wake without spending a daily call (AGP-073)", async t => {
+  let monthlyLimitReached = true;
+  const w = await world({ triage: false, beforeModel(input) {
+    if (monthlyLimitReached && input.use === "copilot.autonomous")
+      throw new WorkspaceError("rate_limited", "The monthly limit is spent.", { detail: { state: "budget", providerContacted: false } });
+  } });
+  await w.configuration.change(DAILY_BUDGET_SETTING, "organization", { organization: "acme" }, { value: 1, expectedVersion: 0, actor: "admin" });
+  const scheduled = await w.work.plan(ada);
+  assert.ok(scheduled);
+  await w.work.wakeNow(ada, "Prepare the report.");
+  await w.turn();
+  const pending = await w.repository.inbox("acme", "ada", 10);
+  assert.equal(pending.length, 1);
+  assert.equal((await w.work.status(ada)).budget.used, 0);
+  assert.deepEqual(w.calls, []);
+  w.at(scheduled);
+  await w.turn();
+  const waiting = await w.work.status(ada);
+  assert.deepEqual(waiting.failures.map(failure => [failure.kind, failure.budgetPeriod, failure.count]), [["budget", "month", 2]]);
+  assert.match(waiting.reason, /monthly limit/);
+  assert.deepEqual(w.published.filter(event => event.type === "copilot.agent.failed").map(event => [event.data.kind, event.data.budgetPeriod]), [["budget", "month"]]);
+  assert.deepEqual(await w.repository.inbox("acme", "ada", 10), pending);
+  assert.ok(waiting.nextWake && waiting.nextWake > scheduled);
+
+  const conversation = await w.runs.start({ prompt: "Can we talk?" }, ada);
+  await t.waitFor(async () => assert.equal((await w.runs.read(conversation.id, ada)).state, "done"));
+  assert.equal((await w.work.status(ada)).budget.used, 0);
+  monthlyLimitReached = false;
+  w.at(waiting.nextWake);
+  await w.turn();
+  assert.deepEqual(w.calls, ["copilot.chat", "copilot.autonomous"]);
+  assert.deepEqual(await w.repository.inbox("acme", "ada", 10), []);
+  const resumed = await w.work.status(ada);
+  assert.equal(resumed.budget.used, 1);
+  assert.deepEqual(resumed.failures, []);
+  assert.deepEqual((await w.work.conversation.read(ada)).notices.map(notice => notice.kind), ["work"]);
+});
+
+test("a monthly refusal notifies once per UTC month, across local midnight and a change of limit", async () => {
+  let blocked = true;
+  const w = await world({ start: Date.parse("2026-11-30T14:59Z"), timeZone: "Asia/Tokyo", beforeModel() {
+    if (blocked) throw new WorkspaceError("rate_limited", "Monthly limit.", { detail: { state: "budget", providerContacted: false } });
+  } });
+  const person = { ...ada, localization: { ...utc, timeZone: "Asia/Tokyo" } };
+  const wake = () => w.work.wake({ person: "ada", reason: "person" }, wakeOf(person));
+  const notices = () => w.told.filter(notice => notice.title.id === "copilot.notify.failure.monthlyBudget");
+  await w.handTask("Prepare the slides.");
+  await wake();
+  w.at("2026-11-30T15:01Z");
+  await wake();
+  assert.equal(notices().length, 1, "December started for this person, while the UTC budget still belongs to November");
+  assert.match(notificationTexts["en-US"][notices()[0].title.id], /monthly AI budget/);
+  assert.match(notificationTexts["zh-CN"][notices()[0].title.id], /本月 AI 预算/);
+  w.at("2026-12-01T00:01Z");
+  await wake();
+  assert.equal(notices().length, 2);
+  assert.equal(new Set(notices().map(notice => notice.key)).size, 2);
+  blocked = false;
+  await wake();
+  assert.deepEqual((await w.work.status(person)).failures, []);
+  blocked = true;
+  await w.handTask("Prepare another set.");
+  await wake();
+  assert.equal(notices().length, 2, "the employee already received December's notice");
+});
+
+test("a late refusal refunds only its original local day and a provider already contacted keeps its daily call", async t => {
+  let release: (() => void) | undefined;
+  let attempts = 0;
+  const w = await world({ start: Date.parse("2026-11-24T14:59Z"), beforeModel: async () => {
+    if (++attempts === 1) {
+      await new Promise<void>(resolve => { release = resolve; });
+      throw new WorkspaceError("rate_limited", "Stopped before dispatch.", { detail: { state: "budget", providerContacted: false } });
+    }
+    if (attempts === 3) throw new WorkspaceError("rate_limited", "Fallback refused after the first provider.", { detail: { state: "budget", providerContacted: true } });
+  } });
+  const person = { ...ada, localization: { ...utc, timeZone: "Asia/Tokyo" } };
+  const generate = () => w.work.budgeted.generate({ use: "copilot.autonomous", messages: [{ role: "user", content: "Check my report." }] }, person);
+  const previous = generate();
+  await t.waitFor(() => assert.ok(release));
+  w.at("2026-11-24T15:01Z");
+  await generate();
+  release!();
+  await assert.rejects(previous, /Stopped before dispatch/);
+  assert.equal((await w.work.status(person)).budget.used, 1, "yesterday's refusal cannot refund today's actual call");
+  await assert.rejects(generate(), /Fallback refused/);
+  assert.equal((await w.work.status(person)).budget.used, 2);
 });
 
 test("a model connection that is down is retried with backoff, said once, and nothing is lost when it returns (WAT-21)", async () => {
@@ -578,17 +720,17 @@ test("a routine that loses access says so once with a button, is paused after fi
     },
     probe: async () => readable,
   });
-  for (let week = 0; week < 5; week++) await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  for (let week = 0; week < 5; week++) await world_.scheduledWake();
   const [failure] = (await world_.work.status(ada)).failures;
   assert.deepEqual([failure.kind, failure.subject, failure.count, failure.paused, failure.routine, failure.action?.kind], ["noAccess", "Sales 2026", 5, true, "weeklyReport", "requestAccess"]);
   assert.equal(world_.told.length, 1, "one notification for the cause");
   assert.deepEqual(world_.told[0].title, { id: "copilot.notify.failure.noAccess", params: { agent: world_.agent.name, subject: "Sales 2026" } });
-  await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  await world_.scheduledWake();
   assert.equal(runs, 5, "a paused routine does not run");
   readable = true;
-  await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  await world_.scheduledWake();
   assert.deepEqual((await world_.work.status(ada)).failures, [], "access given back resumes it");
-  await world_.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  await world_.scheduledWake();
   assert.equal(runs, 6);
 });
 

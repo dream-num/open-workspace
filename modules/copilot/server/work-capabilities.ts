@@ -134,7 +134,7 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
       input: highlightSettings, output: highlightSettings,
     }, (input, call) => work.conversation.configureHighlights(call, input)),
     define<{ id: string; until: number }>({ ...command, ...privateChannels, id: "copilot.agent.highlight.hide", idempotent: true,
-      acts: [{ act: "edit", resource: "copilot.agent" }], description: "Dismiss one of your private Chat highlights, or snooze it until a chosen time.",
+      acts: [{ act: "edit", resource: "copilot.agent" }], description: "Dismiss a highlight in your own private Chat, or snooze it until a future instant. Returns the private delivery ID.",
       input: { type: "object", additionalProperties: false, required: ["id", "until"], properties: { id: { type: "string" }, until: { type: "integer", minimum: 0, description: "Zero to dismiss, or a future instant in Unix milliseconds." } } },
       output: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
     }, (input, call) => work.conversation.hideHighlight(call, input.id, input.until)),

@@ -639,7 +639,10 @@ interface Policy {
 /** The policy's settings by the last part of their keys, as models.policy.get lists them. */
 const policy = {
   allowed: "allowedModels", personal: "personalChoice", privateData: "privateData", limit: "monthlyLimit", quota: "personMonthlyLimit", warn: "warnPercent", interactive: "interactive",
+  ownWork: "ownWorkMonthlyLimit", conversations: "conversationMonthlyLimit",
 } as const;
+const monthlyAmounts = [[policy.limit, "models.policies.limit"], [policy.quota, "models.policies.quota"],
+  [policy.ownWork, "models.policies.ownWorkLimit"], [policy.conversations, "models.policies.conversationLimit"]] as const;
 
 /**
  * The organization's policy (A2): the models allowed, whether people choose their own, the data kept on the
@@ -657,7 +660,7 @@ function PoliciesTab() {
   const setting = (name: string) => read.answer?.settings.find((entry) => entry.key.endsWith(`.${name}`));
   useEffect(() => {
     const value = (name: string) => { const found = read.answer?.settings.find((entry) => entry.key.endsWith(`.${name}`))?.value; return found === undefined ? "" : String(found); };
-    setBudget({ [policy.limit]: value(policy.limit), [policy.quota]: value(policy.quota), [policy.warn]: value(policy.warn), [policy.interactive]: value(policy.interactive) || "warn" });
+    setBudget({ ...Object.fromEntries(monthlyAmounts.map(([name]) => [name, value(name)])), [policy.warn]: value(policy.warn), [policy.interactive]: value(policy.interactive) || "warn" });
   }, [read.answer]);
   /** Saves settings one after the other, each against the version read; then reads the policy again. */
   async function save(changes: { key: string; value: unknown }[]) {
@@ -739,15 +742,14 @@ function PoliciesTab() {
       <form onSubmit={(event) => {
         event.preventDefault();
         void save([
-          { key: policy.limit, value: amount(policy.limit) }, { key: policy.quota, value: amount(policy.quota) },
+          ...monthlyAmounts.map(([key]) => ({ key, value: amount(key) })),
           { key: policy.warn, value: amount(policy.warn) }, { key: policy.interactive, value: budget[policy.interactive] },
         ].filter(({ key, value }) => (setting(key)?.value ?? undefined) !== value && !locked(key)));
       }}>
         <div className="md-fields md-budget">
-          <label className="md-field">{t("models.policies.limit")}<input type="number" min={0} step="any" value={budget[policy.limit] ?? ""} placeholder={t("models.policies.none")}
-            onChange={(event) => setBudget((current) => ({ ...current, [policy.limit]: event.target.value }))}/></label>
-          <label className="md-field">{t("models.policies.quota")}<input type="number" min={0} step="any" value={budget[policy.quota] ?? ""} placeholder={t("models.policies.none")}
-            onChange={(event) => setBudget((current) => ({ ...current, [policy.quota]: event.target.value }))}/></label>
+          {monthlyAmounts.map(([name, label]) => <label key={name} className="md-field">{t(label)}<input type="number" min={0} step="any"
+            disabled={busy || Boolean(locked(name))} value={budget[name] ?? ""} placeholder={t("models.policies.none")}
+            onChange={(event) => setBudget((current) => ({ ...current, [name]: event.target.value }))}/><Lock name={name}/></label>)}
           <label className="md-field">{t("models.policies.warn")}<input type="number" min={1} max={100} value={budget[policy.warn] ?? ""}
             onChange={(event) => setBudget((current) => ({ ...current, [policy.warn]: event.target.value }))}/></label>
           <label className="md-field">{t("models.policies.interactive")}<select value={budget[policy.interactive] ?? "warn"}
@@ -756,6 +758,7 @@ function PoliciesTab() {
           </select></label>
         </div>
         <p className="md-hint">{t("models.policies.budgetLead")}</p>
+        <p className="md-hint">{t("models.policies.agentLimits")}</p>
         <button className="ad-button primary" disabled={busy}>{t("models.save")}</button>
       </form>
     </div>

@@ -11,6 +11,7 @@ import type {
   TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
+import { createAttemptBudget, type AttemptBudget } from "./attempt-budget.ts";
 import { serves } from "./catalog.ts";
 import { recordingPcm, resampler } from "./engines/audio.ts";
 import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
@@ -20,7 +21,7 @@ import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
 import { failureOf, ProviderFailure, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
 import { translateBatches, translateWith } from "./providers/translation.ts";
-import type { ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
+import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
  * One call (docs/design/models.md, section 4). A use is served only while its feature is on for the caller's
@@ -86,6 +87,7 @@ export interface CallsOptions {
   reading?(context: ExecutionContext): Promise<{ voice?: string; maxCharacters: number }>;
   /** What the organization allows of a call; without it, everything its uses name. */
   policy?: ModelPolicy;
+  budgetLimits?(context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch"): Promise<ModelBudgetLimits | undefined>;
   /**
    * Why the use's feature does not serve the organization now: off, or not offered by the deployment (decision 0054).
    * Asked before anything else; without it, every use is served as far as its own switch and model allow.
@@ -311,7 +313,8 @@ export function createCalls(options: CallsOptions): Calls {
       if (how.check) await refusal(context, use, "forbidden", "policy");
       throw new WorkspaceError("forbidden", `${use.declaration.label} is not available: ${last}`, { detail: { state: "policy" } });
     }
-    const spent = await options.policy.spent(use.declaration, context, how.priority);
+    const meter = meterOf(use, context);
+    const spent = await options.policy.spent(use.declaration, context, how.priority, meter);
     // Whether the budget holds depends on how a call is made, batch or interactive: asked without a call, the use
     // stays offered and says where the budget stands; the call itself is refused, and recorded.
     if (spent && how.asking) notices.push(spent);
@@ -319,7 +322,7 @@ export function createCalls(options: CallsOptions): Calls {
       if (how.check) await refusal(context, use, "rate_limited", "budget");
       throw new WorkspaceError("rate_limited", `${use.declaration.label} is not available: ${spent}`, { detail: { state: "budget" }, retryable: false });
     }
-    const warning = await options.policy.warns?.(use.declaration, context, how.priority);
+    const warning = await options.policy.warns?.(use.declaration, context, how.priority, meter);
     if (warning) notices.push(warning);
     return { use, list: allowed, notices, kept };
   }
@@ -336,8 +339,8 @@ export function createCalls(options: CallsOptions): Calls {
     }).catch(() => undefined);
   }
 
-  async function record(call: Pick<Call, "context" | "use" | "operation">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
-    tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}) {
+  async function record(call: Pick<Call, "context" | "use" | "operation"> & { delivered?: boolean }, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
+    tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}, budget?: AttemptBudget) {
     const { connection, model } = candidate;
     const entry: UsageRecord = {
       id: randomUUID(), workspace: call.context.workspace, at: started, actor: call.context.actor, module: call.use.module, use: call.use.declaration.id,
@@ -350,7 +353,13 @@ export function createCalls(options: CallsOptions): Calls {
       entry.costMicros = Math.round((tokens.inputTokens ?? 0) * model.price.input + (tokens.outputTokens ?? 0) * model.price.output);
     }
     // The call happened either way: a record that cannot be written does not undo it.
-    await repository.addUsage(entry).catch(() => undefined);
+    await (budget ? budget.settle(entry, Boolean(call.delivered)) : repository.addUsage(entry)).catch(() => undefined);
+  }
+
+  async function budgetFor(call: Pick<Call, "context" | "use" | "priority">, model: ModelEntry, at: number) {
+    const meter = meterOf(call.use, call.context);
+    const limits = await options.budgetLimits?.(call.context, meter, call.priority);
+    return limits && createAttemptBudget(repository, call.context, meter, model, limits, at);
   }
 
   /** Makes the call on the provider, in the slot the queue gave it. */
@@ -401,7 +410,7 @@ export function createCalls(options: CallsOptions): Calls {
     }
     const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
     const endpoint: Endpoint = { preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
-    const provider = providerFor(endpoint);
+    const base = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
     const authorizeSource = call.generate?.authorize ?? call.translate?.authorize ?? call.transcribe?.authorize;
     if (authorizeSource) {
@@ -411,10 +420,15 @@ export function createCalls(options: CallsOptions): Calls {
         return { ok: false, outcome: "cancelled", detail: "The operation stopped before contacting the provider.", denied };
       }
     }
+    const budget = await budgetFor(call, model, started);
+    const provider = budget ? budget.provider(base) : base;
+    const finish = (outcome: UsageOutcome, detail?: string, tokens?: { inputTokens?: number; outputTokens?: number; audioSeconds?: number }) =>
+      record(call, candidate, attempt, started, outcome, detail, tokens, budget);
     try {
+      if (call.operation === "transcribe" || call.operation === "speak" || (call.operation === "translate" && endpoint.family === "deepl")) await budget?.reserveUnmetered();
       if (call.operation === "translate") {
         const answer = await translateWith(endpoint, provider, model.model, call.translate!, signal);
-        await record(call, candidate, attempt, started, "done", undefined, answer.usage);
+        await finish("done", undefined, answer.usage);
         return { ok: true, result: answer.texts };
       }
       if (call.operation === "transcribe") {
@@ -425,19 +439,19 @@ export function createCalls(options: CallsOptions): Calls {
           ...(input.language ? { language: input.language } : {}), ...(input.hints?.length ? { hints: input.hints } : {}),
         });
         const seconds = input.pcm ? secondsOf(input.pcm.byteLength, ENGINE_RATE) : input.recordedSeconds ?? answer.seconds;
-        await record(call, candidate, attempt, started, "done", undefined, seconds !== undefined ? { audioSeconds: seconds } : {});
+        await finish("done", undefined, seconds !== undefined ? { audioSeconds: seconds } : {});
         return { ok: true, result: { text: answer.text, ...(input.file && answer.segments?.length ? { segments: answer.segments } : {}), ...(answer.language ? { language: answer.language } : {}), ...(seconds !== undefined ? { seconds } : {}) } };
       }
       if (call.operation === "speak") {
         const { text, voice, complete } = call.speak!;
         const answer = await synthesisFor(endpoint).speak({ model: model.model, text, voice, signal });
         if (!answer.bytes.byteLength) throw new ProviderFailure("failed", "The provider answered without audio.");
-        await record(call, candidate, attempt, started, "done");
+        await finish("done");
         return { ok: true, result: { bytes: answer.bytes, mediaType: answer.mediaType, characters: text.length, complete } };
       }
       if (call.operation === "embed") {
         const answer = await provider.embed(model.model, call.embed!.values, signal);
-        await record(call, candidate, attempt, started, "done", undefined, { inputTokens: answer.inputTokens });
+        await finish("done", undefined, { inputTokens: answer.inputTokens });
         return { ok: true, result: { embeddings: answer.embeddings, ...(call.embed!.includeSource ? { source: { connection: connection.id, model: model.model } } : {}), usage: { inputTokens: answer.inputTokens } } };
       }
       const input = call.generate!;
@@ -450,13 +464,14 @@ export function createCalls(options: CallsOptions): Calls {
         const check = ajv.compile(input.output);
         if (!check(answer.output)) {
           const detail = `The answer does not fit the schema asked for: ${ajv.errorsText(check.errors)}.`;
-          await record(call, candidate, attempt, started, "failed", detail, answer.usage);
+          await finish("failed", detail, answer.usage);
           return { ok: false, outcome: "failed", detail, invalidOutput: answer.finish === "stop" };
         }
       }
-      await record(call, candidate, attempt, started, "done", undefined, answer.usage);
+      await finish("done", undefined, answer.usage);
       return { ok: true, result: answer };
     } catch (error) {
+      if (error instanceof WorkspaceError && error.code === "rate_limited") return { ok: false, outcome: "rate_limited", detail: error.message, denied: error };
       const failure = failureOf(error, signal);
       if (failure.kind === "rate_limited") {
         const at = now();
@@ -465,16 +480,16 @@ export function createCalls(options: CallsOptions): Calls {
         const after = until - at;
         await repository.rest(model, until);
         const detail = `${failure.message} It asked to wait ${Math.ceil(after / 1000)} s.`;
-        await record(call, candidate, attempt, started, "rate_limited", detail);
+        await finish("rate_limited", detail);
         return { ok: false, outcome: "rate_limited", detail, retryAfterMs: after };
       }
       if (failure.kind === "aborted") {
         const stopped = call.signal?.aborted;
         const detail = stopped ? "The caller stopped the call." : `It took longer than ${Math.round(connection.limits.timeoutMs / 1000)} s.`;
-        await record(call, candidate, attempt, started, stopped ? "cancelled" : "timeout", detail);
+        await finish(stopped ? "cancelled" : "timeout", detail);
         return { ok: false, outcome: stopped ? "cancelled" : "timeout", detail, temporary: !stopped };
       }
-      await record(call, candidate, attempt, started, "failed", failure.message);
+      await finish("failed", failure.message);
       return { ok: false, outcome: "failed", detail: failure.message, temporary: failure.temporary, invalidOutput: failure.kind === "invalid_output" };
     }
   }
@@ -573,6 +588,7 @@ export function createCalls(options: CallsOptions): Calls {
     };
     let last = "";
     let retryAt: number | undefined;
+    let budgetRefusal: WorkspaceError | undefined;
     let temporary = false;
     let onlyInvalidOutput = true;
     for (const [position, candidate] of list.entries()) {
@@ -583,6 +599,10 @@ export function createCalls(options: CallsOptions): Calls {
         if (outcome.ok) {
           const { result } = outcome;
           return notices.length && !Array.isArray(result) && ("usage" in result) ? { ...result, notices } : result;
+        }
+        if (outcome.denied?.code === "rate_limited") {
+          budgetRefusal = outcome.denied;
+          break; // A cheaper permitted fallback can fit.
         }
         if (outcome.denied) throw outcome.denied;
         onlyInvalidOutput &&= outcome.invalidOutput === true;
@@ -600,6 +620,10 @@ export function createCalls(options: CallsOptions): Calls {
       }
     }
     // Models the policy kept the data from were not tried in their place: say so (AI-04).
+    if (budgetRefusal) {
+      await refusal(context, use, "rate_limited", "budget");
+      throw budgetRefusal;
+    }
     const message = `None of the models of ${nameOf(use)} answered. The last: ${last}${kept.length ? ` ${kept.join(" ")}` : ""}`;
     if (onlyInvalidOutput) throw new WorkspaceError("invalid_input", "The available models returned values outside the requested schema.");
     if (retryAt !== undefined) throw new WorkspaceError("rate_limited", message, { retryable: true, retryAfter: Math.max(0, Math.ceil((retryAt - now()) / 1000)) });
@@ -716,6 +740,7 @@ export function createCalls(options: CallsOptions): Calls {
     const started = now();
     const asCall = { context, use, operation: "transcribe" as const };
     let last = "";
+    let budgetRefusal: WorkspaceError | undefined;
     for (const [index, candidate] of list.entries()) {
       const engine = await engineOf(candidate).catch((error: unknown) => { last = error instanceof Error ? error.message : String(error); return undefined; });
       if (!engine) continue;
@@ -729,8 +754,12 @@ export function createCalls(options: CallsOptions): Calls {
         continue;
       }
       const signal = AbortSignal.any([held.signal, input.signal]);
+      const dispatched = now();
+      let budget: AttemptBudget | undefined;
       let closed = false;
       try {
+        budget = await budgetFor({ context, use, priority: "interactive" }, candidate.model, dispatched);
+        await budget?.reserveUnmetered();
         const request = { model: candidate.model.model, signal, language: input.language, hints: input.hints };
         const partials = engine.streams(candidate.model);
         const stream = partials ? engine.stream(request) : bufferedSpeech(engine, request);
@@ -741,14 +770,23 @@ export function createCalls(options: CallsOptions): Calls {
             if (closed) return;
             closed = true;
             held.release(outcome === "failed" || outcome === "timeout" ? "The speech engine failed." : undefined);
-            await record(asCall, candidate, index, started, outcome, detail, { audioSeconds: seconds });
+            await record(asCall, candidate, index, dispatched, outcome, detail, { audioSeconds: seconds }, budget);
           },
         };
       } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "rate_limited") {
+          held.release();
+          budgetRefusal = error;
+          continue;
+        }
         last = error instanceof Error ? error.message : String(error);
         held.release("The speech engine failed.");
-        await record(asCall, candidate, index, started, "failed", last);
+        await record(asCall, candidate, index, dispatched, "failed", last, {}, budget);
       }
+    }
+    if (budgetRefusal) {
+      await refusal(context, use, "rate_limited", "budget");
+      throw budgetRefusal;
     }
     throw new WorkspaceError("unavailable", `${nameOf(use)} is busy or out of reach. ${last}`, { detail: { state: "unavailable" }, retryable: true });
   }

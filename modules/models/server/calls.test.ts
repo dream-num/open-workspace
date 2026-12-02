@@ -46,7 +46,7 @@ const uses = new Map([
   declared({ id: "copilot.speech", kind: "speech", label: "Read aloud", description: "Reads an answer aloud." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy">> = {}) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor">> = {}) {
   const repository = memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
@@ -144,6 +144,51 @@ test("each call is metered as whose cost it is: an inside agent's line by its fe
   });
   const spent = await repository.spentByMeter("default", 0);
   assert.equal(Object.values(spent).reduce((sum, micros) => sum + micros, 0), await repository.spent("default", 0), "every line counts against the organization's budget");
+});
+
+test("concurrent agent calls cannot spend the same allowance; a settled call frees the unused estimate", async () => {
+  let enter!: () => void, release!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const finish = new Promise<void>(resolve => { release = resolve; });
+  let called = 0;
+  const { service, repository } = await setUp(undefined, undefined, {
+    budgetLimits: async () => ({ line: 1_500 }),
+    providerFor: () => ({
+      async listModels() { return []; }, async embed() { return { embeddings: [] }; },
+      async generate(_model, request) {
+        assert.equal(request.maxOutputTokens, 64);
+        called++;
+        enter();
+        await finish;
+        return { text: "Ready", toolCalls: [], finish: "stop", usage: { inputTokens: 10, outputTokens: 5 } };
+      },
+    }),
+  });
+  const actor = { ...context.actor, agent: { id: "secretary", name: "My secretary", onItsOwn: true as const } };
+  const input = { ...ask("Check"), maxOutputTokens: 64 };
+  const first = service.generate(input, { ...context, actor });
+  try {
+    await entered;
+    await assert.rejects(service.generate(input, { ...context, actor, requestId: "second" }), (e: WorkspaceError) => e.code === "rate_limited");
+    assert.equal(called, 1);
+  } finally { release(); await first; }
+  assert.equal(await repository.spent("default", 0, actor.id, "onItsOwn"), 60);
+  await service.generate(input, { ...context, actor, requestId: "third" });
+  assert.equal(called, 2);
+});
+
+test("a priced fallback fits an agent line when the first model is unpriced or too expensive", async () => {
+  const { service, repository } = await setUp(undefined, undefined, { budgetLimits: async () => ({ line: 2000 }) });
+  const [primary, fallback] = await repository.models("c1");
+  const actor = { ...context.actor, agent: { id: "secretary", name: "My secretary" } };
+  const input = { ...ask("Hi"), maxOutputTokens: 64 };
+  for (const price of [undefined, { input: 100, output: 100 }]) {
+    await repository.putModel({ ...primary, price });
+    const answer = await service.generate(input, { ...context, actor });
+    assert.match(answer.text, /gpt-4\.1-mini/);
+  }
+  assert.equal((await asked(primary.model)).length, 0);
+  assert.equal((await asked(fallback.model)).length, 2);
 });
 
 test("the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)", async () => {

@@ -107,6 +107,7 @@ const run: JsonSchema = {
     answer: { type: "string", description: "The answer as far as it is written." }, target,
     context: { type: "object", description: "What Copilot saw when the run started.", properties: { moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, identityProposal: identityProposalSchema, slideParagraphs: { type: "array", items: { type: "array", items: { type: "string" } } }, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
     profileVersion: { type: "string" }, provider: { type: "string" }, use: { type: "string" }, startedAt: { type: "number" }, endedAt: { type: "number" },
+    flowDraft: { type: "string", description: "The private Flow draft saved for its owner to preview." },
     error: { type: "string" }, steps: { type: "array", items: step }, ask,
     skills: { type: "array", items: usedSkillSchema, description: "The caller's skills the run was given: named with @ or given, then those whose line fitted." },
     time: { ...runTime, description: "The time the run reads its prompt in, fixed when it started, and the expressions of time in its prompt, worked out. While one is ambiguous or unresolved, the run's calls that change something with a date or a time in them are refused." },

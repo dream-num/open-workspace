@@ -158,6 +158,7 @@ export default {
   "copilot.doc.applyFailed": "The passage could not be changed. Check your access and select the current text again.",
   "copilot.suggest.summarizeChat": "Summarize this Chat conversation",
   "copilot.suggest.draftChatReply": "Draft a Chat reply for me to review",
+  "copilot.flow.previewDraft": "Preview Flow draft",
   "copilot.chat.insertReply": "Use in Chat draft",
   "copilot.chat.insertedReply": "Reply added to your unsent draft.",
   "copilot.chat.replyTooLong": "The reply does not fit in this draft.",

@@ -160,6 +160,7 @@ export default {
   "copilot.doc.applyFailed": "无法替换选文。请检查编辑权限并重新选择当前文字。",
   "copilot.suggest.summarizeChat": "总结这段聊天",
   "copilot.suggest.draftChatReply": "起草聊天回复，供我审阅",
+  "copilot.flow.previewDraft": "预览自动化草稿",
   "copilot.chat.insertReply": "加入聊天草稿",
   "copilot.chat.insertedReply": "回复已加入你的未发送草稿。",
   "copilot.chat.replyTooLong": "回复超出了当前草稿的长度限制。",

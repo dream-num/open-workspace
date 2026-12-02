@@ -1584,22 +1584,22 @@ copilotScenario("a meeting employee can review a pending private action on a sec
 copilotScenario("a spoken meeting task belongs to the connected employee and survives a retry once", async (t, db) => {
   const secret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret);
-  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",rtc,meet",
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",rtc,meet,automation",
     WORKSPACE_RTC_GRANT_KEY: secret, WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_WORKER: "embedded" });
-  const owner = await site.person("owner", "owner"), member = await site.person("member", "member");
+  const admin = await site.person("owner", "owner"), employee = await site.person("employee", "member"), member = await site.person("member", "member");
   await site.database.accounts.addAdministrator("owner@example.com", Date.now());
   await site.database.accounts.claimAdministrator("owner@example.com", "owner");
-  const cap = (id: string, input: object = {}, who = owner) => site.capability(id, input, who);
-  await connect({ capability: cap });
+  const cap = (id: string, input: object = {}, who = employee) => site.capability(id, input, who);
+  await connect({ capability: (id, input) => cap(id, input, admin) });
   await site.server.app.listen({ port: 0, host: "127.0.0.1" });
   const { port } = site.server.app.server.address() as AddressInfo;
   const { meeting } = (await cap("meet.meeting.create")).body;
   const { join } = (await cap("meet.session.join", { code: meeting.code })).body;
   const task = { call: join.call.id, endpoint: join.endpoint, prompt: "Prepare the budget review.", utterance: randomUUID() };
-  const ask = (who = owner, input = task) => cap("copilot.meeting.ask", input, who);
+  const ask = (who = employee, input = task) => cap("copilot.meeting.ask", input, who);
   const early = await ask();
   assert.equal(early.status, 403, JSON.stringify(early.body));
-  const client = await signalingClient(t, port, owner, { callId: task.call, endpointId: task.endpoint, mediaEpoch: join.call.mediaEpoch });
+  const client = await signalingClient(t, port, employee, { callId: task.call, endpointId: task.endpoint, mediaEpoch: join.call.mediaEpoch });
   await client.ok("session.open", { grant: join.grant });
   assert.equal((await ask()).status, 403);
   const transports = await client.transports(device(opus));
@@ -1608,7 +1608,7 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   assert.equal((await ask()).status, 403);
   await client.ok("producer.resume", { producer });
   assert.equal((await ask(member)).status, 403);
-  assert.equal((await ask(owner, { ...task, endpoint: randomUUID() })).status, 403);
+  assert.equal((await ask(employee, { ...task, endpoint: randomUUID() })).status, 403);
   await script([{ text: "Start with last quarter's budget." }]);
   const [first, retry] = await Promise.all([ask(), ask()]);
   assert.equal(first.status, 200, JSON.stringify(first.body));
@@ -1622,7 +1622,42 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   const session = (await cap("copilot.agent.conversation.get", { includeNotices: false })).body.session;
   assert.equal(first.body.session, session);
   assert.equal((await cap("copilot.run.read", { id: first.body.id }, member)).status, 404);
-  assert.equal((await ask(owner, { ...task, prompt: "Different instruction." })).status, 409);
+  assert.equal((await ask(employee, { ...task, prompt: "Different instruction." })).status, 409);
+
+  const prompt = "帮我创建一个自动化工作流，手动运行时列出我的文件。我先预览后再启用。";
+  const plan = { name: "List my files", starter: { kind: "manual" }, steps: [{ kind: "step", name: "files", function: "drive.file.list", input: {} }] };
+  await script([
+    { toolCalls: [{ name: "automation_flow_draft", arguments: { description: prompt } }] }, { text: JSON.stringify(plan) },
+    { toolCalls: [{ name: "automation_flow_create", arguments: {} }] }, { text: "已创建草稿，可以预览。" },
+  ]);
+  const utterance = { ...task, prompt, utterance: randomUUID() };
+  const started = await ask(employee, utterance);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const decisions = new Set<string>();
+  let preview;
+  for (;;) {
+    preview = await until({ capability: cap }, started.body.id, view => ended(view) || Boolean(view.ask && !decisions.has(view.ask.id)));
+    if (!preview.ask) break;
+    decisions.add(preview.ask.id);
+    assert.equal((await cap("workspace.request.decide", { id: preview.ask.id, decision: "approve" })).status, 200);
+  }
+  assert.equal(preview.state, "done", JSON.stringify(preview.steps));
+  assert.ok(preview.flowDraft, JSON.stringify(preview.steps));
+  const visible = (await cap("automation.flow.get", { id: preview.flowDraft })).body;
+  assert.equal(visible.owner.id, "employee");
+  assert.equal(visible.enabled, false);
+  assert.equal(visible.definition.do[0].files.call, "drive.file.list:1@default");
+  assert.equal((await cap("automation.flow.get", { id: preview.flowDraft }, member)).status, 404);
+  const revision = { id: visible.id, revision: visible.draftRevision };
+  const checks = (await cap("automation.flow.verify", revision)).body.findings;
+  assert.ok(!checks.some((f: { severity: string }) => f.severity === "error"), JSON.stringify(checks));
+  assert.equal((await ask(employee, utterance)).body.id, started.body.id);
+  assert.equal((await cap("automation.flow.list", { format: "document" })).body.length, 1);
+  assert.ok((await cap("automation.flow.turnon", revision)).body.enabled);
+  const traffic = await asked(stub.port);
+  assert.ok(requests[0].tools.length >= 128, "the ordinary tool catalog reached the model limit");
+  assert.deepEqual(traffic[1].tools.filter(tool => tool.startsWith("automation_")).sort(), ["automation_flow_create", "automation_flow_draft"]);
+  assert.ok(JSON.stringify(traffic.find(request => !request.tools.length)?.messages).includes(prompt));
   await cap("copilot.session.remove", { id: session });
   assert.equal((await ask()).status, 409);
   await cap("rtc.call.end", { call: task.call });

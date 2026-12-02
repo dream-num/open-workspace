@@ -16,6 +16,7 @@ export default {
   "meet.agent.runFailed": "Your agent could not complete the request.",
   "meet.agent.cancelled": "Request cancelled.",
   "meet.agent.finished": "Request completed.",
+  "meet.agent.previewFlow": "Preview Flow draft",
   "meet.agent.privateReply": "Open your private agent chat",
   "meet.agent.unavailable": "Your agent or the workspace speech model is unavailable.",
   "meet.agent.failed": "Listening stopped. Check your microphone or the workspace speech connection.",

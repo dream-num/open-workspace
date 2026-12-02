@@ -26,6 +26,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
+import { flowProposal } from "./flow-proposal.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
@@ -167,6 +168,7 @@ interface Live {
   setup?: SetupSettings;
   identityVersion?: number;
   slideParagraphs?: string[][];
+  flowProposal?: ReturnType<typeof flowProposal>;
   bounded?: ReturnType<typeof mailConversation> & Pick<ReturnType<typeof chatConversation>, "attachments"> &
     Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument"> & Pick<ReturnType<typeof selectedSlide>, "omitReadSummary">>;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
@@ -328,7 +330,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   const view = (record: StoredRun, live?: Live): RunView => {
     const ask = live && [...live.asks.values()][0]?.ask;
     const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, steps, ...rest } = record;
-    const shown = { ...rest, steps: steps.map(({ pendingRequest: _request, ...step }) => step) };
+    const flowDraft = record.artifacts.find(ref => ref.type === "automation.flow")?.id;
+    const shown = { ...rest, ...(flowDraft && { flowDraft }), steps: steps.map(({ pendingRequest: _request, ...step }) => step) };
     return { ...structuredClone(shown), ...(voiceBlob ? { voiceMessage: true } : {}), ...(context && !("mentionRead" in context) ? { context: structuredClone(context) } : {}), ...(ask ? { ask } : {}) };
   };
   const answerOf = (live: Live) => [...live.texts.values()].filter(Boolean).join("\n\n");
@@ -452,7 +455,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
     // after every other tool, what the person named first: it is asked about first in any case, and must not push
     // their apps out.
-    const outside = live.setup || live.bounded ? [] : await outsideTools(registry, catalog, acting(live), keep, connector);
+    const outside = live.setup || live.bounded || live.flowProposal ? [] : await outsideTools(registry, catalog, acting(live), keep, connector);
     const room = Math.max(0, MAX_TOOLS - outside.length);
     const crowded = offered.length > room;
     const first = (entry: CatalogEntry) => {
@@ -471,6 +474,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
       ...(as ? { request: as.request, title: as.title } : {}),
+      ...(live.flowProposal && entry.id === live.flowProposal.save ? live.flowProposal.saveTool : {}),
       async execute(call, given, signal) {
         const supplied = as ? as.request(given) : given;
         // The audit's record of the call carries this request id: the note of it names the same, for My agents.
@@ -478,8 +482,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         try {
           // A call of the run is one operation, by its id: what its person confirms is that call, made again once
           // approved, and not the same act in another run (AGP-031).
-          const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${call}` };
-          const input = live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied;
+          const key = entry.id === live.flowProposal?.save ? "save-flow-draft" : call;
+          const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${key}` };
+          const input = live.flowProposal?.input(entry.id) ?? (live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied);
           if (live.setup) checkSetupCall(entry.id, input as Record<string, unknown>, live.setup);
           const context = live.setup && (entry.effect !== "none" || entry.openWorld)
             ? askFirst(called, "Every change in setup needs your confirmation.")
@@ -520,7 +525,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               if (!read.some(item => item.source?.connection === ref.source?.connection && item.source?.id === ref.source?.id)) read.push(ref);
             }
           }
-          const made = entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined;
+          const made = live.flowProposal?.record(entry.id, output, live.record.workspace) ?? (entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined);
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
           // What the agent did on its own is noted for its person's activity, with why it acted (WSA-013).
           if (live.background && entry.effect !== "none") {
@@ -986,7 +991,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     live.bounded?.summary?.clear();
     live.ended = true;
     const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
-    emit(live, { type: "run.finished", state: live.record.state, ...(proposal ? { identityProposal: proposal } : {}),
+    const flowDraft = live.record.artifacts.find(ref => ref.type === "automation.flow")?.id;
+    emit(live, { type: "run.finished", state: live.record.state, ...(flowDraft && { flowDraft }), ...(proposal ? { identityProposal: proposal } : {}),
       ...(record.state === "done" && live.slideParagraphs && { slideParagraphs: live.slideParagraphs }), ...(live.record.error ? { error: live.record.error } : {}) });
     const key = runKey(record.workspace, record.id);
     setTimeout(() => { if (lives.get(key) === live) lives.delete(key); }, KEEP_MS).unref?.();
@@ -1157,7 +1163,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
-        ...(mention ? { mention } : {}), ...(bounded ? { bounded } : {}), ...(timing.calendar ? { calendar: timing.calendar } : {}),
+        ...(mention ? { mention } : {}), ...(bounded ? { bounded } : {}), ...(privateChat && { flowProposal: flowProposal(prompt) }), ...(timing.calendar ? { calendar: timing.calendar } : {}),
         ...(talksWithItsPerson(context, mention) ? { conversation: true as const } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
@@ -1170,7 +1176,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.setup = await readSetupSettings(registry, acting(live));
           resolved.viewState = { settings: live.setup };
         }
-        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt);
+        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
         if (!bounded && !setup && !mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
@@ -1184,6 +1190,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
           privateChat ? await options.work?.conversation?.context(context) : "",
           meeting ? `The employee addressed you from Meet. Current meeting ID: ${meeting.meetingId}. Current call ID: ${meeting.callId}. Use authorized tools for meeting details. Only the addressed instruction was supplied from the microphone.` : "",
+          live.flowProposal ? "Draft the requested automation with automation.flow.draft, then save the returned proposal using automation.flow.create. The employee will preview the Flow and decide whether to turn it on. Explain any missing inputs or unavailable drafting tool." : "",
           identity && agent ? introduceIdentity(agent.stored, earlier.length) : "",
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",

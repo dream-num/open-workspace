@@ -11,7 +11,7 @@ import type {
   TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
-import { createAttemptBudget, type AttemptBudget } from "./attempt-budget.ts";
+import { budgetRefused, createAttemptBudget, type AttemptBudget } from "./attempt-budget.ts";
 import { serves } from "./catalog.ts";
 import { recordingPcm, resampler } from "./engines/audio.ts";
 import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
@@ -128,6 +128,7 @@ interface Call {
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
+  dispatched?: boolean;
   signal?: AbortSignal;
 }
 
@@ -135,6 +136,11 @@ const ON_A_PAGE = "Admin › Apps › AI models › Features";
 /** The audit log's name for a call of a model refused before it was queued (A2). */
 export const CALL_AUDIT = "models.call";
 const nameOf = (use: DeclaredUse) => `${use.declaration.label} (${use.declaration.id})`;
+function budgetDenied(error: unknown): error is WorkspaceError {
+  if (!(error instanceof WorkspaceError) || error.code !== "rate_limited") return false;
+  const detail = error.toBody().detail;
+  return typeof detail === "object" && detail.state === "budget";
+}
 const same = (left: ModelRef | undefined, right: ModelRef | undefined) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
 
 /** Whether this call needs what the use did not declare: tools offered, a schema asked for, an image sent. */
@@ -320,7 +326,7 @@ export function createCalls(options: CallsOptions): Calls {
     if (spent && how.asking) notices.push(spent);
     else if (spent) {
       if (how.check) await refusal(context, use, "rate_limited", "budget");
-      throw new WorkspaceError("rate_limited", `${use.declaration.label} is not available: ${spent}`, { detail: { state: "budget" }, retryable: false });
+      throw budgetRefused(`${use.declaration.label} is not available: ${spent}`, false);
     }
     const warning = await options.policy.warns?.(use.declaration, context, how.priority, meter);
     if (warning) notices.push(warning);
@@ -356,10 +362,10 @@ export function createCalls(options: CallsOptions): Calls {
     await (budget ? budget.settle(entry, unbilled) : repository.addUsage(entry)).catch(() => undefined);
   }
 
-  async function budgetFor(call: Pick<Call, "context" | "use" | "priority">, model: ModelEntry, at: number) {
+  async function budgetFor(call: Pick<Call, "context" | "use" | "priority">, model: ModelEntry, at: number, onDispatch?: () => void) {
     const meter = meterOf(call.use, call.context);
     const limits = await options.budgetLimits?.(call.context, meter, call.priority);
-    return limits && createAttemptBudget(repository, call.context, meter, model, limits, at);
+    return limits && createAttemptBudget(repository, call.context, meter, model, limits, at, onDispatch);
   }
 
   /** Makes the call on the provider, in the slot the queue gave it. */
@@ -420,12 +426,13 @@ export function createCalls(options: CallsOptions): Calls {
         return { ok: false, outcome: "cancelled", detail: "The operation stopped before contacting the provider.", denied };
       }
     }
-    const budget = await budgetFor(call, model, started);
+    const budget = await budgetFor(call, model, started, () => { call.dispatched = true; });
     const provider = budget ? budget.provider(base) : base;
     const finish = (outcome: UsageOutcome, detail?: string, tokens?: { inputTokens?: number; outputTokens?: number; audioSeconds?: number }, unbilled = false) =>
       record(call, candidate, attempt, started, outcome, detail, tokens, budget, unbilled);
     try {
-      if (call.operation === "transcribe" || call.operation === "speak" || (call.operation === "translate" && endpoint.family === "deepl")) await budget?.reserveUnmetered();
+      if (!budget) call.dispatched = true;
+      else if (call.operation === "transcribe" || call.operation === "speak" || (call.operation === "translate" && endpoint.family === "deepl")) await budget.reserveUnmetered();
       if (call.operation === "translate") {
         const answer = await translateWith(endpoint, provider, model.model, call.translate!, signal);
         await finish("done", undefined, answer.usage);
@@ -471,7 +478,7 @@ export function createCalls(options: CallsOptions): Calls {
       await finish("done", undefined, answer.usage);
       return { ok: true, result: answer };
     } catch (error) {
-      if (error instanceof WorkspaceError && error.code === "rate_limited") return { ok: false, outcome: "rate_limited", detail: error.message, denied: error };
+      if (budgetDenied(error)) return { ok: false, outcome: "rate_limited", detail: error.message, denied: error };
       const failure = failureOf(error, signal);
       if (failure.kind === "rate_limited") {
         const at = now();
@@ -600,7 +607,7 @@ export function createCalls(options: CallsOptions): Calls {
           const { result } = outcome;
           return notices.length && !Array.isArray(result) && ("usage" in result) ? { ...result, notices } : result;
         }
-        if (outcome.denied?.code === "rate_limited") {
+        if (budgetDenied(outcome.denied)) {
           budgetRefusal = outcome.denied;
           break; // A cheaper permitted fallback can fit.
         }
@@ -622,7 +629,7 @@ export function createCalls(options: CallsOptions): Calls {
     // Models the policy kept the data from were not tried in their place: say so (AI-04).
     if (budgetRefusal) {
       await refusal(context, use, "rate_limited", "budget");
-      throw budgetRefusal;
+      throw budgetRefused(budgetRefusal.message, Boolean(current.dispatched));
     }
     const message = `None of the models of ${nameOf(use)} answered. The last: ${last}${kept.length ? ` ${kept.join(" ")}` : ""}`;
     if (onlyInvalidOutput) throw new WorkspaceError("invalid_input", "The available models returned values outside the requested schema.");
@@ -774,7 +781,7 @@ export function createCalls(options: CallsOptions): Calls {
           },
         };
       } catch (error) {
-        if (error instanceof WorkspaceError && error.code === "rate_limited") {
+        if (budgetDenied(error)) {
           held.release();
           budgetRefusal = error;
           continue;

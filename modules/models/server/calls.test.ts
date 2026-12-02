@@ -171,7 +171,10 @@ test("concurrent agent calls cannot spend the same allowance; a settled call fre
   const first = service.generate(input, { ...context, actor });
   try {
     await entered;
-    await assert.rejects(second.service.generate(input, { ...context, actor, requestId: "second" }), (e: WorkspaceError) => e.code === "rate_limited");
+    await assert.rejects(second.service.generate(input, { ...context, actor, requestId: "second" }), (e: WorkspaceError) => {
+      assert.deepEqual(e.toBody().detail, { state: "budget", providerContacted: false });
+      return e.code === "rate_limited";
+    });
     assert.equal(called, 1);
   } finally { release(); await first; }
   assert.equal(await repository.spent("default", 0, actor.id, "onItsOwn"), 60);
@@ -206,6 +209,17 @@ test("a provider that generates invalid structured output is charged; an explici
   assert.equal(entries.invalid.costMicros, entries.invalid.inputTokens! * 2 + entries.invalid.outputTokens! * 8);
   assert.equal(entries.refused.costMicros ?? 0, 0);
   assert.ok(entries.unknown.costMicros! >= 64 * 8);
+});
+
+test("an attempted primary still counts when the fallback cannot reserve its cost", async () => {
+  const { service } = await setUp(undefined, undefined, { budgetLimits: async () => ({ line: 1500 }) });
+  await control("script", { model: "gpt-4.1", responses: [{ status: 500 }] });
+  await assert.rejects(service.generate({ ...ask("Check"), maxOutputTokens: 64 }, context), (e: WorkspaceError) => {
+    assert.deepEqual(e.toBody().detail, { state: "budget", providerContacted: true });
+    return e.code === "rate_limited";
+  });
+  assert.equal((await asked("gpt-4.1")).length, 1);
+  assert.equal((await asked("gpt-4.1-mini")).length, 0);
 });
 
 test("the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)", async () => {

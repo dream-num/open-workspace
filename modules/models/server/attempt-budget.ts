@@ -8,9 +8,11 @@ import type { ModelBudgetLimits, ModelEntry, ModelMeter, ModelsRepository, Usage
 
 /** A priced call reserves a bounded response even when its caller left the length up to the provider. */
 const defaultOutputLimit = 4096;
-const refused = (message: string) => new WorkspaceError("rate_limited", message, { detail: { state: "budget" }, retryable: false });
+export const budgetRefused = (message: string, providerContacted?: boolean) => new WorkspaceError("rate_limited", message, {
+  detail: { state: "budget", ...(providerContacted !== undefined ? { providerContacted } : {}) }, retryable: false,
+});
 
-export function createAttemptBudget(repository: ModelsRepository, context: ExecutionContext, meter: ModelMeter, model: ModelEntry, limits: ModelBudgetLimits, at: number) {
+export function createAttemptBudget(repository: ModelsRepository, context: ExecutionContext, meter: ModelMeter, model: ModelEntry, limits: ModelBudgetLimits, at: number, onDispatch?: () => void) {
   const id = randomUUID();
   const month = monthStart(at);
   const date = new Date(month);
@@ -23,17 +25,18 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
     const free = model.price?.input === 0 && model.price.output === 0;
     const price = model.price;
     if ((!price || inputTokens === undefined) && !free && limits.line !== undefined) {
-      throw refused("This agent has a monthly spending limit. This operation needs a model with a known, measurable price or an explicitly free model.");
+      throw budgetRefused("This agent has a monthly spending limit. This operation needs a model with a known, measurable price or an explicitly free model.");
     }
     const estimate = price && inputTokens !== undefined ? Math.ceil(inputTokens * price.input + outputTokens * price.output) : 0;
-    if (!Number.isSafeInteger(estimate) || estimate < 0) throw refused("The model call has no usable cost estimate.");
+    if (!Number.isSafeInteger(estimate) || estimate < 0) throw budgetRefused("The model call has no usable cost estimate.");
     const limit = await repository.reserveBudget({ id, workspace: context.workspace, actor: context.actor.id, meter, at, month, expiresAt, estimateMicros: estimate }, limits);
     if (limit) {
       const name = limit === "organization" ? "your organization's AI budget" : limit === "person" ? "your AI quota"
         : meter === "onItsOwn" ? "your autonomous work budget" : "your conversation budget";
-      throw refused(`This call would exceed ${name} for the month, including calls already in progress.`);
+      throw budgetRefused(`This call would exceed ${name} for the month, including calls already in progress.`);
     }
     estimateMicros = estimate;
+    onDispatch?.();
   }
 
   function inputBound(request: GenerateRequest): number | undefined {
@@ -51,7 +54,7 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
         ...base,
         async generate(name, request, signal) {
           const maxOutputTokens = Math.min(request.maxOutputTokens ?? defaultOutputLimit, model.contextLength ?? Infinity);
-          if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) throw refused("The model call needs a positive output token limit.");
+          if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) throw budgetRefused("The model call needs a positive output token limit.");
           await reserve(inputBound(request), maxOutputTokens);
           const answer = await base.generate(name, { ...request, maxOutputTokens }, signal);
           reported = answer.usage;

@@ -21,11 +21,11 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
 
   async function reserve(inputTokens?: number, outputTokens = 0) {
     const free = model.price?.input === 0 && model.price.output === 0;
-    const priced = model.price && inputTokens !== undefined;
-    if (!priced && !free && limits.line !== undefined) {
+    const price = model.price;
+    if ((!price || inputTokens === undefined) && !free && limits.line !== undefined) {
       throw refused("This agent has a monthly spending limit. This operation needs a model with a known, measurable price or an explicitly free model.");
     }
-    const estimate = priced ? Math.ceil(inputTokens! * model.price!.input + outputTokens * model.price!.output) : 0;
+    const estimate = price && inputTokens !== undefined ? Math.ceil(inputTokens * price.input + outputTokens * price.output) : 0;
     if (!Number.isSafeInteger(estimate) || estimate < 0) throw refused("The model call has no usable cost estimate.");
     const limit = await repository.reserveBudget({ id, workspace: context.workspace, actor: context.actor.id, meter, at, month, expiresAt, estimateMicros: estimate }, limits);
     if (limit) {
@@ -65,13 +65,13 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
         },
       };
     },
-    async settle(entry: UsageRecord, delivered: boolean) {
+    async settle(entry: UsageRecord, unbilled: boolean) {
       if (estimateMicros === undefined) return repository.addUsage(entry);
       if (reported?.inputTokens !== undefined) entry.inputTokens = reported.inputTokens;
       if (reported?.outputTokens !== undefined) entry.outputTokens = reported.outputTokens;
       if (model.price && entry.inputTokens !== undefined && (entry.operation === "embed" || entry.outputTokens !== undefined)) {
         entry.costMicros = Math.round(entry.inputTokens * model.price.input + (entry.outputTokens ?? 0) * model.price.output);
-      } else if (reported || delivered || entry.outcome === "done" || entry.outcome === "timeout" || entry.outcome === "cancelled") {
+      } else if (!unbilled) {
         entry.costMicros = estimateMicros;
       }
       // Both attempts use the same usage id. An ambiguous acknowledgement must never debit the account twice.

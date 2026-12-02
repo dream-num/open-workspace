@@ -339,8 +339,8 @@ export function createCalls(options: CallsOptions): Calls {
     }).catch(() => undefined);
   }
 
-  async function record(call: Pick<Call, "context" | "use" | "operation"> & { delivered?: boolean }, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
-    tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}, budget?: AttemptBudget) {
+  async function record(call: Pick<Call, "context" | "use" | "operation">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
+    tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}, budget?: AttemptBudget, unbilled = false) {
     const { connection, model } = candidate;
     const entry: UsageRecord = {
       id: randomUUID(), workspace: call.context.workspace, at: started, actor: call.context.actor, module: call.use.module, use: call.use.declaration.id,
@@ -353,7 +353,7 @@ export function createCalls(options: CallsOptions): Calls {
       entry.costMicros = Math.round((tokens.inputTokens ?? 0) * model.price.input + (tokens.outputTokens ?? 0) * model.price.output);
     }
     // The call happened either way: a record that cannot be written does not undo it.
-    await (budget ? budget.settle(entry, Boolean(call.delivered)) : repository.addUsage(entry)).catch(() => undefined);
+    await (budget ? budget.settle(entry, unbilled) : repository.addUsage(entry)).catch(() => undefined);
   }
 
   async function budgetFor(call: Pick<Call, "context" | "use" | "priority">, model: ModelEntry, at: number) {
@@ -422,8 +422,8 @@ export function createCalls(options: CallsOptions): Calls {
     }
     const budget = await budgetFor(call, model, started);
     const provider = budget ? budget.provider(base) : base;
-    const finish = (outcome: UsageOutcome, detail?: string, tokens?: { inputTokens?: number; outputTokens?: number; audioSeconds?: number }) =>
-      record(call, candidate, attempt, started, outcome, detail, tokens, budget);
+    const finish = (outcome: UsageOutcome, detail?: string, tokens?: { inputTokens?: number; outputTokens?: number; audioSeconds?: number }, unbilled = false) =>
+      record(call, candidate, attempt, started, outcome, detail, tokens, budget, unbilled);
     try {
       if (call.operation === "transcribe" || call.operation === "speak" || (call.operation === "translate" && endpoint.family === "deepl")) await budget?.reserveUnmetered();
       if (call.operation === "translate") {
@@ -480,7 +480,7 @@ export function createCalls(options: CallsOptions): Calls {
         const after = until - at;
         await repository.rest(model, until);
         const detail = `${failure.message} It asked to wait ${Math.ceil(after / 1000)} s.`;
-        await finish("rate_limited", detail);
+        await finish("rate_limited", detail, failure.usage, true);
         return { ok: false, outcome: "rate_limited", detail, retryAfterMs: after };
       }
       if (failure.kind === "aborted") {
@@ -489,7 +489,7 @@ export function createCalls(options: CallsOptions): Calls {
         await finish(stopped ? "cancelled" : "timeout", detail);
         return { ok: false, outcome: stopped ? "cancelled" : "timeout", detail, temporary: !stopped };
       }
-      await finish("failed", failure.message);
+      await finish("failed", failure.message, failure.usage, failure.kind === "refused");
       return { ok: false, outcome: "failed", detail: failure.message, temporary: failure.temporary, invalidOutput: failure.kind === "invalid_output" };
     }
   }

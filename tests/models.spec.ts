@@ -296,6 +296,7 @@ test("the organization's policy: a person's own model falls back when no longer 
   const settings = (await capability(request, "models.policy.get")).body.settings;
   expect(settings.find((entry: { key: string }) => entry.key === "models.budget.ownWorkMonthlyLimit").value).toBe(1);
   expect(settings.find((entry: { key: string }) => entry.key === "models.budget.conversationMonthlyLimit").value).toBe(3);
+  await test.info().attach("personal-monthly-budgets.png", { body: await page.getByLabel("Autonomous work per person per month (US dollars)").locator("xpath=ancestor::form").screenshot(), contentType: "image/png" });
   const batch = await capability(request, "modelsfixture.text.summarize", { text: "Overnight", priority: "batch" });
   expect([batch.status, batch.body.code]).toEqual([429, "rate_limited"]);
   expect(batch.body.message).toContain("your organization's AI budget for this month is used up");

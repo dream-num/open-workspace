@@ -46,8 +46,8 @@ const uses = new Map([
   declared({ id: "copilot.speech", kind: "speech", label: "Read aloud", description: "Reads an answer aloud." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor">> = {}) {
-  const repository = memoryModels();
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "repository" | "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor">> = {}) {
+  const repository = options.repository ?? memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
   const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: true, waitMs, pollMs: 50, now, ...options });
@@ -151,7 +151,7 @@ test("concurrent agent calls cannot spend the same allowance; a settled call fre
   const entered = new Promise<void>(resolve => { enter = resolve; });
   const finish = new Promise<void>(resolve => { release = resolve; });
   let called = 0;
-  const { service, repository } = await setUp(undefined, undefined, {
+  const options: Pick<CallsOptions, "providerFor" | "budgetLimits"> = {
     budgetLimits: async () => ({ line: 1_500 }),
     providerFor: () => ({
       async listModels() { return []; }, async embed() { return { embeddings: [] }; },
@@ -163,13 +163,15 @@ test("concurrent agent calls cannot spend the same allowance; a settled call fre
         return { text: "Ready", toolCalls: [], finish: "stop", usage: { inputTokens: 10, outputTokens: 5 } };
       },
     }),
-  });
+  };
+  const { service, repository } = await setUp(undefined, undefined, options);
+  const second = await setUp(undefined, undefined, { ...options, repository });
   const actor = { ...context.actor, agent: { id: "secretary", name: "My secretary", onItsOwn: true as const } };
   const input = { ...ask("Check"), maxOutputTokens: 64 };
   const first = service.generate(input, { ...context, actor });
   try {
     await entered;
-    await assert.rejects(service.generate(input, { ...context, actor, requestId: "second" }), (e: WorkspaceError) => e.code === "rate_limited");
+    await assert.rejects(second.service.generate(input, { ...context, actor, requestId: "second" }), (e: WorkspaceError) => e.code === "rate_limited");
     assert.equal(called, 1);
   } finally { release(); await first; }
   assert.equal(await repository.spent("default", 0, actor.id, "onItsOwn"), 60);
@@ -189,6 +191,21 @@ test("a priced fallback fits an agent line when the first model is unpriced or t
   }
   assert.equal((await asked(primary.model)).length, 0);
   assert.equal((await asked(fallback.model)).length, 2);
+});
+
+test("a provider that generates invalid structured output is charged; an explicit rejection releases the estimate", async () => {
+  const { service, repository } = await setUp(undefined, undefined, { budgetLimits: async () => ({ line: 5000 }) });
+  await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: true, model: { connection: "c1", model: "gpt-4.1" },
+    fallbacks: [], changedAt: 1, changedBy: "ada", version: 2 });
+  const actor = { ...context.actor, agent: { id: "secretary", name: "My secretary" } };
+  const input = { ...ask(), output: { type: "object", required: ["answer"], properties: { answer: { type: "string" } } }, maxOutputTokens: 64 };
+  await control("script", { model: "gpt-4.1", responses: [{ text: "not valid JSON" }, { status: 403 }, { status: 500 }] });
+  for (const requestId of ["invalid", "refused", "unknown"]) await assert.rejects(service.generate(input, { ...context, actor, requestId }));
+  const entries = Object.fromEntries((await repository.usage("default", { limit: 10 })).map(entry => [entry.requestId, entry]));
+  assert.ok(entries.invalid.inputTokens! > 0 && entries.invalid.outputTokens! > 0);
+  assert.equal(entries.invalid.costMicros, entries.invalid.inputTokens! * 2 + entries.invalid.outputTokens! * 8);
+  assert.equal(entries.refused.costMicros ?? 0, 0);
+  assert.ok(entries.unknown.costMicros! >= 64 * 8);
 });
 
 test("the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)", async () => {

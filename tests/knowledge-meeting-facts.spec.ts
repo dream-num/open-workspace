@@ -51,7 +51,7 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
     await catalog.getByLabel("Entity type or relation").selectOption("Decision");
     await catalog.getByLabel("Search your accessible examples").fill("noon");
     await catalog.getByRole("button", { name: "Find examples" }).click();
-    await catalog.getByLabel("Example", { exact: true }).selectOption({ label: decision });
+    await catalog.getByRole("combobox", { name: "Example", exact: true }).selectOption({ label: decision });
     const cited = catalog.getByRole("link", { name: "Open cited minutes" });
     const href = "#/meet/minutes/" + summary + "/2/" + revision;
     await expect(cited).toHaveAttribute("href", href);

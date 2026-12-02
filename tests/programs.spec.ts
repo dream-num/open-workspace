@@ -221,14 +221,16 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect((await request.get(endpoint)).status()).toBe(405);
   expect((await request.post(endpoint, { headers: { Host: "elsewhere.example:3010" }, data: {} })).status()).toBe(403);
 
-  test.skip(!modules.covers?.ready, "the workspace server cannot draw pages here");
-  const wrong = await call("tools/call", { name: "office_page_render", arguments: { unit: "pdf", content: {} } });
-  expect(wrong.result).toMatchObject({ isError: true, content: [{ type: "text", text: "unit must be one of sheet, doc, slide, board, base." }] });
-  const drawn = await call("tools/call", { name: "office_page_render", arguments: { unit: "sheet", content: {
-    id: "mcp-check", sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Sheet1", cellData: { 0: { 0: { v: "Drawn for a program" } } } } },
-  } } });
-  expect(drawn.result.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
-  expect(Buffer.from(drawn.result.content[0].data, "base64").subarray(1, 4).toString()).toBe("PNG");
+  await test.step("render a page through the optional cover service", async step => {
+    step.skip(!modules.covers?.ready, "the workspace server cannot draw pages here");
+    const wrong = await call("tools/call", { name: "office_page_render", arguments: { unit: "pdf", content: {} } });
+    expect(wrong.result).toMatchObject({ isError: true, content: [{ type: "text", text: "unit must be one of sheet, doc, slide, board, base." }] });
+    const drawn = await call("tools/call", { name: "office_page_render", arguments: { unit: "sheet", content: {
+      id: "mcp-check", sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Sheet1", cellData: { 0: { 0: { v: "Drawn for a program" } } } } },
+    } } });
+    expect(drawn.result.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(Buffer.from(drawn.result.content[0].data, "base64").subarray(1, 4).toString()).toBe("PNG");
+  });
 });
 
 test("serves a capability over HTTP and MCP from one definition and one implementation", async ({ request }) => {

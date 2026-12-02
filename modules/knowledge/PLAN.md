@@ -48,5 +48,5 @@ What KG2 leaves, and to whom:
 
 - **Declarations of the other modules.** Chat declares a message's writer and conversation, Drive a document's maker. Mentions, members, owners, meetings and their minutes, to-dos and events are each module's own to declare ([extending](../../docs/guides/extending.md#what-a-module-knows-for-the-knowledge-graph)).
 - **What is under Open in the [design](DESIGN.md)**: facts for content that existed before, taking a fact back, properties, the two points to confirm against the requirements and decision 0031.
-- **A page of the client.** Nothing draws the graph or an answer; the client has no search page yet either.
+- **The client.** Admin lists the ontology and lets a reader explore relations on an accessible example. A general workspace graph and answer page remains open.
 - **KG3**: `knowledge.extract`, topics, the organization's own types, people and what they know. The design says where it joins.

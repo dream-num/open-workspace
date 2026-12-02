@@ -15,6 +15,8 @@ The **Self-hosted model server** preset in setup and Admin marks a company's own
 
 For recorded meetings, the OpenRouter connection requests segment timestamps. Providers can return timed words without Whisper confidence scores or a speaker. The workspace retains the reported time bounds, numbers distinct provider speakers within their recorded microphone and leaves an unassigned speaker unnamed. Live microphone dictation still requests plain text. See [OpenRouter transcription](https://openrouter.ai/docs/guides/overview/multimodal/stt#verbose-transcripts).
 
+An administrator can set a monthly dollar limit per person for autonomous work and another for conversations in **AI models › Policies**. A zero pauses that line. Blank leaves it unlimited. An autonomous run must also fit the existing daily call count. Estimates are reserved at dispatch and settled against reported usage, including attempts made through an agent's tools. See [dispatch and settlement](DESIGN.md).
+
 ## Owns
 
 - `ModelConnection`, `ModelInfo`, `ModelUse`, `ModelPolicy`, `ModelUsage`

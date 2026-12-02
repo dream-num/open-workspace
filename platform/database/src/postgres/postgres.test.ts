@@ -219,6 +219,32 @@ test("postgres: independent pools on one database keep the advisory lock and ano
   assert.equal((await stores[0].list("default", "me"))[0].size, 8);
 });
 
+test("postgres: two API nodes share a model budget and can settle each other's reservations", async () => {
+  const url = await server.database();
+  const [first, second] = await Promise.all([openPostgres(url, workspaceMigrations, { max: 1 }), openPostgres(url, workspaceMigrations, { max: 1 })]);
+  opened.push(first, second);
+  const stores = [postgresModels(first), postgresModels(second)];
+  const hold = { workspace: "default", actor: "ada", meter: "conversation" as const, month: 0, at: 5, expiresAt: 100, estimateMicros: 5 };
+  const attempts = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+    const id = "attempt-" + i;
+    const denied = await stores[i % 2].reserveBudget({ ...hold, id }, { line: 10 });
+    return { i, id, denied };
+  }));
+  const admitted = attempts.filter(attempt => attempt.denied === undefined);
+  assert.equal(admitted.length, 2);
+  assert.equal(attempts.filter(attempt => attempt.denied === "line").length, 4);
+  for (const { i, id } of admitted) {
+    const usage = { id: "usage-" + i, workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" as const },
+      at: hold.at, meter: hold.meter, use: "copilot.chat", module: "copilot", operation: "generate" as const,
+      connection: "c1", model: "small", durationMs: 4, outcome: "done" as const, attempt: 0, requestId: "request-" + i, costMicros: 3 };
+    await stores[(i + 1) % 2].settleBudget(id, usage);
+    await stores[i % 2].settleBudget(id, usage);
+  }
+  assert.equal(await stores[1].spent("default", 0, "ada", "conversation"), 6);
+  assert.equal(await stores[0].reserveBudget({ ...hold, id: "last", estimateMicros: 4 }, { line: 10 }), undefined);
+  assert.equal(await stores[1].reserveBudget({ ...hold, id: "past-cap", estimateMicros: 0 }, { line: 10 }), "line");
+});
+
 test("postgres: the steps run once, also when two servers start on one database at the same moment", async () => {
   const url = await server.database();
   const [first, second] = await Promise.all([openPostgres(url, workspaceMigrations), openPostgres(url, workspaceMigrations)]);

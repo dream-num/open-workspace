@@ -114,11 +114,14 @@ export type FailureAction =
 
 export const failureKinds = ["noAccess", "unreadable", "modelUnavailable", "notConfigured", "budget", "moduleOff", "other"] as const;
 export type FailureKind = (typeof failureKinds)[number];
+export const budgetPeriods = ["day", "month"] as const;
 
 /** A failure of the agent's work, said once with a count, not once per wake (WSA-017, WAT-20, WAT-21). */
 export interface FailureView {
   id: string;
   kind: FailureKind;
+  /** A daily allowance uses the person's time zone and a monthly allowance uses UTC. Older daily failures omit this field. */
+  budgetPeriod?: (typeof budgetPeriods)[number];
   /** The code programs read (AGF-019). */
   code: ErrorCode;
   /** In words, for programs; the page says it in the person's language from `kind` and `subject`. */

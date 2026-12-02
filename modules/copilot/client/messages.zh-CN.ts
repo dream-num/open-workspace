@@ -459,6 +459,8 @@ export default {
   "copilot.work.failure.modelUnavailable": "{name}无法连接组织的 AI 模型，会自动重试",
   "copilot.work.failure.notConfigured": "{name}无法自主工作：组织尚未为其配置 AI 模型",
   "copilot.work.failure.budget": "{name}已用完今天的预算",
+  "copilot.work.failure.monthlyBudget": "{name}的自主工作受到本月 AI 预算限制",
+  "copilot.work.reason.monthlyBudget": "{name}会在下次计划检查时重试受本月 AI 预算限制的任务。",
   "copilot.work.failure.moduleOff": "{name}需要的应用已关闭",
   "copilot.work.failure.other": "{name}未能完成工作",
   "copilot.work.activity": "活动",

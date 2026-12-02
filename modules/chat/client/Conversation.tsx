@@ -636,22 +636,33 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
 }
 
 /** The threads of the conversation, filtered as Google Chat's, or the files sent in it (CHAT-022, CHAT-045). */
+const replyEvents = ["message.created", "message.edited", "message.removed", "member.removed", "membership.changed", "preference.changed"].map(type => "chat." + type);
+
 function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files"; conversation: ConversationView; onClose(): void }) {
   const t = useT();
   const locale = useLocale();
-  const [filter, setFilter] = useState<"all" | "following" | "mentions">("all");
+  const [filter, setFilter] = useState<"all" | "following" | "mentions" | "awaitingReply">("all");
   const [threads, setThreads] = useState<ChatMessage[]>();
   const [files, setFiles] = useState<Awaited<ReturnType<typeof chatApi.files>>>();
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision(value => value + 1);
+  useLiveEvents(kind === "threads" && filter === "awaitingReply" ? replyEvents : [], event => {
+    if ((event.data as { conversation?: string }).conversation === conversation.id) refresh();
+  }, refresh);
   useEffect(() => {
-    if (kind === "threads") void chatApi.threads({ conversation: conversation.id, filter }).then(setThreads, () => setThreads([]));
-    else void chatApi.files(conversation.id).then(setFiles, () => setFiles([]));
-  }, [kind, filter, conversation.id]);
+    let current = true;
+    if (kind === "threads") {
+      setThreads(undefined);
+      void chatApi.threads({ conversation: conversation.id, filter }).then(result => { if (current) setThreads(result); }, () => { if (current) setThreads([]); });
+    } else void chatApi.files(conversation.id).then(result => { if (current) setFiles(result); }, () => { if (current) setFiles([]); });
+    return () => { current = false; };
+  }, [kind, filter, conversation.id, revision]);
   const people = new Map(conversation.people.map((person) => [person.id, person]));
   return <aside className="ch-side" aria-label={kind === "threads" ? t("chat.threads") : t("chat.files")}>
     <header><h2>{kind === "threads" ? t("chat.threads") : t("chat.files")}</h2>
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button></header>
     {kind === "threads" && <div className="ch-filters" role="tablist" aria-label={t("chat.threadFilter")}>
-      {(["all", "following", "mentions"] as const).map((each) => <button key={each} type="button" role="tab" aria-selected={filter === each} onClick={() => setFilter(each)}>{t(`chat.threadFilter.${each}`)}</button>)}
+      {(["all", "following", "mentions", "awaitingReply"] as const).map((each) => <button key={each} type="button" role="tab" aria-selected={filter === each} onClick={() => setFilter(each)}>{t(`chat.threadFilter.${each}`)}</button>)}
     </div>}
     <ul>
       {kind === "threads" && threads?.map((root) => <li key={root.id}>

@@ -1,3 +1,4 @@
+import type { Subject } from "@open-workspace/core/access";
 import { routes } from "@open-workspace/core/api";
 import type { ResourceRef } from "@open-workspace/core/resource";
 
@@ -31,6 +32,15 @@ export interface SiteFile {
   hash: string;
   /** The Drive source, for an editor managing the reference. */
   driveFile?: string;
+}
+
+/** What a publisher can review before releasing this draft version. Drive media use their current bytes. */
+export interface SitePublicationReview {
+  token: string;
+  media: { path: string; hash: string }[];
+  audience: Subject[];
+  /** Drive membership or an access list the caller cannot enumerate also gives access. */
+  inherited: boolean;
 }
 
 /** A file as a person or a program sends it. Media references a Drive file. Inline text is UTF-8 and other inline bytes use base64. */

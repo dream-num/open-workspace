@@ -1,5 +1,7 @@
 # Calendar
 
+Calendar registers `calendar.occurrence.due` for Flow meeting offsets. Its payload identifies the calendar, event, recurrence and timing. The Flow worker schedules only subscribed occurrences and verifies the current Calendar view when each is due.
+
 Calendars, events, free and busy, invitations; and Open Calendar's switch between the calendar and its to-dos, which the module `todos` keeps ([decision 0029](../../docs/decisions/0029-calendar-and-todos.md)).
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).

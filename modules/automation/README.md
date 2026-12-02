@@ -2,6 +2,14 @@
 
 Flows across modules, and later Workspace Script.
 
+An Office range starter observes committed edits (`office.sheet.range.edited`) or changes in cell values (`office.sheet.range.changed`). Set `schedule.on.one.with.subject` to the file ID and `data.sheetId` to the stable worksheet ID. Set `document.metadata.sheetRange` to `{"address":"B2:D9"}`, a whole row or column such as `{"address":"C:C"}`, or `{"name":"<defined-name-id>"}` from `office.range.list`. A matching revision starts one run with coordinates and source IDs. The run checks worksheet access again before each step.
+
+The Calendar occurrence starter (`calendar.occurrence.due`) runs once per visible meeting occurrence. Set `document.metadata.calendarOffset` to `{"calendar":"primary:ada","anchor":"start","minutes":-15}` to run 15 minutes before a start. Positive minutes run after the selected start or end. An optional `schedule.on.one.with.subject` limits the subscription to one event ID. Calendar expands recurrences and exceptions. Timers recheck cancellation, rescheduling, attendance and the runner's access before dispatch and at each step.
+
+Chat reaction starters offer one conversation or all readable conversations and an optional exact emoji. Additions and removals are separate events. Existing actions can use `chat.thread.list` with `filter: "awaitingReply"` to retrieve outstanding personal threads in scheduled Flows.
+
+A Drive folder starter watches direct children of a selected folder or shared drive. `files.folder.item.added` covers creation and moves into that folder. `files.folder.item.edited` covers a content save. Both use the folder ID as their event subject. The running identity must still be able to read both the folder and the child, and the child must still belong to that folder when work continues.
+
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
 | | |
@@ -43,6 +51,7 @@ The **Send message** step previews the selected text for every destination befor
 - X8: `automation.connector.list`, `.connect`, `.finish`, `.disconnect`, `.add`, `.change`, `.delete`; `automation.connection.operations`; `automation.connection.read` and `.write`, as steps and as the calls of Copilot and the agent; for administrators `automation.admin.connector.list`, `.create`, `.update`, `.remove`, `.refresh`, `.connections`, `.connection.create`, `.connection.update`, `.connection.remove`; `GET /workspace-api/automation/connectors/signed-in`, where a service sends a person back; the events `automation.connector.changed`, `automation.connection.connected`, `.disconnected`, `.lapsed`; the setting `automation.peopleAddServers`; a step's wait `for: "signIn"`
 - `automation.schedule.preview`: when a cron schedule would run in a zone and why an occurrence would not; the event `automation.flow.rescheduled`
 - `automation.decision.list` and `automation.decision.answer`, the decisions flows ask a person for and their answer; the step `automation.decision.ask`; the Open Workflow tasks `wait`, `listen` and `try`, and `schedule.every` and `.after`; `serviceAccount` on `automation.flow.turnon` for an organization's flow; the events `automation.run.awaiting`, `automation.decision.requested` and `automation.decision.answered`
+- **Wait until a date and time** calls `automation.time.until:1@default` with a UTC instant in `at`. It accepts a date from an earlier step, uses the organization's wait limit and resumes immediately if the date has passed. **Filter a list** keeps matching items in the step's `items` output using an ordinary `set` with `map(select(...))`. Later loops retain the input item's schema.
 - The starter event `automation.table.record.added`; `automation.table.find` (Find records); `automation.agent.list`, the caller's flows offered to agents, which `protocols/a2a` serves over A2A; the step `automation.agent.send`; `answer` in `automation.run.get`
 - The agent starter, `document.metadata.agentStarter` with `schedule.on.any`; `automation.judgment.list` and the event `automation.flow.judged`; `answeredBy.agent` on a decision its person's agent answered
 - `automation.flow.draft`, a flow drafted from words as a proposal, and `automation.template.list`, the flows to start from; the steps `automation.ai.ask`, `extract`, `summarize`, `classify`, `write`, `decide`, `document` and `research`
@@ -77,7 +86,7 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - A person's connection serves their flows, Copilot and agent, and nobody else's; a tool is a read only when it says so, and one the server adds or changes is off until an administrator allows it
 - A table is read through the office module's capabilities, as whom the flow runs as; a flow offered to agents runs as whoever turned it on, and only they start it
 - What a model answers is data of the shape its step declares, checked before anything reads it, and never an instruction; an AI step is given no tools
-- A flow drafted from words is built by the server from what its person may use, and is a proposal until that person saves it and turns it on
+- A flow drafted from words is built by the server from what its person may use, and is a proposal until that person saves it and turns it on. A request from Meet or the secretary can name a workbook, worksheet and cell range or defined name, or a calendar and an offset from the meeting start or end. The draft resolves IDs and unique names as the employee. A specific Calendar event uses its ID. Missing, ambiguous and inaccessible references prompt the employee to choose in the editor before activation.
 - A person's agent decides when a flow runs only when something the flow watches changed, and never turns a flow on
 
 A Chat manager can [customize a standing forwarding rule](../../docs/ui/chat.md#automatic-forwarding) in the regular Flow editor. Chat owns the ordered source position. Automation activates the verified revision and returns its durable run outcome. An outside delivery also needs its real provider receipt before Chat advances.

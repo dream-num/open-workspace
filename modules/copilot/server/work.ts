@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createConversation, personalAgentSession } from "./conversation.ts";
+import { chatNotification, currentHighlight, highlightId, windowEnd } from "./chat-highlights.ts";
 import { createTimeService, type ITimeService } from "@open-workspace/intl/time";
 import { defineDueReminders } from "./due-reminders.ts";
 import { selectCapabilityActs } from "@open-workspace/core/capability";
@@ -172,14 +173,9 @@ const view = <T extends { workspace: string; person: string }>(entry: T) => {
 /** The fields of an event's data that name the people it concerns. */
 const personFields = ["user", "userId", "person", "people", "recipients", "to", "mention", "mentioned", "mentions", "assignee", "attendees", "invitees", "members"];
 
-/**
- * The people named by an event, excluding its initiator. A completed private minutes job belongs to its requester.
- */
-export function concerned(event: EventEnvelope): string[] {
-  if (event.module === "copilot" || event.correlationid?.startsWith("copilot.") || !event.data || typeof event.data !== "object") return [];
-  if (event.module === "minutes" && event.type === "minutes.summary.ready")
-    return event.actorkind === "person" && event.subject && (event.data as Values).summary === event.subject ? [event.actorid] : [];
+function namedPeople(data: unknown, fields: readonly string[]) {
   const found = new Set<string>();
+  if (!data || typeof data !== "object") return found;
   const add = (value: unknown) => {
     if (typeof value === "string" && value) found.add(value);
     else if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -187,23 +183,39 @@ export function concerned(event: EventEnvelope): string[] {
       if (typeof named === "string" && named) found.add(named);
     }
   };
-  for (const field of personFields) {
-    const value = (event.data as Values)[field];
+  for (const field of fields) {
+    const value = (data as Values)[field];
     if (Array.isArray(value)) value.slice(0, 500).forEach(add);
     else add(value);
   }
+  return found;
+}
+
+/** The people named by an event, excluding its initiator. A completed private minutes job belongs to its requester. */
+export function concerned(event: EventEnvelope, fields: readonly string[] = personFields): string[] {
+  if (event.module === "copilot" || event.correlationid?.startsWith("copilot.") || !event.data || typeof event.data !== "object") return [];
+  if (event.module === "chat" && event.type === chatNotification) {
+    const data = event.data as Values;
+    return event.subject && typeof data.notification === "string" && ["direct", "mention", "thread"].includes(String(data.reason)) ? [event.subject] : [];
+  }
+  if (event.module === "minutes" && event.type === "minutes.summary.ready")
+    return event.actorkind === "person" && event.subject && (event.data as Values).summary === event.subject ? [event.actorid] : [];
+  const found = namedPeople(event.data, fields);
   found.delete(event.actorid);
   return [...found];
 }
 
 export function createWork(options: WorkOptions) {
   const { repository, registry, models, configuration, events, notifications, tasks } = options;
+  const declarations = new Map(events?.definitions().filter(event => event.attention).map(event => [event.type, event]));
+  let minutesReady: ((context: ExecutionContext, summary: string) => Promise<unknown>) | undefined;
   const now = options.now ?? Date.now;
   const routines = new Map<string, Routine>();
   const time = options.time ?? createTimeService();
   const conversation = createConversation({
     repository, registry, models, events, tasks, notifications, documents: options.documents, now, time, contextFor: (workspace, person) => personContext(workspace, person),
     active: async (context, work) => !await idleBecause(context, work),
+    sourceActor: routineActor,
     waiting: async id => (await options.requests?.standing(id))?.state === "waiting",
     ensureAgent: async context => {
       const agent = await options.ensureConversationAgent?.(context) ?? await agentOf(context.workspace, context.actor.id);
@@ -323,7 +335,7 @@ export function createWork(options: WorkOptions) {
     request?: string;
     /** The chain that call was made in, when it is not a run's: the audit names its task by it. */
     chain?: string;
-    notice?: Pick<StoredNotice, "report" | "followup">;
+    notice?: Pick<StoredNotice, "report" | "followup" | "preparation">;
     rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"];
   }, delivery?: { task: string; firstHour: boolean }): Promise<StoredActivity | undefined> {
     const agent = await agentOf(context.workspace, context.actor.id);
@@ -344,7 +356,7 @@ export function createWork(options: WorkOptions) {
       ...(made ?? entry.resource ? { resource: made ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
       ...(entry.request ? { request: entry.request } : {}), ...(entry.chain ? { chain: entry.chain } : {}),
     };
-    const shouldNotify = entry.source.kind !== "conversation" && (entry.outcome === "proposed" || entry.outcome === "done" && entry.effect !== "none") && await conversation.active(context);
+    const shouldNotify = entry.source.kind !== "conversation" && (entry.outcome === "proposed" || entry.outcome === "done" && (entry.effect !== "none" || !!entry.notice?.preparation)) && await conversation.active(context);
     await repository.atomically(async (store) => {
       if (delivery && await store.activity(context.workspace, delivery.task)) return;
       if (delivery?.firstHour && entry.outcome === "proposed") {
@@ -407,7 +419,7 @@ export function createWork(options: WorkOptions) {
       // step in My agents.
       capability: proposal.capability, effect: proposal.effect, outcome: "proposed", source: proposal.source, confirmation: asked.id, chain: acting.correlationId, request: acting.requestId,
       input: proposal.input, ...(proposal.run ? { run: proposal.run } : {}), ...(proposal.rule ? { rule: proposal.rule } : {}), reason: why, title, ...(proposal.sources ? { sources: proposal.sources } : {}),
-    }, delivery && { task: delivery.run.task.id, firstHour: !delivery.partner });
+    }, delivery ? { task: delivery.run.task.id, firstHour: !delivery.partner } : proposal.operation ? { task: key, firstHour: false } : undefined);
     return { request: asked.id, ...(task ? { task: task.id } : {}) };
   }
 
@@ -656,6 +668,64 @@ export function createWork(options: WorkOptions) {
 
   const describe = (items: StoredInboxItem[]) => items.map((item) => ({ what: item.source.kind === "event" ? item.source.name : "task", at: new Date(item.at).toISOString(), data: item.text }));
 
+  async function readableSource(context: ExecutionContext, source: WorkSource) {
+    const event = source.name && declarations.get(source.name);
+    if (!event || !source.resource || source.resource.type !== event.resource || !event.attention) return false;
+    const read = event.attention.read;
+    // Only query operations can act as source readers. Modules may have been removed since this item was queued.
+    if (!registry.definitions().some(op => op.id === read.capability && op.kind === "query" && op.effect === "none")) return false;
+    try {
+      const actor = await routineActor(context);
+      const current = await registry.execute(read.capability, { [read.argument]: source.resource.id }, actor);
+      return !read.people || namedPeople(current, read.people).has(context.actor.id);
+    } catch (error) {
+      if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "not_configured", "unauthenticated"].includes(error.code)) return false;
+      throw error;
+    }
+  }
+
+  async function deliverHighlights(context: ExecutionContext, items: StoredInboxItem[], agent: { id: string; name: string }, work: StoredWork, requested: boolean) {
+    const { workspace } = context, person = context.actor.id;
+    if (!items.length || !isWorking(await effectiveWorkingHours(registry, context, now()), now())) return;
+    const actor = await routineActor(context);
+    const groups = new Map<string, { receipts: string[]; items: string[]; at: number }>();
+    const skipped: string[] = [];
+    for (const item of items) {
+      const until = Number(item.text);
+      if (until > now() && !requested) continue;
+      const notification = item.source.id;
+      const current = notification && await currentHighlight(registry, actor, notification, work.chatHighlights);
+      if (!notification || !current || work.conversationClearedAt !== undefined && item.at <= work.conversationClearedAt) {
+        skipped.push(item.id);
+        continue;
+      }
+      const id = highlightId(context, current.conversation, current.root, until);
+      const group = groups.get(id) ?? { receipts: [], items: [], at: item.at };
+      group.receipts.push(notification);
+      group.items.push(item.id);
+      group.at = Math.max(item.at, group.at);
+      groups.set(id, group);
+    }
+    if (skipped.length) await repository.takeInbox(workspace, person, skipped);
+    for (const [id, group] of groups) await repository.atomically(async store => {
+      const latest = await store.work(workspace, person);
+      if (latest?.chatHighlights?.version !== work.chatHighlights?.version)
+        throw new WorkspaceError("conflict", "The employee changed their Chat highlight preferences.");
+      if (latest?.conversationClearedAt === undefined || latest.conversationClearedAt < group.at) {
+        await conversation.deliver(store, context, agent, { id, kind: "work", at: group.at, highlight: { notifications: group.receipts.slice(0, 12) } }, "work");
+        const session = personalAgentSession(person);
+        const existing = await store.notice(workspace, session, id);
+        if (existing?.highlight) {
+          const receipts = [...new Set([...existing.highlight.notifications, ...group.receipts])].slice(0, 12);
+          if (receipts.length > existing.highlight.notifications.length && !await store.changeNotice(workspace, session, existing, {
+            ...existing, highlight: { ...existing.highlight, notifications: receipts },
+          })) throw new WorkspaceError("conflict", "This private Chat highlight changed during delivery.");
+        }
+      }
+      await store.takeInbox(workspace, person, group.items);
+    });
+  }
+
   /** One wake of the agent: the task's body. */
   async function wake(input: { person: string; reason: "schedule" | "event" | "person" }, run: TaskRun) {
     const { context } = run;
@@ -691,7 +761,19 @@ export function createWork(options: WorkOptions) {
     try {
       // Rules first: the routines decide without a model.
       for (const routine of routines.values()) await runRoutine(routine, context, run.signal);
-      const items = await repository.inbox(workspace, person, INBOX_TAKEN);
+      const queued = await repository.inbox(workspace, person, INBOX_TAKEN);
+      const items: StoredInboxItem[] = [];
+      for (const item of queued) {
+        const source = item.source;
+        if (item.declaredSource || (source.kind === "event" && source.name && declarations.has(source.name))) {
+          if (!await readableSource(context, source)) {
+            await repository.takeInbox(workspace, person, [item.id]);
+            continue;
+          }
+          // Queues from before a product declared its reader can still contain the original event payload.
+          items.push({ ...item, text: clip(JSON.stringify({ type: source.name, subject: source.resource?.id }), EVENT_TEXT) });
+        } else items.push(item);
+      }
       if (!items.length) {
         await resolve(workspace, person, "model");
         await next();
@@ -699,14 +781,17 @@ export function createWork(options: WorkOptions) {
       }
       const asked = items.filter((item) => item.source.kind === "person");
       const minutes = items.filter(item => item.source.kind === "event" && item.source.name === "minutes.summary.ready");
-      const changed = items.filter(item => item.source.kind !== "person" && item.source.name !== "minutes.summary.ready");
+      const highlights = items.filter(item => item.source.kind === "event" && item.source.name === chatNotification);
+      await deliverHighlights(context, highlights, agent, work, input.reason === "person");
+      const changed = items.filter(item => item.source.kind !== "person" && item.source.name !== "minutes.summary.ready" && item.source.name !== chatNotification);
       // Each piece of work is let go once it was dealt with, so that a wake cut short does none of it twice.
       const prompts: { prompt: string; source: WorkSource; items: string[] }[] = asked.map((item) => ({ prompt: item.text, source: item.source, items: [item.id] }));
       for (const item of minutes) {
         run.signal.throwIfAborted();
         const active = await conversation.active(context);
+        const summary = item.source.resource;
+        if (active && summary?.type === "minutes.summary") await minutesReady?.(context, summary.id);
         await repository.atomically(async store => {
-          const summary = item.source.resource;
           if (active && item.recording && summary?.type === "minutes.summary") {
             // The private reader resolves the current revision. Notifications and the queue carry no meeting text.
             await conversation.deliver(store, context, agent, { id: "minutes-" + item.id, at: item.at, kind: "work",
@@ -862,6 +947,7 @@ export function createWork(options: WorkOptions) {
     },
     wake,
     noticeChange: (context: ExecutionContext) => soon(context, "event"),
+    onMinutesReady(handler: NonNullable<typeof minutesReady>) { minutesReady = handler; },
     plan,
     record,
     propose,
@@ -926,21 +1012,37 @@ export function createWork(options: WorkOptions) {
       });
       events?.subscribe({
         name: "copilot.agent-wakes", types: ["*"],
-        wants: (event) => concerned(event).length > 0,
+        wants: (event) => concerned(event, declarations.get(event.type)?.attention?.people).length > 0,
         async handle(event) {
-          for (const person of concerned(event)) {
+          const declared = declarations.get(event.type);
+          for (const person of concerned(event, declared?.attention?.people)) {
             const agent = await agentOf(event.workspace, person);
             if (!agent) continue;
             const context = personContext(event.workspace, person);
             // Nothing waits for an agent that cannot work on its own: off, or no model for it.
             if (!(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
+            if (event.module === "chat" && event.type === chatNotification) {
+              const state = (await repository.work(event.workspace, person))?.chatHighlights;
+              const happened = Date.parse(event.time);
+              if (!state || !Object.values(state.since).some(since => since <= happened)) continue;
+              const notification = (event.data as { notification: string }).notification;
+              const until = windowEnd(happened, state.minutes);
+              await repository.addInbox({ workspace: event.workspace, person, id: "chat:" + notification, at: happened,
+                source: { kind: "event", name: chatNotification, id: notification }, text: String(until) });
+              // A repeated outbox delivery repairs an enqueue failure without making a second wake.
+              await tasks.enqueue(WAKE, { person, reason: "event" }, context, { runAfter: until, priority: "batch", maxAttempts: 24,
+                idempotencyKey: "chat-highlights:" + person + ":" + until });
+              continue;
+            }
             const item: StoredInboxItem = {
               workspace: event.workspace, person, id: event.id, at: Date.parse(event.time) || now(),
               source: { kind: "event", name: event.type, id: event.id, ...(event.subject && event.resourcetype ? { resource: { workspace: event.workspace, type: event.resourcetype, id: event.subject } } : {}) },
               ...(event.module === "minutes" && event.type === "minutes.summary.ready" && typeof (event.data as Values).recording === "string"
                 && { recording: (event.data as { recording: string }).recording }),
-              text: clip(JSON.stringify({ type: event.type, subject: event.subject, data: event.data }), EVENT_TEXT),
+              ...(declared && { declaredSource: true as const }),
+              text: clip(JSON.stringify(declared ? { type: event.type, subject: event.subject } : { type: event.type, subject: event.subject, data: event.data }), EVENT_TEXT),
             };
+            if (declared && !await readableSource(context, item.source)) continue;
             if (await repository.addInbox(item)) await soon(context, "event");
           }
         },

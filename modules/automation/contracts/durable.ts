@@ -1,6 +1,7 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ErrorCode } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { instantSchema } from "@open-workspace/core/localization";
 
 /*
  * Durable runs (F3; EVT-04, FLW-030 to FLW-032; decision 0034, item 4; decision 0036, item 2). What a flow's run
@@ -120,6 +121,12 @@ const text = { type: "string" };
 const time = { type: "number" };
 const person = shape({ id, name: text }, ["id"]);
 const decisionState = { enum: ["pending", "approved", "declined", "expired", "cancelled"] };
+
+export const waitUntilStep = {
+  id: "automation.time.until",
+  input: shape({ at: { ...instantSchema, description: "A UTC date and time, such as 2026-12-04T09:00:00Z, or an instant from a previous step." } }, ["at"]),
+  output: shape({ until: { ...time, description: "The target instant in milliseconds since the Unix epoch." } }, ["until"]),
+} as const;
 
 export const flowDecisionSchema = shape({
   id, run: id, flow: id, name: text, step: text, message: text, approvers: { type: "array", items: person }, requirePerson: { type: "boolean" }, asker: shape({ id, name: text }, ["id", "name"]),

@@ -43,6 +43,8 @@ Read in the Plus test organization at a viewport of 1440×747, light theme, in t
 
 ## The workspace beside Google Sites
 
+The Insert panel offers Drive video with the same picker and spacing as Images. The 500px Publish dialog lists the permitted audience and the reviewed revision of each Drive media file. Each list scrolls after nine lines of text to keep the action buttons reachable.
+
 The workspace's editor takes the measures above and of the day before: the side panel 256px wide with tabs 48px high, Insert's tiles 88×66, pages in rows of 45px with the open one in the primary color, New page as a round 56px button at the foot of the list, theme cards 215×122 with radius 10px, the settings dialog 707px wide with a list of sections 256px wide in rows of 48px, the publish dialog 500px wide. A browser test holds them.
 
 It differs in these places, each on purpose:

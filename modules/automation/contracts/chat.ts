@@ -3,6 +3,7 @@ import { FLOW_PERSONAL_EVENT_METADATA, type FlowDocument } from "./index.ts";
 
 /** Conversation and sender are ordinary CloudEvents data filters. Text and mentions require an authorized message read. */
 export const chatMessageCreated = "chat.message.created";
+export const isReactionEvent = (type: unknown) => type === "chat.reaction.added" || type === "chat.reaction.removed";
 
 export interface ChatMessageFilter {
   contains?: string;

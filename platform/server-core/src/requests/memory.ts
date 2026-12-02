@@ -20,12 +20,13 @@ export function memoryRequests(): RequestRepository {
       const found = [...requests.values()].filter((entry) => entry.workspace === workspace && entry.key === key).sort(newest)[0];
       return found && copy(found);
     },
-    async list({ workspace, ids, asker, deciders, states, before, limit }) {
+    async list({ workspace, ids, asker, deciders, decidedBy, states, before, limit }) {
       return [...requests.values()].filter((entry) => entry.workspace === workspace && (!asker || entry.asker.id === asker)
         && (!ids || ids.includes(entry.id))
+        && (!decidedBy || ((entry.state === "approved" || entry.state === "declined") && entry.decidedBy?.id === decidedBy))
         && (!deciders || (entry.state === "waiting" && decidersNow(entry).some((key) => deciders.includes(key))))
         && (!before || entry.createdAt < before.createdAt || (entry.createdAt === before.createdAt && entry.id.localeCompare(before.id) < 0))
-        && (!states || states.includes(entry.state))).sort(newest).slice(0, limit).map(copy);
+        && (!states || states.includes(entry.state))).sort(decidedBy ? (a, b) => b.decidedAt! - a.decidedAt! || b.id.localeCompare(a.id) : newest).slice(0, limit).map(copy);
     },
     async end(id, end) {
       const found = requests.get(id);

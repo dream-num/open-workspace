@@ -111,6 +111,8 @@ Proves: CL-01 and CL-06 in `apps/api/src/collaboration-nodes.test.ts`, `server/c
 
 ## Every step
 
+The committed Office event scenarios exercise direct SDK and MCP writes, sheet regions after an OT merge, draft isolation, document/slide/chart changes, and replay after an outbox outage on SQLite and PostgreSQL. [Commit projection tests](server/commit-events.test.ts), [SDK and MCP scenarios](../../apps/api/src/agent-review.test.ts), [recovery tests](../../apps/api/src/office-tool-recovery.test.ts).
+
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

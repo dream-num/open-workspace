@@ -359,6 +359,26 @@ export function loopTask(document: FlowDocument, over = "${ [] }"): { name: stri
   return { name, task: { for: { each: "item", in: over, at: "index" }, do: [] } };
 }
 
+export interface ListFilter { list: string; when: string }
+const filterExpression = ({ list, when }: ListFilter) => `\${ (${expressionBody(list)}) | map(select(${expressionBody(when)})) }`;
+
+/** The saved operation is an ordinary set with map/select. Metadata only lets the editor reopen its controls. */
+export function withListFilter(task: FlowTask, { list, when }: ListFilter): FlowTask {
+  return { ...task, set: { items: filterExpression({ list, when }) }, metadata: { ...task.metadata, listFilter: { list, when } } };
+}
+
+export function listFilterOf(task: FlowTask): ListFilter | undefined {
+  const filter = task.metadata?.listFilter as Partial<ListFilter> | undefined;
+  if (!filter || !isExpression(filter.list) || !isExpression(filter.when) || !("set" in task) || Object.keys(task.set).length !== 1) return undefined;
+  const { list, when } = filter;
+  return task.set.items === filterExpression({ list, when }) ? { list, when } : undefined;
+}
+
+export function listFilterTask(document: FlowDocument) {
+  const name = uniqueName(document, "filter");
+  return { name, task: withListFilter({ set: {}, export: exportAs(name) }, { list: "${ [] }", when: "${ true }" }) };
+}
+
 /** A wait for a length of time, an hour unless said (F3). */
 export function waitTask(document: FlowDocument, duration = "PT1H"): { name: string; task: FlowTask } {
   return { name: uniqueName(document, "wait"), task: { wait: duration } };
@@ -490,7 +510,9 @@ export function variablesAt(document: FlowDocument, slot: Slot, functions: (name
         if (shape) found.push(...outputVariables(node.name, shape.title ?? node.name, outputSchemaOf(node.task, shape.output)));
         else found.push({ reference: { variable: "context", path: [node.name] }, label: node.name, schema: {} });
       } else if (node.kind === "set") {
-        found.push({ reference: { variable: "context", path: [node.name] }, label: node.name, schema: { type: "object" } });
+        const filter = listFilterOf(node.task);
+        const schema = filter ? { type: "object", properties: { items: schemaOfValue(filter.list, found) ?? { type: "array" } } } : { type: "object" };
+        found.push(...outputVariables(node.name, node.name, schema));
       }
     }
     return sequence === slot.sequence;

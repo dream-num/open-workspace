@@ -292,6 +292,17 @@ export function eventCapabilities(options: {
     const around = roughly(recurrenceId);
     return expandSeries(time, series, { from: instant(around - SLACK), to: instant(around + SLACK), viewerZone: "UTC" }).find((occurrence) => occurrence.recurrenceId === recurrenceId)?.time ?? series.time;
   }
+  const reviewTime = ({ kind, start, end, ...rest }: EventTime) => ({ kind, start, end, ...("timeZone" in rest ? { timeZone: rest.timeZone } : {}) });
+  async function reviewCalendar(context: ExecutionContext, id: string) {
+    const { calendar } = await access.require(context, id, "write");
+    return { id: calendar.id, name: calendar.name };
+  }
+  async function reviewSchedule(input: Record<string, unknown>, record: EventRecord, context: ExecutionContext) {
+    const current = input.scope && input.scope !== "all" && typeof input.recurrenceId === "string"
+      ? occurrenceTime(record.series, input.recurrenceId) : record.series.time;
+    return { ...await reviewCalendar(context, typeof input.calendar === "string" ? input.calendar : record.calendar),
+      title: typeof input.title === "string" ? input.title : record.title, previous: reviewTime(current) };
+  }
   /**
    * What of single occurrences a record keeps once its series' times change: guests and answers of one occurrence are
    * named by its old start, so they are dropped and said so, never moved silently. `keep` says which stay.
@@ -559,7 +570,9 @@ export function eventCapabilities(options: {
       return eventView(context, record, reach);
     }),
     inviting(capability<EventInput & { time: TimeInput }>(ops.createEvent, (input, context) => createEvent(input, context)), async (input, context) => ({
-      shown: { guests: [...new Set((input.attendees as string[] | undefined) ?? [])].sort() },
+      shown: { guests: [...new Set((input.attendees as string[] | undefined) ?? [])].sort(),
+        calendar: { ...await reviewCalendar(context, String(input.calendar ?? primaryId(context.actor.id))), title: String(input.title ?? ""),
+          proposed: reviewTime(eventTime(input.time as TimeInput, context).time) } },
       bound: { calendar: input.calendar ?? primaryId(context.actor.id), time: input.time ?? null, recurrence: input.recurrence ?? null },
     })),
     inviting(capability<EventInput & { event: string; expectedVersion: number; scope?: "all" | "this" | "following"; recurrenceId?: string }>(ops.updateEvent, async (input, context) => {
@@ -690,7 +703,8 @@ export function eventCapabilities(options: {
       // A change of time tells the event's guests as they are now, not as the input names them.
       const { record } = await writable(context, String(input.event));
       return {
-        shown: { guests: input.attendees ? [...new Set(input.attendees as string[])].sort() : guestsOf(record), targetVersion: `${record.version}` },
+        shown: { guests: input.attendees ? [...new Set(input.attendees as string[])].sort() : guestsOf(record), targetVersion: `${record.version}`,
+          calendar: { ...await reviewSchedule(input, record, context), ...(input.time ? { proposed: reviewTime(eventTime(input.time as TimeInput, context).time) } : {}) } },
         bound: { scope: input.scope ?? "all", recurrenceId: input.recurrenceId ?? null, before: guestsOf(record) },
       };
     }),
@@ -740,7 +754,8 @@ export function eventCapabilities(options: {
     }), async (input, context) => {
       // Whoever is told of the cancellation: the event's guests as they are now.
       const { record } = await writable(context, String(input.event));
-      return { shown: { guests: guestsOf(record), targetVersion: `${record.version}` }, bound: { scope: input.scope ?? "all", recurrenceId: input.recurrenceId ?? null } };
+      return { shown: { guests: guestsOf(record), targetVersion: `${record.version}`, calendar: await reviewSchedule(input, record, context) },
+        bound: { scope: input.scope ?? "all", recurrenceId: input.recurrenceId ?? null } };
     }),
     capability<{ event?: string; recurrenceId?: string; response?: EventResponse; ics?: string }>(ops.respond, async (input, context) => {
       let id = input.event, response = input.response, rid: string | undefined;

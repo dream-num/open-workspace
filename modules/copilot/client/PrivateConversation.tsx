@@ -5,15 +5,16 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Mic, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { VoiceState } from "@open-workspace/core/voice";
-import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, secretarySourceChanges, type AgentConversation } from "@open-workspace/copilot-contracts";
+import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, meetingPreviewSourceChanges, secretarySourceChanges, type AgentConversation } from "@open-workspace/copilot-contracts";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import AgentCallSettings from "./AgentCallSettings";
+import { HighlightSettings } from "./ChatHighlights";
 import { Conversation } from "./Conversation";
 import { AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
 import { usePrivateThread } from "./private-thread";
 
-const sourceEvents = ["minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed", "todos.item.changed", "todos.item.assigned", "todos.item.completed", "todos.item.deleted", "todos.item.dismissed", "todos.list.deleted", ...secretarySourceChanges];
+const sourceEvents = [...meetingPreviewSourceChanges, "minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed", "todos.item.changed", "todos.item.assigned", "todos.item.completed", "todos.item.deleted", "todos.item.dismissed", "todos.list.deleted", ...secretarySourceChanges];
 
 function Recorder({ session, generation, sent }: { session: string; generation?: number; sent(): Promise<void> }) {
   const t = useT();
@@ -82,7 +83,7 @@ export default function PrivateConversation() {
     if (event.type === copilotSessionRemoved && event.subject !== conversation?.session) return;
     void load();
   }, () => void load());
-  const showsSource = conversation?.notices.some(notice => notice.minutes || notice.todo || notice.followup || notice.report) ?? false;
+  const showsSource = conversation?.notices.some(notice => notice.preparation || notice.minutes || notice.todo || notice.followup || notice.report || notice.highlight) ?? false;
   useLiveEvents(showsSource ? sourceEvents : [], () => void load());
   useEffect(() => {
     if (!showsSource) return;
@@ -101,13 +102,13 @@ export default function PrivateConversation() {
   const name = agent?.name ?? t("copilot.agent.title");
   return <section className="cp-agent-thread" aria-label={name}>
     <header className="cp-agent-heading"><AgentMark store={thread.store} size={32}/><h1>{name}</h1>
-      {conversation && <><AgentCallSettings/>{(thread.hasTurns || conversation.notices.length > 0) && <DeleteHistory onRemove={async () => {
+      {conversation && <>{conversation.highlightPreferences && <HighlightSettings key={conversation.highlightPreferences.version} preferences={conversation.highlightPreferences}/>}<AgentCallSettings/>{(thread.hasTurns || conversation.notices.length > 0) && <DeleteHistory onRemove={async () => {
         await thread.store.remove(conversation.session);
         await load();
       }}/>}</>}
     </header>
     {conversation && thread.ready ? <Conversation key={conversation.session} wide privateThread={{
-      store: thread.store, notices: conversation.notices, recorder: <Recorder key={conversation.generation ?? 0} session={conversation.session} generation={conversation.generation} sent={() => thread.store.open(conversation.session)}/>,
+      store: thread.store, notices: conversation.notices, refresh: load, recorder: <Recorder key={conversation.generation ?? 0} session={conversation.session} generation={conversation.generation} sent={() => thread.store.open(conversation.session)}/>,
     }}/> : failure ? <p role="alert">{failure} <button type="button" onClick={() => void (conversation ? thread.load() : load())}>{t("workspace.tryAgain")}</button></p>
       : <p role="status">{t("copilot.loading")}</p>}
   </section>;

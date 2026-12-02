@@ -1,0 +1,89 @@
+import { createHash } from "node:crypto";
+import type { IWorkbookData } from "@univerjs/core";
+import { parseProtocolChangeset } from "@univerjs-pro/collaboration";
+import type { ChangesetRecord, CommitChangesetMiddlewareContext, UniverCollabService, UnitLoadDataWithBlocks } from "@univerjs-pro/collaboration-service";
+import type { IWorktreeDatabaseAdapter, UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
+import { UniverType } from "@univerjs/protocol";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import type { Events } from "@open-workspace/server-core/events";
+import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import { commitNotices, hasCommitEvent } from "./commit-events.ts";
+import { officeEvents } from "./tools/events.ts";
+
+interface Intent {
+  file: string; draft?: string; revision: number; submission: string;
+  actor: Pick<ExecutionContext, "workspace" | "actor" | "channel" | "requestId" | "correlationId" | "causationId">;
+}
+const digest = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const submission = (record: ChangesetRecord) => digest([record.userID, record.memberID, record.sid, record.reqId,
+  ...(record.sid === undefined || record.reqId === undefined ? [record.createTime, record.mutations] : [])]);
+
+/** A durable intent precedes the SDK's CAS. Only its winner's stored changeset is delivered, even after a restart. */
+export function registerCommitDelivery(service: UniverCollabService, worktrees: UniverCollabWorktreeService,
+  drafts: IWorktreeDatabaseAdapter, dataOf: (type: UniverType, data: UnitLoadDataWithBlocks) => Promise<unknown>,
+  events: Events, tasks: Tasks, log: (error: unknown) => void) {
+  const kind = "office.commit.deliver";
+  const database = { userID: "workspace", customData: {}, request: {} };
+  const queued = new WeakMap<object, string>();
+  tasks.define({
+    kind, queue: "events", maxAttempts: 100,
+    description: "Reads a committed Office revision and delivers its content-free events.",
+    async run(intent: Intent, { task }) {
+      const { file, draft, revision, actor } = intent;
+      const slice = { from: revision - 1, to: revision };
+      const records = draft ? await drafts.getDraftChangesets(database, draft, file, slice) : await service.dbAdapter.getChangesets(database, file, slice);
+      const record = records?.find((entry) => entry.revision === revision);
+      if (!record) {
+        // A crash before the SDK accepts an edit leaves a harmless, expiring intent.
+        if (Date.now() - task.createdAt < 24 * 60 * 60_000) throw new RetryLater("Waiting for an Office revision to commit.", 15 * 60_000);
+        return;
+      }
+      if (submission(record) !== intent.submission) return;
+      const load = (revision: number) => service.getUnitLoadDataWithBlocks({ unitID: file, type: UniverType.UNIVER_SHEET, revision },
+        { userID: database.userID, customData: { trusted: true } });
+      let current: UnitLoadDataWithBlocks | undefined;
+      async function workbook(at: number) {
+        current ??= await load(revision);
+        let source = current;
+        if (source.targetRevision !== revision) throw new Error(`The requested sheet revision ${revision} is unavailable.`);
+        if (at !== revision) {
+          // Reuse the same snapshot and blocks when the SDK has both revisions in one load.
+          source = source.snapshot.rev <= at ? { ...source, targetRevision: at, changesets: source.changesets.filter((entry) => entry.revision <= at) } : await load(at);
+          if (source.targetRevision !== at) throw new Error(`The requested sheet revision ${at} is unavailable.`);
+        }
+        return await dataOf(UniverType.UNIVER_SHEET, source) as IWorkbookData;
+      }
+      const notices = draft ? [{ type: officeEvents.draftUpdated.type, key: [draft], data: { id: draft, file, revision } }]
+        : await commitNotices(file, revision, parseProtocolChangeset(record).mutations, workbook);
+      for (const notice of notices) {
+        const id = digest([actor.workspace, file, revision, notice.type, ...notice.key ?? []]);
+        await events.publish({ ...actor, scopes: [] }, notice.type, notice.data, { subject: file, id });
+      }
+    },
+  });
+
+  async function prepare(ctx: Pick<CommitChangesetMiddlewareContext, "customData" | "unit" | "changeset" | "request">, draft?: string) {
+    if (!draft && !hasCommitEvent(ctx.changeset.mutations)) return;
+    const caller = ctx.customData.context as ExecutionContext | undefined;
+    if (!caller || !events.definitions().some((event) => event.type === officeEvents.rangeEdited.type)) return;
+    const { workspace, actor, channel, requestId, causationId, correlationId } = caller;
+    const { unitID: file, revision } = ctx.changeset;
+    // A worktree unit's SDK metadata belongs to its branch; its workspace comes from the Drive-backed trunk.
+    const unit = draft ? await service.dbAdapter.getUnit(database, file) : ctx.unit;
+    if (unit?.metadata.file !== true || unit.metadata.workspace !== workspace) return;
+    const intent: Intent = { file, revision, submission: submission(ctx.changeset), ...(draft ? { draft } : {}),
+      actor: { workspace, actor, channel, requestId, causationId, correlationId } };
+    const task = await tasks.enqueue(kind, intent, { workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: [], requestId },
+      { priority: "batch", runAfter: Date.now() + 2_000 });
+    queued.set(ctx.request, task.id);
+  }
+
+  const committed = ({ request }: { request: object; changeset: ChangesetRecord }) => {
+    const id = queued.get(request);
+    if (id) void tasks.wake(id).catch(log);
+  };
+  service.use("commitChangeset", async (ctx, next) => { await prepare(ctx); await next(); });
+  worktrees.use("commitChangeset", async (ctx, next) => { await prepare(ctx, ctx.request.worktreeID); await next(); });
+  service.on("changesetCommitted", committed);
+  worktrees.on("changesetCommitted", committed);
+}

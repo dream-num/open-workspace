@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
 import {
-  checkIfTask, exportAs, insertTask, listenTask, loopTask, tryTask, waitTask, moveTask, readFlow, removeTask, requiresOrganizationReview, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
+  checkIfTask, exportAs, insertTask, listFilterTask, listenTask, loopTask, tryTask, waitTask, moveTask, readFlow, removeTask, requiresOrganizationReview, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
 } from "@open-workspace/automation-contracts/tree";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
-import { decisionSteps } from "@open-workspace/automation-contracts/durable";
+import { decisionSteps, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { useSession } from "@open-workspace/client-core/account";
 import { administers } from "@open-workspace/core/organization";
@@ -15,7 +15,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Sparkles, Trash2, X, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useLoaded, usePolling } from "./api";
-import { appOfModule, Chart, STARTER, stepName, stepTitle } from "./Chart";
+import { appOfModule, Chart, STARTER, stepName } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
 import { OrganizationApprovals } from "./OrganizationApprovals";
 import { StepPanel } from "./StepPanel";
@@ -133,6 +133,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const choose = (choice: Choice) => {
     if (!adding) return;
     if (choice.kind === "wait") return insert(adding, [waitTask(definition)]);
+    if (choice.kind === "filter") return insert(adding, [listFilterTask(definition)]);
     if (choice.kind === "listen") return insert(adding, [listenTask(definition, "")]);
     if (choice.kind === "try") return insert(adding, [tryTask(definition)]);
     if (choice.kind === "call") return insert(adding, [callTask(choice.fn, choice.fn.id.split(".").slice(1).join(" "))]);
@@ -290,7 +291,7 @@ function Versions({ id, flow, revision, locale }: { id: string; flow: FlowView; 
 }
 
 /** What a + point adds: a step of a module, or one of the engine's own. */
-type Choice = { kind: "call"; fn: FlowFunction } | { kind: "checkIf" } | { kind: "loop" } | { kind: "wait" } | { kind: "listen" } | { kind: "try" };
+type Choice = { kind: "call"; fn: FlowFunction } | { kind: "checkIf" | "loop" | "filter" | "wait" | "listen" | "try" };
 
 /** Chooses what is added at a + point: a Check if, a loop, a wait, a failure path, an approval, or any step a module offers to flows. */
 function AddStep({ functions, onClose, onChoose }: {
@@ -307,7 +308,8 @@ function AddStep({ functions, onClose, onChoose }: {
   const ai = functions.filter((fn) => isAiStep(fn.id) && fn.availability.state !== "not_enabled" && matches(`${stepName(fn.name, t)} ${t(`flows.ai.${fn.id.slice(AI_STEP_PREFIX.length)}Line`)} ${fn.id}`));
   // Asking for approval is the engine's own step, offered beside Check if and the loop (F3).
   const approval = functions.find((fn) => fn.id === decisionSteps.ask.id);
-  const others = functions.filter((fn) => !isAiStep(fn.id) && fn.id !== decisionSteps.ask.id && matches(`${fn.id} ${fn.description} ${stepTitle(fn.name)}`));
+  const until = functions.find((fn) => fn.id === waitUntilStep.id);
+  const others = functions.filter((fn) => !isAiStep(fn.id) && fn.id !== decisionSteps.ask.id && (words || fn.id !== waitUntilStep.id) && matches(`${fn.id} ${fn.description} ${stepName(fn.name, t)}`));
   const modules = [...new Set(others.map((fn) => fn.id.split(".")[0]))];
   const option = (fn: FlowFunction, label: string, line = fn.description.split(". ")[0], icon?: ReactNode) => <button key={fn.name} type="button" className="fl-option" disabled={fn.availability.state !== "ready"}
     title={fn.availability.state !== "ready" ? fn.availability.reason : fn.description} onClick={() => onChoose({ kind: "call", fn })}>
@@ -325,8 +327,10 @@ function AddStep({ functions, onClose, onChoose }: {
         <h3>{t("flows.add.logic")}</h3>
         <button type="button" className="fl-option" onClick={() => onChoose({ kind: "checkIf" })}><span className="fl-option-title"><GitBranch size={18}/>{t("flows.step.checkIf")}</span><span className="fl-option-line">{t("flows.add.checkIfLine")}</span></button>
         <button type="button" className="fl-option" onClick={() => onChoose({ kind: "loop" })}><span className="fl-option-title"><Repeat size={18}/>{t("flows.step.forEach")}</span><span className="fl-option-line">{t("flows.add.loopLine")}</span></button>
+        <button type="button" className="fl-option" onClick={() => onChoose({ kind: "filter" })}><span className="fl-option-title"><GitBranch size={18}/>{t("flows.step.filter")}</span><span className="fl-option-line">{t("flows.add.filterLine")}</span></button>
         {approval && option(approval, t("flows.step.ask"), t("flows.add.askLine"), <Hand size={18}/>)}
         <button type="button" className="fl-option" onClick={() => onChoose({ kind: "wait" })}><span className="fl-option-title"><Clock3 size={18}/>{t("flows.step.wait")}</span><span className="fl-option-line">{t("flows.add.waitLine")}</span></button>
+        {until && option(until, t("flows.step.waitUntil"), t("flows.add.waitUntilLine"), <Clock3 size={18}/>)}
         <button type="button" className="fl-option" onClick={() => onChoose({ kind: "listen" })}><span className="fl-option-title"><Bell size={18}/>{t("flows.step.listen")}</span><span className="fl-option-line">{t("flows.add.listenLine")}</span></button>
         <button type="button" className="fl-option" onClick={() => onChoose({ kind: "try" })}><span className="fl-option-title"><ShieldCheck size={18}/>{t("flows.step.try")}</span><span className="fl-option-line">{t("flows.add.tryLine")}</span></button>
       </section>}

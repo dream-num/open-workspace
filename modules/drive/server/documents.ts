@@ -12,7 +12,7 @@ import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
 
 /** Publishes what a change did, in its transaction (index.ts). */
-export type Announce = (caller: Caller, type: string, data: Record<string, unknown>, subject: string) => Promise<void>;
+export type Announce = (caller: Caller, type: string, data: Record<string, unknown>, subject: string, folder?: string | null) => Promise<void>;
 
 /** Where an upload's bytes are kept, and the largest upload the caller's organization takes, in bytes (index.ts). */
 export interface UploadBytes {
@@ -172,7 +172,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const { owner, ownerName: _name, ...entry } = file;
       await store.put(workspace, owner, { ...entry, preview: content.preview || entry.preview, savedAt: now, modifiedAt: now });
       await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
-      await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id);
+      await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id, entry.parentId);
     }),
     save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
@@ -182,7 +182,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         const entry = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);
         await store.put(workspace, user, entry);
         await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
-        await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
+        await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
         await onSaved?.(entry);
         return entry;
       });

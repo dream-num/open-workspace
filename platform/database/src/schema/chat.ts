@@ -454,12 +454,13 @@ export const chatStatements: ChatStatements = {
     }
     return (yield q(`DELETE FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)}) RETURNING *`, workspace, ...ids)).map(messageRow);
   },
-  *timeline(workspace, conversation, { thread, from, before, after, limit, order }) {
+  *timeline(workspace, conversation, { thread, from, before, after, author, limit, order }) {
     // Seek to the tighter lower bound. Giving SQLite both can make it scan from the
     // member's first visible position even when the client is catching up near the tail.
     const seekAfter = after !== undefined && after >= from;
     const where = ["workspace_id = ?", "conversation_id = ?", "thread_id = ?", seekAfter ? "position > ?" : "position >= ?"];
     const values: unknown[] = [workspace, conversation, thread, seekAfter ? after : from];
+    if (author !== undefined) { where.push("sender = ? AND app IS NULL AND notice IS NULL AND removed_at IS NULL"); values.push(author); }
     if (before !== undefined) { where.push("position < ?"); values.push(before); }
     return (yield q(`SELECT * FROM chat_messages WHERE ${where.join(" AND ")} ORDER BY position ${order === "asc" ? "ASC" : "DESC"} LIMIT ?`, ...values, limit)).map(messageRow);
   },
@@ -544,6 +545,29 @@ export const chatStatements: ChatStatements = {
       WHERE f.workspace_id = ? AND f.user_id = ? AND f.following = 1 AND cm.state = 'active'
       ORDER BY COALESCE((SELECT MAX(m.position) FROM chat_messages m WHERE m.workspace_id = f.workspace_id AND m.conversation_id = f.conversation_id AND m.thread_id = f.thread_id), 0) DESC,
         f.conversation_id, f.thread_id LIMIT ?`, workspace, user, limit)).map(followRow);
+  },
+  *awaitingReply(workspace, user, conversation, limit) {
+    const root = "COALESCE(NULLIF(m.thread_id, ''), m.id)";
+    // Rank messages still awaiting this member, then return a single readable root per thread (one pending main DM).
+    const rows = yield q(`WITH pending AS (
+      SELECT m.conversation_id, m.id AS source, ${root} AS root, m.position,
+        ROW_NUMBER() OVER (PARTITION BY m.conversation_id, CASE WHEN c.kind='direct' AND m.thread_id='' THEN '' ELSE ${root} END ORDER BY m.position DESC) AS rank
+      FROM chat_members cm
+      JOIN chat_conversations c ON c.workspace_id=cm.workspace_id AND c.id=cm.conversation_id
+      JOIN chat_messages m ON m.workspace_id=cm.workspace_id AND m.conversation_id=cm.conversation_id
+      JOIN chat_messages r ON r.workspace_id=m.workspace_id AND r.id=${root}
+      WHERE cm.workspace_id=? AND cm.user_id=? AND cm.state='active' AND cm.muted=0 AND cm.notify<>'none'
+        AND c.deleted_at IS NULL AND COALESCE(c.encrypted,0)=0 AND m.position>=cm.first_position AND r.position>=cm.first_position
+        AND r.removed_at IS NULL AND m.sender<>cm.user_id AND m.app IS NULL AND m.notice IS NULL AND m.removed_at IS NULL
+        ${conversation ? "AND m.conversation_id=?" : ""}
+        AND (c.kind='direct' OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id=m.workspace_id AND x.message_id=m.id AND x.user_id=cm.user_id)
+          OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.workspace_id=m.workspace_id AND f.conversation_id=m.conversation_id AND f.user_id=cm.user_id AND f.thread_id=m.thread_id AND f.following=1))
+        AND NOT EXISTS (SELECT 1 FROM chat_messages a WHERE a.workspace_id=m.workspace_id AND a.conversation_id=m.conversation_id
+          AND a.sender=cm.user_id AND a.app IS NULL AND a.notice IS NULL AND a.removed_at IS NULL AND a.position>m.position
+          AND (a.thread_id=${root} OR (c.kind='direct' AND m.thread_id='' AND a.thread_id='')))
+    ) SELECT conversation_id, source, root FROM pending WHERE rank=1 ORDER BY position DESC LIMIT ?`,
+      workspace, user, ...(conversation ? [conversation] : []), limit);
+    return rows.map(row => ({ conversation: String(row.conversation_id), source: String(row.source), root: String(row.root) }));
   },
   *mentioning(workspace, user, { before, limit }) {
     return (yield q(`SELECT m.* FROM chat_messages m JOIN chat_members cm ON cm.workspace_id = m.workspace_id AND cm.conversation_id = m.conversation_id AND cm.user_id = ?

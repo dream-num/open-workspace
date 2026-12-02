@@ -1,5 +1,9 @@
 import { organizationGoalAddressed } from "@open-workspace/core/mention";
+import { isReactionEvent } from "@open-workspace/automation-contracts/chat";
+import { isFolderItemEvent } from "@open-workspace/core/files";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
+import { isOfficeSource } from "@open-workspace/automation-contracts/sheet-ranges";
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -56,7 +60,7 @@ export function stepInput(input: unknown, event: EventEnvelope | undefined, scop
 export const matches = (flow: Flow, event: EventEnvelope) => Object.entries(flow.starter.where ?? {})
   .every(([field, value]) => (event.data as Record<string, unknown> | undefined)?.[field] === value);
 
-const specializedStarter = (type: string) => type === organizationGoalAddressed || personalMentionEvent(type);
+const specializedStarter = (type: string) => type === organizationGoalAddressed || personalMentionEvent(type) || isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type) || type === calendarOccurrenceDue.type;
 
 export function startEngine(options: { repository: AutomationRepository; events: Events; tasks: Tasks; registry: CapabilityRegistry; blocked(workspace: string): Promise<readonly string[]>; migrated?(event: EventEnvelope): Promise<void>; now?: () => number }) {
   const { repository, events, tasks, registry } = options;
@@ -113,7 +117,7 @@ export function startEngine(options: { repository: AutomationRepository; events:
 
   /** Checks a flow against the registry before it is kept: its starter is a declared event, its steps capabilities automation may call. */
   function checked(flow: Flow) {
-    if (specializedStarter(flow.starter.event)) throw new WorkspaceError("invalid_input", "Choose the appropriate Chat starter in a document Flow.");
+    if (specializedStarter(flow.starter.event)) throw new WorkspaceError("invalid_input", "Choose this resource's scoped starter in a document Flow.");
     if (!events.definitions().some((definition) => definition.type === flow.starter.event)) {
       throw new WorkspaceError("invalid_input", `${flow.starter.event} is not an event of this workspace. workspace.module.list names the events each module publishes.`);
     }

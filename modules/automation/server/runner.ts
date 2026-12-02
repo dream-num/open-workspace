@@ -1,14 +1,23 @@
 import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
-import { chatStarter, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
+import { chatStarter, isReactionEvent, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
+import { calendarOffsetOf } from "@open-workspace/automation-contracts/calendar";
+import { readableReaction } from "./chat-starter.ts";
+import { isFolderItemEvent } from "@open-workspace/core/files";
+import type { Documents } from "@open-workspace/server-core/documents";
+import { folderSubscriptions } from "./folder-items.ts";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
+import { currentDeadline } from "./calendar-offsets.ts";
 import { startsOnTable } from "@open-workspace/automation-contracts/tables";
+import { isOfficeSource, isSheetRangeEvent, matchesSheet, sheetWatch, type SheetChange } from "@open-workspace/automation-contracts/sheet-ranges";
+import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -18,6 +27,7 @@ import { requestPage, type RequestRef } from "@open-workspace/core/request";
 import { askFirst, askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import { organizationTaskReviewReason } from "@open-workspace/server-core/service-accounts";
 import { filled, stepInput } from "./engine.ts";
 import { addDuration } from "./durations.ts";
 import type { AutomationRepository, DocumentFlow, DocumentRun, RunActor, RunWait, StepRecord } from "./repository.ts";
@@ -150,6 +160,7 @@ type Flow = { kind: "next" } | { kind: "exit" } | { kind: "end" } | { kind: "got
 const entryOf = (entry: Record<string, FlowTask>): [string, FlowTask] => { const [name] = Object.keys(entry); return [name, entry[name]]; };
 
 export interface RunnerOptions {
+  documents?: Pick<Documents, "find">;
   repository: AutomationRepository;
   events: Events;
   tasks: Tasks;
@@ -185,6 +196,14 @@ export function startRunner(options: RunnerOptions) {
   const now = options.now ?? Date.now;
   const time = options.time ?? createTimeService({ clock: { now: () => instant(now()) } });
   const DAY_LIMIT = 30;
+  const sheets = sheetSubscriptions(registry);
+  const folders = folderSubscriptions(options.documents);
+  const scopedSource = (type: string) => isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type);
+  const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => {
+    if (isReactionEvent(event.type)) return readableReaction(registry, context, event);
+    if (isFolderItemEvent(event.type)) return folders.readable(context, event);
+    return !isOfficeSource(event.type) || sheets.readable(context, event);
+  };
 
   /** The context a run's work is asked for in: as whom it runs. */
   const runContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext => ({
@@ -332,6 +351,22 @@ export function startRunner(options: RunnerOptions) {
     return added ? made : (await repository.waitOf(run.id, key))!;
   }
 
+  /** Keep the first deadline across retries, including when the step's input depends on the clock. */
+  async function timeWait(run: DocumentRun, key: string, deadline: () => Promise<number> | number) {
+    let held = await repository.waitOf(run.id, key);
+    if (!held) held = await hold(run, key, { kind: "time", until: await deadline() });
+    if (held.state === "pending" && now() >= held.until) {
+      await repository.settleWait(held.id, "received", now());
+      held = (await repository.waitOf(run.id, key))!;
+    }
+    const { until, createdAt } = held;
+    const awaiting: EngineAwait | undefined = held.state !== "pending" ? undefined : {
+      for: "time", until, reason: `Waiting until ${new Date(until).toISOString()}.`,
+      came: async () => now() >= until || (await repository.waitOf(run.id, key))?.state !== "pending",
+    };
+    return { until, createdAt, awaiting };
+  }
+
   /** The zone a wait's days are counted in: the flow's schedule's, fixed when it was turned on, or the one its document names; else UTC. */
   async function zoneOf(run: DocumentRun, definition: FlowDocument) {
     const flow = run.mode === "live" ? await repository.documentFlow(run.workspace, run.flow) : undefined;
@@ -385,8 +420,13 @@ export function startRunner(options: RunnerOptions) {
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
       const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
-      const flowStep = { file: run.flow, ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
+      const occurrence = run.mode === "live" && run.event?.startsWith("schedule:") ? (run.input as { schedule?: { at?: string } } | undefined)?.schedule?.at : undefined;
+      const flowStep = { file: run.flow, ...(occurrence && { scheduled: { revision: run.revision, at: occurrence } }), ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
+      const offset = trigger?.type === calendarOccurrenceDue.type ? calendarOffsetOf(definition) : undefined;
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
+      const scopedSources = trigger && scopedSource(trigger.type) ? [trigger]
+        : startsOnAgent(definition) && run.event?.startsWith("judgment:") && Array.isArray(workflowInput)
+        ? (workflowInput as EventEnvelope[]).filter(event => scopedSource(event?.type)) : [];
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
@@ -436,11 +476,19 @@ export function startRunner(options: RunnerOptions) {
                 await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
               throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
           }
-          if (personalEvent) {
+          if (personalEvent || offset || (trigger && (isSheetRangeEvent(trigger.type) || isFolderItemEvent(trigger.type) || isReactionEvent(trigger.type)))) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
             }
+          }
+          for (const source of scopedSources) {
+            if (!await readableEvent(runContext(run), source)) throw new Stop("failed", fail("forbidden", "The source item is no longer available to this flow."));
+          }
+          if (offset && trigger) {
+            const data = trigger.data as { event: string; recurrenceId: string; at: string };
+            if (!await currentDeadline(registry, runContext(run), offset, { ...data, at: Date.parse(data.at) }))
+              throw new Stop("failed", fail("forbidden", "The meeting was moved, cancelled or is no longer available to this flow."));
           }
           if (trigger && (trigger.type === ownMentionReceived || chatStarter(definition)?.slackPair) &&
               !await options.acceptsChat?.(runContext(run), definition, trigger))
@@ -561,24 +609,18 @@ export function startRunner(options: RunnerOptions) {
       async function waitFor(name: string, task: FlowTask & { wait: unknown }, pointer: string, key: string, iteration: number[]): Promise<Flow> {
         const known = recorded.get(key);
         if (known?.state === "done") return { kind: "next" };
-        let held = await repository.waitOf(run.id, key);
-        if (!held) {
+        const { until, createdAt, awaiting } = await timeWait(run, key, () => {
           const parts = durationParts(task.wait);
           if (!parts) throw new Stop("failed", fail("invalid_input", `${name} does not say how long to wait: give an ISO 8601 duration such as PT1H, or days, hours, minutes and seconds.`));
           const from = now();
           const until = addDuration(time, from, parts, zone);
           const refused = tooLong(name, until - from);
           if (refused) throw refused;
-          held = await hold(run, key, { kind: "time", until });
-        }
-        if (held.state === "pending" && now() >= held.until) {
-          await repository.settleWait(held.id, "received", now());
-          held = (await repository.waitOf(run.id, key))!;
-        }
-        if (held.state !== "pending") { await done(name, pointer, key, iteration, { until: held.until }); return { kind: "next" }; }
-        const until = held.until;
-        return waiting(name, pointer, key, iteration, { for: "time", until, reason: `Waiting until ${new Date(until).toISOString()}.`,
-          came: async () => now() >= until || (await repository.waitOf(run.id, key))?.state !== "pending" }, held.createdAt);
+          return until;
+        });
+        if (awaiting) return waiting(name, pointer, key, iteration, awaiting, createdAt);
+        await done(name, pointer, key, iteration, { until });
+        return { kind: "next" };
       }
 
       /**
@@ -588,7 +630,12 @@ export function startRunner(options: RunnerOptions) {
        */
       async function listenFor(name: string, task: FlowTask & { listen: { to: { one: { with: Record<string, unknown> } } } }, pointer: string, key: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
         const known = recorded.get(key);
-        if (known?.state === "done") { exported(task, known.output, variables); return { kind: "next" }; }
+        if (known?.state === "done") {
+          const event = Array.isArray(known.output) ? known.output[0] as EventEnvelope | undefined : undefined;
+          if (event && !await readableEvent(runContext(run), event)) throw new Stop("failed", fail("forbidden", "The source item is no longer available."));
+          exported(task, known.output, variables);
+          return { kind: "next" };
+        }
         let held = await repository.waitOf(run.id, key);
         const filter = task.listen?.to?.one?.with ?? {};
         const type = typeof filter.type === "string" ? filter.type : undefined;
@@ -608,6 +655,7 @@ export function startRunner(options: RunnerOptions) {
           held = (await repository.waitOf(run.id, key))!;
         }
         if (held.state === "received") {
+          if (!await readableEvent(runContext(run), held.body as EventEnvelope)) throw new Stop("failed", fail("forbidden", "The source item is no longer available."));
           const output = [held.body];
           await done(name, pointer, key, iteration, output);
           exported(task, output, variables);
@@ -736,7 +784,7 @@ export function startRunner(options: RunnerOptions) {
             if (organizationAction && !run.reviewActivation && (await repository.documentFlow(run.workspace, run.flow))?.service?.reviewActivation)
               throw new WorkspaceError("forbidden", "This service task now requires organization review. Start a new run.");
             const consequential = run.reviewActivation && organizationAction;
-            const authorized = consequential ? askFirst(once, "A human reviewer must approve this organization task.") : once;
+            const authorized = consequential ? askFirst(once, organizationTaskReviewReason) : once;
             output = await registry.execute(parsed.id, input, { ...authorized, ...(preview ? { preview: true as const } : {}) });
           }
           await record({ ...base, state: "done", attempt, startedAt: started, durationMs: now() - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });
@@ -803,6 +851,7 @@ export function startRunner(options: RunnerOptions) {
 
   /** Hands an event to the flows kept as files it starts, as their owners (EVT-06: loops and pace are stopped). */
   async function starting(event: EventEnvelope, migratedOnly = false, ruleFlow?: string) {
+    if (event.type === calendarOccurrenceDue.type) return;
     // The ordered Chat cursor alone offers a converted rule's event to its specific, persisted Flow.
     if (event.type === chatPlatformEvents.mention.type) return;
     if (event.type === "chat.forwardrule.message" && (!ruleFlow || (event.data as { flow?: string }).flow !== ruleFlow)) return;
@@ -818,9 +867,14 @@ export function startRunner(options: RunnerOptions) {
       const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       const personal = needsPersonalActivation(revision.definition);
+      const sheet = sheetWatch(revision.definition);
+      const afterActivation = personal || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type);
       if (personal) {
         if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
           || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;
+      }
+      if (afterActivation) {
+        if (!flow.personalActivation) continue;
         position ??= await events.position(event.workspace, event.id);
         if (!position || BigInt(position) <= BigInt(flow.personalActivation)) continue;
       }
@@ -828,6 +882,11 @@ export function startRunner(options: RunnerOptions) {
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
       if (startsOnAgent(revision.definition)) continue;
+      if (scopedSource(event.type)) {
+        if (sheet && !matchesSheet(sheet, event.data as SheetChange)) continue;
+        const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
+        if (!await readableEvent(reader, event)) continue;
+      }
       if (event.type === "chat.message.created" || event.type === "chat.forwardrule.message" || event.type === ownMentionReceived) {
         if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;
         const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
@@ -852,17 +911,18 @@ export function startRunner(options: RunnerOptions) {
         : (event.type === "minutes.summary.ready" || event.type === "minutes.actions.available") && data.summary && Number.isSafeInteger(data.revision) ? [data.summary, data.revision] : undefined);
       const runId = addressed ? goalRunId(flow.workspace, flow.id, flow.enabledBy.id, addressed.receipt) : occurrence
         ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, flow.enabledBy.id, event.type, ...occurrence])).digest("hex")
+        : sheet ? createHash("sha256").update(JSON.stringify([flow.workspace, flow.id, sheet.file, sheet.sheet, event.type, (event.data as SheetChange).revision])).digest("hex")
         : ruleFlow ? event.id : randomUUID();
       const run: DocumentRun = {
         id: runId, flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
-        ...(personal && { personalActivation: flow.personalActivation }), ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }),
+        ...(afterActivation && { personalActivation: flow.personalActivation }), ...(flow.service?.reviewActivation && { reviewActivation: flow.service.reviewActivation }),
         correlationId: event.correlationid, actor: flow.enabledBy, input: addressed ? { goal: addressed.goal } : [event],
       };
       await repository.atomically(async (store) => {
         const active = await store.documentFlow(flow.workspace, flow.id, "share");
         if (!active?.enabled || active.activeRevision !== run.revision || !active.enabledBy ||
             active.enabledBy.id !== run.actor.id || (active.enabledBy.kind ?? "person") !== (run.actor.kind ?? "person")) return;
-        if (personal && !stillPersonal(active, run)) return;
+        if (afterActivation && !stillPersonal(active, run)) return;
         let reason: string | undefined;
         if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";
         else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
@@ -943,7 +1003,7 @@ export function startRunner(options: RunnerOptions) {
     },
   });
 
-  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, begin };
+  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, timeWait, begin, readableEvent };
 }
 
 /** Between a step's key and the request it waits for, in the key of that wait: one wait for each request a step asks. */

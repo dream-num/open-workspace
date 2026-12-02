@@ -87,10 +87,18 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     }
     return { id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, structuredResult: row.structuredResult, revision: row.revision, state };
   }
-  async function find(context: ExecutionContext, id: string, revision?: number) {
+  async function find(context: ExecutionContext, id: string, revision?: number, shared?: {
+    organizer(recording: string): Promise<string | undefined>; check(summary: string): Promise<boolean>;
+  }) {
     const { transcript } = await reader.read(context, id, revision);
-    const row = await store.forSource(context.workspace, context.actor.id, id, transcript.revision);
-    return row ? { summary: row.id } : { historical: transcript.latestRevision !== undefined && transcript.revision !== transcript.latestRevision };
+    const own = await store.forSource(context.workspace, context.actor.id, id, transcript.revision);
+    if (own) return { summary: own.id };
+    const organizer = await shared?.organizer(transcript.recordingRef.id);
+    if (shared && organizer && organizer !== context.actor.id) {
+      const row = await store.forSource(context.workspace, organizer, id, transcript.revision);
+      if (row?.state === "ready" && await shared.check(row.id)) return { summary: row.id };
+    }
+    return { historical: transcript.latestRevision !== undefined && transcript.revision !== transcript.latestRevision };
   }
   async function authorizeGeneration(context: ExecutionContext, id: string) {
     await permissions.artifact(context, transcriptRef(context.workspace, id), "minutes.generate");

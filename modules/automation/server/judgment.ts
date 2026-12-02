@@ -1,3 +1,4 @@
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { randomUUID } from "node:crypto";
 import type { FlowDocument, FlowFinding } from "@open-workspace/automation-contracts";
@@ -48,6 +49,7 @@ export interface JudgmentOptions {
   tasks: Tasks;
   events: Events;
   runner: {
+    readableEvent(context: ExecutionContext, event: EventEnvelope): Promise<boolean>;
     runContext(run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext;
     taskContext(run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext;
     begin(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, looped: boolean, runsPerDay: number): Promise<"started" | "duplicate" | "loop" | "limit" | "day">;
@@ -196,7 +198,7 @@ export function startJudgments(options: JudgmentOptions) {
   /** A watched event: kept with the watch, and one question queued for the end of its burst. */
   async function noted(watch: AgentWatch, event: EventEnvelope) {
     const flow = await liveFlow(watch);
-    if (!flow) return;
+    if (!flow || !await runner.readableEvent(asRunner(flow, event), event)) return;
     const kept = await change(watch.workspace, watch.flow, async (current) => {
       if (!current.armed || current.revision !== watch.revision || current.pending.some((each) => each.id === event.id)) return undefined;
       return { ...current, pending: [...current.pending, event].slice(-CHANGES_KEPT) };
@@ -210,7 +212,7 @@ export function startJudgments(options: JudgmentOptions) {
 
   const watching = async (event: EventEnvelope) => {
     // What the agent starter itself says, and the agents' own work, are not changes the agent watches.
-    if (personalMentionEvent(event.type) || event.type === judgmentEvents.judged.type || event.type.startsWith("copilot.")) return [];
+    if (event.type === calendarOccurrenceDue.type || personalMentionEvent(event.type) || event.type === judgmentEvents.judged.type || event.type.startsWith("copilot.")) return [];
     return (await repository.agentWatches(event.workspace)).filter((watch) => watch.filters.some((filter) => matchesFilter(filter, event)));
   };
   events.subscribe({
@@ -231,7 +233,9 @@ export function startJudgments(options: JudgmentOptions) {
       const taken = watch.pending;
       // A change made in a chain of work the flow already ran in is its own doing (EVT-06): the agent is not asked about it.
       const considered: EventEnvelope[] = [];
-      for (const event of taken) if (!await repository.documentRanInChain(flow.id, event.correlationid, event.id)) considered.push(event);
+      for (const event of taken) {
+        if (!await repository.documentRanInChain(flow.id, event.correlationid, event.id) && await runner.readableEvent(asRunner(flow, event), event)) considered.push(event);
+      }
       const skip = (reasons: string) => decide(watch, flow, taken, { decision: "skipped", reasons }, considered);
       if (!considered.length) return { decision: (await skip("What changed was the flow's own doing.")).decision };
       if ((await options.blocked(flow.workspace)).includes("automation")) return { decision: (await skip("The organization keeps flows from running.")).decision };

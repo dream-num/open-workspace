@@ -124,6 +124,8 @@ export interface RunView {
   input?: "voice";
   /** The person sent a recording they can replay in this conversation. */
   voiceMessage?: true;
+  /** A private Flow draft saved in this turn, opened in its permission-checked editor. */
+  flowDraft?: string;
   /** The answer as far as it is written. */
   answer: string;
   target?: RunTarget;
@@ -163,7 +165,7 @@ export type RunEvent =
   | RunEventOf<"answered", { ask: string; allowed: boolean }>
   | RunEventOf<"steered", { text: string; input?: "voice" }>
   | RunEventOf<"state", { state: RunState }>
-  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string; identityProposal?: IdentityProposal; slideParagraphs?: string[][] }>;
+  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string; flowDraft?: string; identityProposal?: IdentityProposal; slideParagraphs?: string[][] }>;
 export type RunEventType = RunEvent["type"];
 
 /**

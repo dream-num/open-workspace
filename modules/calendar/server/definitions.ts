@@ -1,5 +1,6 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { dstPolicySchema, instantSchema, plainDateSchema, timeZoneSchema, type Instant, type TimeZoneId } from "@open-workspace/core/localization";
 import type { EventTime, SeriesOverride } from "@open-workspace/intl/recurrence";
 import type { OrganizationAccess } from "./repository.ts";
@@ -421,6 +422,7 @@ const changedEvent = (type: string, description: string): EventDefinition => ({
 });
 
 export const calendarEvents = {
+  occurrenceDue: calendarOccurrenceDue,
   calendarCreated: changedCalendar("calendar.calendar.created", "A person made a new calendar of their own."),
   calendarUpdated: changedCalendar("calendar.calendar.updated", "A calendar's name, description, color, time zone or what the organization sees of it changed."),
   calendarDeleted: changedCalendar("calendar.calendar.deleted", "A calendar was deleted, with its events."),

@@ -21,6 +21,9 @@ export interface ServiceAccounts {
   people(workspace: string, ids: string[]): Promise<Person[]>;
 }
 
+/** The explanation attached by the worker when a governed organization action waits for its reviewer. */
+export const organizationTaskReviewReason = "A human reviewer must approve this organization task.";
+
 /** The effective reviewer of a particular live service run, independent of its credential custodian. */
 export interface OrganizationTaskReview {
   flow: string;

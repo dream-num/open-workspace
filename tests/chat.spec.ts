@@ -350,6 +350,20 @@ test("CAT-13 and CAT-14: unread replies of two threads stay apart, and the launc
   await expect(message(timeline(grace), "Topic one").getByLabel("1 unread reply")).toHaveCount(0);
 });
 
+test("an employee filters Chat threads still awaiting their reply", async () => {
+  const [, ada, grace] = accounts;
+  const dm = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  const title = "Confirm this version " + Date.now();
+  await call(ada, "chat.message.send", { conversation: dm.id, text: title });
+  await openConversation(grace, dm.id);
+  await grace.getByRole("button", { name: "Threads", exact: true }).click();
+  const panel = grace.getByRole("complementary", { name: "Threads", exact: true });
+  await panel.getByRole("tab", { name: "Awaiting my reply" }).click();
+  await expect(panel.getByText(title, { exact: true })).toBeVisible();
+  await send(grace, "This version is ready.");
+  await expect(panel.getByText(title, { exact: true })).toHaveCount(0);
+});
+
 test("CAT-04: a message written offline is sent once the connection returns, and arrives once", async () => {
   test.setTimeout(120_000);
   const [, ada, grace] = accounts;

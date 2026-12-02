@@ -8,6 +8,7 @@ export interface MeetingRun { id: string; session: string; generation: number }
 interface Reply extends Pick<MeetingRun, "id" | "session"> {
   state: "running" | "waiting" | "done" | "failed" | "cancelled";
   answer: string;
+  flowDraft?: string;
   error?: string;
   ask?: { id: string };
 }
@@ -61,6 +62,7 @@ function Answer({ task, forget }: { task: MeetingRun; forget(): void }) {
   }, () => refresh.current());
   return <section className="mc-agent-answer" aria-label={t("meet.agent.answer")}>
     {answer?.answer && <p>{answer.answer}</p>}
+    {answer?.flowDraft && <a href={`#/flows/f/${encodeURIComponent(answer.flowDraft)}`} target="_blank" rel="noopener noreferrer">{t("meet.agent.previewFlow")}</a>}
     {failed && <button type="button" className="mc-agent-disclosure" onClick={() => refresh.current()}>{t("workspace.tryAgain")}</button>}
     {!failed && (!answer || answer.state === "running") && <span role="status">{t("meet.agent.working")}</span>}
     {answer?.state === "waiting" && <span role="status">{t("meet.agent.needsReview")}</span>}

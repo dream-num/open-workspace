@@ -16,6 +16,7 @@ export default {
   "meet.agent.runFailed": "助手未能完成请求。",
   "meet.agent.cancelled": "请求已取消。",
   "meet.agent.finished": "请求已完成。",
+  "meet.agent.previewFlow": "预览自动化草稿",
   "meet.agent.privateReply": "打开与助手的私聊",
   "meet.agent.unavailable": "您的助手或工作区语音模型不可用。",
   "meet.agent.failed": "聆听已停止。请检查您的麦克风或工作区语音连接。",

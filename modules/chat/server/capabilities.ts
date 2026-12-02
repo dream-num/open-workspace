@@ -94,6 +94,7 @@ const message = {
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it.", properties: { replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given.", properties: { kind: { type: "string" } } },
+    assistantRelation: { type: "object", required: ["kind", "answered"], properties: { kind: { enum: ["direct", "mention", "thread"] }, answered: { type: "boolean" } } },
     quote: { type: "object", required: ["state"], properties: { state: { enum: ["available", "unavailable"] }, message: { type: "string" }, thread: { type: "string" },
       sender: chatAuthorSchema, text: { type: "string" }, kind: { enum: ["text", "file", "voice", "meeting"] } }, description: "The quoted message as the current reader may see it. Unavailable quotes expose only their state." },
     forwarded: { type: "object", required: ["conversationName", "authorName", "sentAt"], properties: { platform: { const: "slack" }, conversationName: { type: "string" }, authorName: { type: "string" },
@@ -379,9 +380,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     query({
       id: "chat.message.get", version: 2, description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
       acts: [{ act: "read", resource: "chat.message", target: "message" }],
-      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      input: object({ conversation: conversationId, message: messageId, forAssistant: { type: "boolean", description: "Recheck access and revision after reading. Include whether this reader was addressed and has answered." } }, ["conversation", "message"]),
       output: message,
-    }, (input, context) => chat.message(context, input as { conversation: string; message: string })),
+    }, (input, context) => chat.message(context, input as { conversation: string; message: string; forAssistant?: boolean })),
     query({
       id: "chat.message.locate",
       acts: [{ act: "read", resource: "chat.message", target: "message" }],
@@ -499,11 +500,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["conversation", "thread", "following"], properties: { conversation: { type: "string" }, thread: { type: "string" }, following: { type: "boolean" } } },
     }, (input, context) => chat.follow(context, input as { conversation: string; thread: string; following: boolean })),
     query({
-      id: "chat.thread.list", version: 2, description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows or whose replies mention them.",
+      id: "chat.thread.list", version: 2, description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows, those whose replies mention them, or addressed messages they still have to answer. Awaiting replies include direct messages, personal mentions and followed threads, even after reading. A later reply clears the item.",
       acts: [{ act: "read", resource: "chat.thread" }],
-      input: object({ conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
+      input: object({ conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions", "awaitingReply"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
       output: { type: "array", items: message },
-    }, (input, context) => chat.threads(context, input as { conversation?: string; filter?: "all" | "following" | "mentions"; limit?: number })),
+    }, (input, context) => chat.threads(context, input as { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply"; limit?: number })),
     query({
       id: "chat.mention.list", version: 2, description: "Lists messages that mention the caller, newest first, across the conversations they read, each with where it is. `before` is a position to page from.",
       acts: [{ act: "read", resource: "chat.message" }],

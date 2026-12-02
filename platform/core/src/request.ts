@@ -80,7 +80,12 @@ export interface ActShown {
   guests?: string[];
   audience?: string;
   targetVersion?: string;
+  calendar?: { id: string; name: string; title?: string; previous?: RequestEventTime; proposed?: RequestEventTime };
+  site?: { address: string; audience: { kind: string; id?: string }[]; inherited: boolean };
 }
+
+/** Calendar's wall time is kept together with its interpretation for the reviewer. */
+export interface RequestEventTime { kind: "allDay" | "instant" | "floating" | "zoned"; start: string; end: string; timeZone?: string }
 
 /**
  * What an act will really do, as its capability resolves it from the state its input points at (AGP-031): the
@@ -195,6 +200,13 @@ export function personalReplyPreview(request: Pick<WorkspaceRequest, "kind" | "c
   return typeof text === "string" && text.trim() ? text : null;
 }
 
+/** The exact organizer-approved text for attending employees. A missing review cannot authorize sending. */
+export function meetingHighlightsPreview(request: Pick<WorkspaceRequest, "kind" | "capability" | "input">): string | null | undefined {
+  if (request.kind !== "confirmation" || request.capability !== "copilot.meeting.distribute") return;
+  const input = request.input;
+  return typeof input?.text === "string" && input.text.trim() && Array.isArray(input.recipients) && input.recipients.length ? input.text : null;
+}
+
 /** The most acts one plan holds: a runbook's steps, with room. */
 export const PLAN_ACTS_MAX = 50;
 
@@ -238,8 +250,10 @@ export interface WorkspaceRequest {
   plan?: RequestPlan;
   /** The rule that asks or forbids, with the level that set it, for a confirmation and an exception. */
   rule?: { key: string; level: string };
-  /** The asker's own words to whoever decides. */
+  /** The asker's note, or the original wording of the identified system message. */
   message?: string;
+  /** Marks a system-generated explanation so the client can translate and attribute it. */
+  systemMessage?: "organizationReview";
   /** Who may decide now: the deciders of the stage in turn. */
   deciders: RequestDecider[];
   /** The stage in turn, from 0, of `stages`. */
@@ -275,10 +289,18 @@ export const requestRefSchema: JsonSchema = {
   },
 };
 const names = { type: "array", items: { type: "string" } };
+const eventTime = { type: "object", required: ["kind", "start", "end"], properties: {
+  kind: { enum: ["allDay", "instant", "floating", "zoned"] }, start: { type: "string" }, end: { type: "string" }, timeZone: { type: "string" },
+} };
 export const actShownSchema: JsonSchema = {
   type: "object", additionalProperties: false,
   properties: {
     recipients: names, guests: names, audience: { type: "string" }, targetVersion: { type: "string" },
+    calendar: { type: "object", required: ["id", "name"], properties: { id, name: { type: "string" }, title: { type: "string" }, previous: eventTime, proposed: eventTime } },
+    site: { type: "object", required: ["address", "audience", "inherited"], properties: {
+      address: { type: "string" }, inherited: { type: "boolean" },
+      audience: { type: "array", items: { type: "object", required: ["kind"], properties: { kind: { type: "string" }, id } } },
+    } },
     attachments: { type: "array", items: { type: "object", required: ["id"], properties: { id, version: { type: "string" }, name: { type: "string" } } } },
   },
 };
@@ -309,7 +331,7 @@ export const requestSchema: JsonSchema = {
     resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id, name: { type: "string" } } },
     shown: actShownSchema, plan: requestPlanSchema, input: { type: "object", description: "For a confirmation: the act's input as its call named it, when it is short enough to read." },
     rule: { type: "object", required: ["key", "level"], properties: { key: { type: "string" }, level: { type: "string" } } },
-    message: { type: "string" }, deciders: { type: "array", items: requestDeciderSchema },
+    message: { type: "string" }, systemMessage: { enum: ["organizationReview"] }, deciders: { type: "array", items: requestDeciderSchema },
     stage: { type: "integer", minimum: 0 }, stages: { type: "integer", minimum: 1 },
     createdAt: time, expiresAt: time, decidedAt: time, usedAt: time,
     decidedBy: { type: "object", required: ["id", "name"], properties: { id, name: { type: "string" } } },
@@ -331,11 +353,11 @@ export const requestOperations = {
   list: {
     ...base, id: "workspace.request.list", kind: "query", effect: "none", idempotent: true, channels: everywhere,
     acts: [{ act: "read", resource: REQUEST_RESOURCE }],
-    description: "Lists requests, newest first: with role asker (the default) those the caller made, with role decider those the caller may decide now and nothing else. states keeps only requests in those states; limit is how many come back, 50 unless given. Each says what is asked, who decides, where it stands and when it ends.",
+    description: "Lists requests, newest first. The asker role lists the caller's requests. The decider role lists those waiting for the caller. The decided role lists approvals and declines made by the person, most recently decided first. states filters by state and limit defaults to 50.",
     input: {
       type: "object", additionalProperties: false,
       properties: {
-        role: { enum: ["asker", "decider"], description: "Whose requests: the caller's own askings, or those waiting for the caller's decision." },
+        role: { enum: ["asker", "decider", "decided"], description: "The caller's own requests, those waiting for their decision, or those they decided in person." },
         states: { type: "array", items: { enum: [...requestStates] } }, limit: { type: "integer", minimum: 1, maximum: 200 },
       },
     },

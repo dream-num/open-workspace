@@ -87,7 +87,7 @@ export const chatApi = {
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),
   unread: () => callCapability<{ conversations: number; mentions: number; threads: number }>("chat.unread.get"),
   follow: (conversation: string, thread: string, following: boolean) => callCapability("chat.thread.follow", { conversation, thread, following }),
-  threads: (input: { conversation?: string; filter?: "all" | "following" | "mentions" }) => callCapability<ChatMessage[]>("chat.thread.list", input),
+  threads: (input: { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply" }) => callCapability<ChatMessage[]>("chat.thread.list", input),
   mentions: () => callCapability<ChatMessage[]>("chat.mention.list", {}),
   notifications: () => callCapability<ChatNotification[]>("chat.notification.list", {}),
   files: (conversation: string) => callCapability<{ file: FileCard; message: string; thread?: string; sender: ChatPerson; sentAt: number }[]>("chat.file.list", { conversation }),

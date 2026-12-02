@@ -19,6 +19,36 @@ const head = (name: string, title: string) => ({ dsl: "1.0.0", namespace: "defau
 
 test.describe("Durable runs in Flows", () => {
   test.beforeEach(startEmpty);
+
+  test("a meeting offset keeps the selected calendar, end time and minutes after reloading", async ({ page, request }) => {
+    const calendar = (await capability<{ id: string }[]>(request, "calendar.calendar.list"))[0].id;
+    const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: { document: head("after-meeting", "After a meeting"), do: [{ recorded: { set: { seen: true } } }] } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    await page.locator('[data-pointer="starter"]').click();
+    const panel = page.getByRole("complementary", { name: "Step" });
+    await panel.getByRole("combobox", { name: "Starts" }).selectOption("calendar.occurrence.due");
+    await panel.getByRole("combobox", { name: "Calendar", exact: true }).selectOption(calendar);
+    await panel.getByLabel("Meeting time").selectOption("end");
+    await panel.getByLabel("When to run").selectOption("after");
+    await panel.getByLabel("Minutes", { exact: true }).fill("10");
+    await expect.poll(async () => (await capability<{ definition: { document: { metadata?: { calendarOffset?: unknown } } } }>(request, "automation.flow.get", { id: flow.id })).definition.document.metadata?.calendarOffset)
+      .toEqual({ calendar, anchor: "end", minutes: 10 });
+    await page.reload();
+    await page.locator('[data-pointer="starter"]').click();
+    await expect(panel.getByLabel("Meeting time")).toHaveValue("end");
+    await expect(panel.getByLabel("Minutes", { exact: true })).toHaveValue("10");
+    const scope = panel.getByLabel("Which meetings");
+    await scope.selectOption("one");
+    const event = panel.getByRole("textbox", { name: "Event ID" });
+    await expect(event).toBeVisible();
+    await event.fill("pending-selection");
+    const selected = async () => (await capability<{ definition: { schedule: { on: { one: { with: { subject?: string } } } } } }>(request, "automation.flow.get", { id: flow.id })).definition.schedule.on.one.with.subject;
+    await expect.poll(selected).toBe("pending-selection");
+    await event.fill("");
+    await expect.poll(selected).toBe("");
+    await scope.selectOption("all");
+    await expect.poll(selected).toBeUndefined();
+  });
   test.afterEach(async ({ request }) => {
     for (const flow of await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })) await request.post(`${SERVER}/workspace-api/capabilities/automation.flow.delete`, { data: { id: flow.id } });
   });
@@ -76,6 +106,16 @@ test.describe("Durable runs in Flows", () => {
     await panel.getByLabel("Unit").selectOption("days");
     await expect(chart.locator(".fl-card").filter({ hasText: "For 2 days" })).toBeVisible();
 
+    await chart.getByRole("button", { name: "Add a step here" }).last().click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Wait until a date and time/ }).click();
+    await panel.getByLabel("Date and time (UTC)").fill("2027-01-04T09:30");
+    await expect(chart.locator(".fl-card").filter({ hasText: "2027-01-04T09:30:00Z" })).toBeVisible();
+
+    await chart.getByRole("button", { name: "Add a step here" }).last().click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Filter a list/ }).click();
+    await panel.getByLabel("Item field").fill("owner");
+    await panel.getByLabel("Value", { exact: true }).fill("Bob");
+
     // A wait for an event, chosen among the events modules publish.
     await chart.getByRole("button", { name: "Add a step here" }).last().click();
     add = page.getByRole("dialog", { name: "Add a step" });
@@ -102,6 +142,9 @@ test.describe("Durable runs in Flows", () => {
     await page.reload();
     await expect(chart.locator(".fl-card").filter({ hasText: "For 2 days" })).toBeVisible();
     await expect(chart.locator(".fl-card").filter({ hasText: "Wait for an event" })).toBeVisible();
+    await chart.locator(".fl-card").filter({ hasText: "Filter a list" }).click();
+    await expect(panel.getByLabel("Item field")).toHaveValue("owner");
+    await expect(panel.getByLabel("Value", { exact: true })).toHaveValue("Bob");
     await expect(chart.getByRole("region", { name: "Try" })).toBeVisible();
   });
 });

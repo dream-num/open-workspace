@@ -29,6 +29,7 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
+import { registerCommitDelivery } from "./commit-delivery.ts";
 import { OFFICE_REPOSITORY } from "./locale/repository.ts";
 import { WORKTREE_ENGINE } from "./review/engine.ts";
 import { reviewHolds, worktreesOffered } from "./review/holds.ts";
@@ -195,6 +196,7 @@ export const exchange: ServerModule = {
     // workspace's rules on every way in (review/sdk.ts). The document tools reach it as WORKTREE_ENGINE.
     const worktreeService = new UniverCollabWorktreeService({ trunk: { service, dbAdapter: storage.database }, dbAdapter: storage.worktrees, runtime });
     const worktreeGuard = guardWorktrees(worktreeService, { repository: reviews, documents, ...(pipeline ? { pipeline } : {}) });
+    if (events && tasks) registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error));
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
     services.provide(EDITOR_SNAPSHOTS, {
       async download(caller, id) {

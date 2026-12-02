@@ -156,7 +156,7 @@ export function createChat(deps: ChatDeps) {
     return authors;
   }
   function authorOf(people: Map<string, ChatPerson>, message: StoredMessage, organizations: Map<string, { name: string; face: AgentFace }>): ChatAuthor {
-    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace }), ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
   }
 
   /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
@@ -934,6 +934,34 @@ export function createChat(deps: ChatDeps) {
       return (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user).sort();
     },
 
+    async sendPersonalReport(context: ExecutionContext, input: { recipient: string; id: string; text: string; face: AgentFace }, authorize: () => Promise<void>) {
+      const agent = context.actor.agent;
+      if (!agent || context.actor.kind !== "person" || input.recipient === context.actor.id || !/^daily-report-[a-f0-9]{48}$/.test(input.id))
+        throw new WorkspaceError("forbidden", "A personal report must come from the employee's secretary.");
+      await authorize();
+      const direct = await service.create(context, { kind: "direct", people: [input.recipient] });
+      const { conversation } = await within(context, direct.id);
+      const audience = [context.actor.id, input.recipient];
+      const check = async () => {
+        await authorize();
+        const members = await service.members(context, direct.id);
+        if (conversation.kind !== "direct" || conversation.encrypted || members.length !== 2 || !audience.every(id => members.some(member => member.id === id && !member.external)))
+          throw new WorkspaceError("forbidden", "The report must reach only its confirmed internal direct conversation.");
+      };
+      await check();
+      const previous = await repository.message(context.workspace, input.id);
+      if (previous && (previous.conversation !== direct.id || previous.sender !== agent.id)) throw new WorkspaceError("conflict", "This report was already delivered.");
+      if (!previous) {
+        const message: ProviderMessage = { id: input.id, text: input.text, mentions: [], everyone: false, files: [], audience,
+          app: { connector: agent.id, requester: context.actor.id, name: agent.name, personalFace: input.face } };
+        const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, input.id, check);
+        if (sent.message.id !== input.id || sent.message.app?.connector !== agent.id || sent.message.app.requester !== context.actor.id)
+          throw new WorkspaceError("conflict", "This report id belongs to another delivery.");
+        await projectSent(context, conversation, sent);
+      }
+      return { id: input.id, conversation: direct.id };
+    },
+
     async members(context: ExecutionContext, id: string) {
       const { conversation } = await within(context, id);
       const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active");
@@ -1076,13 +1104,13 @@ export function createChat(deps: ChatDeps) {
       return { messages: await messageViews(context, conversation, member, stored), older, newer, ...(root ? { root } : {}), firstPosition: member.firstPosition };
     },
 
-    async message(context: ExecutionContext, input: { conversation: string; message: string }) {
+    async message(context: ExecutionContext, input: { conversation: string; message: string; forAssistant?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
-      const flow = context.channel === "automation";
-      if (flow && conversation.encrypted) throw messageNotFound();
+      const recheck = input.forAssistant || context.actor.agent || context.channel === "automation";
+      if (recheck && conversation.encrypted) throw messageNotFound();
       const stored = await oneMessage(context, conversation, member, input.message);
       const [view] = await messageViews(context, conversation, member, [stored]);
-      if (flow) {
+      if (recheck) {
         // Matrix can answer after the source or the reader's standing changed. Check the local index before releasing its text.
         let reader = context;
         if (context.actor.kind === "person") {
@@ -1098,6 +1126,18 @@ export function createChat(deps: ChatDeps) {
         if (latest.removedAt !== stored.removedAt) throw messageNotFound();
         if ((latest.editEvent ?? latest.eventId) !== (stored.editEvent ?? stored.eventId))
           throw new WorkspaceError("unavailable", "The message changed while Chat was reading it. Read it again.", { retryable: true });
+        if (input.forAssistant && !latest.removedAt && !latest.app && !latest.notice && latest.sender !== reader.actor.id && !current.member.muted && current.member.notify !== "none") {
+          const root = latest.thread || latest.id;
+          const follows = latest.thread && (await repository.follows(reader.workspace, reader.actor.id, conversation.id)).some(follow => follow.thread === root && follow.following);
+          const kind = current.conversation.kind === "direct" ? "direct" : latest.mentions.includes(reader.actor.id) ? "mention" : follows ? "thread" : undefined;
+          if (kind) {
+            const replied = async (thread: string) => (await repository.timeline(reader.workspace, conversation.id, {
+              thread, from: current.member.firstPosition, after: latest.position, author: reader.actor.id, limit: 1, order: "desc",
+            })).length > 0;
+            const answered = await replied(root) || kind === "direct" && !latest.thread && await replied("");
+            view.assistantRelation = { kind, answered };
+          }
+        }
       }
       return view;
     },
@@ -1137,6 +1177,7 @@ export function createChat(deps: ChatDeps) {
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
+      if (id.startsWith("daily-report-")) throw new WorkspaceError("invalid_input", "That message id is reserved for a confirmed personal report.");
       if (id.startsWith("announcement-")) throw new WorkspaceError("invalid_input", "That message id is reserved for reviewed organization announcements.");
       if (id.startsWith("bridge-")) throw new WorkspaceError("invalid_input", "That message id is reserved for incoming private channels.");
       if (id.startsWith("rule-flow-") && (!context.flowStep || !authorize)) throw new WorkspaceError("invalid_input", "That message id is reserved for a customized forwarding rule.");
@@ -1331,11 +1372,13 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, thread: root.id, following: input.following };
     },
 
-    async threads(context: ExecutionContext, input: { conversation?: string; filter?: "all" | "following" | "mentions"; limit?: number }) {
+    async threads(context: ExecutionContext, input: { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply"; limit?: number }) {
       const filter = input.filter ?? "all";
       const limit = Math.min(input.limit ?? 30, 100);
-      const roots: { conversation: string; root: string }[] = [];
-      if (filter === "following") {
+      const roots: { conversation: string; root: string; source?: string }[] = [];
+      if (filter === "awaitingReply") {
+        roots.push(...await repository.awaitingReply(context.workspace, context.actor.id, input.conversation, limit));
+      } else if (filter === "following") {
         for (const follow of await repository.followed(context.workspace, context.actor.id, 200)) {
           if (!input.conversation || follow.conversation === input.conversation) roots.push({ conversation: follow.conversation, root: follow.thread });
         }
@@ -1352,10 +1395,17 @@ export function createChat(deps: ChatDeps) {
       }
       const seen = new Set<string>();
       const out: ChatMessage[] = [];
-      for (const { conversation: id, root } of roots) {
+      for (const { conversation: id, root, source } of roots) {
         if (seen.has(`${id}/${root}`) || out.length >= limit) continue;
         seen.add(`${id}/${root}`);
         try {
+          if (source) {
+            const current = await service.message(context, { conversation: id, message: source, forAssistant: true });
+            if (!current.assistantRelation || current.assistantRelation.answered || current.unavailable) continue;
+            const shown = source === root ? current : await service.message(context, { conversation: id, message: root, forAssistant: true });
+            if (!shown.removed && !shown.unavailable) out.push(shown);
+            continue;
+          }
           const { conversation, member } = await within(context, id);
           const stored = await repository.message(context.workspace, root);
           if (!stored || stored.position < member.firstPosition) continue;

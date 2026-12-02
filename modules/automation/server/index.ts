@@ -2,7 +2,7 @@ import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flo
 import { forwardingFlows } from "./forward-rule-flows.ts";
 import { chatMessageStarter } from "./chat-starter.ts";
 import { randomUUID } from "node:crypto";
-import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
+import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowCallFilter, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
 import { connectorEvents, PEOPLE_ADD_SERVERS, SIGNED_IN_ROUTE, CONNECTIONS_PAGE } from "@open-workspace/automation-contracts/connectors";
 import { durableEvents } from "@open-workspace/automation-contracts/durable";
@@ -61,6 +61,8 @@ import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Start
 import { EXECUTE, matchesFilter, startRunner, type EngineStep } from "./runner.ts";
 import { startSchedules } from "./schedule.ts";
 import { agentCapabilities } from "./agents.ts";
+import { calendarOffsets } from "./calendar-offsets.ts";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { startTables } from "./tables.ts";
 import { startJudgments } from "./judgment.ts";
 
@@ -156,10 +158,10 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       });
       return flow;
     }),
-    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" }>({
+    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule"; uses?: FlowCallFilter }>({
       ...query, id: ops.list.id, acts: [{ act: "read", resource: "automation.flow" }], input: ops.list.input, output: ops.list.output,
       description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs, each of which says in its definition's input which values it asks for when it is run.",
-    }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter) : repository.flows(context.workspace)),
+    }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter, input.uses) : repository.flows(context.workspace)),
     capability<{ id: string; enabled?: boolean; definition?: FlowDocument; expectedRevision?: number }>({
       ...command, id: ops.update.id, idempotent: true, input: ops.update.input, output: ops.update.output,
       // Switching a flow on here turns it on to run continuously, which is granted apart from editing it (AGP-025).
@@ -324,7 +326,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     services.provide(FLOW_TASK_REVIEWERS, owners);
     services.find(REQUESTS)?.registerManagers(owners.managers);
     const runner = startRunner({
-      goals,
+      goals, documents,
       acceptsChat: chatStarter.accepts,
       repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
       // A step a rule asks first about waits for its request and goes on when it is decided (AP3, #485).
@@ -332,6 +334,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       standing: (workspace, actor) => durable.standing(workspace, actor),
       ended: (run) => schedules.ended(run),
     });
+    const offsets = calendarOffsets({ repository, registry, tasks, events, runner, now, blocked: settings.blocked, runsPerDay: async workspace => (await settings.limits(workspace)).runsPerDay });
     // Durable runs (F3): waits for a time, an event or a decision end and wake their runs; organization flows run as service accounts.
     const durable = startDurable({ owners, requests: services.find(REQUESTS), authorizeGoal: goals.authorize, repository, tasks, events, runner, notifications, localize: services.find(LOCALIZATION)?.resolve, announcements: () => services.find(CHAT_ANNOUNCEMENTS), serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, now });
     Object.assign(steps, durable.steps);
@@ -343,7 +346,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay,
     });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ senderAddresses: async (workspace, service) => await services.find(ORGANIZATION_SENDERS)?.addresses(workspace, service) ?? [], owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ senderAddresses: async (workspace, service) => await services.find(ORGANIZATION_SENDERS)?.addresses(workspace, service) ?? [], owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, calendarStarter: offsets.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
     // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
     services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));
@@ -405,7 +408,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       name: "automation.documents", types: ["*"],
       async wants(event) {
         // A table's record starts its flow through the table's watch, which publishes this event itself (tables.ts).
-        if (event.type === tableEvents.recordAdded.type) return false;
+        if (event.type === tableEvents.recordAdded.type || event.type === calendarOccurrenceDue.type) return false;
         for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
           const revision = flow.activeRevision !== undefined ? await repository.revision(flow.workspace, flow.id, flow.activeRevision) : undefined;
           const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;

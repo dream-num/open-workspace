@@ -25,7 +25,7 @@ test("only an addressed final from the employee's meeting microphone creates a p
   const app = await accountsServer(t, {
     WORKSPACE_URL: pageUrl, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "150",
     ...(webRoot && { WORKSPACE_WEB_ROOT: webRoot }),
-    WORKSPACE_MODULES: "files,drive,office,organization,authorization,localization,admin,models,copilot,calendar,rtc,meet,chat",
+    WORKSPACE_MODULES: "files,drive,office,organization,authorization,localization,admin,models,copilot,calendar,rtc,meet,chat,automation",
     WORKSPACE_RTC_MEDIA_URL: "http://127.0.0.1:" + mediaPort, WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"),
   });
   const owner = await app.person("owner", "owner", "default", 300_000);
@@ -50,16 +50,20 @@ test("only an addressed final from the employee's meeting microphone creates a p
     { transcript: { text: "Hey Lumen, add a calendar event for the follow-up." } },
     { transcript: { text: "Hey Lumen, what happens next?" } },
     { transcript: { text: "Hey Lumen, are you still there?" } },
+    { transcript: { text: "Hey Lumen, 帮我创建工作流以便手动列出文件。" } },
   ]);
   await script("gpt-4.1", [{ toolCalls: [{ name: "calendar_event_create", arguments: {
     title, time: { kind: "zoned", start: "2027-06-10T09:00", end: "2027-06-10T09:30", timeZone: "UTC" },
-  } }] }, { text: "I created your private follow-up." }, { text: "Your next step is private." }, { text: "Yes, I am here." }]);
+  } }] }, { text: "I created your private follow-up." }, { text: "Your next step is private." }, { text: "Yes, I am here." },
+    { toolCalls: [{ name: "automation_flow_draft", arguments: { description: "帮我创建工作流以便手动列出文件。" } }] },
+    { text: JSON.stringify({ name: "My files", starter: { kind: "manual" }, steps: [{ kind: "step", name: "list", function: "drive.file.list", input: {} }] }) },
+    { toolCalls: [{ name: "automation_flow_create", arguments: {} }] }, { text: "已保存草稿。" }]);
   const connection = await call("models.connection.create", { name: "Local rehearsal", preset: "openai-compatible", address: stub.url, key: stub.key }, owner);
   assert.equal((await call("models.connection.test", { id: connection.id }, owner)).ok, true);
   for (const [kind, model] of [["chat", "gpt-4.1"], ["fast", "gpt-4.1-mini"], ["transcription", "whisper-1"]]) {
     await call("models.default.set", { kind, model: { connection: connection.id, model } }, owner);
   }
-  await turnOnWithDefaults((id, input) => app.capability(id, input, owner), ["copilot.assistant", "copilot.dictation"]);
+  await turnOnWithDefaults((id, input) => app.capability(id, input, owner), ["copilot.assistant", "copilot.dictation", "automation.flowDrafts"]);
   const profile = await call("copilot.agent.get");
   await call("copilot.agent.update", { name: "Robin", expectedVersion: profile.version });
   await call("copilot.policy.update", { key: "copilot.agentWriteActions", value: "ask", expectedVersion: 0 });
@@ -126,7 +130,7 @@ test("only an addressed final from the employee's meeting microphone creates a p
     await review.click();
     const request = await approval;
     await expect(request.getByText("Waiting for a decision", { exact: true })).toBeVisible();
-    await request.getByRole("button", { name: "Allow this once", exact: true }).click();
+    await request.getByRole("button", { name: "Approve scheduling", exact: true }).click();
     await expect(request.getByText("Approved", { exact: true })).toBeVisible();
     await request.close();
     await page.bringToFront();
@@ -181,9 +185,29 @@ test("only an addressed final from the employee's meeting microphone creates a p
     live.send(JSON.stringify({ type: "reset", reason: "cursor_expired" }));
     await reset;
     await expect(reply).toHaveText("Yes, I am here.");
+    const draftRequest = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.meeting.ask"));
+    await microphone.pulse();
+    const flowRun = await (await draftRequest).json();
+    await show.click();
+    await expect.poll(async () => {
+      const { run: turn } = await call("copilot.run.read", { id: flowRun.id });
+      if (turn.ask) await call("workspace.request.decide", { id: turn.ask.id, decision: "approve" });
+      return turn.flowDraft;
+    }).toBeTruthy();
+    const preview = reply.getByRole("link", { name: "Preview Flow draft" });
+    await expect(preview).toBeVisible();
+    const popup = page.waitForEvent("popup");
+    await preview.click();
+    const editor = await popup;
+    await expect(editor.locator(".fl-card").nth(1)).toBeVisible();
+    const { run: saved } = await call("copilot.run.read", { id: flowRun.id });
+    assert.ok(editor.url().endsWith("#/flows/f/" + saved.flowDraft));
+    assert.equal((await call("automation.flow.get", { id: saved.flowDraft })).enabled, false);
+    await editor.close();
+    await page.bringToFront();
     await page.getByRole("button", { name: "Stop Lumen listening" }).click();
     await expect(page.getByRole("link", { name: "Open your private agent chat" })).toBeVisible();
-    await expect(reply).toHaveText("Yes, I am here.");
+    await expect(preview).toBeVisible();
     await call("workspace.module.turn", { module: "copilot", on: false }, owner);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(reply).toHaveCount(0);

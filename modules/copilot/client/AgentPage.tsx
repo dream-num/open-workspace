@@ -1,6 +1,7 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { DailyReport } from "./DailyReport";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
@@ -81,20 +82,25 @@ const PrivateConversation = lazy(() => import("./PrivateConversation"));
 
 function MeetingPreparation() {
   const t = useT();
-  type Setting = { enabled: boolean; allowed: boolean; version: number };
+  type Setting = { enabled: boolean; allowed: boolean; version: number; lightweight: boolean; formatVersion: number };
   const [setting, setSetting] = useState<Setting>();
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => { void callCapability<Setting>("copilot.meetingprep.settings").then(setSetting, () => {}); }, []);
   if (!setting) return null;
-  async function choose(enabled: boolean) {
+  async function choose(enabled: boolean, format = false) {
     setSaving(true); setProblem("");
-    try { setSetting(await callCapability<Setting>("copilot.meetingprep.configure", { enabled, expectedVersion: setting!.version })); }
+    try {
+      setSetting(format ? await callCapability<Setting>("copilot.meetingprep.format", { lightweight: enabled, expectedVersion: setting!.formatVersion })
+        : await callCapability<Setting>("copilot.meetingprep.configure", { enabled, expectedVersion: setting!.version }));
+    }
     catch (error) { setProblem(error instanceof Error ? error.message : String(error)); }
     finally { setSaving(false); }
   }
   return <div><label className="ag-check"><input type="checkbox" checked={setting.enabled} disabled={saving || !setting.allowed && !setting.enabled}
     onChange={event => void choose(event.target.checked)}/>{t("copilot.work.prepareMeetings")}</label>
+    {setting.enabled && <label className="ag-check"><input type="checkbox" checked={setting.lightweight} disabled={saving || !setting.allowed}
+      onChange={event => void choose(event.target.checked, true)}/>{t("copilot.work.lightPreparation")}</label>}
     {!setting.allowed && <p className="ag-detail">{t("copilot.work.preparationDisabled")}</p>}
     {problem && <p className="cp-error" role="alert">{problem}</p>}</div>;
 }
@@ -198,6 +204,7 @@ function WorkPage({ app }: AppPageProps) {
             hours: status.hours.hours.map((segment) => `${segment.start}–${segment.end}`).join(", "), zone: status.hours.timeZone,
           })}</p>
           <MeetingPreparation/>
+          <DailyReport/>
           <ApprovalRule/>
           <a className="ag-link" href="#/copilot">{t("copilot.work.settings")}</a>
         </section>

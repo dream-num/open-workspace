@@ -59,12 +59,12 @@ const personProperties = {
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
 /** An app's sender id is its connector id. A person keeps their directory profile. */
-export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; face?: AgentFace; platform?: "slack" };
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; personalAgent?: true; face?: AgentFace; platform?: "slack" };
 export const chatAuthorSchema: JsonSchema = {
   oneOf: [
     { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
     { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { const: "app" }, organizationAgent: { const: true }, face: agentFaceSchema, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+      properties: { kind: { const: "app" }, organizationAgent: { const: true }, personalAgent: { const: true }, face: agentFaceSchema, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
   ],
 };
 

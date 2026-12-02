@@ -1,3 +1,4 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { organizationAnnouncements } from "./announcements.ts";
@@ -13,7 +14,7 @@ import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSA
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
-import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, ORGANIZATION_GOALS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, ORGANIZATION_GOALS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { CHAT_PRIVATE_INBOX, CHAT_FORWARD_DISPATCH, CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
@@ -58,7 +59,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -108,6 +109,11 @@ export const chat: ServerModule = {
     async function admit(input: ChatPostTarget) {
       if (await isOn(input.workspace)) return service.admitApp(input);
     }
+    const reportChatAvailable = async (workspace: string) => await isOn(workspace, { fresh: true }) && await settings.configured(workspace);
+    services.provide(PERSONAL_REPORT_CHAT, { available: reportChatAvailable, send: (context, input, authorize) => service.sendPersonalReport(context, input, async () => {
+      if (!await reportChatAvailable(context.workspace)) throw new WorkspaceError("not_enabled", "Chat is unavailable.");
+      await authorize();
+    }) });
     services.provide(CHAT_POSTS, chatPosts({ repository, provider, audit: services.get(AUDIT_LOG), admit, projectSent: service.projectSent, outside: service.appOutside }));
     events?.subscribe({
       name: "chat.mentionTasks", types: ["chat.mention.created"],

@@ -408,7 +408,8 @@ export function startRunner(options: RunnerOptions) {
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
       const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
-      const flowStep = { file: run.flow, ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
+      const occurrence = run.mode === "live" && run.event?.startsWith("schedule:") ? (run.input as { schedule?: { at?: string } } | undefined)?.schedule?.at : undefined;
+      const flowStep = { file: run.flow, ...(occurrence && { scheduled: { revision: run.revision, at: occurrence } }), ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const offset = trigger?.type === calendarOccurrenceDue.type ? calendarOffsetOf(definition) : undefined;
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
       const sheetSources = trigger && isOfficeSource(trigger.type) ? [trigger]

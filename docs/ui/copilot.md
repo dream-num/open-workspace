@@ -217,3 +217,9 @@ The private secretary conversation uses the Chat source link and sender as the r
 Gmail's desktop assistant lets the reader ask about earlier messages and open the email supporting the answer. [Google's Gmail assistant guide](https://support.google.com/mail/answer/14355636)
 
 In Mail, **Ask about earlier mail** opens inside the existing Copilot panel. The label names the selected mailbox. **Find an answer** searches its All Mail and displays an excerpt with a link that opens the cited conversation. The ordinary composer remains available below it. At 1440×900 the desktop check uses the shared 360 px panel, 16 px side margins and 14 px source-control text. The Mail control uses the existing source disclosure and suggestion button.
+
+## Daily report delivery
+
+The employee chooses a single directory member, a source, a local send time, a time zone and a last delivery date on the Agent page. Review shows the recipient and every limit together before the employee confirms recurring delivery. The active rule can be reopened or stopped there. The recipient sees the secretary's configured face and its name alongside the employee's name in Chat.
+
+The settings use the existing Agent page controls, with 10 px between fields and 4 px between a field and its label. The browser scenario checks the review at 1440 × 900 and 390 × 844 and attaches both views. [Daily report acceptance](../../tests/personal-daily-report.spec.ts) · [Existing Google Chat comparison](chat.md)

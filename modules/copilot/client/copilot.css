@@ -308,6 +308,10 @@
 .cp-used-skills { margin: 4px 0 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
 /* The person's rule of which flows' approvals their agent gives (WA4): a list of switches under the settings. */
 .ag-approvals { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; padding: 0; border: 0; }
+.ag-daily { gap: 8px; align-items: flex-start; }
+.ag-daily form, .ag-daily form label { display: grid; gap: 4px; }
+.ag-daily form { gap: 10px; max-width: 100%; }
+.ag-daily input:not([role="combobox"]), .ag-daily select { font: inherit; color: var(--ow-color-on-surface); padding: 6px 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); }
 .ag-check { display: flex; align-items: center; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 
 /* What a turn read of time (G8): quiet, under the prompt, with the readings to choose from as chips. */

@@ -15,3 +15,5 @@ Organization administrators can open **Admin › Apps › Knowledge** to switch 
 [Public contracts](../../platform/core/src/knowledge.ts) · [Design](DESIGN.md) · [Requirements](../../docs/requirements-knowledge.md)
 
 The Knowledge page in Admin lists the installed ontology's types, relations, source modules and feeding events. An administrator can search for examples and inspect a relation using their own knowledge access. Index management does not grant access to the underlying files or conversations.
+
+**Organization mappings.** In Admin › Apps › Knowledge, define an `org.` type or relation from an installed source term and map its entity fields. Save the draft, preview its changes with a graph entity you can read, then publish. The preview lists visible flows to review when upgrading. A Flow calls `knowledge.ontology.apply` with the term, an entity reference and a numeric published version. Later edits and rollbacks preserve that version. Access to the underlying facts is checked at each invocation.

@@ -395,6 +395,8 @@ export const legacyFlowOperations = {
 } as const satisfies Record<string, Pick<CapabilityDefinition, "input" | "output">>;
 
 const documentFormat = { const: "document" };
+export interface FlowCallFilter { capability: string; field: string; values: string[] }
+const flowCallFilter = shape({ capability: id, field: id, values: { type: "array", minItems: 1, maxItems: 200, items: text } }, ["capability", "field", "values"]);
 
 /** Shared operation ids and wire schemas. The Flows server will register the handlers. */
 const taskOwner = { type: ["string", "null"], minLength: 1, description: "Active member appointed to decide this organization task. Null routes it to current organization administrators." };
@@ -410,8 +412,9 @@ export const flowOperations = {
     id: "automation.flow.list",
     input: {
       type: "object", additionalProperties: false,
-      properties: { format: documentFormat, starter: { enum: ["manual", "event", "schedule"], description: "Only flows a person runs (manual), flows an event starts, or flows on a schedule." } },
-      dependencies: { starter: ["format"] },
+      properties: { format: documentFormat, starter: { enum: ["manual", "event", "schedule"], description: "Only flows a person runs (manual), flows an event starts, or flows on a schedule." },
+        uses: { ...flowCallFilter, description: "Flows whose draft or active version calls the capability with one of these field values. Includes expressions that select a value at runtime." } },
+      dependencies: { starter: ["format"], uses: ["format"] },
     },
     output: { anyOf: [list(legacyFlow), list(flowView)] },
   },

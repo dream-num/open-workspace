@@ -2,7 +2,7 @@ import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flo
 import { forwardingFlows } from "./forward-rule-flows.ts";
 import { chatMessageStarter } from "./chat-starter.ts";
 import { randomUUID } from "node:crypto";
-import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
+import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowCallFilter, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
 import { connectorEvents, PEOPLE_ADD_SERVERS, SIGNED_IN_ROUTE, CONNECTIONS_PAGE } from "@open-workspace/automation-contracts/connectors";
 import { durableEvents } from "@open-workspace/automation-contracts/durable";
@@ -158,10 +158,10 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       });
       return flow;
     }),
-    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" }>({
+    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule"; uses?: FlowCallFilter }>({
       ...query, id: ops.list.id, acts: [{ act: "read", resource: "automation.flow" }], input: ops.list.input, output: ops.list.output,
       description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs, each of which says in its definition's input which values it asks for when it is run.",
-    }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter) : repository.flows(context.workspace)),
+    }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter, input.uses) : repository.flows(context.workspace)),
     capability<{ id: string; enabled?: boolean; definition?: FlowDocument; expectedRevision?: number }>({
       ...command, id: ops.update.id, idempotent: true, input: ops.update.input, output: ops.update.output,
       // Switching a flow on here turns it on to run continuously, which is granted apart from editing it (AGP-025).

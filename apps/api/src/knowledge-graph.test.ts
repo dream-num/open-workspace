@@ -65,6 +65,8 @@ function graphFixture(): ServerModule {
   return {
     manifest: {
       id: "graphfixture", version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [EVENTS], optional: [PASSAGE_SOURCES],
+      configuration: [{ key: "graphfixture.showProjects", version: 1, label: "Show projects", description: "Offer projects in this organization.",
+        type: "boolean", default: true, scopes: ["organization"], effect: "live" }],
       events: [
         event("graphfixture.project.created", ["project", "owner"]), event("graphfixture.project.joined", ["project", "member"]),
         event("graphfixture.decision.recorded", ["decision", "project"]), event("graphfixture.action.assigned", ["action", "project", "assignee"]),
@@ -122,7 +124,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the graph
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const matrix = await homeserver(t);
   const { database, capability, mcp, person, app } = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,knowledge,graphfixture",
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,knowledge,automation,graphfixture",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
     WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: KEY,
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
@@ -198,6 +200,55 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the graph
   const found = await told<EntitySearchResult>("knowledge_entity_search", { query: "Apollo launch", type: "Project" }, agent);
   assert.deepEqual(found.entities.map(each => [each.type, each.name, each.resource]), [["Project", "Apollo launch", apollo.resource]]);
   const project = found.entities[0];
+  // Organization mappings preserve published versions and only project an example the caller still sees.
+  const recordType = { id: "org.Launch", kind: "type", source: "Project", description: "An organization launch.",
+    fields: [{ name: "label", source: "name" }] };
+  const ownerRelation = { id: "org.launchOwner", kind: "relation", source: "owns", description: "Who owns a launch." };
+  const mappings = [recordType, ownerRelation];
+  const change = (action: string, expectedRevision: number, extra: object = {}) =>
+    ({ action, expectedRevision, expectedWorkspace: "default", ...extra });
+  assert.equal((await capability("knowledge.ontology.change", change("draft", 0, { mappings }), bob)).status, 403);
+  assert.equal((await capability("knowledge.ontology.change", change("draft", 0, { mappings: [recordType, recordType] }), ada)).status, 400);
+  const proposal = await call("knowledge.ontology.preview", { mappings, term: recordType.id, example: { id: project.id } });
+  assert.deepEqual(proposal.added, ["org.Launch", "org.launchOwner"]);
+  assert.deepEqual(proposal.sample.fields, { label: "Apollo launch" });
+  await hidden("knowledge.ontology.preview", { mappings, term: recordType.id, example: { id: project.id } }, hedy);
+  await call("knowledge.ontology.change", change("draft", 0, { mappings }));
+  assert.ok(!(await call("knowledge.ontology.describe", {}, bob)).types.some((entry: { id: string }) => entry.id === recordType.id));
+  assert.equal((await capability("knowledge.ontology.change", change("publish", 0), ada)).status, 409);
+  assert.equal((await call("knowledge.ontology.change", change("publish", 1))).published, 2);
+  const pinned = { version: 2, term: recordType.id, example: { id: project.id } };
+  const workflow = { document: { dsl: "1.0.0", namespace: "default", name: "launch-lookup", version: "1.0.0", title: "Launch lookup" },
+    do: [{ lookup: { call: "knowledge.ontology.apply:1@default", with: pinned } }] };
+  const visibleFlow = await call("automation.flow.create", { definition: workflow });
+  await call("automation.flow.turnon", { id: visibleFlow.id, revision: visibleFlow.draftRevision });
+  const privateFlow = await call("automation.flow.create", { definition: workflow }, bob);
+  assert.ok((await call("automation.starter.list", {})).some((s: { type: string }) => s.type === "graphfixture.decision.recorded"));
+  assert.ok((await call("automation.function.list", {})).some((f: { id: string }) => f.id === "graphfixture.thing.record"));
+  assert.ok((await call("admin.setting.list", { scope: "organization" })).some((s: { key: string }) => s.key === "graphfixture.showProjects"));
+  assert.deepEqual((await call("knowledge.ontology.apply", pinned, bob)).fields, { label: "Apollo launch" });
+  assert.equal((await entity({ type: recordType.id, resource: apollo.resource }, bob)).type, recordType.id);
+  assert.equal((await call("knowledge.entity.search", { query: "Apollo launch", type: recordType.id }, bob)).entities[0].id, project.id);
+  const aliases = await related({ id: project.id, relations: [ownerRelation.id] }, bob);
+  assert.ok(aliases.relations.length && aliases.relations.every(edge => edge.type === ownerRelation.id));
+  await hidden("knowledge.ontology.apply", pinned, hedy);
+  await call("knowledge.ontology.change", change("draft", 2, { mappings: [{ ...recordType, fields: [{ name: "label", source: "resourceId" }] }, ownerRelation] }));
+  await call("knowledge.ontology.change", change("publish", 3));
+  assert.deepEqual((await call("knowledge.ontology.apply", { ...pinned, version: 4 }, bob)).fields, { label: "apollo" });
+  assert.deepEqual((await told<{ fields: object }>("knowledge_ontology_apply", pinned, agent)).fields, { label: "Apollo launch" });
+  const run = await call("automation.flow.run", { id: visibleFlow.id, mode: "live" });
+  const completed = await until(() => call("automation.run.get", { id: run.run }), result => result.state === "done" || result.state === "failed");
+  assert.equal(completed.state, "done", JSON.stringify(completed.steps));
+  assert.deepEqual(completed.answer.fields, { label: "Apollo launch" });
+  const rollback = await call("knowledge.ontology.preview", { version: 2 });
+  assert.deepEqual(rollback.changed, [recordType.id]);
+  assert.deepEqual(rollback.flows, [{ id: visibleFlow.id, name: visibleFlow.name }]);
+  assert.ok(!rollback.flows.some((flow: { id: string }) => flow.id === privateFlow.id));
+  const restored = await call("knowledge.ontology.change", change("restore", 4, { version: 2 }));
+  assert.deepEqual(restored.versions, [5, 4, 2]);
+  assert.deepEqual((await call("knowledge.ontology.apply", { ...pinned, version: 5 }, bob)).fields, { label: "Apollo launch" });
+  await call("drive.file.trash", { id: privateFlow.id }, bob);
+  await call("drive.file.trash", { id: visibleFlow.id });
   assert.deepEqual((await told<EntitySearchResult>("knowledge_entity_search", { query: "Apollo" }, agent)).entities.map(each => each.name).sort(),
     ["Apollo launch", "Draft the Apollo announcement", "Ship Apollo in March"]);
 
@@ -344,7 +395,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the graph
   assert.deepEqual((await database.knowledge.relationsOf("default", [adas.entity.id], { limit: 10 })).map(relation => relation.type), ["owns"]);
 
   // A module the organization turned off adds nothing to its ontology, and what it stated is not shown (KNO-011).
+  const pluginFlow = await call("automation.flow.create", { definition: { document: { ...workflow.document, name: "plugin-event-record" },
+    do: [{ record: { call: "graphfixture.thing.record:1@default", with: { event: "graphfixture.decision.recorded", data: {} } } }] } });
   await call("workspace.module.turn", { module: "graphfixture", on: false });
+  const unavailable = await call("automation.flow.verify", { id: pluginFlow.id, revision: pluginFlow.draftRevision });
+  assert.ok(unavailable.findings.some((f: { severity: string; pointer?: string }) => f.severity === "error" && f.pointer === "/do/0/record/call"), JSON.stringify(unavailable.findings));
   const without = await call("knowledge.ontology.describe", {}, bob) as OntologyDescription;
   assert.equal(without.types.some(type => type.module === "graphfixture"), false);
   assert.deepEqual(without.types.find(type => type.id === "Project")?.resources, []);

@@ -6,7 +6,7 @@ import {
   type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -21,16 +21,18 @@ import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
 import { knowledgeGraph } from "./graph.ts";
 import { ontologyOf } from "./ontology.ts";
+import { organizationOntology } from "./organization-ontology.ts";
 import { knowledgeService } from "./service.ts";
 import { passageSources } from "./sources.ts";
 
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
     events: [{ type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
-    } }],
+    } }, { type: "knowledge.ontology.changed", version: 1, description: "The organization saved, published or restored a set of knowledge mappings.",
+      data: { type: "object", required: ["revision", "published", "action"], properties: { revision: { type: "integer" }, published: { type: "integer" }, action: { enum: ["draft", "publish", "restore"] } } } }],
     configuration: [{ key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." }],
     models: [
@@ -63,6 +65,7 @@ export const knowledge: ServerModule = {
     const index = knowledgeService(store, types, () => secretKey(host.config.secretKey, join(host.config.data, "secret.key")), services.find(MODELS),
       (id, context) => graph.require(id, context));
     const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off });
+    const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES));
     const answers = knowledgeAnswers(index, services.find(MODELS));
     services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal, persona) {
       const available = await answers.available(service);
@@ -174,14 +177,14 @@ export const knowledge: ServerModule = {
     });
     const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: (input, context) => index.search(input, context) };
     const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => index.get(id, context) };
-    const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => graph.describe(context) };
-    const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: graph.get };
-    const entities: Capability<EntitySearchInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.search, run: graph.search };
-    const related: Capability<EntityRelatedInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.related, run: graph.related };
+    const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => organization.describe(context) };
+    const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: organization.get };
+    const entities: Capability<EntitySearchInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.search, run: organization.search };
+    const related: Capability<EntityRelatedInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.related, run: organization.related };
     // Offered only where a model serves the use: an organization that chose none, or turned it off, is not shown it (AI-03).
     const answer: Capability<KnowledgeAnswerInput & Record<string, unknown>> = {
       definition: knowledgeGraphCapabilities.answer, availability: answers.available, run: answers.answer,
     };
-    return { capabilities: [search, get, describe, entity, entities, related, answer] as Capability[] };
+    return { capabilities: [search, get, describe, entity, entities, related, answer, ...organization.capabilities] as Capability[] };
   },
 };

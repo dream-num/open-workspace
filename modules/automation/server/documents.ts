@@ -11,10 +11,11 @@ import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import {
   checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
-  type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
+  type FlowCallFilter, type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
 import { readFlow, requiresOrganizationReview, stepCount, walk } from "@open-workspace/automation-contracts/tree";
+import { isExpression } from "@open-workspace/automation-contracts/expression";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -389,14 +390,27 @@ export function documentCapabilities(options: DocumentOptions) {
       }));
   }
 
-  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule"): Promise<FlowView[]> {
+  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule", uses?: FlowCallFilter): Promise<FlowView[]> {
     const found: FlowView[] = [];
+    const containsCall = (document: FlowDocument, filter: FlowCallFilter) => {
+      for (const node of walk(readFlow(document))) {
+        if (node.kind !== "call" || node.function.split(":")[0] !== filter.capability) continue;
+        const value = "with" in node.task ? node.task.with?.[filter.field] : undefined;
+        if (typeof value === "string" && (isExpression(value) || filter.values.includes(value))) return true;
+      }
+      return false;
+    };
     for (const flow of await repository.documentFlows(context.workspace)) {
       const file = await documents().find(callerOf(context), flow.id);
       if (!file) continue;
       const shown = await view(context, { ...flow, name: file.name }, file);
       const kind = !shown.definition.schedule ? "manual" : scheduleOf(shown.definition) ? "schedule" : "event";
       if (starter && starter !== kind) continue;
+      if (uses && !containsCall(shown.definition, uses)) {
+        if (!flow.enabled || !flow.activeRevision || flow.activeRevision === shown.draftRevision) continue;
+        const active = await repository.revision(context.workspace, flow.id, flow.activeRevision);
+        if (!active || !containsCall(active.definition, uses)) continue;
+      }
       found.push(shown);
     }
     return found;

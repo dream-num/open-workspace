@@ -205,7 +205,7 @@ export function sqliteRequests(database: SqliteDatabase): RequestRepository {
       return row?.review_input ? JSON.parse(row.review_input) : undefined;
     },
     latest: (workspace, key) => one(latest.get(workspace, key)),
-    list: ({ workspace, ids, asker, deciders, states, before, limit }) => {
+    list: ({ workspace, ids, asker, deciders, decidedBy, states, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (ids) {
@@ -213,6 +213,7 @@ export function sqliteRequests(database: SqliteDatabase): RequestRepository {
         where.push(`id IN (${ids.map(() => "?").join(", ")})`); values.push(...ids);
       }
       if (asker) { where.push("asker_id = ?"); values.push(asker); }
+      if (decidedBy) { where.push("state IN ('approved', 'declined') AND json_extract(decided_by, '$.id') = ?"); values.push(decidedBy); }
       if (before) { where.push("(created_at, id) < (?, ?)"); values.push(before.createdAt, before.id); }
       if (deciders) {
         if (!deciders.length) return [];
@@ -220,7 +221,7 @@ export function sqliteRequests(database: SqliteDatabase): RequestRepository {
         values.push(...deciders.map(deciderNeedle));
       }
       if (states?.length) { where.push(`state IN (${states.map(() => "?").join(", ")})`); values.push(...states); }
-      return (sql(`SELECT ${requestColumns} FROM requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values, limit) as RequestRow[]).map(requestRow);
+      return (sql(`SELECT ${requestColumns} FROM requests WHERE ${where.join(" AND ")} ORDER BY ${decidedBy ? "decided_at" : "created_at"} DESC, id DESC LIMIT ?`).all(...values, limit) as RequestRow[]).map(requestRow);
     },
     end: (id, change) => end.run(change.state, change.at, json(change.by), change.reason ?? null, id).changes ? one(get.get(id)) : undefined,
     advance: (id, from, expiresAt) => {

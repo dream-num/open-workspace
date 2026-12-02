@@ -256,13 +256,14 @@ export function postgresRequests(database: PostgresDatabase): RequestRepository 
     async latest(on, workspace, key) {
       return (await rows(on, `SELECT ${requestColumns} FROM requests WHERE workspace_id = $1 AND key = $2 ORDER BY created_at DESC, id DESC LIMIT 1`, [workspace, key]))[0];
     },
-    async list(on, { workspace, ids, asker, deciders, states, before, limit }) {
+    async list(on, { workspace, ids, asker, deciders, decidedBy, states, before, limit }) {
       const where: string[] = [];
       const values: unknown[] = [];
       const add = (clause: (at: string) => string, value: unknown) => { values.push(value); where.push(clause(`$${values.length}`)); };
       add((at) => `workspace_id = ${at}`, workspace);
       if (ids) add((at) => `id = ANY(${at})`, ids);
       if (asker) add((at) => `asker_id = ${at}`, asker);
+      if (decidedBy) add((at) => `state IN ('approved', 'declined') AND decided_by::jsonb->>'id' = ${at}`, decidedBy);
       if (before) {
         values.push(before.createdAt, before.id);
         where.push(`(created_at, id) < ($${values.length - 1}, $${values.length})`);
@@ -274,7 +275,7 @@ export function postgresRequests(database: PostgresDatabase): RequestRepository 
       }
       if (states?.length) add((at) => `state = ANY(${at})`, states);
       values.push(limit);
-      return rows(on, `SELECT ${requestColumns} FROM requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values);
+      return rows(on, `SELECT ${requestColumns} FROM requests WHERE ${where.join(" AND ")} ORDER BY ${decidedBy ? "decided_at" : "created_at"} DESC, id DESC LIMIT $${values.length}`, values);
     },
     async end(on, id, change) {
       return (await rows(on, `UPDATE requests SET state = $1, decided_at = $2, decided_by = $3, reason = $4, deciders = '' WHERE id = $5 AND state = 'waiting' RETURNING ${requestColumns}`,

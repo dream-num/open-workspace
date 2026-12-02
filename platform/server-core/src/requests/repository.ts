@@ -60,6 +60,8 @@ export interface RequestFilter {
   asker?: string;
   /** Only waiting requests whose stage in turn names one of these deciders. */
   deciders?: string[];
+  /** Approvals and declines made by this person, most recent decision first. */
+  decidedBy?: string;
   states?: RequestState[];
   before?: { createdAt: number; id: string };
   limit: number;

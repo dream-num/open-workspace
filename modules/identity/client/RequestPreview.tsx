@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
 import { CalendarDays, ClipboardList, ExternalLink, FileText, KeyRound, Mail } from "@open-workspace/client-core/ui/icons";
-import type { WorkspaceRequest } from "@open-workspace/core/request";
+import type { RequestEventTime, WorkspaceRequest } from "@open-workspace/core/request";
 import { ReplyBody } from "./RequestReply";
 
 const previewTypes = {
@@ -21,6 +21,18 @@ export function FactList({ rows }: { rows: [string, ReactNode][] }) {
 function Addresses({ addresses }: { addresses: string[] }) {
   return <span className="rq-addresses">{addresses.map(address =>
     <span className="rq-address" key={address}><UserText>{address}</UserText></span>)}</span>;
+}
+
+function CalendarTime({ value }: { value: RequestEventTime }) {
+  const locale = useLocale(), t = useT();
+  const allDay = value.kind === "allDay";
+  const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", ...(allDay ? {} : { timeStyle: "short" as const }), timeZone: "UTC" });
+  const parse = (point: string) => Date.parse(allDay ? point + "T00:00:00Z" : value.kind === "instant" ? point : point + "Z");
+  const from = parse(value.start), to = parse(value.end) - (allDay ? 86_400_000 : 0);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return <UserText>{[value.start, value.end, value.timeZone].filter(Boolean).join(" · ")}</UserText>;
+  const range = format.formatRange(new Date(from), new Date(to));
+  const zone = allDay ? t("identity.request.calendar.allDay") : value.kind === "floating" ? t("identity.request.calendar.floating") : value.timeZone ?? "UTC";
+  return <>{range} · <UserText>{zone}</UserText></>;
 }
 
 /** Display only addresses the server confirmed, in the envelope fields in which they will be sent. */
@@ -73,9 +85,16 @@ export function RequestPreview({ request, mail, reviewingMail }: {
   const calendar = /^calendar\.event\./.test(request.capability ?? "");
   const { icon: Icon, label } = calendar ? { icon: CalendarDays, label: "identity.request.type.calendar" } : previewTypes[request.kind];
   const rows: [string, ReactNode][] = [];
-  if (!mail && resource && !access) rows.push([t("identity.request.fact.resource"), <UserText>{resource.name ?? resource.id}</UserText>]);
+  if (!mail && resource && !access && resource.id !== shown?.calendar?.id) rows.push([t("identity.request.fact.resource"), <UserText>{resource.name ?? resource.id}</UserText>]);
   if (!mail && shown?.recipients?.length) rows.push([t("identity.request.fact.recipients"), <UserText>{shown.recipients.join(", ")}</UserText>]);
   if (shown?.guests?.length) rows.push([t("identity.request.fact.guests"), <UserText>{shown.guests.join(", ")}</UserText>]);
+  if (shown?.calendar) {
+    const schedule = shown.calendar;
+    rows.push([t("identity.request.calendar.name"), <UserText>{schedule.name}</UserText>]);
+    if (schedule.title) rows.push([t("identity.request.calendar.event"), <UserText>{schedule.title}</UserText>]);
+    if (schedule.previous) rows.push([t("identity.request.calendar.current"), <CalendarTime value={schedule.previous}/>]);
+    if (schedule.proposed) rows.push([t("identity.request.calendar.proposed"), <CalendarTime value={schedule.proposed}/>]);
+  }
   if (shown?.attachments?.length) rows.push([t("identity.request.fact.attachments"), <UserText>{shown.attachments.map(file => file.version
     ? t("identity.request.fact.attachmentVersion", { name: file.name ?? file.id, version: file.version }) : file.name ?? file.id).join(", ")}</UserText>]);
   if (shown?.audience) rows.push([t("identity.request.fact.audience"), <UserText>{shown.audience}</UserText>]);

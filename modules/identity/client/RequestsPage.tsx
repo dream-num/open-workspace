@@ -180,13 +180,14 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
 
 function All() {
   const t = useT();
-  const [lists, setLists] = useState<{ decide: WorkspaceRequest[]; asked: WorkspaceRequest[] }>();
+  const [lists, setLists] = useState<{ decide: WorkspaceRequest[]; asked: WorkspaceRequest[]; decided: WorkspaceRequest[] }>();
   const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
-    Promise.all([callCapability<WorkspaceRequest[]>(ops.list.id, { role: "decider" }), callCapability<WorkspaceRequest[]>(ops.list.id, { role: "asker", limit: 50 })])
-      .then(([decide, asked]) => setLists({ decide, asked }), () => setFailed(true));
+    Promise.all((["decider", "asker", "decided"] as const).map(role => callCapability<WorkspaceRequest[]>(ops.list.id, { role, limit: 50 })))
+      .then(([decide, asked, decided]) => { setFailed(false); setLists({ decide, asked, decided }); }, () => setFailed(true));
   }, []);
   useEffect(load, [load]);
+  useLiveEvents([...requestEvents.map(event => event.type), "automation.flow.taskownerchanged"], load, load);
   const group = (requests: WorkspaceRequest[], heading: string, empty: string) => <section className="rq-group rq-paper">
     <h2>{heading}</h2>
     {requests.length ? <ul aria-label={heading}>{requests.map(item => <li key={item.id}>
@@ -203,6 +204,7 @@ function All() {
     {failed ? <p className="rq-alert" role="alert">{t("identity.request.loadFailed")}</p> : !lists ? <p role="status">{t("identity.request.loading")}</p> : <>
       {group(lists.decide, t("identity.request.toDecide"), t("identity.request.noneToDecide"))}
       {group(lists.asked, t("identity.request.asked"), t("identity.request.noneAsked"))}
+      {group(lists.decided, t("identity.request.decided"), t("identity.request.noneDecided"))}
     </>}
   </div></main>;
 }

@@ -50,6 +50,8 @@ The device and sign-in flows keep the sign-in card's measures.
 
 ## Reviewing a workspace request
 
+The inbox groups decisions by the current person. Waiting requests, the person's own asks and their most recent approvals or declines each use the same list layout. Calendar reviews show the event, calendar, current and proposed times, time zone and guests in the existing preview. All-day dates show the last included day.
+
 After signing in, the link from a notification opens the proposed action and the controls for the current reviewer. The review follows the content-first arrangement in Google's [Drive file access review](https://workspaceupdates.googleblog.com/2023/06/respond-to-access-requests-for-google-workspace-files-efficiently.html) and its [Drive activity list](https://workspaceupdates.googleblog.com/2023/10/new-view-in-google-drive-shows-recent-activity.html). The dimensions below belong to Open Workspace.
 
 | At 1440 × 900 | At 390 × 844 |

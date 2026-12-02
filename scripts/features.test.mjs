@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { complete, loadFeatures, readSelection, resolveSelection, without, writeSelection } from "./features.mjs";
-import { moduleLists } from "./modules.mjs";
+import { moduleLists, writeModuleLists } from "./modules.mjs";
 
 /* scripts/features.mjs: what can be installed, and what one copy installs. */
 
@@ -128,6 +128,14 @@ test("registration honors client export conditions and refuses invalid public ta
   write(root, path, manifest);
   assert.match(client("development"), /drive\/client\/dev\.ts/);
   assert.match(client("production"), /drive\/client\/browser\.ts/);
+  mkdirSync(join(root, "apps/api/src"), { recursive: true });
+  mkdirSync(join(root, "apps/web/src/apps"), { recursive: true });
+  const webRegistry = join(root, "apps/web/src/apps/modules.ts");
+  writeModuleLists(root, { app: "web", mode: "development", quiet: true });
+  writeModuleLists(root, { app: "api", mode: "production", quiet: true });
+  assert.match(readFileSync(webRegistry, "utf8"), /drive\/client\/dev\.ts/);
+  writeModuleLists(root, { mode: "production", quiet: true });
+  assert.match(readFileSync(webRegistry, "utf8"), /drive\/client\/browser\.ts/);
   for (const invalid of ["./sub/../public.ts", "././public.ts", "./node_modules/public.ts", "./sub\\\\file.ts", "./%2e%2e/private.ts", "./a%2fb.ts"]) {
     write(root, path, { ...manifest, exports: { ".": invalid } });
     assert.equal(moduleLists(root, selected).problems.length, 1, invalid);

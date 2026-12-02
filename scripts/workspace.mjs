@@ -70,4 +70,4 @@ export function contributionSource(dir, manifest, item, side, mode = buildMode()
   return posix.join(dir, target);
 }
 
-export const buildMode = () => process.env.NODE_ENV ?? (process.env.npm_lifecycle_event === "dev" ? "development" : "production");
+export const buildMode = () => process.env.NODE_ENV ?? "production";

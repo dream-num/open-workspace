@@ -12,6 +12,7 @@
 //
 // Usage: node scripts/modules.mjs          writes them
 //        node scripts/modules.mjs --check  fails when they are not what the modules and the choice say
+//        --web or --server writes only the consuming app; --development selects the dev server's browser exports.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,11 +118,12 @@ export function moduleLists(root, selected, mode = buildMode()) {
 }
 
 /** Writes what is out of date and says what it wrote; throws with every problem the descriptions have. */
-export function writeModuleLists(root, { check = false, quiet = false } = {}) {
+export function writeModuleLists(root, { check = false, quiet = false, app, mode } = {}) {
   const { selected } = installedFeatures(root);
-  const { problems, written, counts } = moduleLists(root, selected);
+  const { problems, written, counts } = moduleLists(root, selected, mode);
   if (problems.length) throw new Error(`The modules do not all say what they are:\n  ${problems.join("\n  ")}`);
-  const stale = written.filter(({ file, text }) => { try { return readFileSync(join(root, file), "utf8") !== text; } catch { return true; } });
+  const outputs = app ? written.filter(({ file }) => file.startsWith(`apps/${app}/`)) : written;
+  const stale = outputs.filter(({ file, text }) => { try { return readFileSync(join(root, file), "utf8") !== text; } catch { return true; } });
   if (check) {
     if (stale.length) throw new Error(`${stale.map(({ file }) => file).join(", ")} ${stale.length === 1 ? "is" : "are"} not what the modules say. Run \`pnpm modules\`.`);
   } else {
@@ -132,7 +134,9 @@ export function writeModuleLists(root, { check = false, quiet = false } = {}) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
-    writeModuleLists(fileURLToPath(new URL("..", import.meta.url)), { check: process.argv.includes("--check") });
+    const app = process.argv.includes("--server") ? "api" : process.argv.includes("--web") ? "web" : undefined;
+    const mode = process.env.NODE_ENV ?? (process.argv.includes("--development") ? "development" : undefined);
+    writeModuleLists(fileURLToPath(new URL("..", import.meta.url)), { check: process.argv.includes("--check"), app, mode });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

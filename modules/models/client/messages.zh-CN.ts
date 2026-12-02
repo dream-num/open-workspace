@@ -251,7 +251,7 @@ export default {
   "models.policies.interactive.warn": "提醒并继续",
   "models.policies.interactive.refuse": "拒绝",
   "models.policies.none": "无",
-  "models.policies.budgetLead": "达到预算时，后台工作会被拒绝并说明原因；用户等待的工作按所选方式提醒或拒绝。超过提醒阈值后会告知用户。预算按自然月（UTC）计算，没有价格的模型不计入。",
+  "models.policies.budgetLead": "预算按 UTC 自然月计算。组织预算或个人总配额用完时，后台工作暂停。交互任务达到这两项上限时，按上方设置处理。",
   "models.policies.diagnosis": "提示和回答不会被保存。暂不支持为诊断而限时保存它们。",
   "models.setup.connection.title": "可用的模型",
   "models.setup.connection.description": "选择提供方并输入其密钥。只有当模型通过它作出回答后才会保存，而这个回答就是你的智能体说的第一句话。此步骤可以稍后进行：没有模型时，工作区照常工作，只是没有 AI。",

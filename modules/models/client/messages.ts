@@ -216,7 +216,7 @@ export default {
   "models.policies.interactive.warn": "Warn and go on",
   "models.policies.interactive.refuse": "Refuse",
   "models.policies.none": "None",
-  "models.policies.budgetLead": "At the budget, background work is refused with the reason; work people wait for warns or is refused, as chosen. Past the warning share, people are told. Budgets run by the calendar month (UTC), and a model without a price counts nothing.",
+  "models.policies.budgetLead": "Budgets use the calendar month in UTC. The organization budget and overall personal quota pause background work at the limit. The setting above controls interactive work at those limits.",
   "models.policies.diagnosis": "Prompts and answers are kept nowhere. Keeping them for a limited time for diagnosis is not available yet.",
   "models.setup.connection.title": "A model that works",
   "models.setup.connection.description": "Choose a provider and enter its key. It's kept only once a model answers through it, and the answer is your agent's first words. It can wait: without a model the workspace works without AI.",

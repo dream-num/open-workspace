@@ -297,6 +297,10 @@ test("the organization's policy: a person's own model falls back when no longer 
   expect(settings.find((entry: { key: string }) => entry.key === "models.budget.ownWorkMonthlyLimit").value).toBe(1);
   expect(settings.find((entry: { key: string }) => entry.key === "models.budget.conversationMonthlyLimit").value).toBe(3);
   const budgetForm = page.locator("form").filter({ has: page.getByLabel("Autonomous work per person per month (US dollars)") });
+  const ownField = page.getByLabel("Autonomous work per person per month (US dollars)");
+  const chatField = page.getByLabel("Conversations per person per month (US dollars)");
+  const [ownBounds, chatBounds] = await Promise.all([ownField.boundingBox(), chatField.boundingBox()]);
+  expect(ownBounds && chatBounds && (ownBounds.x + ownBounds.width <= chatBounds.x || ownBounds.y + ownBounds.height <= chatBounds.y)).toBe(true);
   const screenshot = test.info().outputPath("personal-monthly-budgets.png");
   await budgetForm.screenshot({ path: screenshot });
   await test.info().attach("personal-monthly-budgets.png", { path: screenshot, contentType: "image/png" });

@@ -71,9 +71,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   const request = (await state(first, "waiting")).steps[0].awaiting?.request;
   assert.ok(request);
   const decision = { id: request, decision: "approve" };
-  assert.deepEqual((await ok("workspace.request.get", { id: request }, bob)).shown.calendar,
-    { id: calendar.id, name: "Operations", title: appointment.title, proposed: appointment.time });
-  assert.equal((await ok("workspace.request.get", { id: request }, bob)).mayDecide, true);
+  const review = await ok("workspace.request.get", { id: request }, bob);
+  assert.deepEqual(review.shown.calendar, { id: calendar.id, name: "Operations", title: appointment.title, proposed: appointment.time });
+  assert.deepEqual([review.message, review.systemMessage, review.mayDecide], ["A human reviewer must approve this organization task.", "organizationReview", true]);
   const face = { shape: "rocket", color: "#a8693f", eyes: "#202124" };
   const configured = await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, name: "Atlas",
     agentProfile: { face, persona: "warm", homeSpace: "private-room" } });

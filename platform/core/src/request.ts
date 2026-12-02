@@ -250,8 +250,10 @@ export interface WorkspaceRequest {
   plan?: RequestPlan;
   /** The rule that asks or forbids, with the level that set it, for a confirmation and an exception. */
   rule?: { key: string; level: string };
-  /** The asker's own words to whoever decides. */
+  /** The asker's note, or the original wording of the identified system message. */
   message?: string;
+  /** Marks a system-generated explanation so the client can translate and attribute it. */
+  systemMessage?: "organizationReview";
   /** Who may decide now: the deciders of the stage in turn. */
   deciders: RequestDecider[];
   /** The stage in turn, from 0, of `stages`. */
@@ -329,7 +331,7 @@ export const requestSchema: JsonSchema = {
     resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id, name: { type: "string" } } },
     shown: actShownSchema, plan: requestPlanSchema, input: { type: "object", description: "For a confirmation: the act's input as its call named it, when it is short enough to read." },
     rule: { type: "object", required: ["key", "level"], properties: { key: { type: "string" }, level: { type: "string" } } },
-    message: { type: "string" }, deciders: { type: "array", items: requestDeciderSchema },
+    message: { type: "string" }, systemMessage: { enum: ["organizationReview"] }, deciders: { type: "array", items: requestDeciderSchema },
     stage: { type: "integer", minimum: 0 }, stages: { type: "integer", minimum: 1 },
     createdAt: time, expiresAt: time, decidedAt: time, usedAt: time,
     decidedBy: { type: "object", required: ["id", "name"], properties: { id, name: { type: "string" } } },

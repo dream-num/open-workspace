@@ -13,6 +13,16 @@ const previewTypes = {
   plan: { icon: ClipboardList, label: "identity.request.plan.acts" },
 };
 
+/** Only the calendar operations that resolve the concrete event and its time before the person decides. */
+export function calendarAction(request: WorkspaceRequest) {
+  if (request.kind !== "confirmation" || !request.shown?.calendar) return;
+  switch (request.capability) {
+    case "calendar.event.create": return "create";
+    case "calendar.event.update": return "update";
+    case "calendar.event.delete": return "delete";
+  }
+}
+
 export function FactList({ rows }: { rows: [string, ReactNode][] }) {
   return rows.length > 0 && <dl className="rq-facts">{rows.map(([label, value]) =>
     <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
@@ -80,7 +90,7 @@ export function RequestPreview({ request, mail, reviewingMail }: {
 }) {
   const t = useT();
   const { resource, shown } = request;
-  const governedMail = reviewingMail && request.deciders.some(decider => decider.kind === "managers" && decider.type === "automation.taskowner");
+  const action = calendarAction(request);
   const access = request.kind === "access";
   const calendar = /^calendar\.event\./.test(request.capability ?? "");
   const publication = shown?.site;
@@ -92,10 +102,13 @@ export function RequestPreview({ request, mail, reviewingMail }: {
   if (shown?.guests?.length) rows.push([t("identity.request.fact.guests"), <UserText>{shown.guests.join(", ")}</UserText>]);
   if (shown?.calendar) {
     const schedule = shown.calendar;
-    rows.push([t("identity.request.calendar.name"), <UserText>{schedule.name}</UserText>]);
-    if (schedule.title) rows.push([t("identity.request.calendar.event"), <UserText>{schedule.title}</UserText>]);
+    if (schedule.title && !action) rows.push([t("identity.request.calendar.event"), <UserText>{schedule.title}</UserText>]);
     if (schedule.previous) rows.push([t("identity.request.calendar.current"), <CalendarTime value={schedule.previous}/>]);
     if (schedule.proposed) rows.push([t("identity.request.calendar.proposed"), <CalendarTime value={schedule.proposed}/>]);
+    rows.push([t("identity.request.calendar.name"), <UserText>{schedule.name}</UserText>]);
+    const scope = request.input?.scope;
+    if (action && (scope === "this" || scope === "following" || scope === "all"))
+      rows.push([t("identity.request.calendar.scope"), t("identity.request.calendar.scopeValue", { scope })]);
   }
   if (shown?.attachments?.length) rows.push([t(publication ? "identity.request.site.media" : "identity.request.fact.attachments"), <UserText>{shown.attachments.map(file => file.version
     ? t("identity.request.fact.attachmentVersion", { name: file.name ?? file.id, version: file.version }) : file.name ?? file.id).join(", ")}</UserText>]);
@@ -111,12 +124,13 @@ export function RequestPreview({ request, mail, reviewingMail }: {
   return <section className="rq-preview">
     {mail ? <MailPreview request={request} mail={mail}/> : <div className="rq-preview-heading"><span className="rq-symbol"><Icon size={23}/></span><div>
       {access && resource?.name ? <><p className="rq-caption">{t("identity.request.type.access")}</p><h2><UserText>{resource.name}</UserText></h2></>
+        : action ? <><p className="rq-caption">{t(label)}</p><h2><UserText>{shown?.calendar?.title || t("identity.request.calendar.untitled")}</UserText></h2></>
         : <h2>{t(label)}</h2>}
     </div>{access && resource && request.mayDecide && <a className="rq-file-link" href={`/d/${encodeURIComponent(resource.id)}`}>
       {t("identity.request.openFile")}<ExternalLink size={15}/></a>}</div>}
-    {request.description && !access && !mail && <p><UserText>{request.description}</UserText></p>}
+    {request.description && !access && !mail && !action && <p><UserText>{request.description}</UserText></p>}
     <FactList rows={rows}/>
-    {request.message && !governedMail && <section className="rq-prose"><h3>{t("identity.request.message")}</h3><p><UserText>{request.message}</UserText></p></section>}
+    {request.message && !request.systemMessage && <section className="rq-prose"><h3>{t("identity.request.message")}</h3><p><UserText>{request.message}</UserText></p></section>}
     {reviewingMail && !mail && <p role="alert">{t("identity.request.mail.unavailable")}</p>}
     {request.kind === "plan" && <PlanActs request={request}/>}
     {request.mayDecide && <ReplyBody request={request}/>}

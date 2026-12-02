@@ -36,7 +36,12 @@ test("a readable calendar approval shows the organization's current name and wai
     await page.goto(new URL((await pending())!.link, server.origin).href);
     const header = page.getByRole("main").locator("header");
     await expect(page.getByText("Proposed time", { exact: true })).toBeVisible();
-    await expect(page.getByText("Planning", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Atlas wants to schedule an event" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Planning" })).toBeVisible();
+    await expect(page.getByText("Team", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve scheduling", exact: true })).toBeEnabled();
+    await expect(page.getByText(/RRULE|A human reviewer must approve/)).toHaveCount(0);
+    await expect(page.getByText("Their message", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/Jan 12, 2027.*All day/)).toBeVisible();
     await expect(header).toHaveText("Atlas");
     await expect(header.getByRole("img", { name: "Atlas" })).toHaveAttribute("data-state", "waiting");
@@ -48,5 +53,24 @@ test("a readable calendar approval shows the organization's current name and wai
     await expect(header.getByRole("img", { name: "Orion" })).toHaveAttribute("data-shape", "star");
     await expect(page.getByRole("heading", { name: /Orion/ })).toBeVisible();
     await info.attach("organization-agent-approval", { body: await page.getByRole("main").screenshot(), contentType: "image/png" });
+
+    const { preferences } = await call("localization.preferences.get");
+    await call("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: preferences.uiLocale.version } } });
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: "Orion 提议安排日程" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Planning" })).toBeVisible();
+    await expect(page.getByText(/2027年1月12日.*全天/)).toBeVisible();
+    await expect(page.getByText("拟定时间", { exact: true })).toBeVisible();
+    await expect(page.getByText("Team", { exact: true })).toBeVisible();
+    await expect(page.getByText(/RRULE|A human reviewer must approve/)).toHaveCount(0);
+    await expect(page.getByText("对方的留言", { exact: true })).toHaveCount(0);
+    await page.getByText("审批详情", { exact: true }).click();
+    await expect(page.getByText("这项组织任务需要指定的负责人确认。", { exact: true })).toBeVisible();
+    await page.getByText("审批详情", { exact: true }).click();
+    await info.attach("organization-agent-approval-zh-CN", { body: await page.getByRole("main").screenshot(), contentType: "image/png" });
+    const occurrenceCount = async () => (await call("calendar.event.list", { calendars: [calendar.id], from: "2027-01-12T00:00:00Z", to: "2027-01-13T00:00:00Z" })).occurrences.length;
+    expect(await occurrenceCount()).toBe(0);
+    await page.getByRole("button", { name: "批准安排日程", exact: true }).click();
+    await expect.poll(occurrenceCount, { timeout: 30_000 }).toBe(1);
   } finally { await server.stop(); }
 });

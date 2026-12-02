@@ -12,7 +12,7 @@ import type { AgentDecision } from "../agents.ts";
 import { ownConversation, type GrantContext } from "../agent-grants.ts";
 import type { Events } from "../events/bus.ts";
 import { token } from "../module.ts";
-import type { FlowTaskReviewers, OrganizationTaskReview } from "../service-accounts.ts";
+import { organizationTaskReviewReason, type FlowTaskReviewers, type OrganizationTaskReview } from "../service-accounts.ts";
 import { waitingForRequest, type Tasks } from "../tasks/queue.ts";
 import { decidersNow, type RequestRecord, type RequestRepository } from "./repository.ts";
 
@@ -295,7 +295,8 @@ export function createRequests(options: RequestsOptions): Requests {
     // they once it is theirs to open.
     const unnamed = request.kind === "access" && request.state !== "approved" && request.asker.id === context.actor.id && !decidersNow(request).some((key) => keys.includes(key));
     return {
-      ...shown, ...(decidedBy ? { decidedBy: { id: decidedBy.id, name: decidedBy.name } } : {}), ...(app ? { app: { client: app.client, name: app.name } } : {}),
+      ...shown, ...(request.message === organizationTaskReviewReason && reviewRun(request) ? { systemMessage: "organizationReview" as const } : {}),
+      ...(decidedBy ? { decidedBy: { id: decidedBy.id, name: decidedBy.name } } : {}), ...(app ? { app: { client: app.client, name: app.name } } : {}),
       ...(resource ? { resource: unnamed ? { type: resource.type, id: resource.id } : resource } : {}),
       deciders: decidersNow(request).map(deciderOf).filter((decider): decider is RequestDecider => decider !== undefined),
       stages: route.length, link: requestPage(request.id),

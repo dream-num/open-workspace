@@ -1,16 +1,29 @@
-import { inviteesOf, type AppointmentScheduleRecord, type GuestAppointmentRecord, type BusinessCalendarRecord, type BusinessCalendarVersion, type CalendarRecord, type CalendarRepository, type EventRecord } from "./repository.ts";
+import { inviteesOf, type AppointmentScheduleRecord, type GuestAppointmentRecord, type BusinessCalendarRecord, type BusinessCalendarVersion, type CalendarRecord, type CalendarRepository, type EventRecord, type EventReminder } from "./repository.ts";
 
 /* Calendars, events and business calendars in memory: the repository's second implementation, for tests. */
 export function memoryCalendar(): CalendarRepository {
   let state = {
     calendars: new Map<string, BusinessCalendarRecord>(), versions: new Map<string, BusinessCalendarVersion>(),
     schedules: new Map<string, AppointmentScheduleRecord>(), bookings: new Map<string, GuestAppointmentRecord>(),
-    owned: new Map<string, CalendarRecord>(), events: new Map<string, EventRecord>(),
+    owned: new Map<string, CalendarRecord>(), events: new Map<string, EventRecord>(), reminders: new Map<string, Map<string, EventReminder>>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const key = (workspace: string, id: string, version?: number) => `${workspace}\n${id}${version === undefined ? "" : `\n${version}`}`;
   const overlaps = (event: EventRecord, from: number, to: number) => event.firstAt < to && (event.lastAt === null || event.lastAt > from);
   const store: Omit<CalendarRepository, "atomically"> = {
+    async reminder(workspace, event, person) { return copy(state.reminders.get(key(workspace, event))?.get(person)); },
+    async reminders(workspace, event) { return [...state.reminders.get(key(workspace, event))?.values() ?? []].map(copy); },
+    async reminderEvents(workspace, person) {
+      return [...state.events.values()].filter(event => {
+        const reminders = state.reminders.get(key(workspace, event.id));
+        return event.workspace === workspace && (person === undefined ? reminders?.size : reminders?.has(person));
+      }).map(event => event.id);
+    },
+    async saveReminder(workspace, event, reminder) {
+      const at = key(workspace, event), rows = state.reminders.get(at) ?? new Map<string, EventReminder>();
+      rows.set(reminder.person, copy(reminder)); state.reminders.set(at, rows);
+    },
+    async removeReminder(workspace, event, person) { state.reminders.get(key(workspace, event))?.delete(person); },
     async calendars(workspace, owner) {
       return [...state.owned.values()].filter((calendar) => calendar.workspace === workspace && calendar.owner === owner)
         .sort((left, right) => Number(right.primary) - Number(left.primary) || left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map(copy);
@@ -21,7 +34,7 @@ export function memoryCalendar(): CalendarRepository {
       state.owned.delete(key(workspace, id));
       for (const [at, s] of state.schedules) if (s.workspace === workspace && s.calendar === id) state.schedules.delete(at);
       for (const [at, b] of state.bookings) if (b.workspace === workspace && b.calendar === id) state.bookings.delete(at);
-      for (const [at, event] of state.events) if (event.workspace === workspace && event.calendar === id) state.events.delete(at);
+      for (const [at, event] of state.events) if (event.workspace === workspace && event.calendar === id) { state.events.delete(at); state.reminders.delete(at); }
     },
     async events(workspace, calendars, from, to) {
       return [...state.events.values()].filter((event) => event.workspace === workspace && calendars.includes(event.calendar) && overlaps(event, from, to)).map(copy);
@@ -35,7 +48,7 @@ export function memoryCalendar(): CalendarRepository {
       return found && copy(found);
     },
     async putEvent(event) { state.events.set(key(event.workspace, event.id), copy(event)); },
-    async removeEvent(workspace, id) { state.events.delete(key(workspace, id)); },
+    async removeEvent(workspace, id) { state.events.delete(key(workspace, id)); state.reminders.delete(key(workspace, id)); },
 
     async businessCalendars(workspace) {
       return [...state.calendars.values()].filter((calendar) => calendar.workspace === workspace).sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map(copy);

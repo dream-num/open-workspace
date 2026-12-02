@@ -86,6 +86,21 @@ test("KAT-05: an administrator turns off indexing of a space in Admin, and its m
     expect(await hedy.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await scope.check();
     await expect.poll(() => found(), { timeout: 30_000 }).toBe(1);
+    const hedyId: string = (await (await hedy.request.get(api("session"))).json()).principal.user.id;
+    await call(ada, "chat.member.add", { conversation: room.id, people: [hedyId] });
+    const shared = `Newexample${stamp}`;
+    await call(ada, "chat.message.send", { conversation: room.id, text: shared });
+    await expect.poll(async () => (await call<{ entities: unknown[] }>(hedy, "knowledge.entity.search", { query: shared })).entities.length,
+      { timeout: 30_000 }).toBe(1);
+    await ontology.getByLabel("Search your accessible examples").fill(shared);
+    const find = ontology.getByRole("button", { name: "Find examples" });
+    await find.click();
+    await ontology.getByLabel("Example", { exact: true }).selectOption({ index: 1 });
+    await expect(ontology.getByText(/→ authorOf →/)).toBeVisible();
+    await call(ada, "chat.member.remove", { conversation: room.id, user: hedyId });
+    await find.click();
+    await expect(ontology.getByRole("status")).toHaveText("No accessible examples match this search.");
+    await expect(ontology.getByText(/→ authorOf →/)).toHaveCount(0);
   } finally {
     await closeAccounts(accounts);
   }

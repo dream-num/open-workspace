@@ -8,18 +8,18 @@ import type { DescribedRelation, DescribedType, EntityNeighbourhood, EntitySearc
 function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
   const t = useT();
   const [words, setWords] = useState("");
-  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState<{ query: string }>();
   const [sample, setSample] = useState<EntitySearchResult>();
   const [entity, setEntity] = useState("");
   const [related, setRelated] = useState<EntityNeighbourhood>();
   const [failure, setFailure] = useState("");
   useEffect(() => {
     let current = true;
-    setSample(undefined); setEntity(""); setFailure("");
-    if (query) void callCapability<EntitySearchResult>("knowledge.entity.search", { query, limit: 8, ...("resources" in entry ? { type: entry.id } : {}) })
+    setSample(undefined); setRelated(undefined); setEntity(""); setFailure("");
+    if (search) void callCapability<EntitySearchResult>("knowledge.entity.search", { query: search.query, limit: 8, ...("resources" in entry ? { type: entry.id } : {}) })
       .then(value => { if (current) setSample(value); }, error => { if (current) setFailure(errorText(error)); });
     return () => { current = false; };
-  }, [entry, query]);
+  }, [entry, search]);
   useEffect(() => {
     let current = true;
     setRelated(undefined);
@@ -28,7 +28,7 @@ function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
     return () => { current = false; };
   }, [entry, entity]);
   return <>
-    <form onSubmit={event => { event.preventDefault(); setQuery(words.trim()); }}>
+    <form onSubmit={event => { event.preventDefault(); setSearch({ query: words.trim() }); }}>
       <label>{t("admin.ontology.examples")} <input className="ad-input" value={words} onChange={event => setWords(event.target.value)}/></label>
       <button className="ad-button" disabled={!words.trim()}>{t("admin.ontology.find")}</button>
     </form>

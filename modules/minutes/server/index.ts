@@ -233,9 +233,19 @@ export const minutes: ServerModule = {
     };
     const find: Capability<{ transcript: string; revision?: number }> = {
       definition: { ...read, id: "minutes.summary.find", acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
-        description: "Find your private minutes for a readable transcript revision, defaulting to the latest. Only the current revision can generate a new draft.", input: object({ transcript: id, revision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
+        description: "Find your private minutes or the organizer’s minutes shared with you for a readable transcript revision, defaulting to the latest. Only the current revision can generate a new draft.", input: object({ transcript: id, revision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
       async run({ transcript, revision }, ctx) {
-        const found = await service.find(ctx, transcript, revision);
+        const found = await service.find(ctx, transcript, revision, {
+          organizer: async recording => services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(ctx, recording),
+          async check(summary) {
+            if ((await registry.check("minutes.summary.get", { summary }, ctx)).refusal) return false;
+            try { await service.get(ctx, summary); return true; }
+            catch (error) {
+              if (error instanceof WorkspaceError && ["not_found", "forbidden", "not_enabled"].includes(error.code)) return false;
+              throw error;
+            }
+          },
+        });
         if (found.summary) return { summary: found.summary };
         if (found.historical) return { canGenerate: false };
         const allowed = await registry.check("minutes.summary.generate", { transcript }, ctx);

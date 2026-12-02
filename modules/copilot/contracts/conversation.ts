@@ -12,7 +12,7 @@ export interface AgentNotice {
   at: number;
   kind: "proposal" | "work";
   title: string;
-  minutes?: { recording: string; points: string[] };
+  minutes?: { recording: string; points: string[]; todos?: { id: string; title: string }[] };
   todo?: { id: string; title: string };
   report?: { id: string; name: string };
   followup?: { mailbox: string; message: string; item: string; subject: string; excerpt: string; recipients: string[]; reply?: string };

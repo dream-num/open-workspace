@@ -4,10 +4,10 @@ import { useId, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowStarter, FlowTask } from "@open-workspace/automation-contracts";
 import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePath, type Piece, type Reference } from "@open-workspace/automation-contracts/expression";
 import {
-  addPath, readFlow, removePath, replaceTask, setPathCondition, slotOf, taskAt, variablesAt, type FlowNode, type FunctionShape, type Slot, type Variable,
+  addPath, listFilterOf, readFlow, removePath, replaceTask, schemaOfValue, setPathCondition, slotOf, taskAt, variablesAt, withListFilter, type FlowNode, type FunctionShape, type ListFilter, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
-import { durationParts } from "@open-workspace/automation-contracts/durable";
+import { durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
 import { chatMessageCreated, chatStarter, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
@@ -245,13 +245,16 @@ type Operator = (typeof OPERATORS)[number];
 interface Condition { left?: Reference; operator: Operator; right: string }
 
 /** A condition the form can show: a variable, how it compares, and a value. */
-export function readCondition(when: string | undefined): Condition | undefined {
+export function readCondition(when: string | undefined, item = false): Condition | undefined {
   if (!when) return undefined;
   const body = isExpression(when) ? expressionBody(when) : when;
   const contains = /^\((.+) \| tostring \| contains\((".*")\)\)$/.exec(body);
   const empty = /^\((.+) == null or \1 == ""\)$/.exec(body);
-  const compare = /^(\$[^\s]+) (==|!=|>=|<=|>|<) (.+)$/.exec(body);
-  const left = (source: string) => { try { return pathOf(parse(source)); } catch { return undefined; } };
+  const compare = /^(.+?) (==|!=|>=|<=|>|<) (.+)$/.exec(body);
+  const left = (source: string) => {
+    if (item && source.startsWith(".")) source = "$item" + (source === "." ? "" : source.startsWith(".[") ? source.slice(1) : source);
+    try { return pathOf(parse(source)); } catch { return undefined; }
+  };
   if (contains) { const reference = left(contains[1]); return reference && { left: reference, operator: "contains", right: JSON.parse(contains[2]) as string }; }
   if (empty) { const reference = left(empty[1]); return reference && { left: reference, operator: "empty", right: "" }; }
   if (compare) {
@@ -264,10 +267,14 @@ export function readCondition(when: string | undefined): Condition | undefined {
   return undefined;
 }
 
-export function writeCondition({ left, operator, right }: Condition): string {
+export function writeCondition({ left, operator, right }: Condition, item = false, textValue = false): string {
   if (!left) return "${ true }";
-  const path = writePath(left);
-  const literal = right.trim() !== "" && Number.isFinite(Number(right)) ? String(Number(right)) : right === "true" || right === "false" ? right : JSON.stringify(right);
+  let path = writePath(left);
+  if (item) {
+    const fields = path.slice(left.variable.length + 1);
+    path = fields.startsWith(".") ? fields : "." + fields;
+  }
+  const literal = textValue ? JSON.stringify(right) : right.trim() !== "" && Number.isFinite(Number(right)) ? String(Number(right)) : right === "true" || right === "false" ? right : JSON.stringify(right);
   if (operator === "contains") return `\${ (${path} | tostring | contains(${JSON.stringify(right)})) }`;
   if (operator === "empty") return `\${ (${path} == null or ${path} == "") }`;
   return `\${ ${path} ${operator} ${literal} }`;
@@ -286,11 +293,44 @@ function ConditionEditor({ when, variables, onChange, label }: { when: string; v
   return <div className="fl-condition" role="group" aria-label={label}>
     {condition.left ? <Chip reference={condition.left} onRemove={() => set({ left: undefined })}/>
       : <VariablePicker variables={variables} onPick={(reference) => set({ left: reference })}/>}
-    <select aria-label={t("flows.panel.operator")} value={condition.operator} onChange={(event) => set({ operator: event.target.value as Operator })}>
-      {OPERATORS.map((operator) => <option key={operator} value={operator}>{t(`flows.operator.${operator === "==" ? "is" : operator === "!=" ? "isNot" : operator === ">" ? "more" : operator === ">=" ? "atLeast" : operator === "<" ? "less" : operator === "<=" ? "atMost" : operator}`)}</option>)}
-    </select>
+    <OperatorChoice value={condition.operator} onChange={(operator) => set({ operator })}/>
     {condition.operator !== "empty" && <input aria-label={t("flows.panel.compareWith")} value={condition.right} onChange={(event) => set({ right: event.target.value })}/>}
   </div>;
+}
+
+function OperatorChoice({ value, onChange }: { value: Operator; onChange(value: Operator): void }) {
+  const t = useT();
+  return <select aria-label={t("flows.panel.operator")} value={value} onChange={(event) => onChange(event.target.value as Operator)}>
+    {OPERATORS.map((operator) => <option key={operator} value={operator}>{t(`flows.operator.${operator === "==" ? "is" : operator === "!=" ? "isNot" : operator === ">" ? "more" : operator === ">=" ? "atLeast" : operator === "<" ? "less" : operator === "<=" ? "atMost" : operator}`)}</option>)}
+  </select>;
+}
+
+function FilterFields({ filter, variables, onChange, editable }: { filter: ListFilter; variables: Variable[]; onChange(value: ListFilter): void; editable: boolean }) {
+  const t = useT();
+  const id = useId();
+  const source = piecesOf(filter.list);
+  const reference = source?.length === 1 && typeof source[0] !== "string" ? source[0] : undefined;
+  const item = schemaOfValue(filter.list, variables)?.items as Schema | undefined;
+  const fields = (item?.properties ?? {}) as Record<string, Schema>;
+  const condition = readCondition(filter.when, true);
+  const field = String(condition?.left?.path[0] ?? "");
+  const change = (field: string, operator: Operator, right: string) => onChange({
+    ...filter, when: writeCondition({ left: { variable: "item", path: field ? [field] : [] }, operator, right }, true, (field ? fields[field] : item)?.type === "string"),
+  });
+  return <fieldset className="fl-panel-form" disabled={!editable}>
+    <div className="fl-field"><label>{t("flows.panel.filterList")}</label>
+      {reference ? <Chip reference={reference} onRemove={() => onChange({ ...filter, list: "${ [] }" })}/>
+        : <VariablePicker variables={variables.filter((entry) => entry.schema.type === "array" || !entry.schema.type)} onPick={(ref) => onChange({ ...filter, list: `\${ ${writePath(ref)} }` })}/>}
+    </div>
+    {condition && (!condition.left || (condition.left.variable === "item" && condition.left.path.length <= 1)) ? <>
+      <label className="fl-field">{t("flows.panel.filterField")}<input list={id} placeholder={t("flows.panel.wholeItem")} value={field} onChange={(event) => change(event.target.value, condition.operator, condition.right)}/></label>
+      <datalist id={id}>{Object.keys(fields).map((key) => <option key={key} value={key}/>)}</datalist>
+      <OperatorChoice value={condition.operator} onChange={(operator) => change(field, operator, condition.right)}/>
+      {condition.operator !== "empty" && <label className="fl-field">{t("flows.panel.compareWith")}<input value={condition.right} onChange={(event) => change(field, condition.operator, event.target.value)}/></label>}
+    </> : <PiecesInput label={t("flows.panel.filterField")} value={filter.when} variables={variables} onChange={(when) => {
+      if (isExpression(when)) onChange({ ...filter, when });
+    }}/>}
+  </fieldset>;
 }
 
 
@@ -437,6 +477,7 @@ export function StepPanel(props: PanelProps) {
     const input = ((node.task as { with?: Record<string, unknown> }).with ?? {});
     const properties = ((fn?.input.properties ?? {}) as Record<string, Schema>);
     const required = (fn?.input.required ?? []) as string[];
+    const until = node.function.split(":")[0] === waitUntilStep.id;
     const outside = connectionStepIds.includes(node.function.split(":")[0]);
     const finds = node.function.split(":")[0] === tableSteps.find.id;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
@@ -461,7 +502,16 @@ export function StepPanel(props: PanelProps) {
           const { file: _file, sheet: _sheet, table: _table, name: _name, ...rest } = input;
           change({ ...rest, ...next });
         }}/>}
-        {!chatSend && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {until && <div className="fl-field">
+          <label htmlFor="fl-until">{t("flows.panel.waitUntil")}</label>
+          {isExpression(input.at) ? <PiecesInput label={t("flows.panel.waitUntil")} value={input.at} variables={variables} onChange={(at) => change({ at })}/>
+            : <><input id="fl-until" type="datetime-local" step="0.001" value={typeof input.at === "string" ? input.at.replace(/Z$/, "") : ""} onChange={(event) => {
+              const value = event.currentTarget.value;
+              change(value ? { at: `${value.length === 16 ? `${value}:00` : value}Z` } : {});
+            }}/><VariablePicker variables={variables} schema={properties.at} onPick={(reference) => change({ at: `\${ ${writePath(reference)} }` })}/></>}
+          {problemAt(`${node.pointer}/with/at`) && <p className="fl-field-problem">{problemAt(`${node.pointer}/with/at`)?.message}</p>}
+        </div>}
+        {!chatSend && !until && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
         {asks && <JsonField name={t("flows.agentStep.output")} hint={t("flows.agentStep.outputHint")} value={input.output}
@@ -513,6 +563,11 @@ export function StepPanel(props: PanelProps) {
     </div>;
   }
   if (node.kind === "set") {
+    const filter = listFilterOf(node.task);
+    if (filter) return <div className="fl-panel-form">
+      <div className="fl-panel-head"><h2>{t("flows.step.filter")}</h2>{actions}</div>
+      <FilterFields filter={filter} editable={editable} variables={variables} onChange={(value) => replace(withListFilter(node.task, value))}/>
+    </div>;
     return <div className="fl-panel-form">
       <div className="fl-panel-head"><h2>{t("flows.step.set")}</h2>{actions}</div>
       <ObjectField name={node.name} schema={{ type: "object", additionalProperties: {} }} value={(node.task as { set: Record<string, unknown> }).set} variables={variables}

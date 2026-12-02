@@ -76,6 +76,16 @@ test.describe("Durable runs in Flows", () => {
     await panel.getByLabel("Unit").selectOption("days");
     await expect(chart.locator(".fl-card").filter({ hasText: "For 2 days" })).toBeVisible();
 
+    await chart.getByRole("button", { name: "Add a step here" }).last().click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Wait until a date and time/ }).click();
+    await panel.getByLabel("Date and time (UTC)").fill("2027-01-04T09:30");
+    await expect(chart.locator(".fl-card").filter({ hasText: "2027-01-04T09:30:00Z" })).toBeVisible();
+
+    await chart.getByRole("button", { name: "Add a step here" }).last().click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Filter a list/ }).click();
+    await panel.getByLabel("Item field").fill("owner");
+    await panel.getByLabel("Value", { exact: true }).fill("Bob");
+
     // A wait for an event, chosen among the events modules publish.
     await chart.getByRole("button", { name: "Add a step here" }).last().click();
     add = page.getByRole("dialog", { name: "Add a step" });
@@ -102,6 +112,9 @@ test.describe("Durable runs in Flows", () => {
     await page.reload();
     await expect(chart.locator(".fl-card").filter({ hasText: "For 2 days" })).toBeVisible();
     await expect(chart.locator(".fl-card").filter({ hasText: "Wait for an event" })).toBeVisible();
+    await chart.locator(".fl-card").filter({ hasText: "Filter a list" }).click();
+    await expect(panel.getByLabel("Item field")).toHaveValue("owner");
+    await expect(panel.getByLabel("Value", { exact: true })).toHaveValue("Bob");
     await expect(chart.getByRole("region", { name: "Try" })).toBeVisible();
   });
 });

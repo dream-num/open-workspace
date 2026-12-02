@@ -38,7 +38,7 @@ export interface ModelUseDeclaration {
    * background (`batch`). Interactive calls go first on a connection's queue.
    */
   priority?: "interactive" | "batch";
-  /** The embedding module’s organization boolean setting which restricts this use to connections marked private. */
+  /** The module’s organization boolean setting which restricts this use to connections marked private. */
   privateConnectionSetting?: string;
   /**
    * The kinds of data a call of this use sends to its model (data-policy.ts): what an organization's policy keeps on

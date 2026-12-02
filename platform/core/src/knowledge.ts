@@ -77,7 +77,7 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "cell" }, sheetId: nonempty, row: offset, column: offset }),
   object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),
   object({ kind: { const: "message" }, conversation: nonempty, thread: nonempty }, ["kind", "conversation"]),
-  object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: nonempty, startMs: offset, endMs: offset, href: nonempty }),
+  object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: nonempty, startMs: offset, endMs: offset, href: { type: "string", pattern: "^#/meet/minutes/" } }),
 ] };
 
 export const knowledgePassageSchema = object({

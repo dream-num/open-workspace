@@ -78,6 +78,32 @@ for (const database of ["sqlite", "postgres"]) test(database + ": two people sha
     const calls = await (await page.request.get(stub + "requests")).json() as { path: string; digest?: string }[];
     expect(calls.filter(request => request.path === "/v1/audio/transcriptions").map(request => request.digest)).toEqual([digest]);
     await test.info().attach("weekly-report-evidence", { body: await minutes.screenshot(), contentType: "image/png" });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await uncited.locator("summary").filter({ hasText: "Uncited transcript passages (1)" }).click();
+    await expect(uncited.getByText(sample.segments[2].text, { exact: true })).toBeVisible();
+    const box = await minutes.boundingBox();
+    expect(box).toBeTruthy();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await player.evaluate((audio: HTMLMediaElement) => { audio.pause(); audio.currentTime = 0; });
+    await uncited.getByRole("button", { name: "0:06", exact: true }).click();
+    await expect.poll(() => player.evaluate((audio: HTMLMediaElement) => audio.currentTime)).toBeGreaterThanOrEqual(sample.segments[2].start);
+    await action(1).getByRole("button", { name: "Choose an owner" }).click();
+    await minutes.getByLabel("Point text").fill("Prepare the revised staffing forecast.");
+    await minutes.getByRole("button", { name: "Save changes" }).click();
+    await page.reload();
+    const revised = minutes.getByRole("listitem").filter({ hasText: "Prepare the revised staffing forecast." });
+    await expect(revised.getByText("Edited", { exact: true })).toBeVisible();
+    await expect(revised.getByText("Owner to be confirmed.")).toBeVisible();
+    const revisedSeek = page.evaluate(() => new Promise<number>(resolve => document.addEventListener("seeking",
+      event => resolve((event.target as HTMLMediaElement).currentTime), { once: true, capture: true })));
+    await revised.getByRole("button", { name: "0:04", exact: true }).click();
+    expect(await revisedSeek).toBeCloseTo(sample.segments[1].start, 2);
+    await expect(player).toHaveAttribute("src", new RegExp(id + "/objects/microphone\\.ogg$"));
+    await test.info().attach("weekly-report-evidence-390", { body: await minutes.screenshot(), contentType: "image/png" });
   } finally {
     await db.close();
     await models.close();

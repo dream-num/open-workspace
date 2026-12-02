@@ -9,6 +9,7 @@ import type { MeetingSummary, RecordingView, Transcript } from "@open-workspace/
 import { useRecordingResult } from "./recording-result";
 import { RecordingMinutes } from "./RecordingMinutes";
 import { RecordingTranscript } from "./RecordingTranscript";
+import { RecordingPlayer } from "./RecordingPlayer";
 import "./meet.css";
 
 /*
@@ -16,9 +17,6 @@ import "./meet.css";
  * The Drive file holds no bytes; its id is the recording's, so the page asks the recording module, which asks the
  * Drive file who may play and download it. A reader without access is told so and nothing more.
  */
-
-const playback = (id: string, name: string, download = false) =>
-  `/workspace-api/recording/recordings/${encodeURIComponent(id)}/objects/${encodeURIComponent(name)}${download ? "?download=1" : ""}`;
 
 export default function RecordingFile({ file, back }: FileViewProps) {
   return <RecordingReader file={file} back={back}/>;
@@ -50,13 +48,7 @@ function RecordingReader({ file, back, targetMinutes }: { file: { id: string; na
   }, [file.id]);
   const recording = found?.recording?.id === file.id ? found.recording : undefined;
   const target = playAt?.file === file.id ? playAt : undefined;
-  const object = recording?.objects.find(item => item.name === target?.object) ?? recording?.objects[0];
-  function seek(player: HTMLMediaElement) {
-    if (!target) return;
-    player.currentTime = target.seconds;
-    void player.play().catch(() => {});
-  }
-  const playable = !!object && (recording?.state === "ready" || recording?.state === "partial");
+  const playable = !!recording?.objects.length && (recording.state === "ready" || recording.state === "partial");
   function play(object: string, seconds: number) {
     if (recording?.objects.some(item => item.name === object)) setPlayAt(current => ({ file: file.id, object, seconds, sequence: (current?.sequence ?? 0) + 1 }));
   }
@@ -73,10 +65,7 @@ function RecordingReader({ file, back, targetMinutes }: { file: { id: string; na
         <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
         <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
-        {playable && (object!.mediaType.startsWith("video/")
-          ? <video key={target?.sequence} onLoadedMetadata={event => seek(event.currentTarget)} className="mr-player" controls preload="metadata" src={playback(recording.id, object!.name)} aria-label={t("meet.recording.play")}/>
-          : <audio key={target?.sequence} onLoadedMetadata={event => seek(event.currentTarget)} className="mr-player" controls preload="metadata" src={playback(recording.id, object!.name)} aria-label={t("meet.recording.play")}/>)}
-        {playable && recording.you.export && <a className="mr-action" href={playback(recording.id, object!.name, true)} download>{t("meet.recordingFile.download")}</a>}
+        <RecordingPlayer key={file.id + ":" + (target?.sequence ?? 0)} recording={recording} position={target}/>
         {targetMinutes ? <RecordingMinutes transcript={targetMinutes.transcript} recording={recording} play={play} target={targetMinutes}/>
           : playable && <RecordingTranscript key={recording.id + ":" + recording.revision} recording={recording} play={play}/>}
       </>}

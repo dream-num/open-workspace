@@ -14,6 +14,8 @@ import { token } from "./module.ts";
  * nothing here reads another module's store.
  */
 export interface Notifications {
+  /** Whether this workspace can receive notifications from the installed provider. */
+  available?(workspace: string): Promise<boolean>;
   /**
    * The texts a module's notifications are rendered from, by language: ICU messages under ids in the module's
    * namespace, English (`en-US`) complete and the other languages beside it. Called once, while the module starts.

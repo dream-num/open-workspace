@@ -200,7 +200,7 @@ export function importICalendar(text: string, time: ITimeService): { events: Cal
     const rule = one(master, "RRULE")?.value;
     if (rule) {
       series.recurrence = rule;
-      try { parseRecurrence(rule); } catch (problem) {
+      try { parseRecurrence(rule, series.time.kind); } catch (problem) {
         if (!isWorkspaceError(problem)) throw problem;
         differences.push({ uid, code: "recurrence_not_expanded", message: `The rule ${rule} is kept as written and its occurrences are not shown: ${problem.message}` });
       }

@@ -29,6 +29,7 @@ export interface CalendarView {
   /** What the caller may do with it. */
   access: AccessLevel;
   organization: OrganizationAccess;
+  remindersAvailable?: true;
   version: number;
 }
 
@@ -36,6 +37,7 @@ export interface EventView {
   id: string;
   calendar: string;
   uid: string;
+  reminderMinutes?: number | null;
   time: EventTime;
   recurrence?: string;
   exdates?: string[];
@@ -98,6 +100,7 @@ const color = { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "A co
 const level = { type: "string", enum: [...accessLevels], description: "freeBusy: when it is busy, nothing else. read: every event's details. write: change events. manage: change events and who it is shared with." };
 const organization = { type: "string", enum: ["none", "freeBusy", "read"], description: "What every member of the organization sees of it without its being shared with them: nothing, free and busy, or every detail." };
 const version = { type: "integer", minimum: 0 };
+const reminderMinutes = { type: ["integer", "null"], minimum: 0, maximum: 10080, description: "Minutes before the occurrence to notify only the caller. Zero means at the start and null switches reminders off." };
 const person: JsonSchema = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" }, name: { type: "string" } } };
 const resource: JsonSchema = {
   type: "object", additionalProperties: false, required: ["type", "id"], description: "A file it links, by its resource. Being invited gives no access to it.",
@@ -125,7 +128,7 @@ export const calendarSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["id", "name", "color", "primary", "owner", "access", "organization", "version"],
   properties: {
     id: calendarId, name: { type: "string" }, description: { type: "string" }, color, timeZone: timeZoneSchema, primary: { type: "boolean", description: "The person's own calendar, which cannot be deleted." },
-    owner: person, access: level, organization, version,
+    owner: person, access: level, organization, version, remindersAvailable: { type: "boolean", description: "Can the caller choose private reminders?" },
   },
 };
 const responseValue = { type: "string", enum: ["accepted", "declined", "tentative"], description: "Going (accepted), not going (declined) or maybe (tentative)." };
@@ -144,7 +147,7 @@ export const eventSchema: JsonSchema = {
     title: { type: "string" }, description: { type: "string" }, location: { type: "string" }, attendees: { type: "array", items: person }, attachments: { type: "array", items: resource },
     busy: { type: "boolean", description: "Whether it counts as busy in free and busy." }, visibility: { type: "string", enum: ["default", "public", "private"] },
     defaults: { type: "array", items: { type: "string" }, description: "Settings left to their defaults when it was made." },
-    version, createdBy: { type: "string" }, createdAt: instantSchema, updatedAt: instantSchema, canEdit: { type: "boolean" },
+    version, reminderMinutes, createdBy: { type: "string" }, createdAt: instantSchema, updatedAt: instantSchema, canEdit: { type: "boolean" },
     invited: { type: "boolean", description: "Seen because the caller is invited." }, hidden: { type: "boolean", description: "A private event the caller sees only as busy." },
     occurrences: {
       type: "array", description: "People invited to one occurrence only, by the occurrence's recurrenceId.",
@@ -253,6 +256,13 @@ export const eventOperations = {
     input: { type: "object", additionalProperties: false, required: ["event"], properties: { event: eventId } },
     output: eventSchema,
   },
+  setReminder: {
+    ...command, id: "calendar.reminder.set", idempotent: true,
+    acts: [{ act: "read", resource: "calendar.event", target: "event" }],
+    description: "Choose or turn off the caller's own notification for a readable Calendar event and its future occurrences. Other people and their settings are unaffected.",
+    input: { type: "object", additionalProperties: false, required: ["event", "minutes"], properties: { event: eventId, minutes: reminderMinutes } },
+    output: { type: "object", additionalProperties: false, required: ["minutes"], properties: { minutes: reminderMinutes } },
+  },
   createEvent: {
     ...command, id: "calendar.event.create",
     acts: [
@@ -264,7 +274,7 @@ export const eventOperations = {
     input: {
       type: "object", additionalProperties: false, required: ["time"],
       properties: {
-        calendar: { ...calendarId, description: "The calendar to put it in. Left out: the caller's own." }, title: { type: "string", maxLength: 1024 }, time: eventTimeSchema,
+        reminderMinutes, calendar: { ...calendarId, description: "The calendar to put it in. Left out: the caller's own." }, title: { type: "string", maxLength: 1024 }, time: eventTimeSchema,
         recurrence: { type: "string", maxLength: 1024, description: "An RFC 5545 RRULE, such as FREQ=WEEKLY;BYDAY=MO, run on the event's own wall clock." },
         description: { type: "string", maxLength: 8000 }, location: { type: "string", maxLength: 1024 }, attendees: { type: "array", maxItems: 200, items: personId },
         attachments: { type: "array", maxItems: 50, items: resource }, busy: { type: "boolean", description: "Left out: busy, and free for an all-day event, as Google Calendar has it." },
@@ -287,7 +297,7 @@ export const eventOperations = {
       type: "object", additionalProperties: false, required: ["event", "expectedVersion"],
       properties: {
         event: eventId, expectedVersion: version, scope, recurrenceId: { type: "string", description: "For this and following: the occurrence, by the start its rule gave it." },
-        calendar: { ...calendarId, description: "Moves the event to another calendar the caller may write to." },
+        reminderMinutes, calendar: { ...calendarId, description: "Moves the event to another calendar the caller may write to." },
         title: { type: "string", maxLength: 1024 }, time: eventTimeSchema, recurrence: { type: ["string", "null"], maxLength: 1024, description: "A new RRULE, or null for no repetition." },
         description: { type: "string", maxLength: 8000 }, location: { type: "string", maxLength: 1024 }, attendees: { type: "array", maxItems: 200, items: personId },
         attachments: { type: "array", maxItems: 50, items: resource }, busy: { type: "boolean" }, visibility: { type: "string", enum: ["default", "public", "private"] },
@@ -405,6 +415,7 @@ export const eventOperations = {
 } satisfies Record<string, CapabilityDefinition>;
 
 const calendarResource = "calendar.calendar";
+export const reminderResource = "calendar.reminders";
 const changedCalendar = (type: string, description: string): EventDefinition => ({
   type, version: 1, resource: calendarResource, description,
   data: { type: "object", additionalProperties: false, required: ["calendar"], properties: { calendar: calendarId, version: { type: "integer" }, fields: { type: "array", items: { type: "string" }, description: "The fields that changed." } } },
@@ -422,6 +433,13 @@ const changedEvent = (type: string, description: string): EventDefinition => ({
 });
 
 export const calendarEvents = {
+  reminderChanged: {
+    type: "calendar.reminder.changed", version: 1, resource: reminderResource, audience: "actor", flowSubjectRead: true,
+    description: "Your private reminder for a Calendar event was enabled, updated or disabled. Read its current lead with calendar.event.get while you can read the event.",
+    data: { type: "object", additionalProperties: false, required: ["event", "change"], properties: {
+      event: eventId, change: { type: "string", enum: ["enabled", "updated", "disabled"] },
+    } },
+  },
   occurrenceDue: calendarOccurrenceDue,
   calendarCreated: changedCalendar("calendar.calendar.created", "A person made a new calendar of their own."),
   calendarUpdated: changedCalendar("calendar.calendar.updated", "A calendar's name, description, color, time zone or what the organization sees of it changed."),

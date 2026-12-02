@@ -1,9 +1,9 @@
-import type { CalendarRepository } from "@open-workspace/calendar-server/repository";
+import type { CalendarRepository, EventReminder } from "@open-workspace/calendar-server/repository";
 import {
   bookingValues, scheduleValues, businessCalendarRow, businessCalendarValues, businessCalendarVersionRow, businessCalendarVersionValues, calendarRow, calendarValues, eventRow, eventValues,
   type BusinessCalendarRow, type BusinessCalendarVersionRow, type CalendarRow, type EventRow,
 } from "../schema/calendar.ts";
-import { repositoryOf, type SqliteDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
   const sql = (text: string) => database.prepare(text);
@@ -32,7 +32,16 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
   const removeAttendees = sql("DELETE FROM calendar_event_attendees WHERE workspace_id = ? AND event_id = ?");
   const addAttendee = sql("INSERT INTO calendar_event_attendees (workspace_id, event_id, person_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING");
   const removeEvent = sql("DELETE FROM calendar_events WHERE workspace_id = ? AND id = ?");
-  return repositoryOf<CalendarRepository>(database, {
+  const store = repositoryOf<Omit<CalendarRepository, "deliverAtomically">>(database, {
+    reminder: (workspace, event, person) => sql("SELECT person_id AS person, minutes, selection FROM calendar_event_reminders WHERE workspace_id=? AND event_id=? AND person_id=?").get(workspace, event, person) as EventReminder | undefined,
+    reminders: (workspace, event) => sql("SELECT person_id AS person, minutes, selection FROM calendar_event_reminders WHERE workspace_id=? AND event_id=?").all(workspace, event) as EventReminder[],
+    reminderEvents(workspace, person) {
+      const rows = sql(`SELECT DISTINCT event_id FROM calendar_event_reminders WHERE workspace_id=?${person === undefined ? "" : " AND person_id=?"}`).all(...(person === undefined ? [workspace] : [workspace, person])) as { event_id: string }[];
+      return rows.map(row => row.event_id);
+    },
+    saveReminder: (workspace, event, reminder) => void sql(`INSERT INTO calendar_event_reminders(workspace_id,event_id,person_id,minutes,selection) VALUES(?,?,?,?,?)
+      ON CONFLICT(workspace_id,event_id,person_id) DO UPDATE SET minutes=excluded.minutes, selection=excluded.selection`).run(workspace, event, reminder.person, reminder.minutes, reminder.selection),
+    removeReminder: (workspace, event, person) => void sql("DELETE FROM calendar_event_reminders WHERE workspace_id=? AND event_id=? AND person_id=?").run(workspace, event, person),
     appointmentSchedules: (workspace, calendar) => sql("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=? AND calendar_id=? ORDER BY id")
       .all(workspace, calendar).map(r => JSON.parse((r as { data: string }).data)),
     appointmentSchedule: (workspace, id) => {
@@ -88,5 +97,6 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
     addBusinessCalendarVersion: (entry) => addVersion.run(...businessCalendarVersionValues(entry)).changes > 0,
     businessCalendarVersion: (workspace, id, number) => { const row = version.get(workspace, id, number) as BusinessCalendarVersionRow | undefined; return row && businessCalendarVersionRow(row); },
     businessCalendarVersions: (workspace, id) => (versions.all(workspace, id) as BusinessCalendarVersionRow[]).map(businessCalendarVersionRow),
-  }, { readJoins: ["events", "invitations", "businessCalendar", "businessCalendarVersion"] });
+  }, { readJoins: ["calendar", "event", "events", "invitations", "businessCalendar", "businessCalendarVersion"] });
+  return { ...store, deliverAtomically: change => store.atomically(inside => withTransactionReads(database, () => change(inside))) };
 }

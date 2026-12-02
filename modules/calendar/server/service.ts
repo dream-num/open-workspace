@@ -13,9 +13,10 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { personalOpenings, personalScheduling } from "./personal-scheduling.ts";
+import type { eventReminders } from "./reminders.ts";
 import { schedulingCapability, type AvailabilityForScheduling } from "./scheduling.ts";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import { atLeast, CALENDAR, DEFAULT_COLOR, FREE_BUSY, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
+import { atLeast, CALENDAR, DEFAULT_COLOR, FREE_BUSY, hidesDetails, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
 import { calendarEvents, eventOperations, type AccessLevel, type CalendarView, type EventView, type OccurrenceView } from "./definitions.ts";
 import type { InvitationKind, Invitations, Telling } from "./invitations.ts";
 import { inviteesOf, type CalendarRecord, type CalendarRepository, type EventRecord, type EventResponse, type OrganizationAccess } from "./repository.ts";
@@ -40,7 +41,7 @@ type Visibility = EventRecord["visibility"];
 interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
 interface EventInput {
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
-  attendees?: string[]; attachments?: { type: string; id: string }[]; busy?: boolean; visibility?: Visibility;
+  attendees?: string[]; attachments?: { type: string; id: string }[]; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
 }
 
 function invalid(message: string, guidance?: ConstructorParameters<typeof WorkspaceError>[2]): never {
@@ -86,6 +87,7 @@ export function eventCapabilities(options: {
   registry?: () => CapabilityRegistry | undefined;
   /** Telling invitees, each in their own language and zone (G7), where the notifications module is installed. */
   invitations?: Invitations;
+  reminders?: ReturnType<typeof eventReminders>;
 }): Capability[] {
   const { repository, access, events, time, memberships, busySources = [], invitations } = options;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -95,6 +97,19 @@ export function eventCapabilities(options: {
   const guestsOf = (record: { attendees: string[]; occurrences?: { attendees: string[] }[] }) =>
     [...new Set([...record.attendees, ...(record.occurrences ?? []).flatMap((entry) => entry.attendees)])].sort();
   const now = () => epochMilliseconds(time.now());
+  async function saveReminder(store: CalendarRepository, context: ExecutionContext, event: string, minutes: number | null | undefined) {
+    if (minutes === undefined) return;
+    if (!options.reminders) throw new WorkspaceError("not_enabled", "Calendar reminders need Notifications and a task worker.");
+    await options.reminders.save(store, context, event, minutes);
+  }
+
+  async function chooseReminder(context: ExecutionContext, record: EventRecord, minutes: number | null) {
+    await repository.atomically(async store => {
+      const fresh = await store.event(context.workspace, record.id, "update");
+      if (!fresh || fresh.version !== record.version) throw new WorkspaceError("conflict", "The event changed. Read it again before choosing a reminder.");
+      await saveReminder(store, context, record.id, minutes);
+    });
+  }
 
   /* ---- Who people are. ---- */
   async function names(workspace: string, ids: string[]): Promise<Map<string, string>> {
@@ -121,6 +136,7 @@ export function eventCapabilities(options: {
     return {
       id: record.id, name: record.name, ...(record.description ? { description: record.description } : {}), color: record.color, ...(record.timeZone ? { timeZone: record.timeZone } : {}),
       primary: record.primary, owner: { id: record.owner, ...(name ? { name } : {}) }, access: level, organization: record.organization, version: record.version,
+      ...(context.actor.kind === "person" && await options.reminders?.available(context.workspace) ? { remindersAvailable: true as const } : {}),
     };
   }
   /** A person's own calendar is kept once something is put in it or changed about it. */
@@ -192,9 +208,9 @@ export function eventCapabilities(options: {
     }
     return { time: { kind: "zoned", start, end, timeZone, dst }, defaults };
   }
-  function checkedRule(rule: string): string {
+  function checkedRule(rule: string, kind: EventTime["kind"]): string {
     const text = rule.trim().replace(/^RRULE:/i, "");
-    parseRecurrence(text);
+    parseRecurrence(text, kind);
     return text;
   }
   async function checkedAttendees(workspace: string, ids: string[]): Promise<string[]> {
@@ -208,7 +224,7 @@ export function eventCapabilities(options: {
 
   /* ---- Events as they are shown. ---- */
   async function eventView(context: ExecutionContext, record: EventRecord, reach: { level?: AccessLevel; invited: boolean }): Promise<EventView> {
-    const hidden = record.visibility === "private" && reach.level === "read" && !record.attendees.includes(context.actor.id) && !reach.invited;
+    const hidden = hidesDetails(record, reach, context.actor.id);
     const known = await names(context.workspace, inviteesOf(record));
     const { series } = record;
     const view: EventView = {
@@ -216,6 +232,7 @@ export function eventCapabilities(options: {
       attendees: hidden ? [] : record.attendees.map((id) => ({ id, ...(known.get(id) ? { name: known.get(id) } : {}) })), attachments: hidden ? [] : record.attachments,
       busy: record.busy, visibility: record.visibility, version: record.version, createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
       canEdit: atLeast(reach.level, "write"),
+      ...(!hidden && context.actor.kind === "person" && await options.reminders?.available(context.workspace) ? { reminderMinutes: (await repository.reminder(context.workspace, record.id, context.actor.id))?.minutes ?? null } : {}),
       ...(series.recurrence ? { recurrence: series.recurrence } : {}), ...(series.exdates?.length ? { exdates: series.exdates } : {}),
       ...(series.rdates?.length ? { rdates: series.rdates } : {}), ...(series.overrides?.length ? { overrides: series.overrides } : {}),
       ...(!hidden && record.description ? { description: record.description } : {}), ...(!hidden && record.location ? { location: record.location } : {}),
@@ -239,7 +256,7 @@ export function eventCapabilities(options: {
     }
   }
   function occurrenceView(context: ExecutionContext, record: EventRecord, occurrence: EventOccurrence, color: string, reach: { level?: AccessLevel; invited: boolean }): OccurrenceView {
-    const hidden = record.visibility === "private" && reach.level === "read" && !record.attendees.includes(context.actor.id) && !reach.invited;
+    const hidden = hidesDetails(record, reach, context.actor.id);
     return {
       id: `${record.id}/${occurrence.recurrenceId}`, event: record.id, calendar: record.calendar, recurrenceId: occurrence.recurrenceId, time: occurrence.time,
       start: occurrence.start, end: occurrence.end, title: hidden ? "" : record.title, busy: record.busy, visibility: record.visibility,
@@ -432,7 +449,7 @@ export function eventCapabilities(options: {
   async function createEvent(input: EventInput & { time: TimeInput }, context: ExecutionContext, guard?: (store: CalendarRepository) => Promise<boolean>) {
     const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
     const { time: when, defaults } = eventTime(input.time, context);
-    const recurrence = input.recurrence ? checkedRule(input.recurrence) : undefined;
+    const recurrence = input.recurrence ? checkedRule(input.recurrence, when.kind) : undefined;
     const attendees = await checkedAttendees(context.workspace, input.attendees ?? []);
     const id = randomUUID();
     const series: EventSeries = { uid: `${id}@open-workspace`, time: when, ...(recurrence ? { recurrence } : {}) };
@@ -448,6 +465,7 @@ export function eventCapabilities(options: {
       await kept(store, calendar);
       if (guard && !await (memberships?.withTransactionReads ? memberships.withTransactionReads(() => guard(store)) : guard(store))) return false;
       await store.putEvent(record);
+      await saveReminder(store, context, record.id, input.reminderMinutes);
       await publish(context, calendarEvents.eventCreated.type, record, { event: record.id, version: 1 });
       await invite();
       return true;
@@ -565,6 +583,12 @@ export function eventCapabilities(options: {
       occurrences.sort((left, right) => left.start.localeCompare(right.start) || left.end.localeCompare(right.end) || left.id.localeCompare(right.id));
       return { timeZone: viewerZone, from: instant(from), to: instant(to), occurrences };
     }),
+    capability<{ event: string; minutes: number | null }>(ops.setReminder, async (input, context) => {
+      const { record, reach } = await reachEvent(context, input.event);
+      if (hidesDetails(record, reach, context.actor.id)) throw notFound();
+      await chooseReminder(context, record, input.minutes);
+      return { minutes: input.minutes };
+    }),
     capability<{ event: string }>(ops.getEvent, async (input, context) => {
       const { record, reach } = await reachEvent(context, input.event);
       return eventView(context, record, reach);
@@ -580,13 +604,18 @@ export function eventCapabilities(options: {
       if (before.version !== input.expectedVersion) throw new WorkspaceError("conflict", `The event is at version ${before.version}. Read it again and make the change from there.`);
       const target = input.calendar && input.calendar !== before.calendar ? (await access.require(context, input.calendar, "write")).calendar : undefined;
       const changedTime = input.time ? eventTime(input.time, context) : undefined;
-      const recurrence = input.recurrence === undefined ? undefined : input.recurrence === null ? null : checkedRule(input.recurrence);
+      const recurrence = input.recurrence === undefined ? undefined : input.recurrence === null ? null : checkedRule(input.recurrence, (changedTime?.time ?? before.series.time).kind);
       const attendees = input.attendees ? await checkedAttendees(context.workspace, input.attendees) : undefined;
       const series = before.series;
       const repeats = Boolean(series.recurrence || series.rdates?.length);
       let scope = repeats ? input.scope ?? "all" : "all";
+      if (scope !== "this" && changedTime?.time.kind === "allDay" && series.time.kind !== "allDay" && recurrence === undefined && series.recurrence) checkedRule(series.recurrence, "allDay");
       const at = now();
-      const fields = Object.keys(input).filter((key) => !["event", "expectedVersion", "scope", "recurrenceId"].includes(key));
+      const fields = Object.keys(input).filter((key) => !["event", "expectedVersion", "scope", "recurrenceId", "reminderMinutes"].includes(key));
+      if (!fields.length && input.reminderMinutes !== undefined) {
+        await chooseReminder(context, before, input.reminderMinutes);
+        return { event: await eventView(context, before, reach) };
+      }
       const details = (record: EventRecord): EventRecord => {
         const { description: _description, location: _location, ...rest } = record;
         const description = input.description !== undefined ? input.description.trim() : record.description;
@@ -643,6 +672,7 @@ export function eventCapabilities(options: {
         const invite = await tell(context, "new", next, extras.filter((person) => !previous.includes(person)), when, rid);
         await repository.atomically(async (store) => {
           await store.putEvent(next);
+          await saveReminder(store, context, next.id, input.reminderMinutes);
           await publish(context, calendarEvents.eventUpdated.type, next, { event: next.id, version: next.version, scope, recurrenceId, fields: [...changedTime ? ["time"] : [], ...attendees ? ["attendees"] : []] });
           await changed();
           await invite();
@@ -670,6 +700,8 @@ export function eventCapabilities(options: {
           if (target) await kept(store, target);
           await store.putEvent(earlier);
           await store.putEvent(later);
+          for (const pref of await store.reminders(context.workspace, earlier.id)) await store.saveReminder(context.workspace, later.id, { ...pref, selection: randomUUID() });
+          await saveReminder(store, context, later.id, input.reminderMinutes);
           await publish(context, calendarEvents.eventUpdated.type, earlier, { event: earlier.id, version: earlier.version, scope, recurrenceId, fields: ["recurrence"] });
           await publish(context, calendarEvents.eventCreated.type, later, { event: later.id, version: 1 });
           await moved();
@@ -693,6 +725,7 @@ export function eventCapabilities(options: {
       await repository.atomically(async (store) => {
         if (target) await kept(store, target);
         await store.putEvent(after);
+        await saveReminder(store, context, after.id, input.reminderMinutes);
         await publish(context, calendarEvents.eventUpdated.type, after, { event: after.id, version: after.version, scope: "all", fields });
         if (target) await publish(context, calendarEvents.eventDeleted.type, before, { event: before.id, version: after.version });
         await moved();

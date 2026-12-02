@@ -326,7 +326,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     services.provide(FLOW_TASK_REVIEWERS, owners);
     services.find(REQUESTS)?.registerManagers(owners.managers);
     const runner = startRunner({
-      goals,
+      goals, documents,
       acceptsChat: chatStarter.accepts,
       repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
       // A step a rule asks first about waits for its request and goes on when it is decided (AP3, #485).

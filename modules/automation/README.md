@@ -6,6 +6,8 @@ An Office range starter observes committed edits (`office.sheet.range.edited`) o
 
 The Calendar occurrence starter (`calendar.occurrence.due`) runs once per visible meeting occurrence. Set `document.metadata.calendarOffset` to `{"calendar":"primary:ada","anchor":"start","minutes":-15}` to run 15 minutes before a start. Positive minutes run after the selected start or end. An optional `schedule.on.one.with.subject` limits the subscription to one event ID. Calendar expands recurrences and exceptions. Timers recheck cancellation, rescheduling, attendance and the runner's access before dispatch and at each step.
 
+A Drive folder starter watches direct children of a selected folder or shared drive. `files.folder.item.added` covers creation and moves into that folder. `files.folder.item.edited` covers a content save. Both use the folder ID as their event subject. The running identity must still be able to read both the folder and the child, and the child must still belong to that folder when work continues.
+
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
 | | |

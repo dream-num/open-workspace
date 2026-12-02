@@ -665,8 +665,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await post("outside-filter", "unrelated");
     await post("outside-room", "QUOTE hidden", "C0SUPPORT");
     await post("outside-ordinary", "QUOTE ordinary", "C0SALES01", "message");
-    await post("outside-match", "QUOTE private amount 4830");
-    await post("outside-match", "QUOTE private amount 4830");
+    const privateAmount = "USD 4,830.27";
+    await post("outside-match", "QUOTE private amount " + privateAmount);
+    await post("outside-match", "QUOTE private amount " + privateAmount);
     const entries = await events.list({ workspace: "default", type: ownMentionReceived, limit: 10 });
     assert.equal(entries.length, 4);
     const hits = [];
@@ -678,13 +679,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
     assert.equal(hits.length, 1);
     const posts = () => stand.posts.filter(post => JSON.stringify(post.body).includes("Quote arrived"));
-    // A signed mention also starts the personal agent. Keep pumping the queue until this independent Flow reaches its target.
-    await t.waitFor(async () => { await events.dispatch(); await tasks.tick(); assert.equal(posts().length, 1); }, { interval: 15, timeout: 10_000 });
-    assert.ok(!JSON.stringify(posts()).includes("4830"));
-    const runs = await call("automation.run.list", { format: "document", flow: flow.id });
-    assert.equal(runs.length, 1);
-    const run = await call("automation.run.get", { id: runs[0].id });
-    assert.ok(!/4830|U0ADA|delegation/.test(JSON.stringify(run)));
+    // The target webhook and the Flow record finish independently. Inspect the final public record and the delivered message.
+    const run = await t.waitFor(async () => {
+      await events.dispatch();
+      await tasks.tick();
+      assert.equal(posts().length, 1);
+      const runs = await call("automation.run.list", { format: "document", flow: flow.id });
+      assert.equal(runs.length, 1);
+      const view = await call("automation.run.get", { id: runs[0].id });
+      assert.equal(view.state, "done");
+      return view;
+    }, { interval: 15, timeout: 10_000 });
+    assert.ok(!JSON.stringify(posts()).includes(privateAmount));
+    const shown = JSON.stringify(run);
+    assert.ok(!shown.includes(privateAmount));
+    assert.doesNotMatch(shown, /U0ADA|delegation/);
     assert.equal(run.event, hits[0].event);
     const platform = platformRegistry.get("slack")!;
     const connect = platform.connect.bind(platform);

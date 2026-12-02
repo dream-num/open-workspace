@@ -27,7 +27,7 @@ test.describe("Durable runs in Flows", () => {
     await page.locator('[data-pointer="starter"]').click();
     const panel = page.getByRole("complementary", { name: "Step" });
     await panel.getByRole("combobox", { name: "Starts" }).selectOption("calendar.occurrence.due");
-    await panel.getByLabel("Calendar", { exact: true }).selectOption(calendar);
+    await panel.getByRole("combobox", { name: "Calendar", exact: true }).selectOption(calendar);
     await panel.getByLabel("Meeting time").selectOption("end");
     await panel.getByLabel("When to run").selectOption("after");
     await panel.getByLabel("Minutes", { exact: true }).fill("10");

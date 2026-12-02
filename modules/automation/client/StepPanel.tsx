@@ -334,7 +334,7 @@ function SheetRangeFields({ definition, onChange }: Pick<PanelProps, "definition
       <option value="">{t("flows.range.fixed")}</option>
       {ranges.value?.names.filter((name) => name.sheet === watch.sheet).map((name) => <option value={name.id} key={name.id}>{name.name} · {name.range}</option>)}
     </select></label>
-    {!watch.name && <label className="fl-field">{t("flows.range.address")}<input disabled={!watch.sheet} value={watch.address ?? ""} placeholder="B2:D20" onChange={(e) => change({ ...watch, address: e.target.value })}/></label>}
+    {!watch.name && <label className="fl-field">{t("flows.range.address")}<input disabled={!watch.sheet} value={watch.address ?? ""} onChange={(e) => change({ ...watch, address: e.target.value })}/></label>}
   </div>;
 }
 

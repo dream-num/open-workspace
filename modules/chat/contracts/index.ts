@@ -219,6 +219,8 @@ export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "
 }
 
 export interface ChatMessage {
+  /** Returned for an assistant read when the message concerns the reader. */
+  assistantRelation?: { kind: "direct" | "mention" | "thread"; answered: boolean };
   quote?: MessageQuote;
   /** The source link is returned only while this reader can still open the original message. */
   forwarded?: ForwardedMessage;

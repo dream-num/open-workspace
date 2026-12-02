@@ -119,6 +119,42 @@ async function workspace(context: TestContext, db: Record<string, string>) {
   return { ...server, ok, tool, until, space, flowOf, run, ada, grace, agent };
 }
 
+copilotScenario("WAT-03: the private secretary groups only personally relevant messages and follows the source after delivery", async (context, db) => {
+  const { ok, until, ada, grace, space, database } = await workspace(context, db);
+  type Thread = { session: string; notices: { id: string; highlight?: { excerpt: string; author: string; route: string }[] }[] };
+  const read = (who = ada) => ok<Thread>("copilot.agent.conversation.get", {}, who);
+  const zone = new Date().getUTCHours() === 23 ? "Asia/Tokyo" : "UTC";
+  await ok("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone: zone, workingDays: [1, 2, 3, 4, 5, 6, 7], hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } }, ada);
+  const room = await space("weekly-report", "Weekly report", ["grace", "ada"]);
+  const dm = (await ok<{ id: string }>("chat.conversation.create", { kind: "direct", people: ["ada"] }, grace)).id;
+  const send = (conversation: string, text: string, extra: object = {}, who = grace) =>
+    ok<{ id: string }>("chat.message.send", { conversation, text, ...extra }, who);
+  await send(dm, "Earlier message before opt-in");
+  await ok("copilot.agent.highlights.configure", { version: 0, sources: ["direct", "mention", "thread"], minutes: 60 }, ada);
+  await send(room, "Ada will read lunch plans", {});
+  const root = await send(room, "@Ada please deliver the report by Friday", { mentions: [{ ref: { kind: "person", id: "ada", resource: { workspace: "default", type: "chat.conversation", id: room } }, start: 0, length: 4 }] });
+  await ok("chat.thread.follow", { conversation: room, thread: root.id, following: true }, ada);
+  const detail = await send(room, "Include the budget table", { thread: root.id });
+  const direct = await send(dm, "Can you review my estimate?");
+  await until(() => database.copilot.inbox("default", "ada", 50), pending => pending.filter(item => item.source.name === "chat.notification.created").length >= 3, "Chat receipts reached the employee's inbox");
+  await ok("copilot.agent.wake", {}, ada);
+  const delivered = await until(read, thread => thread.notices.flatMap(n => n.highlight ?? []).length === 3, "private Chat digests");
+  const highlights = delivered.notices.filter(n => n.highlight);
+  assert.equal(highlights.length, 2);
+  const group = highlights.find(n => n.highlight?.some(source => source.route.endsWith("/m/" + root.id)))!;
+  assert.deepEqual(group.highlight?.map(item => item.excerpt), ["@ada please deliver the report by Friday", "Include the budget table"]);
+  assert.equal((await read(grace)).notices.some(n => n.highlight), false);
+  const stored = await database.copilot.notice("default", delivered.session, group.id);
+  assert.deepEqual(stored?.highlight?.notifications.length, 2);
+  assert.ok(!JSON.stringify(stored).includes("budget table"));
+  await ok("chat.message.remove", { conversation: room, message: detail.id }, grace);
+  assert.deepEqual((await read()).notices.find(n => n.id === group.id)?.highlight?.map(item => item.excerpt), ["@ada please deliver the report by Friday"]);
+  await send(dm, "Yes, I reviewed it", {}, ada);
+  assert.ok(!(await read()).notices.flatMap(n => n.highlight ?? []).some(source => source.route.endsWith("/m/" + direct.id)));
+  await ok("chat.member.remove", { conversation: room, user: "ada" }, grace);
+  assert.equal((await read()).notices.some(n => n.id === group.id), false);
+});
+
 const head = (name: string, title: string, metadata?: Record<string, unknown>): FlowDocument["document"] =>
   ({ dsl: flowDslVersion, namespace: "default", name, version: "1.0.0", title, ...(metadata ? { metadata } : {}) });
 

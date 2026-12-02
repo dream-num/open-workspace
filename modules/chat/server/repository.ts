@@ -192,7 +192,7 @@ export interface ChatRepository {
    * The messages of the main timeline (`thread` "") or of a thread, from `from` on, before or after a position,
    * newest first or oldest first.
    */
-  timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; limit: number; order: "asc" | "desc" }): Promise<StoredMessage[]>;
+  timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; author?: string; limit: number; order: "asc" | "desc" }): Promise<StoredMessage[]>;
   /** What each of these roots' threads holds from `from` on, not counting removed replies. */
   threads(workspace: string, conversation: string, roots: string[], from: number): Promise<ThreadStats[]>;
 

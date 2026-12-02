@@ -127,6 +127,8 @@ Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-work
 
 The first WA3 routine uses the employee's local date, Calendar working hours and private Chat. A durable delivery task per employee, to-do and due date rechecks completion, ownership, deadline and proactive settings. Concurrent wakes and a cleared conversation share the same delivery key. The worker, both databases and the desktop link are covered by [the work tests](server/work.test.ts), [the API scenario](../../apps/api/src/agent-work.test.ts) and [the browser scenario](../../tests/agent-due-reminder.spec.ts).
 
+Personal Chat highlights use the native notification recipient and the current message revision. Each employee chooses direct messages, personal mentions and followed replies, and a digest interval. The private conversation rereads Chat after replies, edits, removals and membership changes. A dismissed receipt stays dismissed after event replay. A snoozed receipt is rechecked in working hours. [Queue scenarios](server/work.test.ts) and [SQLite and PostgreSQL acceptance](../../apps/api/src/agent-flows.test.ts).
+
 ## AP4: Feeding My agents
 
 Needs: AP1. [Decision 0069](../../docs/decisions/0069-agent-delegation-and-confirmations.md), item 7; AGP-040, AGP-042.

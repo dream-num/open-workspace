@@ -101,10 +101,13 @@ export interface StoredNotice {
   minutes?: { summary: string; recording: string };
   due?: DueTodo;
   report?: string;
+  /** Native Chat notification ids only. Zero dismisses this delivery, a future timestamp snoozes it. */
+  highlight?: { notifications: string[]; hiddenUntil?: number };
   followup?: import("./mail-followups.ts").Followup;
 }
 
 export interface StoredWork {
+  chatHighlights?: { since: Partial<Record<import("@open-workspace/copilot-contracts").HighlightSource, number>>; minutes: number; version: number };
   calling?: AgentCallingSettings;
   invitation?: AgentCallInvitation;
   conversationClearedAt?: number;
@@ -170,6 +173,8 @@ export type StoredFailure = FailureView & { workspace: string; person: string; k
 export interface CopilotRepository {
   /** A private thread's deliveries are unique by source and disappear with its session. */
   addNotice(workspace: string, session: string, notice: StoredNotice): Promise<boolean>;
+  /** Keeps a changed private delivery only if the employee or another worker hasn't changed it since it was read. */
+  changeNotice(workspace: string, session: string, previous: StoredNotice, entry: StoredNotice): Promise<boolean>;
   notices(workspace: string, session: string, limit: number): Promise<StoredNotice[]>;
   notice(workspace: string, session: string, id: string): Promise<StoredNotice | undefined>;
   putSession(session: StoredSession): Promise<void>;

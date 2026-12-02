@@ -8,6 +8,7 @@ import type { VoiceState } from "@open-workspace/core/voice";
 import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, secretarySourceChanges, type AgentConversation } from "@open-workspace/copilot-contracts";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import AgentCallSettings from "./AgentCallSettings";
+import { HighlightSettings } from "./ChatHighlights";
 import { Conversation } from "./Conversation";
 import { AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
@@ -82,7 +83,7 @@ export default function PrivateConversation() {
     if (event.type === copilotSessionRemoved && event.subject !== conversation?.session) return;
     void load();
   }, () => void load());
-  const showsSource = conversation?.notices.some(notice => notice.minutes || notice.todo || notice.followup || notice.report) ?? false;
+  const showsSource = conversation?.notices.some(notice => notice.minutes || notice.todo || notice.followup || notice.report || notice.highlight) ?? false;
   useLiveEvents(showsSource ? sourceEvents : [], () => void load());
   useEffect(() => {
     if (!showsSource) return;
@@ -101,13 +102,13 @@ export default function PrivateConversation() {
   const name = agent?.name ?? t("copilot.agent.title");
   return <section className="cp-agent-thread" aria-label={name}>
     <header className="cp-agent-heading"><AgentMark store={thread.store} size={32}/><h1>{name}</h1>
-      {conversation && <><AgentCallSettings/>{(thread.hasTurns || conversation.notices.length > 0) && <DeleteHistory onRemove={async () => {
+      {conversation && <>{conversation.highlightPreferences && <HighlightSettings key={conversation.highlightPreferences.version} preferences={conversation.highlightPreferences}/>}<AgentCallSettings/>{(thread.hasTurns || conversation.notices.length > 0) && <DeleteHistory onRemove={async () => {
         await thread.store.remove(conversation.session);
         await load();
       }}/>}</>}
     </header>
     {conversation && thread.ready ? <Conversation key={conversation.session} wide privateThread={{
-      store: thread.store, notices: conversation.notices, recorder: <Recorder key={conversation.generation ?? 0} session={conversation.session} generation={conversation.generation} sent={() => thread.store.open(conversation.session)}/>,
+      store: thread.store, notices: conversation.notices, refresh: load, recorder: <Recorder key={conversation.generation ?? 0} session={conversation.session} generation={conversation.generation} sent={() => thread.store.open(conversation.session)}/>,
     }}/> : failure ? <p role="alert">{failure} <button type="button" onClick={() => void (conversation ? thread.load() : load())}>{t("workspace.tryAgain")}</button></p>
       : <p role="status">{t("copilot.loading")}</p>}
   </section>;

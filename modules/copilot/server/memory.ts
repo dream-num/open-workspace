@@ -23,6 +23,12 @@ export function memoryCopilot(): CopilotRepository {
       state.notices.set(thread, notices);
       return true;
     },
+    async changeNotice(workspace, session, previous, entry) {
+      const notices = state.notices.get(key(workspace, session));
+      if (!notices || JSON.stringify(notices.get(previous.id)) !== JSON.stringify(previous)) return false;
+      notices.set(previous.id, copy(entry));
+      return true;
+    },
     async notices(workspace, session, limit) {
       return [...(state.notices.get(key(workspace, session))?.values() ?? [])]
         .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)).slice(0, limit).map(copy);

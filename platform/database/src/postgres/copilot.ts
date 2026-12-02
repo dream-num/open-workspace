@@ -16,6 +16,7 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
         ON CONFLICT (workspace_id, id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at WHERE copilot_sessions.user_id = excluded.user_id`, sessionValues(entry));
       if (!result.rowCount) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
     },
+    changeNotice: async (on, workspace, session, previous, entry) => !!(await on.query("UPDATE copilot_thread_notices SET body = $1 WHERE workspace_id = $2 AND session_id = $3 AND id = $4 AND body = $5", [JSON.stringify(entry), workspace, session, previous.id, JSON.stringify(previous)])).rowCount,
     addNotice: async (on, workspace, session, entry) => !!(await on.query("INSERT INTO copilot_thread_notices (workspace_id, session_id, id, at, body) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", [workspace, session, entry.id, entry.at, JSON.stringify(entry)])).rowCount,
     notices: async (on, workspace, session, limit) => all<StoredNotice>((await on.query<BodyRow>("SELECT body FROM copilot_thread_notices WHERE workspace_id = $1 AND session_id = $2 ORDER BY at DESC, id DESC LIMIT $3", [workspace, session, limit])).rows),
     notice: async (on, workspace, session, id) => one<StoredNotice>((await on.query<BodyRow>("SELECT body FROM copilot_thread_notices WHERE workspace_id = $1 AND session_id = $2 AND id = $3", [workspace, session, id])).rows),

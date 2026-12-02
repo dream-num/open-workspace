@@ -3,15 +3,21 @@ export { agentProfileChanged } from "@open-workspace/core/agent-activity";
 export const conversationChanged = "copilot.agent.conversation.changed";
 export const copilotRunStarted = "copilot.run.started";
 export const copilotSessionRemoved = "copilot.session.removed";
-/** The mail thread or generated report shown in an employee's private secretary conversation has changed. */
-export const secretarySourceChanges = ["mail.message.sent", "mail.message.arrived", "mail.message.moved", "files.file.changed"];
+/** Source changes that refresh the employee's private secretary conversation. */
+export const secretarySourceChanges = ["mail.message.sent", "mail.message.arrived", "mail.message.moved", "files.file.changed", "chat.message.created", "chat.message.edited", "chat.message.removed", "chat.member.removed", "chat.preference.changed", "chat.conversation.deleted"];
 
 /** A private conversation with the signed-in person's Workspace Agent. */
+export const highlightSources = ["direct", "mention", "thread"] as const;
+export type HighlightSource = (typeof highlightSources)[number];
+export interface HighlightPreferences { sources: HighlightSource[]; minutes: number; version: number }
+export interface ChatHighlight { author: string; excerpt: string; route: string; reason: HighlightSource }
+
 export interface AgentNotice {
   id: string;
   at: number;
   kind: "proposal" | "work";
   title: string;
+  highlight?: ChatHighlight[];
   minutes?: { recording: string; points: string[] };
   todo?: { id: string; title: string };
   report?: { id: string; name: string };
@@ -42,6 +48,7 @@ export interface AgentConversation {
   /** Changes when the employee clears the conversation. */
   generation?: number;
   notices: AgentNotice[];
+  highlightPreferences?: HighlightPreferences;
   calling: AgentCallingSettings;
   invitation?: AgentCallInvitation;
 }

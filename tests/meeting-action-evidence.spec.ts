@@ -98,6 +98,11 @@ for (const database of ["sqlite", "postgres"]) test(database + ": two people sha
     const revised = minutes.getByRole("listitem").filter({ hasText: "Prepare the revised staffing forecast." });
     await expect(revised.getByText("Edited", { exact: true })).toBeVisible();
     await expect(revised.getByText("Owner to be confirmed.")).toBeVisible();
+    const revisedSeek = page.evaluate(() => new Promise<number>(resolve => document.addEventListener("seeking",
+      event => resolve((event.target as HTMLMediaElement).currentTime), { once: true, capture: true })));
+    await revised.getByRole("button", { name: "0:04", exact: true }).click();
+    expect(await revisedSeek).toBeCloseTo(sample.segments[1].start, 2);
+    await expect(player).toHaveAttribute("src", new RegExp(id + "/objects/microphone\\.ogg$"));
     await test.info().attach("weekly-report-evidence-390", { body: await minutes.screenshot(), contentType: "image/png" });
   } finally {
     await db.close();

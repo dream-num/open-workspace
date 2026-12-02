@@ -32,8 +32,8 @@ export async function addFacts(tx: IndexSql, resource: ResourceRef, facts: reado
     }
     await tx.write(`INSERT INTO knowledge_relations(workspace_id,id,type,from_id,to_id) VALUES($1,$2,$3,$4,$5)
       ON CONFLICT(workspace_id,id) DO NOTHING`, [resource.workspace, fact.id, fact.type, fact.from.id, fact.to.id]);
-    await tx.write(`INSERT INTO knowledge_provenance(workspace_id,relation_id,resource_key,module,origin) VALUES($1,$2,$3,$4,$5)
-      ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [resource.workspace, fact.id, source, fact.module, fact.origin]);
+    await tx.write(`INSERT INTO knowledge_provenance(workspace_id,relation_id,resource_key,module,origin,evidence) VALUES($1,$2,$3,$4,$5,$6)
+      ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [resource.workspace, fact.id, source, fact.module, fact.origin, fact.origin === "model" ? JSON.stringify(fact.evidence) : null]);
   }
 }
 
@@ -42,13 +42,13 @@ const UNNAMED = `NOT EXISTS (SELECT 1 FROM knowledge_relations r WHERE r.workspa
   AND (r.from_id=knowledge_entities.id OR r.to_id=knowledge_entities.id))`;
 
 /** Removes every fact one resource is the source of, then the relations nothing states and the entities nothing names. */
-export async function dropFactsOf(tx: IndexSql, resource: ResourceRef) {
+export async function dropFactsOf(tx: IndexSql, resource: ResourceRef, modelOnly = false) {
   const coordinates = [resource.workspace, keyOf(resource)];
   const stated = await tx.rows(`SELECT DISTINCT r.id,r.from_id,r.to_id FROM knowledge_provenance s
     JOIN knowledge_relations r ON r.workspace_id=s.workspace_id AND r.id=s.relation_id
-    WHERE s.workspace_id=$1 AND s.resource_key=$2`, coordinates);
+    WHERE s.workspace_id=$1 AND s.resource_key=$2${modelOnly ? " AND s.origin='model'" : ""}`, coordinates);
   if (!stated.length) return;
-  await tx.write("DELETE FROM knowledge_provenance WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+  await tx.write("DELETE FROM knowledge_provenance WHERE workspace_id=$1 AND resource_key=$2" + (modelOnly ? " AND origin='model'" : ""), coordinates);
   // In pieces: a resource may state more facts than one statement takes parameters.
   for (let offset = 0; offset < stated.length; offset += 400) {
     const piece = stated.slice(offset, offset + 400);
@@ -58,6 +58,14 @@ export async function dropFactsOf(tx: IndexSql, resource: ResourceRef) {
     const ids = [...new Set(piece.flatMap(row => [String(row.from_id), String(row.to_id)]))];
     await tx.write(`DELETE FROM knowledge_entities WHERE workspace_id=$1 AND id IN (${marks(ends, ids)}) AND ${UNNAMED}`, ends);
   }
+}
+
+/** Disabling a model use withdraws model observations while retaining module declarations and the lexical index. */
+export async function forgetExtractions(tx: IndexSql, workspace: string, module: string, generation: number) {
+  await tx.write("DELETE FROM knowledge_provenance WHERE workspace_id=$1 AND module=$2 AND origin='model'", [workspace, module]);
+  await tx.write(`DELETE FROM knowledge_relations WHERE workspace_id=$1 AND ${UNSTATED}`, [workspace]);
+  await tx.write(`DELETE FROM knowledge_entities WHERE workspace_id=$1 AND ${UNNAMED}`, [workspace]);
+  await tx.write("UPDATE knowledge_resources SET extraction_revision=NULL, extracted_revision=NULL, generation=$3 WHERE workspace_id=$1 AND module=$2", [workspace, module, generation]);
 }
 
 /** Removes the facts taken from a module's resources, or from those in one of its places, when its indexing is switched off. */
@@ -113,12 +121,15 @@ export function graphRepository(sql: IndexSql, engine: Engine): Pick<KnowledgeRe
       const rows = await sql.rows(`SELECT id,type,from_id,to_id FROM knowledge_relations WHERE ${filters.join(" AND ")} ORDER BY id LIMIT $${values.push(limit)}`, values);
       if (!rows.length) return [];
       const found: Argument[] = [workspace];
-      const sources = await sql.rows(`SELECT relation_id,resource_key,module,origin FROM knowledge_provenance
+      const sources = await sql.rows(`SELECT relation_id,resource_key,module,origin,evidence FROM knowledge_provenance
         WHERE workspace_id=$1 AND relation_id IN (${marks(found, rows.map(row => String(row.id)))}) ORDER BY relation_id,resource_key,module`, found);
       const relations = new Map<string, GraphRelation>(rows.map(row =>
         [String(row.id), { id: String(row.id), type: String(row.type), from: String(row.from_id), to: String(row.to_id), sources: [] }]));
       for (const row of sources) {
-        relations.get(String(row.relation_id))?.sources.push({ resource: refOf(workspace, String(row.resource_key)), module: String(row.module), origin: "module" });
+        const source = { resource: refOf(workspace, String(row.resource_key)), module: String(row.module) };
+        const relation = relations.get(String(row.relation_id));
+        if (row.origin === "module") relation?.sources.push({ ...source, origin: "module" });
+        else if (row.origin === "model" && row.evidence) relation?.sources.push({ ...source, origin: "model", evidence: JSON.parse(String(row.evidence)) });
       }
       return [...relations.values()];
     },

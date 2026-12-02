@@ -49,14 +49,15 @@ export interface GraphOptions {
   people?: Pick<Memberships, "people">;
   /** The modules the caller's organization turned off. */
   off(workspace: string): Promise<ReadonlySet<string>>;
+  extractionEnabled(workspace: string): Promise<boolean>;
 }
 
-export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off }: GraphOptions) {
+export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off, extractionEnabled }: GraphOptions) {
   /** One call's view: what the caller may read is asked once per resource and never kept beyond the call. */
   async function viewOf(context: ExecutionContext) {
     const workspace = context.workspace;
-    const turnedOff = await off(workspace);
-    const readable = new Map<string, boolean>();
+    const [turnedOff, modelFacts] = await Promise.all([off(workspace), extractionEnabled(workspace)]);
+    const readable = new Map<string, string | undefined>();
     const entities = new Map<string, GraphEntity | undefined>();
 
     /** Asks the owning modules about the resources not asked about yet. */
@@ -67,17 +68,19 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
         if (readable.has(key)) continue;
         const source = sources.get(ref.type);
         // Another organization's resource, one nobody offers to the index, or one of a module turned off: unreadable.
-        readable.set(key, false);
+        readable.set(key, undefined);
         if (ref.workspace !== workspace || !source || turnedOff.has(source.module)) continue;
         groups.set(ref.type, [...groups.get(ref.type) ?? [], ref]);
       }
       for (const [type, group] of groups) {
         const revisions = await sources.get(type)!.readableRevisions(context, group);
         if (revisions.length !== group.length) throw new Error("A knowledge source returned an incomplete access check.");
-        group.forEach((ref, position) => { readable.set(keyOf(ref), revisions[position] !== undefined); });
+        group.forEach((ref, position) => { readable.set(keyOf(ref), revisions[position]); });
       }
     }
-    const reads = (ref: ResourceRef) => readable.get(keyOf(ref)) === true;
+    const reads = (ref: ResourceRef) => readable.get(keyOf(ref)) !== undefined;
+    const readsSource = (source: GraphSource) => source.origin === "model"
+      ? modelFacts && readable.get(keyOf(source.resource)) === source.evidence.passage.revision : reads(source.resource);
     /** Whether an entity's own resource lets it be seen. `ask` must have covered it. */
     const own = (entity: GraphEntity) => !entity.resource
       || (entity.resource.workspace === workspace && (!sources.has(entity.resource.type) || reads(entity.resource)));
@@ -100,7 +103,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       const visible = new Map<string, GraphSource[]>();
       for (const relation of relations) {
         const from = entities.get(relation.from), to = entities.get(relation.to);
-        const stated = counted(relation).filter(source => reads(source.resource));
+        const stated = counted(relation).filter(readsSource);
         if (stated.length && from && to && own(from) && own(to)) visible.set(relation.id, stated);
       }
       return visible;
@@ -118,7 +121,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
         const page = await store.relationsOf(workspace, [entity.id], { after, limit: PAGE });
         const stated = page.flatMap(counted);
         await ask(stated.map(source => source.resource));
-        for (const source of stated) if (reads(source.resource) && found.size < SOURCES_SHOWN) found.set(keyOf(source.resource), source);
+        for (const source of stated) if (readsSource(source) && found.size < SOURCES_SHOWN) found.set(keyOf(source.resource), source);
         if (found.size || page.length < PAGE) return [...found.values()];
         after = page[page.length - 1].id;
       }
@@ -135,13 +138,14 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       const principals = [...new Set(items.flatMap(({ entity }) => entity.principal ? [entity.principal] : []))];
       const members = new Map((principals.length && people ? await people.people(workspace, principals) : []).map(person => [person.id, person.name]));
       const source = (stated: GraphSource): KnowledgeSource => {
+        if (stated.origin === "model") return { resource: stated.resource, origin: stated.origin, ...stated.evidence };
         const passage = title.get(keyOf(stated.resource));
         return { resource: stated.resource, origin: stated.origin, ...(passage ? { passage: { id: passage.id, anchor: passage.anchor } } : {}) };
       };
       return {
         source,
         entities: items.map(({ entity, sources: stated }): KnowledgeEntity => {
-          const name = entity.resource ? title.get(keyOf(entity.resource))?.text : entity.type === "Person" && entity.principal ? members.get(entity.principal) : undefined;
+          const name = entity.quote ?? (entity.resource ? title.get(keyOf(entity.resource))?.text : entity.type === "Person" && entity.principal ? members.get(entity.principal) : undefined);
           return {
             id: entity.id, type: entity.type, ...(name?.trim() ? { name: nameOf(name) } : {}),
             ...(entity.resource ? { resource: entity.resource } : {}), ...(entity.principal ? { principal: entity.principal } : {}),
@@ -199,7 +203,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       }
       for (const hit of hits) {
         for (const entity of candidates.get(keyOf(hit.passage.resource)) ?? []) {
-          if (tried.has(entity.id)) continue;
+          if (tried.has(entity.id) || entity.passage && entity.passage !== hit.passage.id) continue;
           tried.add(entity.id);
           const stated = await view.witnesses(entity);
           if (!stated.length) continue;

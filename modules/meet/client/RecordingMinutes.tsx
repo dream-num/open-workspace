@@ -57,11 +57,11 @@ function EvidenceAccess({ minutes }: { minutes: MeetingSummary }) {
 }
 
 export function RecordingMinutes({ transcript, recording, play, target }: {
-  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void; target?: { summary: string; item: number };
+  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void; target?: { summary: string; item: number; revision?: number; segment?: string };
 }) {
   const t = useT(), mounted = useRef(false);
   const [available, setAvailable] = useState(!!target), [id, setId] = useState(target?.summary);
-  const linkedItem = useRef<HTMLLIElement>(null);
+  const linkedItem = useRef<HTMLLIElement>(null), linkedSegment = useRef<HTMLSpanElement>(null);
   const [proposed, setProposed] = useState<number>();
   const [nativeEditor, setNativeEditor] = useState(false), [showUncited, setShowUncited] = useState(false);
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
@@ -80,7 +80,7 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
     return () => { live = mounted.current = false; };
   }, [transcript.id, transcript.revision, target]);
   useEffect(() => {
-    if (read.result?.state === "ready" && target) linkedItem.current?.focus();
+    if (read.result?.state === "ready" && target) (linkedSegment.current ?? linkedItem.current)?.focus();
   }, [read.result?.id, read.result?.state, target]);
   async function propose() {
     if (!read.result?.you?.proposeTodos || pending) return;
@@ -128,6 +128,7 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
   }
   if (!available) return null;
   const found = read.result;
+  if (found && target?.revision !== undefined && target.revision !== found.revision) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
   const minutes = found?.transcriptRef.workspace === transcript.recordingRef.workspace && found.transcriptRef.id === transcript.id &&
     found.sourceRevision === transcript.revision ? found : undefined;
   const passages = minutes?.state === "ready" ? reviewPassages(minutes, transcript) : undefined;
@@ -165,7 +166,8 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
           </div> : <button type="button" disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>
             {t(item.kind === "action" && !item.assigneeId && !item.suggestedOwner?.user ? "meet.minutes.chooseOwner" : "meet.minutes.edit")}</button>)}
           {passages?.cited[index].map(segment =>
-            <span key={segment.segmentId}><RecordingTime segment={segment} recording={recording} play={play}/>
+            <span key={segment.segmentId} ref={target?.item === index && target.segment === segment.segmentId ? linkedSegment : undefined}
+              tabIndex={target?.item === index && target.segment === segment.segmentId ? -1 : undefined}><RecordingTime segment={segment} recording={recording} play={play}/>
               {target?.item === index && <q lang={segment.language}>{segment.text}</q>}</span>)}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
       {!!passages?.uncited.length && <details onToggle={event => setShowUncited(event.currentTarget.open)}>

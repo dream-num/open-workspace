@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { MediaRtpCapabilities, MediaRtpCodec, MediaRtpParameters } from "@open-workspace/core/media-service";
 import { EngineRefusal, type EngineProducer, type MediaEngine } from "./engine.ts";
 
@@ -56,10 +56,11 @@ export function fakeEngine(workers = 1) {
             close: () => void open.delete(id),
           };
         },
-        async createExit({ producer }) {
+        async createExit({ producer, srtp }) {
           const exit = make("exit");
           exits.set(exit, { producer: producer.id, resumed: false });
-          return { id: exit, kind: producer.kind, rtpParameters: sent.get(producer.id) ?? {}, async resume() { exits.get(exit)!.resumed = true; }, close: () => { open.delete(exit); exits.delete(exit); } };
+          return { id: exit, kind: producer.kind, rtpParameters: sent.get(producer.id) ?? {},
+            ...(srtp && { sendSrtp: { cryptoSuite: srtp.cryptoSuite, keyBase64: randomBytes(30).toString("base64") } }), async resume() { exits.get(exit)!.resumed = true; }, close: () => { open.delete(exit); exits.delete(exit); } };
         },
         canConsume: (producer: EngineProducer, capabilities: MediaRtpCapabilities) =>
           mimes(sent.get(producer.id)?.codecs).some((mime) => mimes(capabilities.codecs).includes(mime)),

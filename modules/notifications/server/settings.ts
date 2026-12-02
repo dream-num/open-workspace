@@ -24,6 +24,11 @@ export const notificationSettings: ServerConfigDefinition[] = [
     description: "Whether notifications that apps send by mail, such as calendar invitations, reach people's mailboxes. Off, they are still in the list and on phones. Google Calendar sends invitations by mail the same way." },
   { ...deployment, key: "notifications.push.ttlSeconds", type: "integer", default: 2_419_200, minimum: 60, maximum: 2_419_200, label: "Life of a push",
     description: "How long a push service keeps a notification for a phone it cannot reach, in seconds. Four weeks is Firebase Cloud Messaging's default and its most." },
+  { ...organization, key: "notifications.oemCalls.enabled", type: "boolean", default: false, label: "Dedicated Android manufacturer call gateway",
+    description: "Route incoming calls and withdrawals on Huawei, Honor, Xiaomi, OPPO and vivo to the deployment's gateway for approved native call channels." },
+  { ...deployment, key: "notifications.oemCalls.endpoint", type: "url", label: "Manufacturer call gateway URL",
+    description: "HTTPS address of the deployment's native call adapter. It receives the device token, caller and expiry for each invitation." },
+  secret("notifications.oemCalls.token", "Manufacturer call gateway bearer token", "The gateway's credential for this organization."),
 
   text("notifications.apns.keyId", "APNs key id", "The 10-character id of the Apple Push Notifications key (.p8) the iOS app's team made."),
   text("notifications.apns.teamId", "Apple team id", "The id of the Apple developer team the iOS app belongs to."),

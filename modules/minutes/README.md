@@ -2,6 +2,8 @@
 
 Minutes of a meeting written by a model from its transcript, with evidence for every point and a person's edits kept.
 
+With Knowledge installed, employees can find cited points in minutes they may read. A decision or action returned by Knowledge opens the corresponding point with its original recording time. After an edit, a new search returns the current citation.
+
 Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery steps are in [PLAN.md](PLAN.md).
 
 In the minutes reader, **Share meeting evidence** gives a selected employee viewer access to the full minutes, transcript and recording. The person sharing needs permission on all three. Selecting **Remove viewer access** withdraws the employee's direct viewer grants. Existing editor and manager roles are preserved.
@@ -22,7 +24,7 @@ With Tasks installed, the organizer can enable **Propose tasks from meetings I o
 
 Selecting Meeting minutes installs Transcription and AI models. Minutes refer to the transcript as evidence.
 
-Run `pnpm test:e2e tests/meeting-action-evidence.spec.ts` against a built workspace to review [the two-person weekly report meeting](../../tests/support/weekly-report-meeting.ts). The organizer can correct Bob's speaker label, read his Friday commitment alongside an unassigned staffing action and play an omitted budget discussion. The 8.2-second Opus fixture contains synthesized voices. The speech and minutes providers return fixed responses so repeated runs have the same evidence.
+Run `pnpm test:e2e tests/meeting-action-evidence.spec.ts` against a built workspace to review [the two-person weekly report meeting](../../tests/support/weekly-report-meeting.ts). The organizer can correct Bob's speaker label, read his Friday commitment alongside an unassigned staffing action and play an omitted budget discussion. Desktop Chrome and a 390 × 844 viewport both replay the budget passage from its original recording. In the narrow reader, an edit to the unassigned action survives a reload and retains its source. The 8.2-second Opus fixture contains synthesized voices. The speech and minutes providers return fixed responses so repeated runs have the same evidence.
 
 The [documents skill](../../protocols/mcp/skills/documents/SKILL.md) shows a person's agent how to make a separate native action tracker, presentation or whiteboard from minutes the person may export. Run `node --test --test-concurrency=1 tests/verification/meet/office-deliverables.mts` to exercise the employee's MCP connection, the supporting passages, and the resulting file contents and access on SQLite and PostgreSQL. This drill uses synthetic speech and model responses.
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { StoredDevice } from "../repository.ts";
 import { byStatus, isResult, request, tokenCache, unconfigured, type PushMessage, type PushProvider, type PushResult, type PushSettings } from "./provider.ts";
 
 /*
@@ -28,6 +29,40 @@ async function clientToken(tokens: ReturnType<typeof tokenCache>, url: string, c
 
 const payload = (message: PushMessage) => JSON.stringify(message.payload);
 const ringing = (message: PushMessage) => message.payload.kind === "call";
+
+async function manufacturerRequest(settings: PushSettings, body: object, key?: string): Promise<PushResult> {
+  const [endpoint, token] = await read(settings, ["notifications.oemCalls.endpoint"], "notifications.oemCalls.token");
+  if (!endpoint || !token) return unconfigured("the dedicated manufacturer call gateway");
+  if (!/^[A-Za-z0-9._~+/-]+=*$/.test(token)) return { state: "failed", detail: "The call gateway credential is not a valid bearer token." };
+  const url = URL.parse(endpoint);
+  if (!url || url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)))) {
+    return { state: "failed", detail: "The manufacturer call gateway requires HTTPS or a local loopback address." };
+  }
+  const answer = await request(endpoint, {
+    headers: { authorization: `Bearer ${token}`, ...(key && { "idempotency-key": key }) }, json: body,
+  });
+  if (isResult(answer)) return { ...answer, detail: "The manufacturer call gateway could not be reached." };
+  if (answer.status >= 200 && answer.status < 300) {
+    if (key || (answer.body as { protocol?: string } | undefined)?.protocol === "ows.native-calls.v1") return { state: "sent" };
+    return { state: "failed", detail: "The gateway did not acknowledge the native call protocol." };
+  }
+  if (key && answer.status === 410) return { state: "gone", detail: "The call gateway no longer recognizes this device." };
+  return byStatus(answer.status, `The manufacturer call gateway answered ${answer.status}.`, answer.retryAfter);
+}
+
+/** A deployment's adapter can use its approved manufacturer-specific native call channels. */
+export function sendManufacturerCall(device: StoredDevice, message: PushMessage, settings: PushSettings): Promise<PushResult> {
+  const call = message.payload.call!;
+  const key = id(message.payload.workspace, device.service, device.appId, device.token, call.id, call.state);
+  return manufacturerRequest(settings, { service: device.service, appId: device.appId, token: device.token, payload: message.payload }, key);
+}
+
+export async function checkManufacturerGateway(settings: PushSettings, workspace: string): Promise<"ready" | "incomplete" | "unavailable" | "rejected"> {
+  const result = await manufacturerRequest(settings, { check: "ows.native-calls.v1", workspace });
+  if (result.state === "sent") return "ready";
+  if (result.state === "unconfigured") return "incomplete";
+  return result.state === "retry" ? "unavailable" : "rejected";
+}
 
 /** Huawei Push Kit: POST /v1/<appId>/messages:send with a bearer token of the app; `code` 80000000 is success. */
 export function createHuawei(now?: () => number): PushProvider {
@@ -137,6 +172,7 @@ export function createOppo(now: () => number = Date.now): PushProvider {
   return {
     service: "oppo", needs: ["notifications.oppo.appKey", "notifications.oppo.masterSecret"],
     async send(device, message, settings) {
+      if (message.silent) return { state: "failed", detail: "The OPPO notification API cannot deliver a silent withdrawal. The call client reconciles with RTC." };
       const [appKey, endpoint, secret] = await read(settings, ["notifications.oppo.appKey", "notifications.oppo.endpoint"], "notifications.oppo.masterSecret");
       if (!appKey || !secret || !endpoint) return unconfigured("OPPO's push service");
       const cacheKey = id(endpoint, appKey, secret);
@@ -184,6 +220,7 @@ export function createVivo(now: () => number = Date.now): PushProvider {
   return {
     service: "vivo", needs: ["notifications.vivo.appId", "notifications.vivo.appKey", "notifications.vivo.appSecret"],
     async send(device, message, settings) {
+      if (message.silent) return { state: "failed", detail: "The vivo notification API cannot deliver a silent withdrawal. The call client reconciles with RTC." };
       const [appId, appKey, endpoint, secret] = await read(settings, ["notifications.vivo.appId", "notifications.vivo.appKey", "notifications.vivo.endpoint"], "notifications.vivo.appSecret");
       if (!appId || !appKey || !secret || !endpoint) return unconfigured("vivo's push service");
       const cacheKey = id(endpoint, appId, appKey, secret);

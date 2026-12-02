@@ -40,7 +40,9 @@ function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
     {related && (related.relations.length ? <ul>{related.relations.map(relation => {
       const ends = [related.entity, ...related.entities];
       const name = (id: string) => { const item = ends.find(each => each.id === id); return item?.name || item?.type || id; };
-      return <li key={relation.id}>{name(relation.from)} → {relation.type} → {name(relation.to)}</li>;
+      return <li key={relation.id}>{name(relation.from)} → {relation.type} → {name(relation.to)}
+        {relation.sources.map(source => source.passage?.anchor?.kind === "minutes" && source.passage.anchor.href.startsWith("#/meet/minutes/") &&
+          <span key={source.passage.id}> · <a href={source.passage.anchor.href}>{t("admin.ontology.openMinutes")}</a></span>)}</li>;
     })}</ul> : <p role="status">{t("admin.ontology.noRelations")}</p>)}
   </>;
 }

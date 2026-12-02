@@ -141,7 +141,8 @@ test("a blocked maintenance pass allows another live sweep to renew media exits"
   const tasks = createTasks({ repository: memoryTasks() });
   const source: CallTracks["tracks"][number] = { id: "microphone", participant: "p1", user: ada.actor, endpoint: "device",
     source: "microphone", kind: "audio", paused: false, mediaEpoch: 1 };
-  const { recordings, repository, exits } = harness({ tracks: [source] }, {}, { tasks });
+  const { recordings, repository, exits, recorder } = harness({ tracks: [source] }, {}, { tasks });
+  t.mock.method(recorder, "call", async () => ({ recordingId: "live", state: "open", elapsedMs: 1, tracks: [] }));
   const active = await repository.add({ workspace: ada.workspace, id: "live", call: "c1", origin: { type: "meet.meeting", id: "m1" },
     startedBy: ada.actor, mode: "audio", operationId: "start", state: "recording", requestedAt: 1, startedAt: 1, updatedAt: 1, revision: 1,
     tracks: [{ ...source, sourceTrack: source.id, state: "receiving", exit: "exit", exitOperation: "opened", segments: [], gaps: [] }], marks: [], objects: [], gaps: [] });

@@ -159,7 +159,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     return cached.client;
   }
   /**
-   * The SRTP key of an exit that leaves its host, made again from the recorder's secret and the exit's operation, so
+   * The remote SRTP parameters for the media node's connect, derived from the recorder secret and the operation, so
    * that a retried step gives the media service and the recorder the same key without the key being kept anywhere.
    */
   async function srtpFor(operation: string): Promise<MediaSrtpParameters> {
@@ -325,7 +325,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     }
     for (const track of tracks) {
       if (track.state !== "pending" && track.state !== "receiving") continue;
-      const live = wanted.find((candidate) => candidate.id === track.sourceTrack);
+      const live = wanted.find(candidate => candidate.id === track.sourceTrack && candidate.mediaEpoch === track.mediaEpoch);
       if (!live) {
         track.state = "ended";
         track.endMs = at;
@@ -338,10 +338,11 @@ export function createRecordings(options: RecordingServiceOptions) {
       }
     }
     for (const source of wanted) {
-      if (tracks.some((track) => track.sourceTrack === source.id)) continue;
-      tracks.push({ id: source.id, sourceTrack: source.id, source: source.source, kind: source.kind, participant: source.participant, user: source.user,
-        endpoint: source.endpoint, mediaEpoch: source.mediaEpoch, state: "pending", segments: [], gaps: [], exitOperation: `exit:${recording.id}:${source.id}`, paused: source.paused });
-      marks.push({ atMs: at, kind: "joined", track: source.id, epoch: source.mediaEpoch });
+      if (tracks.some(track => track.sourceTrack === source.id && track.mediaEpoch === source.mediaEpoch)) continue;
+      const id = tracks.some(track => track.id === source.id) ? stableId(recording.id, source.id, String(source.mediaEpoch)) : source.id;
+      tracks.push({ id, sourceTrack: source.id, source: source.source, kind: source.kind, participant: source.participant, user: source.user,
+        endpoint: source.endpoint, mediaEpoch: source.mediaEpoch, state: "pending", segments: [], gaps: [], exitOperation: `exit:${recording.id}:${id}`, paused: source.paused });
+      marks.push({ atMs: at, kind: "joined", track: id, epoch: source.mediaEpoch });
     }
     let current = recording;
     const save = async (change: (record: RecordingRecord) => RecordingRecord) => {
@@ -365,19 +366,39 @@ export function createRecordings(options: RecordingServiceOptions) {
       if (!outcome) continue;
       await save((fresh) => ({ ...fresh, tracks: fresh.tracks.map((kept) => kept.id === track.id ? { ...kept, ...outcome, ...(outcome.state !== "receiving" ? { endMs: now() - fresh.startedAt! } : {}) } : kept) }));
     }
-    if (exits && current.tracks.some((track) => track.exit && track.state === "receiving")) {
-      await exits.renew(current.workspace, current.call, recorderEndpoint(current.id), media.mediaEpoch, EXIT_LEASE_SECONDS).catch((error) => log(error, "Renewing a recording's exits failed"));
-    }
     // What the recorder says of its tracks: a segment cut short is a mark of its own (RTC-040).
     try {
       const session = await client.call("session.get", { recordingId: current.id });
+      if (session.state !== "open") return end(current.workspace, current.id, "The recorder stopped. Its surviving segments are being checked.");
+      const recheck = current.tracks.filter(track => track.state === "receiving" && track.exit && track.checkExit);
+      for (const track of recheck) {
+        try { await exits!.resume(current.workspace, current.call, recorderEndpoint(current.id), track.mediaEpoch, track.exit!); }
+        catch (error) {
+          if (!isWorkspaceError(error) || error.code !== "not_found") throw error;
+          const reason = "The recorder connection was lost and the media exit expired.";
+          await save(fresh => ({ ...fresh, tracks: fresh.tracks.map(kept => kept.id === track.id ? { ...kept, state: "failed", endMs: at, reason } : kept),
+            marks: [...fresh.marks, { atMs: at, kind: "interrupted", track: track.id, epoch: track.mediaEpoch, detail: reason }] }));
+          return end(current.workspace, current.id, reason);
+        }
+      }
+      // An unreachable recorder must not keep receiving media through a workspace-renewed lease.
+      if (exits && current.tracks.some(track => track.exit && track.state === "receiving")) {
+        await exits.renew(current.workspace, current.call, recorderEndpoint(current.id), media.mediaEpoch, EXIT_LEASE_SECONDS).catch((error) => log(error, "Renewing a recording's exits failed"));
+      }
+      const started = new Map(session.tracks.filter(track => track.firstPacketMs !== undefined).map(track => [track.trackId, track.firstPacketMs!]));
       const interrupted = new Map(session.tracks.map((track) => [track.trackId, track.interrupted]));
       const more = current.tracks.filter((track) => (interrupted.get(track.id) ?? 0) > current.marks.filter((mark) => mark.kind === "interrupted" && mark.track === track.id).length)
         .map((track): RecordingMark => ({ atMs: now() - current.startedAt!, kind: "interrupted", track: track.id, epoch: track.mediaEpoch, detail: "The recorder's input stopped; the segment was closed." }));
-      if (more.length || current.state === "starting") await save((fresh) => ({ ...fresh, state: "recording", marks: [...fresh.marks, ...more] }));
+      if (recheck.length || more.length || current.state === "starting" || current.tracks.some(track => started.has(track.id) && started.get(track.id) !== track.offsetMs)) {
+        await save(fresh => ({ ...fresh, state: "recording", marks: [...fresh.marks, ...more],
+          tracks: fresh.tracks.map(track => ({ ...track, checkExit: undefined, ...(started.has(track.id) && { offsetMs: started.get(track.id) }) })) }));
+      }
     } catch (error) {
       if (error instanceof RecorderError && error.code === "not_found") return end(current.workspace, current.id, "The recorder restarted and lost this recording's session.");
-      if (current.state === "starting") await save((fresh) => ({ ...fresh, state: "recording" }));
+      if (current.state === "starting" || current.tracks.some(track => track.exit && track.state === "receiving" && !track.checkExit)) {
+        await save(fresh => ({ ...fresh, state: "recording",
+          tracks: fresh.tracks.map(track => track.exit && track.state === "receiving" ? { ...track, checkExit: true } : track) }));
+      }
     }
   }
 
@@ -393,10 +414,14 @@ export function createRecordings(options: RecordingServiceOptions) {
     const srtp = loopbackAddress(target.ip) ? undefined : await srtpFor(track.exitOperation);
     const exit = await exits.open(recording.workspace, recording.call, { recorder: recorderEndpoint(recording.id), track: track.sourceTrack, mediaEpoch: track.mediaEpoch,
       operationId: track.exitOperation, target, ...(srtp ? { srtp } : {}) });
-    await client.call("track.start", { recordingId: recording.id, trackId: track.id, rtpParameters: exit.rtpParameters, ...(srtp ? { srtp } : {}) });
+    if (srtp && !exit.sendSrtp) {
+      await exits.close(recording.workspace, recording.call, recorderEndpoint(recording.id), track.mediaEpoch, exit.exit);
+      return { state: "failed", reason: "The media service did not provide its SRTP sender parameters." };
+    }
+    await client.call("track.start", { recordingId: recording.id, trackId: track.id, rtpParameters: exit.rtpParameters, ...(exit.sendSrtp && { srtp: exit.sendSrtp }) });
     // Media flows only now, once the recorder listens, so that its first packets are not lost (RTC-038).
     await exits.resume(recording.workspace, recording.call, recorderEndpoint(recording.id), track.mediaEpoch, exit.exit);
-    return { state: "receiving", exit: exit.exit, resumed: true, codec: codecOf(exit.rtpParameters), offsetMs: now() - recording.startedAt! };
+    return { state: "receiving", exit: exit.exit, resumed: true, codec: codecOf(exit.rtpParameters) };
   }
 
   /** Ends capture and hands the recording to the queue (RTC-040): `finalizing`, or `failed` when nothing was captured. */
@@ -466,28 +491,34 @@ export function createRecordings(options: RecordingServiceOptions) {
     const kept: StoredObject[] = [];
     for (const track of final.manifest.tracks) {
       const microphone = recording.tracks.find(source => source.id === track.trackId && source.source === "microphone" && source.kind === "audio");
-      const objects = track.output ? [track.output] : [];
+      const store = (object: RecorderObject) => {
+        signal.throwIfAborted();
+        return keep(client, recording, object, track.trackId).catch((error: unknown) => {
+          log(error, "Keeping a recorded object failed");
+          return undefined;
+        });
+      };
+      const output = track.output && await store(track.output);
+      if (output) kept.push(output);
+      const objects: RecorderObject[] = [];
       // One joined file plays the whole capture. Segmented microphones also need the actual independently timed originals.
-      if (!track.output || (microphone && track.segments.length > 1)) {
+      if (!output || (microphone && track.segments.length > 1)) {
         for (const part of track.segments) {
-          if (part.state === "valid" && part.object?.playable && part.object.name !== track.output?.name) objects.push(part.object);
+          if (part.state !== "invalid" && part.object?.playable && part.object.name !== track.output?.name) objects.push(part.object);
         }
       }
       const originals = new Set(objects.map(object => object.name));
+      if (track.output) originals.add(track.output.name);
       const first = track.segments[0], last = track.segments.at(-1);
       const continuous = first && last && microphone && !interrupted(recording, microphone, first.startMs, last.endMs) &&
         track.segments.every((part, index) => part.state === "valid" && (index === 0 ||
           (part.startMs === track.segments[index - 1].endMs && part.index === track.segments[index - 1].index + 1)));
-      const windows = continuous && track.output ? (track.speechWindows?.entries ?? []).filter(window =>
+      const windows = output && continuous && track.output ? (track.speechWindows?.entries ?? []).filter(window =>
         !originals.has(window.object.name) && window.object.mediaType === "audio/flac" && window.object.playable &&
         window.object.size > 0 && window.object.size <= 25_000_000) : [];
       const prepared = new Map(windows.map((window, index) => [window.object.name, { ...window, index }]));
       for (const object of [...objects, ...windows.map(window => window.object)]) {
-        signal.throwIfAborted();
-        const stored = await keep(client, recording, object, track.trackId).catch((error: unknown) => {
-          log(error, "Keeping a recorded object failed");
-          return undefined;
-        });
+        const stored = await store(object);
         if (stored) {
           const window = prepared.get(object.name);
           if (window && track.output && track.speechWindows) stored.speech = { startMs: window.startMs, original: track.output.sha256, index: window.index, count: track.speechWindows.entries.length, sourceDurationMs: track.speechWindows.durationMs };
@@ -564,11 +595,11 @@ export function createRecordings(options: RecordingServiceOptions) {
       const result: RecorderTrackResult | undefined = results.get(track.id);
       const object = kept.find((stored) => stored.track === track.id && !stored.speech);
       const storedNames = new Set(kept.filter(stored => stored.track === track.id).map(stored => stored.name));
-      const segmented = !result?.output || (track.source === "microphone" && track.kind === "audio" && result.segments.length > 1);
+      const segmented = !result?.output || !storedNames.has(result.output.name) || (track.source === "microphone" && track.kind === "audio" && result.segments.length > 1);
       const segments = (result?.segments ?? []).map(segment => {
         const { index, startMs, endMs, state, reason } = segment;
-        if (segmented && state === "valid") {
-          if (segment.object?.playable && storedNames.has(segment.object.name)) return { index, startMs, endMs, state, object: segment.object.name };
+        if (segmented && (state === "valid" || (state === "interrupted" && segment.object))) {
+          if (segment.object?.playable && storedNames.has(segment.object.name)) return { index, startMs, endMs, state, object: segment.object.name, ...(reason && { reason }) };
           return { index, startMs, endMs, state: "invalid" as const, reason: "The original segment could not be verified in storage." };
         }
         return { index, startMs, endMs, state, ...(reason && { reason }) };
@@ -576,14 +607,14 @@ export function createRecordings(options: RecordingServiceOptions) {
       const valid = segments.filter((segment) => segment.state === "valid");
       const start = result?.firstPacketMs ?? track.offsetMs ?? 0, finish = track.endMs ?? duration;
       // A track is whole when its one object was kept and checked, and none of its segments was lost.
-      const whole = !!result?.output && object?.name === result.output.name && result.output.playable && segments.every((segment) => segment.state === "valid") && !!segments.length;
+      const whole = track.state !== "failed" && !!result?.output && object?.name === result.output.name && result.output.playable && segments.every((segment) => segment.state === "valid") && !!segments.length;
       if (!whole) complete = false;
       return { ...track, segments, gaps: gapsOf(valid, start, finish), ...(result?.codec ? { codec: result.codec } : {}),
         ...(result?.firstPacketMs !== undefined ? { offsetMs: result.firstPacketMs } : {}), ...(object ? { object: object.name } : {}),
         ...(result?.muxError ? { reason: `Its segments could not be joined: ${result.muxError}` } : !result && track.state !== "failed" ? { reason: "The recorder delivered nothing of this track." } : {}) };
     });
     const valid = tracks.flatMap((track) => track.segments.filter((segment) => segment.state === "valid"));
-    const state: RecordingState = failure || !kept.length ? "failed" : complete ? "ready" : "partial";
+    const state: RecordingState = failure || !kept.some(object => !object.speech) ? "failed" : complete ? "ready" : "partial";
     const reason = failure ?? (state === "failed" ? "No valid media was recorded." : state === "partial" ? "Some of the recording could not be kept; its gaps are marked." : recording.reason);
     const after = await transcriptionSetting(recording.workspace) ?? "off";
     let transcription = recording.transcription ?? "not_requested";
@@ -591,7 +622,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     else if (state === "partial" && after !== "ready-or-partial") transcription = "not_for_partial";
     for (;;) {
       const fresh = await repository.get(recording.workspace, recording.id);
-      if (!fresh || fresh.state !== "finalizing") return { state: fresh?.state ?? "deleted" };
+      if (!fresh || fresh.state !== "finalizing" || fresh.task !== recording.task) return { state: fresh?.state ?? "deleted" };
       const at = now();
       const next: RecordingRecord = { ...fresh, state, tracks, objects: kept, gaps: gapsOf(valid, 0, duration), durationMs: duration, endedAt: at,
         revision: fresh.revision + 1, updatedAt: at, ...(reason ? { reason } : {}), transcription: state === "failed" ? undefined : transcription };
@@ -631,7 +662,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       ...(recording.endedAt ? { endedAt: recording.endedAt } : {}), ...(recording.reason ? { reason: recording.reason } : {}),
       timeline: { startedAt: recording.startedAt ?? recording.requestedAt, ...(recording.durationMs !== undefined ? { durationMs: recording.durationMs } : {}), gaps: recording.gaps },
       encryption: "transport",
-      tracks: recording.tracks.map(({ exit: _exit, exitOperation: _operation, resumed: _resumed, paused: _paused, ...track }): RecordingTrack => track),
+      tracks: recording.tracks.map(({ exit: _exit, exitOperation: _operation, resumed: _resumed, paused: _paused, checkExit: _checkExit, ...track }): RecordingTrack => track),
       marks: recording.marks,
       objects: recording.objects.filter(object => !object.speech).map(({ key: _key, ...object }): RecordingObject => object),
       ...(recording.task ? { task: recording.task } : {}), ...(recording.transcription ? { transcription: recording.transcription } : {}),
@@ -744,6 +775,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   async function recoverFinalizer(recording: RecordingRecord) {
     if (!tasks || !recording.task) return;
     const input = { recording: recording.id };
+    if (await finalizerFailed(recording.workspace, recording.task)) return;
     const earlier = await tasks.completed(recording.task, recording.workspace, FINALIZE_KIND, input);
     if (!earlier || earlier.actor.kind !== "person") return;
     const output = earlier.output;
@@ -756,6 +788,16 @@ export function createRecordings(options: RecordingServiceOptions) {
       // Recheck the receipt and its target inside this transaction, including if retention removed it.
       await tasks.enqueue(FINALIZE_KIND, input, system(recording.workspace), { id: task, like: earlier, priority: "interactive" });
     });
+  }
+
+  async function finalizerFailed(workspace: string, id: string) {
+    const input = await tasks?.refusedInput(id, workspace, FINALIZE_KIND);
+    if (!input || typeof input !== "object" || !("recording" in input) || typeof input.recording !== "string") return false;
+    const recording = await repository.get(workspace, input.recording);
+    if (recording?.state !== "finalizing" || recording.task !== id) return false;
+    const result = await conclude(recording, undefined, [], "The person who requested finalization no longer has permission to keep this recording.");
+    if (result.state === "failed") await (await recorder())?.call("session.discard", { recordingId: recording.id }).catch(() => undefined);
+    return true;
   }
 
   /** Removes what passed the organization's retention (RTC-042): `recording.retentionDays`, unset keeps everything. */
@@ -796,7 +838,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   }
 
   return {
-    status, start, stop, get, list, object, export: exportOf, share, delete: deleteOne, finalize, sweep, recover, retain, follow,
+    status, start, stop, get, list, object, export: exportOf, share, delete: deleteOne, finalize, finalizerFailed, sweep, recover, retain, follow,
     automatic,
     /** Follows the recordings of a call whose media may have changed, at once. */
     async changed(workspace: string, call: string) {

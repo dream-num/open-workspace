@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { made, watchCapture, type Recorded, type Signaled } from "./support/meet-capture";
+import { made, shareTestTab, watchCapture, type Recorded, type Signaled } from "./support/meet-capture";
 import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -79,30 +79,13 @@ const endpointOf = (page: Page) => page.evaluate(() => {
   return JSON.parse(entry[1]) as { call: string; endpoint: string };
 });
 
-test("two people see and hear each other, share a screen, and devices open only by their own act (RAT-33)", async ({ browser }) => {
+test("two people see and hear each other, share a screen, and devices open only by their own act (RAT-33)", { tag: "@RAT-32" }, async ({ browser }) => {
   const pages = await prepareAccounts(browser, "Ada Lovelace");
   const [host, member] = pages;
   try {
-    for (const page of pages) await watchCapture(page, PAGE);
-    // A stand-in for the browser's picker of what to share: a drawing that changes, as a shared tab does.
-    await host.addInitScript(() => {
-      if (!navigator.mediaDevices) return;
-      navigator.mediaDevices.getDisplayMedia = async () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 640; canvas.height = 360;
-        const pen = canvas.getContext("2d")!;
-        let frame = 0;
-        const draw = () => { pen.fillStyle = `hsl(${frame++ % 360} 80% 50%)`; pen.fillRect(0, 0, 640, 360); };
-        draw();
-        const timer = setInterval(draw, 100);
-        const stream = canvas.captureStream(10);
-        const [shared] = stream.getVideoTracks();
-        const stop = shared.stop.bind(shared);
-        shared.stop = () => { clearInterval(timer); stop(); document.documentElement.dataset.shared = "stopped"; };
-        document.documentElement.dataset.shared = "live";
-        return stream;
-      };
-    });
+    await watchCapture(host, PAGE, "open-workspace.rtc.v1");
+    await watchCapture(member, PAGE);
+    await shareTestTab(host);
     const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
 
     // The host turns both on before joining, which is the act that opens them in the call (RTC-010).
@@ -135,6 +118,14 @@ test("two people see and hear each other, share a screen, and devices open only 
     await plays(tile(member, "Hedy Lamarr").locator("video"));
     await expect(tile(member, "Hedy Lamarr").locator("video")).not.toHaveClass(/mirror/);
     await hears(member);
+    for (const [page, version] of [[host, 1], [member, 2]] as const) {
+      const versions = await page.evaluate(() => {
+        const frames = (window as unknown as { signaled: { got?: { version: number }; sent?: { version: number } }[] }).signaled;
+        return { sent: [...new Set(frames.flatMap(frame => frame.sent ? [frame.sent.version] : []))],
+          received: [...new Set(frames.flatMap(frame => frame.got ? [frame.got.version] : []))] };
+      });
+      expect(versions).toEqual({ sent: [version], received: [version] });
+    }
     await expect(tile(member, "Hedy Lamarr").getByRole("img", { name: "Microphone off" })).toHaveCount(0);
     await expect(tile(host, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toBeVisible();
     await expect(tile(host, "Ada Lovelace").locator("video")).toHaveCount(0);

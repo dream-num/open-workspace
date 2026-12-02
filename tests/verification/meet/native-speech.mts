@@ -14,13 +14,15 @@ import { toolName } from "../../../platform/core/src/capability.ts";
 import { startTestPostgres } from "../../../platform/database/src/testing/postgres.ts";
 import { installedWhisper, whisper, type Recognition } from "../../../services/speech/recognizer.ts";
 import { serveSpeech } from "../../../services/speech/server.ts";
+import { scoreConversation, type ReferencePassage } from "./speech-quality.mts";
 
 const run = promisify(execFile);
 const directory = process.env.WORKSPACE_SPEECH_MODEL_DIRECTORY ?? "";
 if (!directory) throw new Error("Set WORKSPACE_SPEECH_MODEL_DIRECTORY to the installed model with its upstream test WAVs.");
 const variant = await installedWhisper(directory);
 const chinese = process.env.WORKSPACE_SPEECH_CHINESE_SAMPLE;
-if (variant === "tiny" && !chinese) throw new Error("Set WORKSPACE_SPEECH_CHINESE_SAMPLE to the upstream Mandarin reference recording.");
+const conversation = process.env.WORKSPACE_SPEECH_CONVERSATION;
+if (variant === "tiny" && !conversation && !chinese) throw new Error("Set WORKSPACE_SPEECH_CHINESE_SAMPLE to the upstream Mandarin reference recording.");
 const model = "sherpa-whisper-" + variant;
 const bilingual = variant === "tiny";
 
@@ -118,7 +120,26 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
   return { expected, language: ready.language };
 }
 
-for (const engine of ["sqlite", "postgres"] as const) {
+if (conversation) test("ASCEND: two reference speakers in one bilingual conversation (RAT-23, RAT-24)", { timeout: 120_000 }, async t => {
+  assert.equal(variant, "tiny", "The conversation drill requires the multilingual model and both speaker models.");
+  const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";
+  const wav = join(conversation, "sample.wav");
+  assert.equal(createHash("sha256").update(await readFile(wav)).digest("hex"), "c5aa9a6b6b79c8763f69f6748dfa2f39f1a6390396d7ce30f96786006d5b1cb0");
+  const source = await readFile(join(conversation, "reference.json"));
+  assert.equal(createHash("sha256").update(source).digest("hex"), "bf8acbc17e3783f733fc9ee2bd267213cb360103b5e593472d9cd3d5a87c0ef7");
+  const reference: ReferencePassage[] = JSON.parse(source.toString());
+  const { stdout: audio } = await run(ffmpeg, ["-v", "error", "-i", wav, "-c:a", "libopus", "-f", "ogg", "pipe:1"], { encoding: "buffer", maxBuffer: 4 * 1024 * 1024 });
+  const recognize = await whisper(directory, ffmpeg, variant, new URL("../../../services/speech/main.ts", import.meta.url));
+  const database = process.env.WORKSPACE_DATABASE === "postgres" ? "postgres" : "sqlite";
+  const { expected } = await fromQueue(t, database, audio, 39_340, recognize);
+  assert.ok(expected.length && expected.every(p => p.speaker.endpointId === "room-mic"));
+  assert.ok(expected.every(p => !p.evidence?.marks.includes("uncertainSpeaker") || !p.speaker.label));
+  // The recording factory places this microphone one second into the meeting.
+  const passages = expected.map(p => ({ ...p, startMs: p.startMs - 1000, endMs: p.endMs - 1000, label: p.speaker.label, marks: p.evidence?.marks }));
+  t.diagnostic(JSON.stringify(scoreConversation(reference, passages)));
+});
+
+if (!conversation) for (const engine of ["sqlite", "postgres"] as const) {
   if (!bilingual) test(engine + ": a continuous recorder cut keeps a word on one source interval (RTC-045)", { timeout: 90_000 }, async t => {
     const scratch = await mkdtemp(join(tmpdir(), "meet-speech-boundary-"));
     t.after(() => rm(scratch, { recursive: true, force: true }));
@@ -164,7 +185,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   }
 }
 
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a recording beyond 30 minutes transcribes its original ten-minute Ogg parts (RAT-23)", { timeout: 180_000 }, async t => {
+if (!conversation) for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a recording beyond 30 minutes transcribes its original ten-minute Ogg parts (RAT-23)", { timeout: 180_000 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "meet-long-segments-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";

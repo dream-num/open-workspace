@@ -111,6 +111,8 @@ A call with several cameras on, screen sharing by someone else, a breakout room 
 
 ## Recordings
 
+R5 adds a checkbox for cameras and shared screens to the start confirmation. For a multi-track recording, the player labels each source with its participant and selects its matching audio or video and download. The existing Meet panel and dialog dimensions apply. Google documents a single recording of the active speaker and presented material. OWS also offers a participant source selector. [Google Meet recording help](https://support.google.com/meet/answer/9308681)
+
 R5, 2026-11-25. Not measured: no Google account was opened for this package, so what is built takes the values already recorded above for Recording (the "Record your video call" panel, the 560×220 dialog on `#e9eef6` with a 28px radius, the 48px "Start recording" button on `#a8c7fa`, the "Make sure everyone is ready" and "Stop recording?" dialogs, and the "Recording" pill at the top). What follows are this build's own values, to be compared with Google Meet at 1440×900 and 390×844 before the package is done.
 
 | Part | Built as | Differs from Google Meet |
@@ -134,6 +136,8 @@ At a 1440 × 900 desktop viewport, the transcript occupies the recording player'
 While transcription is pending, the status in that same column shows how many queued tasks precede this transcription. The next recording displays “Next in the transcription queue.” If the speech service asks the worker to wait, the reader shows its earliest next attempt in the person's format region and time zone. The reader checks the person's ordinary permission to read the task. When the task status is private, the recording keeps its general progress text. On SQLite and PostgreSQL the desktop reader followed the cancellation of the preceding request, a six-second provider delay and the completed transcript without submitting another job.
 
 In the 1440 × 900 recording reader, the authorized reader can choose **Download subtitles (.vtt)** below the transcript segments. The 960 px transcript panel retains its original width. The installed desktop browser loaded the downloaded file as a native text track on SQLite and PostgreSQL: its one microphone cue began at 1.010 seconds and ended at 1.080 seconds. Downloading and reopening the reader made no additional speech-model call.
+
+A decision or action found in Admin › Apps › Knowledge opens the corresponding minutes item with keyboard focus on the cited text. The recording time plays the original passage. A changed revision asks the reader to return to the current source. [Cited decision browser scenario](../../tests/knowledge-meeting-facts.spec.ts)
 
 The desktop reader lets an editor choose **Correct passage**, change the literal words and confirm or clear a speaker with the existing organization people picker. The microphone stays visible beside the passage. **Previous revision** reopens the original words, their playable times and the earlier minutes and editable Doc. **Next revision** returns to the corrected text and its separately generated draft. In production desktop Chrome, the earlier minutes retained their 960 px region at 1440 × 900 on SQLite and PostgreSQL. The focused scenario captures the original evidence after a correction. [Meeting minutes browser scenario](../../tests/meeting-minutes.spec.ts)
 

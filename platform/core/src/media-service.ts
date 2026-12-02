@@ -124,12 +124,12 @@ export interface MediaConsumer { consumerHandle: string; kind: "audio" | "video"
  * person or a program. `rtcpPort` absent: RTCP goes to `port` with the RTP.
  */
 export interface MediaExitTarget { ip: string; port: number; rtcpPort?: number }
-/** The crypto suites an exit's SRTP may use, as mediasoup and FFmpeg both name them. */
+/** The crypto suites an exit may negotiate with the receiver. */
 export const mediaSrtpSuites = ["AEAD_AES_256_GCM", "AEAD_AES_128_GCM", "AES_CM_128_HMAC_SHA1_80"] as const;
-/** Keying for an exit that leaves its host: the recorder decrypts with the same key (RTC-038). */
+/** One direction of an SRTP exit. The recorder decrypts with the media node’s sender parameters (RTC-038). */
 export interface MediaSrtpParameters { cryptoSuite: (typeof mediaSrtpSuites)[number]; keyBase64: string }
 /** An exit as made: paused until `exit.resume`, sending what the producer sends, untranscoded (section 7.1). */
-export interface MediaExit { exitHandle: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters; paused: true }
+export interface MediaExit { exitHandle: string; kind: "audio" | "video"; rtpParameters: MediaRtpParameters; paused: true; sendSrtp?: MediaSrtpParameters }
 
 /** What the service reports on its own. `sequence` rises by one within a `bootId`. */
 export type MediaEvent = { sequence: number; at: number } & (

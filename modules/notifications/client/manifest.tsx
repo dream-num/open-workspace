@@ -1,9 +1,13 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
+import type { AdminPage } from "@open-workspace/client-core/admin";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Bell } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("notifications", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
+
+export const pushDiagnostics: AdminPage = { id: "notifications.push", section: "apps", name: "Mobile push", order: 48,
+  messages: "notifications", Page: lazy(() => import("./PushDiagnostics")) };
 
 /**
  * Notifications: what each person is told, in their language and time zone. The bell stands in every product's

@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { agentArtworkUrl } from "@open-workspace/core/agent-face";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import {
   NOTIFICATION_INBOX, PUSH_PAYLOAD_VERSION, notificationAlert, type DeviceRegistration, type DeviceView, type NotificationPage, type NotificationPreference,
-  type NotificationPreferences, type NotificationRequest, type NotificationView, type PushPayload, type PushService,
+  type NotificationPreferences, type NotificationRequest, type NotificationView, type PushPayload, type PushService, type PushTestDelivery,
 } from "@open-workspace/core/notification";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
@@ -18,6 +19,7 @@ import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { PushMessage, PushProvider, PushSettings } from "./push/provider.ts";
+import { checkManufacturerGateway, sendManufacturerCall } from "./push/makers.ts";
 import { personalSenders } from "./personal-agent.ts";
 import type { Renderer } from "./render.ts";
 import type { DeviceRevocation, NotificationsRepository, StoredDevice, StoredNotification } from "./repository.ts";
@@ -59,6 +61,8 @@ export interface NotificationSource { app: string }
 
 /** Where a notification goes besides being kept, for what the module tells itself, as a notice (K3). */
 export interface Delivery {
+  /** Receive the identifier of the exact record this operation created. */
+  stored?(id: string): void;
   /** False: not in its person's list and not counted, only sent to phones or by mail. */
   list?: boolean;
   /** False: not to phones, whatever its person chose. */
@@ -81,6 +85,9 @@ export interface NotificationsService extends Notifications {
   revoke(context: ExecutionContext, device: string): Promise<DeviceView>;
   /** Which push services the organization can send through now. */
   services(workspace: string): Promise<Record<PushService, boolean>>;
+  manufacturerCalls(workspace: string): Promise<{ enabled: boolean; configured: boolean }>;
+  checkManufacturerCalls(context: ExecutionContext): ReturnType<typeof checkManufacturerGateway>;
+  testDeliveries(context: ExecutionContext, id: string): Promise<PushTestDelivery[]>;
   /** Stops a call's ringing, as `notify` does for a stopped call, and answers the notifications that rang. */
   stop(context: ExecutionContext, request: NotificationRequest): Promise<{ user: string; actor?: { id: string; name: string }; at: number }[]>;
 }
@@ -140,6 +147,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     return { app, inApp: kept?.inApp ?? true, push: kept?.push ?? true };
   };
   const pushAllowed = async (workspace: string) => await configuration.value<boolean>("notifications.push.enabled", placesOf(workspace)) ?? true;
+  const manufacturerCallsEnabled = async (workspace: string) => await configuration.value<boolean>("notifications.oemCalls.enabled", placesOf(workspace)) ?? false;
 
   /** Removes what an organization kept longer than it keeps notifications, now and then. */
   async function sweep(workspace: string) {
@@ -239,13 +247,16 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     const done = new Set((await repository.deliveries(notification)).map((delivery) => delivery.device));
     let retry: { detail: string; afterMs: number } | undefined;
     const outcome: Record<string, number> = {};
+    const useGateway = Boolean(message.payload.call) && await manufacturerCallsEnabled(context.workspace);
+    const settings = settingsOf(context.workspace);
     for (const queued of devices) {
       if (done.has(queued.id)) continue;
       const device = await currentDevice(context, queued);
       if (!device) continue;
       const provider = providers.get(device.service);
-      const result = provider
-        ? await provider.send(device, message, settingsOf(context.workspace)).catch((error: unknown) => ({ state: "retry" as const, detail: (error as Error).message, afterMs: undefined }))
+      const deliver = useGateway && device.service !== "apns" && device.service !== "fcm" ? sendManufacturerCall : provider?.send;
+      const result = deliver
+        ? await deliver(device, message, settings).catch((error: unknown) => ({ state: "retry" as const, detail: (error as Error).message, afterMs: undefined }))
         : { state: "unconfigured" as const, detail: `Nothing here sends through ${device.service}.` };
       outcome[result.state] = (outcome[result.state] ?? 0) + 1;
       if (result.state === "retry") {
@@ -308,13 +319,13 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
   tasks.define({
     kind: PUSH_STOP, queue: PUSH_QUEUE, maxAttempts: 5,
     description: "Tells the phones a call rang on to stop ringing.",
-    async run(input: { notification: string; user: string; app: string; category: string; call: string; devices: string[] }, { context }) {
+    async run(input: { notification: string; user: string; app: string; category: string; call: string; expiresAt?: number; devices: string[] }, { context }) {
       const wanted = new Set(input.devices);
       const devices = (await repository.devices(context.workspace, input.user)).filter((device) => wanted.has(device.id));
       if (!devices.length) return { skipped: "No device was rung." };
       const unread = await repository.unread(context.workspace, input.user);
       const message: PushMessage = {
-        title: "", payload: payloadOf({ id: input.notification, workspace: context.workspace, app: input.app, category: input.category, call: { id: input.call, state: "stopped" } }, unread),
+        title: "", payload: payloadOf({ id: input.notification, workspace: context.workspace, app: input.app, category: input.category, call: { id: input.call, state: "stopped", expiresAt: input.expiresAt } }, unread),
         urgency: "high", collapse: `call-${input.call}`, thread: input.app, badge: unread, ttlSeconds: 60, silent: true,
       };
       // Recorded under a name of its own: the ring's record is gone with its notification.
@@ -366,11 +377,11 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
   async function stop(context: ExecutionContext, request: NotificationRequest): Promise<StoredNotification[]> {
     return repository.atomically(async (store) => {
       const rang = await store.withdraw(context.workspace, request.key, request.recipients, "all");
-      for (const { id, user } of rang) {
+      for (const { id, user, call } of rang) {
         await tell(context, "notifications.notification.read", user, { notifications: [id], state: "removed" });
         const rung = (await store.devices(context.workspace, user)).filter((device) => device.revokedAt === undefined).map((device) => device.id);
         if (rung.length) {
-          await tasks.enqueue(PUSH_STOP, { notification: id, user, app: request.app, category: request.category, call: request.call!.id, devices: rung }, systemContext(context.workspace, context),
+          await tasks.enqueue(PUSH_STOP, { notification: id, user, app: request.app, category: request.category, call: request.call!.id, expiresAt: call?.expiresAt, devices: rung }, systemContext(context.workspace, context),
             { priority: "interactive", idempotencyKey: `${PUSH_STOP}:${id}` });
         }
       }
@@ -409,6 +420,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           };
           // Told under this key before: once is enough (PEO-006).
           if (!await store.add(stored)) continue;
+          delivery.stored?.(stored.id);
           told.push(user);
           // Kept only for phones or mail, it does not show in the list, so the pages are not told of it.
           if (delivery.list !== false) await tell(context, "notifications.notification.created", user, { notification: stored.id, app: stored.app, category: stored.category, urgency: stored.urgency });
@@ -529,6 +541,31 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       return (await stop(context, request)).map((entry) => ({ user: entry.user, ...(entry.actor ? { actor: entry.actor } : {}), at: entry.at }));
     },
 
+    async testDeliveries(context, id) {
+      const user = person(context);
+      const notification = await repository.get(context.workspace, id);
+      if (notification?.user !== user || notification.app !== "notifications" || notification.category !== "test") {
+        throw new WorkspaceError("not_found", "No such test notification of yours.");
+      }
+      const [devices, deliveries, push, preference] = await Promise.all([repository.devices(context.workspace, user), repository.deliveries(id),
+        pushAllowed(context.workspace), preferenceOf(repository, context.workspace, user, "notifications")]);
+      const receipts = new Map(deliveries.map(delivery => [delivery.device, delivery.state]));
+      return devices.filter(device => device.createdAt <= notification.at && (device.revokedAt === undefined || device.revokedAt >= notification.at))
+        .map(device => {
+          const state = receipts.get(device.id);
+          return { device: device.id, name: device.name, service: device.service,
+            state: state === "sent" ? "accepted" : state ?? (!push || !preference.push || device.revokedAt !== undefined ? "disabled" : "pending") };
+        });
+    },
+    async checkManufacturerCalls(context) {
+      if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only administrators can check the manufacturer call gateway.");
+      return checkManufacturerGateway(settingsOf(context.workspace), context.workspace);
+    },
+    async manufacturerCalls(workspace) {
+      const settings = settingsOf(workspace);
+      const [enabled, endpoint, token] = await Promise.all([manufacturerCallsEnabled(workspace), settings.value("notifications.oemCalls.endpoint"), settings.secret("notifications.oemCalls.token")]);
+      return { enabled, configured: Boolean(endpoint && token) };
+    },
     async services(workspace) {
       const settings = settingsOf(workspace);
       const entries = await Promise.all(options.providers.map(async (provider) => {

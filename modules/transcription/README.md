@@ -28,6 +28,26 @@ The test records the two public samples into one 48.7-second Opus microphone obj
 
 The [native recording qualification](../../tests/verification/meet/native-speech.mts) uses the public English Whisper sample beginning “after early nightfall”. A packet-preserving recorder cut through “nightfall” at 1.27 seconds produced “night.” and “At all” from two independent recognizer requests. With the recorder's bounded joined object, the same private model returned “nightfall” once, in a passage crossing the cut at 2.287 seconds on the recording timeline on SQLite and PostgreSQL.
 
+### One bilingual conversation with human reference annotations
+
+The 2026-12-02 qualification used 39.340 seconds from a single spontaneous Mandarin–English conversation. Holy Lovenia and colleagues released the recordings and human ELAN transcripts as [ASCEND](https://aclanthology.org/2022.lrec-1.788/). The [dataset revision](https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424) is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The local adaptation places 21 speaker excerpts at their original times on one mono track, preserving pauses and overlapping speech with equal gain. It covers session 1 from 6.960 to 46.300 seconds, annotations L3816–L3852, test rows 0–7 and train rows 1587–1599. The source is a conversation about studies. The [weekly-report fixture](../../tests/support/weekly-report-meeting.ts) separately tests named and unassigned business actions. Only preparation code, fixture hashes and aggregate measurements are in this repository.
+
+Run `python tests/verification/meet/prepare-ascend.py /path/outside/checkout` with network access to Hugging Face. It verifies the selected source revision, a digest of the reconstructed WAV and a digest of the complete reference. Then set `WORKSPACE_SPEECH_CONVERSATION` to that directory and `WORKSPACE_SPEECH_MODEL_DIRECTORY` to the multilingual Whisper tiny installation with both [speaker models](../../services/speech/README.md). Run `node --test --test-concurrency=1 tests/verification/meet/native-speech.mts`. Repeat with `WORKSPACE_DATABASE=postgres` to qualify PostgreSQL. The natural conversation mode uses the recording owner's ordinary transcription command, the private CPU service, and an authorized program's MCP read. It also tests duplicate requests and excludes another member. The local source material retains the original attribution and ShareAlike terms if distributed.
+
+| Measure on this sample | SQLite and PostgreSQL |
+| --- | --- |
+| English word edits / reference words | 33 / 38 (86.8%) |
+| Han-character edits / reference characters | 41 / 66 (62.1%) |
+| Mixed-token edits / reference units | 74 / 104 (71.2%) |
+| Output passages / manually annotated turns | 11 / 21 |
+| Two human voices, matched anonymous output labels | 2 |
+| Single-speaker time, correct / wrong / without an output label | 8.29 s / 0.00 s / 21.19 s of 29.48 s |
+| Time explicitly marked uncertain within single-speaker speech | 12.86 s |
+| Reference overlap covered by an overlap-marked passage | 1.28 s of 1.28 s |
+| Overlap-marked passage time outside reference overlap | 14.72 s |
+
+The scorer lowercases NFKC text, drops punctuation and the unknown-token marker, and counts one unit per Han character or Latin word/number. The per-language scores compare the corresponding units across the whole mixed conversation. The mixed score retains their original order. The reference uses annotation order for simultaneous speech. Every 10 ms of the reference is scored at its midpoint. The best one-to-one mapping between anonymous labels and the two human voices is used only for evaluation. Any missing, ambiguous or multiply labelled interval is counted as unlabelled. The service reports uncertainty and overlap for whole output passages. The high error counts and coarse overlap coverage on this short sample warrant checking important wording and the speaker against the original recording. The sample establishes neither a workplace accuracy target nor a real person's identity.
+
 ### Speech across request boundaries
 
 A continuous recording that exceeds one request can be submitted as overlapping private microphone windows. Each window retains its position on the original recording’s playback clock. The worker commits each completed window. After an interruption it resumes with the first unfinished window. The [recorder tests](../../services/recorder/recorder.test.ts) cover byte limits, cleanup and preservation of the original. The [queue tests](../../apps/api/src/transcription-queue.test.ts) exercise deliberate retry, current source permissions and partial progress on SQLite and PostgreSQL with a controlled provider.

@@ -38,8 +38,10 @@ In `platform/core/src/notification.ts`: `NotificationRequest` (what a module han
 | A notification, iOS | `apns-push-type: alert`, topic the bundle id, `aps.alert`, `badge`, `thread-id` the app, `interruption-level` `time-sensitive` when urgent | `kind: "notification"`, the notification's id, organization, app, category, link, unread count |
 | A call, iOS with CallKit | `apns-push-type: voip` to the PushKit token, topic `<bundle id>.voip`, priority 10 | `kind: "call"` with `call: { id, state: "ringing", expiresAt, video, caller }` |
 | A call, iOS without CallKit (mainland China) | An alert as above, `time-sensitive`: the device registered no PushKit token | The same |
-| A call, Android | A data message at high priority that lives as long as it rings | The same |
-| Stop ringing | VoIP to PushKit tokens, `background` to the others, a data message on Android | `call.state: "stopped"` |
+| A call, Android | High-priority FCM data, an ordinary manufacturer notification or the deployment's authorized native-call adapter | The same |
+| Stop ringing | Background APNs to the ordinary iOS token, supported Android data channels or the configured native-call adapter. Every active native client refreshes its own invitations and applies their expiry. | `call.state: "stopped"` with the original expiry when available |
+
+The [native call contract](../../docs/protocols/rtc/README.md) specifies gateway configuration, its credential check, provider receipts, the client state machine and the four physical-device checks.
 
 ## Data
 

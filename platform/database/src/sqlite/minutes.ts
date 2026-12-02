@@ -8,6 +8,12 @@ export function sqliteMeetingSummaries(database: SqliteDatabase): MeetingSummary
   };
   const store = repositoryOf<MeetingSummaryStore>(database, {
     get(workspace, id) { return read("SELECT body FROM minutes_summaries WHERE workspace_id=? AND id=?", workspace, id); },
+    listForIndex(workspace, after, limit, transcript, call) {
+      const filter = (transcript ? " AND transcript_id=?" : "") + (call ? " AND json_extract(body,'$.call')=?" : "");
+      const rows = database.prepare("SELECT id FROM minutes_summaries WHERE workspace_id=? AND id>? AND json_extract(body,'$.state')='ready'" + filter + " ORDER BY id LIMIT ?")
+        .all(workspace, after ?? "", ...(transcript ? [transcript] : []), ...(call ? [call] : []), limit) as { id: string }[];
+      return rows.map(row => row.id);
+    },
     forSource(workspace, owner, transcript, revision) {
       return read("SELECT body FROM minutes_summaries WHERE workspace_id=? AND owner_id=? AND transcript_id=? AND source_revision=?", workspace, owner, transcript, revision);
     },

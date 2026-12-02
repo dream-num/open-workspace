@@ -10,6 +10,8 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { CALLS } from "@open-workspace/server-core/calls";
 import { recordingNotes } from "./recording-notes.ts";
 import { automaticMinutes, requestKind } from "./automatic.ts";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { minutesPassages } from "./knowledge.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -27,7 +29,7 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS, MEETING_TODOS], provides: [MEETING_MINUTES_SOURCE],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [PASSAGE_SOURCES, CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS, MEETING_TODOS], provides: [MEETING_MINUTES_SOURCE],
     configuration: [{ key: "minutes.automatic", type: "boolean", version: 1, effect: "live", scopes: ["organization"], default: false,
       label: "Automatically take meeting notes", description: "When an organizer's automatic meeting transcript finishes, generate cited minutes and save them as a private Smart Doc when Office is installed. Requires automatic transcription and a configured minutes model." }],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
@@ -40,6 +42,9 @@ export const minutes: ServerModule = {
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
     const reader = services.get(MEETING_TRANSCRIPT_SOURCE);
+    const members = services.find(MEMBERSHIPS);
+    if (members) services.find(PASSAGE_SOURCES)?.register("minutes.summary", minutesPassages(services.get(MEETING_SUMMARIES), reader, permissions, members, tasks,
+      workspace => server.isOn(workspace, { fresh: true }), async (context, summary) => !(await registry.check("minutes.summary.get", { summary }, context)).refusal));
     const eligible = automaticMinutes(reader, services.get(CONFIGURATION), tasks, services.get(EVENTS), registry);
     const liveNotes = recordingNotes(registry, tasks, services.get(EVENTS), services.find(CALLS), services.find(RECORDING_SPEECH_SOURCE));
     const requestNotes: Capability<Pick<RecordingNotesRequest, "call" | "recording">> = {

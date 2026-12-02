@@ -5,6 +5,8 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { errorText } from "@open-workspace/client-core/shell";
 import { recordingNotesCommand, type CallRecordingStatus, type RecordingView } from "@open-workspace/core/call-artifacts";
 
+import { RecordingPlayer } from "./RecordingPlayer";
+
 /*
  * Recording in a call, as Google Meet shows it (docs/ui/meet.md, "Recording"; R5; RTC-037, RTC-041): a pill at the
  * top for everyone while a call is recorded, a Recording panel where a host starts and stops it, each behind a
@@ -15,7 +17,7 @@ import { recordingNotesCommand, type CallRecordingStatus, type RecordingView } f
 const recordingStates = new Set(["requested", "starting", "recording"]);
 /** How often the call's recording state is read again while in the call, in milliseconds. */
 const POLL_MS = 3000;
-const playback = (id: string, name: string) => `/workspace-api/recording/recordings/${encodeURIComponent(id)}/objects/${encodeURIComponent(name)}`;
+
 
 /** The call's recording state, read now and every few seconds; `undefined` where recording is not installed. */
 export function useCallRecording(call: string | undefined) {
@@ -51,13 +53,14 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
   useEffect(() => { void serverStatus().then(server => setModules(server?.modules)); }, []);
   const drive = modules && "files" in modules;
   const minutes = modules && "minutes" in modules;
+  const [includeVideo, setIncludeVideo] = useState(false);
   const [asking, setAsking] = useState<"start" | "stop">();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const on = !!status.recording && recordingStates.has(status.recording.state);
   const act = async (what: "start" | "stop") => {
     setBusy(true); setProblem(undefined);
-    try { await callCapability(`recording.recording.${what}`, { call: status.call }); setAsking(undefined); await refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
+    try { await callCapability(`recording.recording.${what}`, { call: status.call, ...(what === "start" && { mode: includeVideo ? "tracks" : "audio" }) }); setAsking(undefined); await refresh(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
   };
   const requestNotes = async (recording: string) => {
     setBusy(true);
@@ -71,7 +74,7 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
   const running = status.recording?.state === "recording" ? status.recording.id : undefined;
   return <div className="mrec">
     <h3 className="mr-title">{t("meet.recording.title")}</h3>
-    <p>{t("meet.recording.tracks")}</p>
+    <p>{t(on && status.recording?.mode === "tracks" ? "meet.recording.videoTracks" : "meet.recording.tracks")}</p>
     <p>{t(drive ? "meet.recording.drive" : "meet.recording.private")}</p>
     <p className="mr-note">{t("meet.recording.encryption")}</p>
     {status.recording?.state === "finalizing" && <p role="status">{t("meet.recording.saving")}</p>}
@@ -85,6 +88,7 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
     {asking && <div className="mr-dialog" role="dialog" aria-modal="true" aria-label={t(asking === "start" ? "meet.recording.confirmTitle" : "meet.recording.stopTitle")}>
       <h2>{t(asking === "start" ? "meet.recording.confirmTitle" : "meet.recording.stopTitle")}</h2>
       <p>{t(asking === "start" ? "meet.recording.confirmText" : "meet.recording.stopText")}</p>
+      {asking === "start" && <label className="mr-source"><input type="checkbox" checked={includeVideo} onChange={event => setIncludeVideo(event.target.checked)}/>{t("meet.recording.includeVideo")}</label>}
       <div className="mr-buttons">
         <button type="button" onClick={() => setAsking(undefined)}>{t("meet.recording.cancel")}</button>
         <button type="button" className="mr-confirm" disabled={busy} onClick={() => void act(asking)}>{t(asking === "start" ? "meet.recording.confirmStart" : "meet.recording.confirmStop")}</button>
@@ -109,15 +113,11 @@ export function MeetingRecordings({ origin, call }: { origin: { type: string; id
   return <section className="mr-list" aria-label={t("meet.recording.list")}>
     <h3>{t("meet.recording.list")}</h3>
     {!found.length && <p className="mr-note">{t("meet.recording.none")}</p>}
-    {found.map((recording) => {
-      const object = recording.objects[0];
-      return <article key={recording.id} className="mr-item">
+    {found.map((recording) => <article key={recording.id} className="mr-item">
         <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
         <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
-        {object && (recording.state === "ready" || recording.state === "partial") &&
-          <audio controls preload="none" src={playback(recording.id, object.name)} aria-label={t("meet.recording.play")}/>}
-      </article>;
-    })}
+        <RecordingPlayer recording={recording}/>
+      </article>)}
   </section>;
 }

@@ -406,7 +406,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         room.objects.set(made.id, { kind: "exit", handle: made.id, endpointId, release, producer: producer.handle, engine: made });
         // A recorder session is leased from its first exit, as a device from its first transport.
         if (room.leaseMs && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + room.leaseMs);
-        return { exitHandle: made.id, kind: made.kind, rtpParameters: made.rtpParameters, paused: true };
+        return { exitHandle: made.id, kind: made.kind, rtpParameters: made.rtpParameters, paused: true, ...(srtp && made.sendSrtp && { sendSrtp: made.sendSrtp }) };
       });
     },
     async "exit.resume"(request) {

@@ -73,7 +73,7 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     "minutes: the use minutes.draw is of the kind image, which is not one of chat, fast, vision, embedding, speech, transcription, translation.",
     "minutes: the use minutes.read needs telepathy, which is not one of tools, structured-output, images-in.",
     "minutes: the use minutes.blank says what it is for in its label and its description.",
-    "minutes: the private connection setting of minutes.embedding must be its own organization boolean for an embedding use.",
+    "minutes: the private connection setting of minutes.embedding must be its own organization boolean for an embedding or chat use.",
     "minutes: the use minutes.leak sends secrets, which is not one of messages, documents, recordings, typed, files.",
     "minutes: the use minutes.summary belongs to none of its AI features.",
     "minutes: the use minutes.draw belongs to none of its AI features.",

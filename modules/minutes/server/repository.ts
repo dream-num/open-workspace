@@ -11,6 +11,7 @@ export interface MeetingSummaryRecord extends MeetingSummary {
 }
 export interface MeetingSummaryStore {
   get(workspace: string, id: string): Promise<MeetingSummaryRecord | undefined>;
+  listForIndex(workspace: string, after: string | undefined, limit: number, transcript?: string, call?: string): Promise<string[]>;
   forSource(workspace: string, owner: string, transcript: string, sourceRevision: number): Promise<MeetingSummaryRecord | undefined>;
   previousSource(workspace: string, owner: string, transcript: string, sourceRevision: number): Promise<MeetingSummaryRecord | undefined>;
   add(record: MeetingSummaryRecord): Promise<boolean>;

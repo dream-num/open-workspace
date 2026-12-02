@@ -343,7 +343,9 @@ test("a call rings on a closed phone and stops ringing: a VoIP push for CallKit,
   await work();
   const stops = (await pushes()).slice(3);
   assert.deepEqual(stops.map((push) => push.payload.call?.state), ["stopped", "stopped", "stopped"]);
-  assert.deepEqual(stops.map((push) => push.type ?? push.service).sort(), ["background", "fcm", "voip"]);
+  assert.deepEqual(stops.map((push) => push.type ?? push.service).sort(), ["background", "background", "fcm"]);
+  const iosStop = stops.find((push) => push.token === iphone.token)!;
+  assert.deepEqual([iosStop.topic, iosStop.priority, iosStop.aps], [iphone.appId, 5, { "content-available": 1 }]);
   assert.equal((await service.list(as("bob"), {})).notifications.length, 0);
 
   // A call nobody answers leaves a missed call, with when it rang in the reader's zone.

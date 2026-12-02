@@ -93,6 +93,8 @@ Account › Data regions and Reporting › Operations were built with G9 on 2026
 At 390 px the facts table's first column narrows to 120px, the forms use one column, and each table scrolls inside itself; `tests/regions.spec.ts` checks that the document is no wider than the screen, in Chinese. That test was written and not run when this was recorded.
 ## Calls (R8)
 
+The **Apps → Mobile push** page uses the Admin console's existing credential cards, table and status controls. It shows the organization switch and each provider's configuration state. An administrator can edit write-only credentials, check the manufacturer call gateway without contacting a phone, and send a test notification to their own registered devices. An accepted provider receipt and an observed phone notification have separate [verification steps](../protocols/rtc/README.md).
+
 Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opened** for it: the agent that built it had no browser, so Apps › Google Workspace › Google Meet was not captured at 1440×900 or 390×844 and no new measure was taken. It follows what was read of Google Meet's settings on 2026-11-23 ([Apps](#apps)) and the console's own tables, rows and buttons, already measured; whoever reviews the pull request puts the two side by side and records what differs.
 
 | Part | Google Admin console › Apps › Google Workspace › Google Meet | Here |

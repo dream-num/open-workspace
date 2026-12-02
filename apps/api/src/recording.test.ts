@@ -48,7 +48,7 @@ async function recorderStandIn(t: TestContext, secret: string, sample: boolean) 
   return {
     url,
     async fault(fault?: string) { await fetch(`${url}/test/fault`, { method: "POST", body: JSON.stringify(fault ? { fault } : {}) }); },
-    async sessions() { return await (await fetch(`${url}/test/sessions`, { method: "POST" })).json() as { recordingId: string; tracks: { trackId: string; state: string; rtpParameters?: unknown; srtp: boolean }[] }[]; },
+    async sessions() { return await (await fetch(`${url}/test/sessions`, { method: "POST" })).json() as { recordingId: string; missedHeartbeats?: number; tracks: { trackId: string; state: string; rtpParameters?: unknown; srtp: boolean }[] }[]; },
   };
 }
 
@@ -327,6 +327,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: recording
   assert.ok(session.tracks[0].rtpParameters, "the recorder was told what it receives");
   assert.deepEqual(media.objects(call.id, "exit")[0].target?.ip, "127.0.0.1");
 
+  const renewals = () => media.count("lease.renew", request => (request.rooms as { endpoints: string[] }[]).some(room => room.endpoints.includes("recording:" + id)));
+  await eventually(renewals, n => n > 0, "a live recorder renews its exit");
+  await recorder.fault("status-unavailable");
+  const missed = async () => (await recorder.sessions()).find(entry => entry.recordingId === id)?.missedHeartbeats ?? 0;
+  await eventually(missed, n => n > 0, "the recorder cannot confirm its capture");
+  const before = renewals();
+  await eventually(missed, n => n > 1, "a second missed recorder heartbeat");
+  assert.equal(renewals(), before, "the workspace does not extend the recorder's lease while its control plane is down");
+  await recorder.fault();
+  await eventually(renewals, n => n > before, "a confirmed open capture can renew its lease again");
+
   // Someone joins later: they see the recording, and their microphone is recorded too.
   const cho = await enter(who.cho, call.id);
   assert.equal((await status(call.id, who.cho)).recording?.id, id);
@@ -359,6 +370,23 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: recording
   const done = await reaches(id, who.ada, ["ready", "partial", "failed"]);
   assert.equal(done.state, "partial", "bob's refused track makes the recording partial, never ready");
   assert.equal(app.server.app.server.listening, true);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an expired exit stops the capture, preserves the microphone and reports the interruption (RAT-19, RAT-21)`, async t => {
+  const { media, recorder, who, start, enter, eventually, capability, reaches } = await recording(t, engine);
+  const call = await start(["ada"]);
+  await (await enter(who.ada, call.id)).publish("microphone");
+  const id = (await capability("recording.recording.start", { call: call.id }, who.ada)).body.recording.id as string;
+  const endpoint = "recording:" + id;
+  await eventually(() => media.leases(call.id)[endpoint], until => until > Date.now(), "the recording has a live media lease");
+  await recorder.fault("status-unavailable");
+  await eventually(() => { media.expire(); return media.objects(call.id, "exit"); }, objects => !objects.length, "the unattended media exit expires");
+  await recorder.fault();
+  const done = await reaches(id, who.ada, ["ready", "partial", "failed"]);
+  assert.equal(done.state, "partial");
+  assert.ok(done.tracks[0].object, "the verified audio from before the interruption remains available");
+  assert.match(done.tracks[0].reason!, /media exit expired/);
+  assert.ok(done.marks.some(mark => mark.kind === "interrupted" && mark.track === done.tracks[0].id));
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: muting, leaving, media placed again and an interrupted segment keep separate tracks on one timeline (RAT-20)`, async (t) => {
@@ -429,6 +457,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
     await recorder.fault();
     return done;
   };
+  const recovered = await round("bad-joined-digest");
+  assert.equal(recovered.state, "partial", "a damaged joined object cannot hide the independently verified source");
+  assert.equal(recovered.objects.length, 1);
+  assert.equal(recovered.tracks[0].segments[0].object, recovered.objects[0].name);
+
   const muxFailed = await round("mux-fail");
   assert.equal(muxFailed.state, "partial", "the segments were uploaded and are valid, but no track was joined: not ready");
   assert.equal(muxFailed.transcription, "not_for_partial");
@@ -466,7 +499,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
   assert.equal(slow.state, "ready", "finishing waited in the queue while the recorder worked, and then was whole");
   assert.equal(slow.transcription, "not_configured", "this installation has no transcription consumer");
   const ended = [...await events("recording.recording.partial"), ...await events("recording.recording.failed"), ...await events("recording.recording.ready")];
-  assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "ready", "ready"]);
+  assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "partial", "ready", "ready"]);
   assert.equal(ended.find((event) => (event.data as { state: string }).state === "ready")?.data && (ended.find((event) => (event.data as { state: string }).state === "ready")!.data as { transcription: string }).transcription, "not_configured");
 });
 
@@ -906,6 +939,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an upgrad
     await eventually(() => jobs.get(restricted.id), job => job?.state === "failed", "the worker refuses the revoked grant");
     const denied = await eventually(() => jobs.get(narrowedRow!.task!), job => job?.state === "failed", "the actual worker applies the narrower current grant");
     assert.deepEqual([denied?.error?.code, denied?.error?.message], ["forbidden", "Finishing a recording requires write access."]);
+    await eventually(() => repository.get("default", narrowed.id), row => row?.state === "failed", "a finalizer refused current write access cannot leave the recording saving");
     assert.deepEqual((await repository.get("default", narrowed.id))?.objects, []);
     assert.equal((await repository.get("default", wrongTarget.id))?.task, wrongTarget.task);
     const all = await jobs.list({ workspace: "default", queue: original.queue, limit: 100 });

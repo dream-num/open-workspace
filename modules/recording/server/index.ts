@@ -131,6 +131,9 @@ export const recording: ServerModule = {
       sweeping ??= recordings.sweep().catch((error) => app.log.error(error, "Following recordings failed")).finally(() => { sweeping = undefined; });
     }, SWEEP_MS);
     timer.unref();
+    services.get(EVENTS).subscribe({ name: "recording.finalizerRefused", types: ["workspace.task.failed"],
+      wants: event => (event.data as { kind?: string }).kind === FINALIZE_KIND && !!event.subject,
+      async handle(event) { if (event.subject) await recordings.finalizerFailed(event.workspace, event.subject); } });
     const maintenance = new AbortController();
     void recordings.recover(maintenance.signal);
     let retaining: Promise<void> | undefined;

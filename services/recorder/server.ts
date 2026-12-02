@@ -68,7 +68,7 @@ export function serveRecorder(options: { recorder: Recorder; secret: string; now
     if (object) {
       request.resume();
       if (!verify(request, RECORDER_OBJECT_METHOD, Buffer.alloc(0))) return unauthenticated();
-      const file = recorder.objectPath(decodeURIComponent(object[1]), decodeURIComponent(object[2]));
+      const file = await recorder.objectPath(decodeURIComponent(object[1]), decodeURIComponent(object[2]));
       if (!file) return refuse(response, "not_found", "There is no such object.");
       response.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
       createReadStream(file).on("error", () => response.destroy()).pipe(response);
@@ -106,9 +106,11 @@ export function serveRecorder(options: { recorder: Recorder; secret: string; now
       server.listen(port, host, () => { server.off("error", reject); resolve((server.address() as { port: number }).port); });
     }),
     async close() {
-      await recorder.close();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      try { await recorder.close(); }
+      finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     },
   };
 }

@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
  * from when it was started to when it stopped, and its files are a few bytes named after the track. What a test needs
  * and a real recorder must never do is under `/test/`, unsigned, on the loopback address only:
  *
- * - `POST /test/fault` `{ "fault": "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-address" | "slow-finalize" | "interrupt" }`
+ * - `POST /test/fault` `{ "fault": "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "bad-joined-digest" | "foreign-address" | "slow-finalize" | "interrupt" }`
  *   makes what follows go wrong that way, until `POST /test/fault` `{}`: muxing fails with every segment valid; a
  *   track's second segment is cut off; nothing valid; a file's bytes differ from its manifest; tracks are answered at
  *   an address no deployment allows; finalizing answers `running` twice first; every track reports a segment cut
@@ -28,9 +28,9 @@ const signing = (direction: string, method: string, timestamp: string, nonce: st
   ["open-workspace-recorder-rpc-v1", direction, method, timestamp, nonce, sha256(body)].join("\n");
 const sign = (text: string) => createHmac("sha256", secret).update(text).digest();
 
-type Fault = "retained-windows" | "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "forget";
+type Fault = "retained-windows" | "segmented-gap" | "mux-fail" | "lose-segment" | "no-media" | "bad-digest" | "bad-joined-digest" | "foreign-address" | "slow-finalize" | "interrupt" | "status-unavailable" | "forget";
 interface Track { trackId: string; prepareSpeech?: boolean; kind: "audio" | "video"; state: "allocated" | "ready" | "receiving" | "stopped" | "failed"; port: number; firstPacketMs?: number; endMs?: number; rtpParameters?: unknown; srtp: boolean; interrupted: number }
-interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; objects: Map<string, Buffer> }
+interface Session { recordingId: string; workspace: string; mode: string; openedAt: number; state: "open" | "stopped" | "finalizing" | "finalized"; stoppedMs?: number; tracks: Map<string, Track>; finalizeAsked: number; missedHeartbeats?: number; objects: Map<string, Buffer> }
 
 // A speech consumer needs a real encoded object; the protocol-only fixtures keep their per-track bytes.
 const sample = process.argv.includes("--opus-sample") ? readFileSync(new URL("./silent-microphone.ogg", import.meta.url)) : undefined;
@@ -83,7 +83,9 @@ function finish(session: Session) {
           { index: 1, startMs: middle, endMs: end, state: "interrupted", reason: "Its input stopped." }]
         : [{ index: 0, startMs: start, endMs: end, state: "valid", object: object(`${track.trackId}.0.${extension}`, track.kind, end - start) }];
       if (fault === "mux-fail") return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments, muxError: "FFmpeg could not join the segments." };
-      return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments, output: object(`${track.trackId}.${extension}`, track.kind, end - start) };
+      const output = object(`${track.trackId}.${extension}`, track.kind, end - start);
+      if (fault === "bad-joined-digest") output.sha256 = sha256("a damaged joined file");
+      return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments, output };
     }),
   };
 }
@@ -122,6 +124,10 @@ const methods: Record<string, (request: Record<string, unknown>) => unknown> = {
   },
   "session.get": (request) => {
     const session = sessionOf(request.recordingId);
+    if (fault === "status-unavailable") {
+      session.missedHeartbeats = (session.missedHeartbeats ?? 0) + 1;
+      throw new Refusal("unavailable", "The recorder cannot answer its status.");
+    }
     if (fault === "interrupt") for (const track of session.tracks.values()) if (track.state === "receiving" && !track.interrupted) track.interrupted = 1;
     return view(session);
   },
@@ -168,7 +174,7 @@ const server = createServer(async (request, response) => {
   if (url.startsWith("/test/")) {
     if (url === "/test/fault") { fault = (JSON.parse(body.toString() || "{}") as { fault?: Fault }).fault; return answer(response, 200, { fault: fault ?? null }); }
     if (url === "/test/forget") { sessions.clear(); return answer(response, 200, { forgotten: true }); }
-    if (url === "/test/sessions") return answer(response, 200, [...sessions.values()].map((session) => ({ ...view(session),
+    if (url === "/test/sessions") return answer(response, 200, [...sessions.values()].map((session) => ({ ...view(session), missedHeartbeats: session.missedHeartbeats,
       tracks: [...session.tracks.values()].map(({ trackId, state, rtpParameters, srtp, port: at }) => ({ trackId, state, rtpParameters, srtp, port: at })) })));
     return answer(response, 404, {});
   }

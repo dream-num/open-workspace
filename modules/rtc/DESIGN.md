@@ -91,7 +91,7 @@ The media service answers only requests signed with `rtc.mediaSecret`: HMAC-SHA-
 - R4: built, [below](#r4-network-and-recovery).
 - R5: built. The controlled exit of a track to a recorder is `exits` in `server/media.ts`, provided as `CALL_EXITS` (platform/server-core/src/call-exits.ts) to the recording module: the call's tracks at its current epoch, and `exit.create`, `exit.resume`, `exit.close` and `lease.renew` at the media service by the workspace's own track ids. Exits are not rows here: they live within their producer and their room, and the recording module keeps their intent and operations ([its design](../recording/DESIGN.md#r5-recording-and-playback)).
 - R9: capacity measured on the target hardware, simulcast, active speakers.
-- R10: the protocol's conformance kit for the native apps.
+- R10: [versioned native conformance fixtures](../../docs/protocols/rtc/README.md), current and previous signaling on the same running call, and native incoming-call reconciliation.
 
 ## R8: calls as a part of the platform
 

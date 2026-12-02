@@ -74,9 +74,8 @@ export function createApns(now: () => number = Date.now): PushProvider {
       if (!keyId || !teamId || !key) return unconfigured("Apple's push service");
       const origin = await settings.value(device.environment === "development" ? "notifications.apns.sandboxEndpoint" : "notifications.apns.endpoint");
       if (!origin) return unconfigured("Apple's push service");
-      const call = message.payload.kind === "call";
-      // A call goes to the PushKit token when the device has one; a device without it is told with an alert.
-      const voip = call && Boolean(device.voipToken);
+      // PushKit wakes an app to report an incoming call to CallKit. A stop uses the ordinary device token.
+      const voip = message.payload.call?.state === "ringing" && Boolean(device.voipToken);
       const type = voip ? "voip" : message.silent ? "background" : "alert";
       const aps = voip ? {} : message.silent ? { "content-available": 1 } : {
         alert: { title: message.title, ...(message.body ? { body: message.body } : {}) },

@@ -13,6 +13,12 @@ function summaries(database: PostgresDatabase, reads: string[]) {
   };
   return repositoryOf<MeetingSummaryStore>(database, {
     get(on, workspace, id) { return read(on, "SELECT body FROM minutes_summaries WHERE workspace_id=$1 AND id=$2", [workspace, id]); },
+    async listForIndex(on, workspace, after, limit, transcript, call) {
+      const values: (string | number)[] = [workspace, after ?? "", limit];
+      const filter = (transcript ? " AND transcript_id=$" + values.push(transcript) : "") + (call ? " AND body::jsonb->>'call'=$" + values.push(call) : "");
+      const result = await on.query<{ id: string }>("SELECT id FROM minutes_summaries WHERE workspace_id=$1 AND id>$2 AND body::jsonb->>'state'='ready'" + filter + " ORDER BY id LIMIT $3", values);
+      return result.rows.map(row => row.id);
+    },
     forSource(on, workspace, owner, transcript, revision) {
       return read(on, "SELECT body FROM minutes_summaries WHERE workspace_id=$1 AND owner_id=$2 AND transcript_id=$3 AND source_revision=$4", [workspace, owner, transcript, revision]);
     },

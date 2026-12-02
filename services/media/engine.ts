@@ -35,6 +35,8 @@ export interface EngineTransport {
 }
 /** A track sent out of the room to a recorder (R5; RTC-038): a plain transport and a consumer, paused when made. */
 export interface EngineExit {
+  /** The sender's local SRTP parameters; returned only to the authenticated workspace for its recorder. */
+  readonly sendSrtp?: MediaSrtpParameters;
   readonly id: string;
   readonly kind: "audio" | "video";
   readonly rtpParameters: MediaRtpParameters;
@@ -52,7 +54,7 @@ export interface EngineRoom {
   canConsume(producer: EngineProducer, rtpCapabilities: MediaRtpCapabilities): boolean;
   /**
    * Sends a producer's RTP to `target` from a plain transport, without comedia: nothing has to come back for it to
-   * send (RTC-038). With `srtp`, encrypted with that key. Optional: an engine without it makes no exits.
+   * send (RTC-038). With SRTP the exit returns its local sender key. Optional: an engine without it makes no exits.
    */
   createExit?(options: { producer: EngineProducer; target: MediaExitTarget; srtp?: MediaSrtpParameters }): Promise<EngineExit>;
   close(): void;

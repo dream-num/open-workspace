@@ -289,7 +289,9 @@
 .mr-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .mr-list h3 { margin: 0; font: 500 14px/20px var(--ow-font-family-body); }
 .mr-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid #e3e3e3; }
-.mr-item audio { width: 100%; }
+.mr-source { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.mr-source select { min-width: 0; max-width: 100%; font: inherit; }
+.mr-item .mr-action { align-self: flex-start; }
 .mr-state-failed { color: #b3261e; }
 
 /* A recording opened from Drive (R5): the bar of the app, then the file's name with the way back, and its player. */

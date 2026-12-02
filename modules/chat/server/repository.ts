@@ -1,3 +1,4 @@
+import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
 import type { ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import { token } from "@open-workspace/server-core/module";
@@ -78,7 +79,7 @@ export interface StoredMessage {
   thread: string;
   /** A person's id, or the connector's id when the app posted this message. */
   sender: string;
-  app?: { name: string; organizationAgent?: true; platform?: "slack"; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
+  app?: { name: string; organizationAgent?: true; personalFace?: AgentFace; platform?: "slack"; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
   /** Highest task state sequence projected from the provider. */
   stateSequence?: number;
   sentAt: number;

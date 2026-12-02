@@ -31,6 +31,8 @@ import { agentStep, finishAgentSetup } from "./setup.ts";
 import { registerFaceImages } from "./face-image.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { mailHistory } from "./mail-history.ts";
+import { PERSONAL_REPORT_CHAT } from "@open-workspace/server-core/chat-posts";
+import { dailyReportCapabilities } from "./daily-report.ts";
 import { secretaryRoutines } from "./secretary.ts";
 import { sharedMeetingMinutes } from "./shared-minutes.ts";
 import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
@@ -131,7 +133,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, CALLS, CALL_EXITS, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
     setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -280,6 +282,7 @@ export const copilot: ServerModule = {
     work.attach(runs);
     work.define();
     sharedMeetingMinutes({ work, registry, repository, events, tasks, time, localize: services.find(LOCALIZATION)?.resolve });
+    const daily = dailyReportCapabilities({ registry, repository, work, policy, time, memberships, documents: services.find(DOCUMENTS), chat: () => services.find(PERSONAL_REPORT_CHAT) });
     const secretary = secretaryRoutines({ registry, repository, work, tasks, documents: services.find(DOCUMENTS), events, time });
     const distribution = meetingDistribution({ registry, repository, work, notifications, requests, memberships, minutes: () => services.find(MEETING_MINUTES_SOURCE) });
     const meetingPrep = meetingPreparation({ registry, repository, configuration, work, tasks, documents: services.find(DOCUMENTS), events, time, origin: config.url, localize: services.find(LOCALIZATION)?.resolve });
@@ -374,7 +377,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...daily, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

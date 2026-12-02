@@ -156,7 +156,7 @@ export function createChat(deps: ChatDeps) {
     return authors;
   }
   function authorOf(people: Map<string, ChatPerson>, message: StoredMessage, organizations: Map<string, { name: string; face: AgentFace }>): ChatAuthor {
-    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace }), ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
   }
 
   /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
@@ -934,6 +934,34 @@ export function createChat(deps: ChatDeps) {
       return (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user).sort();
     },
 
+    async sendPersonalReport(context: ExecutionContext, input: { recipient: string; id: string; text: string; face: AgentFace }, authorize: () => Promise<void>) {
+      const agent = context.actor.agent;
+      if (!agent || context.actor.kind !== "person" || input.recipient === context.actor.id || !/^daily-report-[a-f0-9]{48}$/.test(input.id))
+        throw new WorkspaceError("forbidden", "A personal report must come from the employee's secretary.");
+      await authorize();
+      const direct = await service.create(context, { kind: "direct", people: [input.recipient] });
+      const { conversation } = await within(context, direct.id);
+      const audience = [context.actor.id, input.recipient];
+      const check = async () => {
+        await authorize();
+        const members = await service.members(context, direct.id);
+        if (conversation.kind !== "direct" || conversation.encrypted || members.length !== 2 || !audience.every(id => members.some(member => member.id === id && !member.external)))
+          throw new WorkspaceError("forbidden", "The report must reach only its confirmed internal direct conversation.");
+      };
+      await check();
+      const previous = await repository.message(context.workspace, input.id);
+      if (previous && (previous.conversation !== direct.id || previous.sender !== agent.id)) throw new WorkspaceError("conflict", "This report was already delivered.");
+      if (!previous) {
+        const message: ProviderMessage = { id: input.id, text: input.text, mentions: [], everyone: false, files: [], audience,
+          app: { connector: agent.id, requester: context.actor.id, name: agent.name, personalFace: input.face } };
+        const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, input.id, check);
+        if (sent.message.id !== input.id || sent.message.app?.connector !== agent.id || sent.message.app.requester !== context.actor.id)
+          throw new WorkspaceError("conflict", "This report id belongs to another delivery.");
+        await projectSent(context, conversation, sent);
+      }
+      return { id: input.id, conversation: direct.id };
+    },
+
     async members(context: ExecutionContext, id: string) {
       const { conversation } = await within(context, id);
       const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active");
@@ -1149,6 +1177,7 @@ export function createChat(deps: ChatDeps) {
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
+      if (id.startsWith("daily-report-")) throw new WorkspaceError("invalid_input", "That message id is reserved for a confirmed personal report.");
       if (id.startsWith("announcement-")) throw new WorkspaceError("invalid_input", "That message id is reserved for reviewed organization announcements.");
       if (id.startsWith("bridge-")) throw new WorkspaceError("invalid_input", "That message id is reserved for incoming private channels.");
       if (id.startsWith("rule-flow-") && (!context.flowStep || !authorize)) throw new WorkspaceError("invalid_input", "That message id is reserved for a customized forwarding rule.");

@@ -1,6 +1,7 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { DailyReport } from "./DailyReport";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
@@ -203,6 +204,7 @@ function WorkPage({ app }: AppPageProps) {
             hours: status.hours.hours.map((segment) => `${segment.start}–${segment.end}`).join(", "), zone: status.hours.timeZone,
           })}</p>
           <MeetingPreparation/>
+          <DailyReport/>
           <ApprovalRule/>
           <a className="ag-link" href="#/copilot">{t("copilot.work.settings")}</a>
         </section>

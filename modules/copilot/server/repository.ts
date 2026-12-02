@@ -108,6 +108,7 @@ export interface StoredNotice {
 }
 
 export interface StoredWork {
+  dailyReport?: import("@open-workspace/copilot-contracts").DailyReportView;
   chatHighlights?: { since: Partial<Record<import("@open-workspace/copilot-contracts").HighlightSource, number>>; minutes: number; version: number };
   calling?: AgentCallingSettings;
   invitation?: AgentCallInvitation;

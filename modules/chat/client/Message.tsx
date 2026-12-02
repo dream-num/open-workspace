@@ -32,7 +32,7 @@ export function Avatar({ person, size = 32, state }: { person: ChatPerson & { ki
 
 export function AuthorName({ author }: { author: ChatAuthor }) {
   const t = useT();
-  return <>{author.name}{author.kind === "app" && !author.platform && <span className="ch-app-label">{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
+  return <>{author.name}{author.kind === "app" && !author.platform && !author.personalAgent && <span className="ch-app-label">{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
 }
 
 export function External() {

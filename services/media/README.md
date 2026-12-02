@@ -4,6 +4,8 @@ The optional service that forwards the audio and video of calls ([requirements](
 
 The workspace decides who may do what in a call and records it ([modules/rtc](../../modules/rtc/DESIGN.md)). This service keeps what the workspace asked for, refuses what does not belong together, and forwards. A browser never talks to its control endpoint, only to its media ports.
 
+The workspace receives the media node’s local sender key in the signed exit reply. Its receiver uses that key to open the SRTP input before the exit resumes. The [native desktop scenario](../../tests/recording-drive.spec.ts) records separate microphones and a camera through a media node and recorder on different private network addresses.
+
 ## Run beside the workspace
 
 The service needs the secret the workspace has, and addresses people's browsers can reach.
@@ -93,4 +95,3 @@ node --experimental-strip-types --test service.test.ts mediasoup.test.ts
 ## Not here yet
 
 - Simulcast and bandwidth adaptation, active speakers, capacity measured on the target hardware (RTC-032, R9).
-- The exit has run against mediasoup's declarations as written and the fake engine only: no packet has gone to a real recorder from it yet (R5).

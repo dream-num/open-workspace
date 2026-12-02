@@ -219,7 +219,7 @@ export async function mediaStandIn(context: TestContext, secret: string, network
         const entry: Entry = { kind: "exit", handle: "x-" + randomUUID(), endpointId: String(request.endpointId), producer: producer.handle, target, paused: true, srtp: !!request.srtp };
         room.objects.set(entry.handle, entry);
         if (room.leaseMs && !room.leases.has(entry.endpointId)) room.leases.set(entry.endpointId, Date.now() + room.leaseMs);
-        return { exitHandle: entry.handle, kind: kindOfSource(producer.source!), rtpParameters: producer.sent, paused: true };
+        return { exitHandle: entry.handle, kind: kindOfSource(producer.source!), rtpParameters: producer.sent, paused: true, ...(request.srtp ? { sendSrtp: request.srtp } : {}) };
       });
     },
     "exit.resume": (request) => { own(roomOf(request), request, "exitHandle", "exit").paused = false; return { paused: false }; },

@@ -66,7 +66,7 @@ function RecordingReader({ file, back, targetMinutes }: { file: { id: string; na
         <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
         <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
-        <RecordingPlayer key={file.id + ":" + (target?.sequence ?? 0)} recording={recording} position={target}/>
+        <RecordingPlayer key={file.id + ":" + (target?.sequence ?? 0)} recording={recording} position={target} preload="metadata"/>
         {targetMinutes ? <RecordingMinutes transcript={targetMinutes.transcript} recording={recording} play={play} target={targetMinutes}/>
           : playable && <RecordingTranscript key={recording.id + ":" + recording.revision} recording={recording} play={play}/>}
       </>}

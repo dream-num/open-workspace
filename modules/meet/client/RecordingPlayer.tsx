@@ -8,7 +8,11 @@ const playback = (id: string, name: string, download = false) =>
 export interface RecordingPosition { object: string; seconds: number; sequence: number }
 
 /** The joined file of each source, or its surviving segments. A passage can also point at one exact original segment. */
-export function RecordingPlayer({ recording, position }: { recording: RecordingView; position?: RecordingPosition }) {
+export function RecordingPlayer({ recording, position, preload = "none" }: {
+  recording: RecordingView;
+  position?: RecordingPosition;
+  preload?: "metadata" | "none";
+}) {
   const t = useT();
   const [selected, setSelected] = useState<string>();
   const names = new Set(recording.tracks.flatMap(track => track.object && !track.segments.some(part => part.object === track.object) ? [track.object] : track.segments.flatMap(part => part.object ?? [])));
@@ -27,7 +31,7 @@ export function RecordingPlayer({ recording, position }: { recording: RecordingV
     return part ? t("meet.recording.segment", { source: title, number: part.index + 1 }) : title;
   }
   const player = {
-    className: "mr-player", controls: true, preload: position && !selected ? "metadata" : "none", src: playback(recording.id, object.name),
+    className: "mr-player", controls: true, preload, src: playback(recording.id, object.name),
     "aria-label": t("meet.recording.play"),
     onLoadedMetadata: (event: { currentTarget: HTMLMediaElement }) => {
       if (selected || position?.object !== object.name) return;

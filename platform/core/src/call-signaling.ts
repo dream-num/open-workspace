@@ -40,6 +40,12 @@ export const SIGNALING_ROUTE = `${API}/rtc/signaling`;
 /** The version of the messages below, as the WebSocket subprotocol and as `version` in every message. */
 export const SIGNALING_VERSION = 1;
 export const SIGNALING_PROTOCOL = "open-workspace.rtc.v1";
+/** In server preference order. A client that offers v1 alone keeps its original wire contract. */
+export const signalingProtocols = [
+  { version: 2, protocol: "open-workspace.rtc.v2" },
+  { version: SIGNALING_VERSION, protocol: SIGNALING_PROTOCOL },
+] as const;
+export type SignalingVersion = (typeof signalingProtocols)[number]["version"];
 
 /**
  * What one connection may send. A message of more than `messageBytes` ends the connection (close code 1009). The
@@ -75,7 +81,7 @@ export interface SignalingError { code: ErrorCode; reason?: SignalingRefusal; me
 
 /** Client to server. */
 export interface SignalingRequest<Method extends SignalingMethod = SignalingMethod> {
-  version: typeof SIGNALING_VERSION;
+  version: SignalingVersion;
   requestId: string;
   operationId: string;
   callId: string;
@@ -86,7 +92,7 @@ export interface SignalingRequest<Method extends SignalingMethod = SignalingMeth
 }
 /** Server to client: the answer to the request with this `requestId`: a result, or an error. */
 export interface SignalingResponse<Method extends SignalingMethod = SignalingMethod> {
-  version: typeof SIGNALING_VERSION;
+  version: SignalingVersion;
   requestId: string;
   operationId?: string;
   callId?: string;
@@ -113,9 +119,9 @@ export type SignalingChange =
   | { type: "call.changed" };
 
 /** Server to client: changes, in order. `mediaVersion` is the call's media version after them. */
-export interface SignalingEvent { version: typeof SIGNALING_VERSION; event: "changes"; callId: string; mediaEpoch: number; mediaVersion: number; changes: SignalingChange[] }
+export interface SignalingEvent { version: SignalingVersion; event: "changes"; callId: string; mediaEpoch: number; mediaVersion: number; changes: SignalingChange[] }
 /** Server to client: the session is over, with why. The server closes the connection after it. */
-export interface SignalingClosed { version: typeof SIGNALING_VERSION; event: "closed"; error: SignalingError }
+export interface SignalingClosed { version: SignalingVersion; event: "closed"; error: SignalingError }
 export type SignalingServerMessage = SignalingResponse | SignalingEvent | SignalingClosed;
 
 /** One's own media objects, as the server holds them: what a client that reconnected compares its own with (RTC-034). */
@@ -145,7 +151,7 @@ export interface SignalingPayloads {
    * Opens the session with the join grant. `resume`: the client kept its media objects through a lost connection and
    * says so; without it the server closes what the endpoint had, as a page that was loaded again has nothing left.
    */
-  "session.open": { request: { grant: string; resume?: boolean }; result: SignalingSnapshot };
+  "session.open": { request: { grant: string; resume?: boolean }; result: SignalingSnapshot & { /** Explicitly acknowledged by a v2 server. */ signalingVersion?: 2 } };
   /** Without `since`, or when it is too old: the snapshot. With it: what changed after that media version. */
   "session.sync": { request: { since?: number }; result: { snapshot?: SignalingSnapshot; changes?: SignalingChange[]; mediaEpoch: number; mediaVersion: number } };
   /** Closes the endpoint's media and ends the session. Leaving the call itself is `rtc.call.leave`. */

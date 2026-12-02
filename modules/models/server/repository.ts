@@ -1,3 +1,4 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Actor } from "@open-workspace/core/context";
 import { agentMeters, type ModelKind } from "@open-workspace/server-core/models";
 import { token } from "@open-workspace/server-core/module";
@@ -25,6 +26,13 @@ export type ModelCapability = (typeof modelCapabilities)[number];
  */
 export const modelMeters = [...agentMeters, "organizationAgent", "service"] as const;
 export type ModelMeter = (typeof modelMeters)[number];
+
+export interface ModelBudgetReservation {
+  id: string; workspace: string; actor: string; meter: ModelMeter; month: number; at: number; expiresAt: number; estimateMicros: number;
+}
+export interface ModelBudgetLimits { organization?: number; person?: number; line?: number }
+export type ModelBudgetLimit = keyof ModelBudgetLimits;
+export type ModelBudgetTotals = Record<ModelBudgetLimit, number>;
 
 /** A model of a connection, as a use points at it. */
 export interface ModelRef { connection: string; model: string }
@@ -223,10 +231,101 @@ export interface ModelsRepository {
    * The estimated cost, in millionths of a US dollar, of an organization's calls since a time, or of one person's
    * when `actor` names them: what its budgets are held against (A2).
    */
-  spent(workspace: string, since: number, actor?: string): Promise<number>;
+  spent(workspace: string, since: number, actor?: string, meter?: ModelMeter): Promise<number>;
+  reserveBudget(hold: ModelBudgetReservation, limits: ModelBudgetLimits): Promise<ModelBudgetLimit | undefined>;
+  settleBudget(id: string, usage: UsageRecord): Promise<void>;
   /** The same, by meter: what each line cost since a time. A line with no call is left out. */
   spentByMeter(workspace: string, since: number): Promise<Partial<Record<ModelMeter, number>>>;
   atomically<T>(change: (store: ModelsRepository) => Promise<T>): Promise<T>;
 }
 
 export const MODELS_REPOSITORY = token<ModelsRepository>("models.repository", "where connections, models, uses and usage are kept");
+
+/** Storage primitives used under one workspace/month transaction on every adapter. */
+type BudgetPeriod = { workspace: string; at: number };
+export interface ModelStore extends Omit<ModelsRepository, "reserveBudget" | "settleBudget" | "atomically"> {
+  hold(period: BudgetPeriod, id: string): Promise<ModelBudgetReservation | undefined>;
+  putHold(hold: ModelBudgetReservation): Promise<void>;
+  totals(hold: ModelBudgetReservation): Promise<ModelBudgetTotals>;
+  receipt(period: BudgetPeriod, id: string): Promise<UsageRecord | undefined>;
+  charge(id: string, usage: UsageRecord): Promise<void>;
+  removeHold(period: BudgetPeriod, id: string): Promise<void>;
+  atomically<T>(parts: readonly string[], change: (store: ModelStore) => Promise<T>): Promise<T>;
+}
+
+function monthOf(at: number) {
+  const date = new Date(at);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+}
+const part = (workspace: string, at: number) => JSON.stringify([workspace, monthOf(at)]);
+const conflict = (text: string): never => { throw new WorkspaceError("conflict", text); };
+const money = (value: number) => Number.isSafeInteger(value) && value >= 0;
+
+/** Names the data protected by the PostgreSQL transaction, including usage written by older callers. */
+export function modelBudgetPart(method: string, input: readonly unknown[]): string | undefined {
+  if (["hold", "putHold", "totals", "receipt", "removeHold", "addUsage"].includes(method)) {
+    const value = input[0] as ModelBudgetReservation | UsageRecord;
+    return part(value.workspace, value.at);
+  }
+  // Other modules read the deployment defaults inside their own transactions. A shared part lock keeps
+  // two such readers from both attempting to upgrade the models store's lock to exclusive.
+  if (method === "defaults") return "deployment-defaults";
+  if (method === "charge") {
+    const usage = input[1] as UsageRecord;
+    return part(usage.workspace, usage.at);
+  }
+  return undefined;
+}
+
+export function modelsWithBudgets(store: ModelStore): ModelsRepository {
+  return {
+    ...store,
+    atomically: change => store.atomically([], inside => change(modelsWithBudgets(inside))),
+    addUsage: usage => store.atomically([part(usage.workspace, usage.at)], inside => inside.addUsage(usage)),
+    async reserveBudget(hold, limits) {
+      if (!hold.id || !money(hold.estimateMicros) || Object.values(limits).some(value => value !== undefined && !money(value))
+        || !Number.isSafeInteger(hold.at) || hold.month !== monthOf(hold.at) || !Number.isSafeInteger(hold.expiresAt) || hold.expiresAt <= hold.at) {
+        throw new WorkspaceError("invalid_input", "A model budget reservation needs a valid month, expiry and nonnegative integer costs.");
+      }
+      return store.atomically([part(hold.workspace, hold.at)], async inside => {
+        const existing = await inside.hold(hold, hold.id);
+        if (existing) {
+          if (existing.workspace !== hold.workspace || existing.actor !== hold.actor || existing.meter !== hold.meter || existing.at !== hold.at
+            || existing.month !== hold.month || existing.expiresAt !== hold.expiresAt || existing.estimateMicros !== hold.estimateMicros) {
+            conflict("This reservation identifier belongs to a different model attempt.");
+          }
+          return;
+        }
+        if (await inside.receipt(hold, hold.id)) conflict("This model attempt is already settled.");
+        if (limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined) {
+          const totals = await inside.totals(hold);
+          for (const line of ["organization", "person", "line"] as const) {
+            const limit = limits[line];
+            if (limit !== undefined && (totals[line] >= limit || hold.estimateMicros > limit - totals[line])) return line;
+          }
+        }
+        await inside.putHold(hold);
+      });
+    },
+    async settleBudget(id, usage) {
+      checkedAudioSeconds(usage.audioSeconds);
+      if (!money(usage.costMicros ?? 0)) throw new WorkspaceError("invalid_input", "A model charge needs a nonnegative integer cost.");
+      await store.atomically([part(usage.workspace, usage.at)], async inside => {
+        const existing = await inside.receipt(usage, id);
+        if (existing) {
+          if (existing.id !== usage.id || existing.workspace !== usage.workspace || existing.actor.id !== usage.actor.id
+            || existing.meter !== usage.meter || existing.at !== usage.at || existing.costMicros !== usage.costMicros || existing.outcome !== usage.outcome) {
+            conflict("This reservation was already settled with a different usage record.");
+          }
+          return;
+        }
+        const hold = await inside.hold(usage, id);
+        if (!hold || hold.workspace !== usage.workspace || hold.actor !== usage.actor.id || hold.meter !== usage.meter || hold.month !== monthOf(usage.at)) {
+          conflict("This usage record does not match the model reservation.");
+        }
+        await inside.charge(id, usage);
+        await inside.removeHold(usage, id);
+      });
+    },
+  };
+}

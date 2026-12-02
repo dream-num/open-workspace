@@ -1,12 +1,31 @@
-import type { ModelsRepository } from "@open-workspace/models-server/repository";
+import { modelBudgetPart, modelsWithBudgets, type ModelsRepository, type ModelStore } from "@open-workspace/models-server/repository";
 import {
+  budgetColumns, budgetOfRow, budgetTotalsSql, budgetUsageColumns, budgetValues, totalsArguments, totalsOfRow, type BudgetRow, type TotalsRow,
   arrivalRow, arrivalValues, connectionRow, connectionValues, defaultRow, defaultValues, featureRow, featureValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
   type ArrivalRow, type ConnectionRow, type DefaultRow, type FeatureRow, type ModelRow, type UsageRow, type UseRow,
 } from "../schema/models.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresModels(database: PostgresDatabase): ModelsRepository {
-  return repositoryOf<ModelsRepository>(database, {
+  const placeholders = (count: number) => Array.from({ length: count }, (_, i) => "$" + (i + 1)).join(", ");
+  const totals = budgetTotalsSql("postgres");
+  const store = repositoryOf<ModelStore>(database, {
+    async hold(on, _period, id) {
+      const row = (await on.query<BudgetRow>("SELECT * FROM models_budget_reservations WHERE id = $1", [id])).rows[0];
+      return row && budgetOfRow(row);
+    },
+    async putHold(on, hold) {
+      await on.query(`INSERT INTO models_budget_reservations (${budgetColumns}) VALUES (${placeholders(8)})`, budgetValues(hold));
+    },
+    async totals(on, hold) { return totalsOfRow((await on.query<TotalsRow>(totals, totalsArguments(hold))).rows[0]); },
+    async receipt(on, _period, id) {
+      const row = (await on.query<UsageRow>("SELECT * FROM models_usage WHERE budget_reservation_id = $1", [id])).rows[0];
+      return row && usageRow(row);
+    },
+    async charge(on, id, usage) {
+      await on.query(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${placeholders(21)})`, [...usageValues(usage), id]);
+    },
+    async removeHold(on, _period, id) { await on.query("DELETE FROM models_budget_reservations WHERE id = $1", [id]); },
     connections: async (on) => (await on.query<ConnectionRow>("SELECT * FROM models_connections ORDER BY created_at, id")).rows.map(connectionRow),
     connection: async (on, id) => { const row = (await on.query<ConnectionRow>("SELECT * FROM models_connections WHERE id = $1", [id])).rows[0]; return row && connectionRow(row); },
     async putConnection(on, entry) {
@@ -49,8 +68,7 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
           changed_at = excluded.changed_at, changed_by = excluded.changed_by`, useValues(entry));
     },
     async addUsage(on, entry) {
-      await on.query(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
-        duration_ms, outcome, detail, request_id, attempt, audio_seconds, meter, app) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`, usageValues(entry));
+      await on.query(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${placeholders(20)})`, usageValues(entry));
     },
     usage: async (on, workspace, { use: useId, outcome, meter, before, limit }) => {
       const where = ["workspace_id = $1"];
@@ -86,12 +104,17 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     },
     pendingMoves: async (on) => (await on.query<{ workspace_id: string }>("SELECT workspace_id FROM models_feature_moves ORDER BY workspace_id")).rows.map((row) => row.workspace_id),
     async moved(on, workspace) { await on.query("DELETE FROM models_feature_moves WHERE workspace_id = $1", [workspace]); },
-    spent: async (on, workspace, since, actor) => Number((await on.query<{ micros: number | string }>(
-      `SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = $1 AND at >= $2${actor ? " AND (actor::jsonb ->> 'id') = $3" : ""}`,
-      actor ? [workspace, since, actor] : [workspace, since])).rows[0].micros),
+    async spent(on, workspace, since, actor, meter) {
+      const predicates = ["workspace_id = $1", "at >= $2"];
+      const values: (string | number)[] = [workspace, since];
+      if (actor !== undefined) predicates.push(`(actor::json->>'id') = $${values.push(actor)}`);
+      if (meter !== undefined) predicates.push(`meter = $${values.push(meter)}`);
+      return Number((await on.query<{ micros: string | number }>(`SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE ${predicates.join(" AND ")}`, values)).rows[0].micros);
+    },
     spentByMeter: async (on, workspace, since) => Object.fromEntries((await on.query<{ meter: string; micros: number | string }>(
       "SELECT meter, COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = $1 AND at >= $2 GROUP BY meter", [workspace, since])).rows.map((row) => [row.meter, Number(row.micros)])),
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
-  }, { lock: "models", late: ["usage"], readJoins: ["defaults"] });
+  }, { lock: "models", partOf: modelBudgetPart, late: ["usage"], readJoins: ["defaults"] });
+  return modelsWithBudgets(store);
 }

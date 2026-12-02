@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "通讯录",
       "description": "管理本人的联系人和导入的通讯录。"
+    },
+    "zh-TW": {
+      "name": "通訊錄",
+      "description": "管理個人聯絡人和匯入的通訊錄。"
+    },
+    "ja-JP": {
+      "name": "連絡先",
+      "description": "個人の連絡先とインポートしたアドレス帳を管理します。"
+    },
+    "ko-KR": {
+      "name": "연락처",
+      "description": "개인 연락처와 가져온 주소록을 관리합니다."
+    },
+    "de-DE": {
+      "name": "Kontakte",
+      "description": "Persönliche Kontakte und importierte Adressbücher verwalten."
+    },
+    "fr-FR": {
+      "name": "Contacts",
+      "description": "Gérez vos contacts personnels et vos carnets d’adresses importés."
+    },
+    "es-ES": {
+      "name": "Contactos",
+      "description": "Gestiona tus contactos personales y las libretas de direcciones importadas."
+    },
+    "pt-BR": {
+      "name": "Contatos",
+      "description": "Gerencie seus contatos pessoais e os catálogos de endereços importados."
+    },
+    "ar-SA": {
+      "name": "جهات الاتصال",
+      "description": "أدِر جهات اتصالك الشخصية ودفاتر العناوين المستوردة."
     }
   },
   "requires": [

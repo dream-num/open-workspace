@@ -157,7 +157,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     assert.equal(join.call.id, callId); assert.equal(join.call.mediaEpoch, epoch);
     assert.ok(join.endpoint && !endpoints.has(join.endpoint)); endpoints.add(join.endpoint);
     const channel = openSignaling({ callId, endpointId: join.endpoint, mediaEpoch: epoch, onChanges() {}, onClosed() { if (progress.phase === "joining" || progress.phase === "measuring") progress.closedBeforeMeasure++; },
-      socket: (route, protocol) => new WebSocket(address.replace(/^http/, "ws") + route, { protocols: [protocol], headers: members[person] }) });
+      socket: (route, protocols) => new WebSocket(address.replace(/^http/, "ws") + route, { protocols, headers: members[person] }) });
     clients.set(person, channel);
     const { routerRtpCapabilities } = await channel.request("session.open", { grant: join.grant });
     const page = pages[groupOf(person)];

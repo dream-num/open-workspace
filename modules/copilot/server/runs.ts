@@ -1178,7 +1178,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
-        if (!bounded && !setup && !mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
+        if (!bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: bounded || connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
         if (identity && agent && earlier.length) {

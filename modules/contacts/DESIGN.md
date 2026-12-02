@@ -4,7 +4,7 @@
 
 Migration 312 adds `personal_contacts` on SQLite and PostgreSQL. Its primary key is the organization, address-book owner and opaque contact id. The public model lives in [contracts](contracts/index.ts). Every update specifies the contact version it reviewed. Both database adapters serialize writes and commit the contact and its events together. The database move order includes the new table. No existing workspace data needs rewriting.
 
-A signed-in member, or an authorized program acting for that person, can use that person's `contacts.list` resource. A guest has no personal address book. Creating a contact never creates an account, a directory member or a resource grant. The identifier of a contact from another book is unavailable to the caller, including organization administrators.
+A signed-in member, or an authorized program acting for that person, can use that person's `contacts.list` resource. A guest has no personal address book. The subject resolver uses the active organization membership at read time, including when a waiting Flow resumes or a subscriber requests an earlier event. Creating a contact never creates an account, a directory member or a resource grant. The identifier of a contact from another book is unavailable to the caller, including organization administrators.
 
 The page, HTTP, MCP, CLI and Flow use the same capability registry. The four created, updated, deleted and merged events declare the actor as their audience. The event has the address-book owner as its subject and carries contact identifiers and revisions. Private event subscriptions, browser replay, administrator event reports and Flow runs apply the audience before exposing it.
 

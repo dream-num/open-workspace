@@ -8,6 +8,8 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { checkedDetails, invalid, matchingFields, searchContacts, unique } from "./model.ts";
 import { CONTACTS_REPOSITORY, type ContactsRepository } from "./repository.ts";
@@ -37,12 +39,12 @@ function operation(definition: CapabilityDefinition, run: Capability["run"]): Ca
   return {
     definition,
     resources: (_input, ctx) => [{ resource: { workspace: ctx.workspace, type: BOOK, id: ctx.actor.id }, action }],
-    run(input, ctx, signal) {
+    authorizeCaller(ctx) {
       if (ctx.actor.kind !== "person" || ctx.role === "guest") {
         throw new WorkspaceError("forbidden", "A personal address book is available to the workspace member it belongs to.");
       }
-      return run(input, ctx, signal);
     },
+    run,
   };
 }
 async function existing(store: ContactsRepository, ctx: ExecutionContext, id: string, expected?: number) {
@@ -166,12 +168,20 @@ function contactCapabilities(repository: ContactsRepository, events: Events): Ca
 }
 
 export const contacts: ServerModule = {
-  manifest: { id: "contacts", version: "0.1.0", platform: PLATFORM_API, requires: [CONTACTS_REPOSITORY, EVENTS, AUTHORIZATION], events: changes },
+  manifest: { id: "contacts", version: "0.1.0", platform: PLATFORM_API, requires: [CONTACTS_REPOSITORY, EVENTS, AUTHORIZATION, MEMBERSHIPS], optional: [IDENTITY], events: changes },
   start(_host, services) {
+    const memberships = services.get(MEMBERSHIPS);
     services.get(AUTHORIZATION).register({
       type: BOOK,
-      async resolve(_workspace, ids, ctx) {
-        return new Map(ids.filter(id => ctx.actor.kind === "person" && id === ctx.actor.id).map(id => [id, { owner: id, parents: [] }]));
+      async resolve(workspace, ids, ctx) {
+        const id = ctx.actor.id;
+        if (ctx.actor.kind !== "person" || !ids.includes(id)) return new Map();
+        // Delayed runs and subscription replay have no fresh role in their execution context.
+        const local = services.find(IDENTITY)?.methods().some(method => method.kind === "local");
+        const membership = local && id === LOCAL_USER ? await memberships.local()
+          : (await memberships.of(id)).find(member => member.id === workspace);
+        if (membership?.id !== workspace || membership.role === "guest") return new Map();
+        return new Map([[id, { owner: id, parents: [] }]]);
       },
     });
     return { capabilities: contactCapabilities(services.get(CONTACTS_REPOSITORY), services.get(EVENTS)) };

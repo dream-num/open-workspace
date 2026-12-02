@@ -33,6 +33,10 @@ export function levelOfRole(role: Role | undefined): Exclude<AccessLevel, "freeB
 const rankOf = (level: AccessLevel | undefined) => level === undefined ? -1 : ["freeBusy", "read", "write", "manage"].indexOf(level);
 export const atLeast = (level: AccessLevel | undefined, needed: AccessLevel) => rankOf(level) >= rankOf(needed);
 
+export function hidesDetails(record: EventRecord, reach: { level?: AccessLevel; invited: boolean }, person: string): boolean {
+  return record.visibility === "private" && reach.level === "read" && !reach.invited && !record.attendees.includes(person);
+}
+
 /** A person's own calendar: `primary:<id>`. It exists for every member, kept once it is first changed. */
 export const primaryId = (person: string) => `primary:${person}`;
 export const primaryOwner = (id: string) => id.startsWith("primary:") ? id.slice("primary:".length) : undefined;

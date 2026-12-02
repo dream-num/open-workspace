@@ -17,7 +17,7 @@ export type Response = "accepted" | "declined" | "tentative";
 
 export interface CalendarView {
   id: string; name: string; description?: string; color: string; timeZone?: TimeZoneId; primary: boolean;
-  owner: { id: string; name?: string }; access: AccessLevel; organization: "none" | "freeBusy" | "read"; version: number;
+  owner: { id: string; name?: string }; access: AccessLevel; organization: "none" | "freeBusy" | "read"; version: number; remindersAvailable?: true;
 }
 export interface Occurrence {
   id: string; event: string; calendar: string; recurrenceId: string; time: EventTime; start: Instant; end: Instant; title: string; location?: string;
@@ -28,7 +28,7 @@ export interface Occurrence {
 export interface EventView {
   id: string; calendar: string; uid: string; time: EventTime; recurrence?: string; exdates?: string[]; title: string; description?: string; location?: string;
   attendees: { id: string; name?: string }[]; attachments: { type: string; id: string }[]; busy: boolean; visibility: Visibility; defaults?: string[];
-  version: number; canEdit: boolean; invited?: true; hidden?: true;
+  version: number; canEdit: boolean; invited?: true; hidden?: true; reminderMinutes?: number | null;
   /** G7: guests of one occurrence only, and what invitees answered. */
   occurrences?: { recurrenceId: string; attendees: { id: string; name?: string }[] }[];
   responses?: { person: string; recurrenceId?: string; response: Response }[];
@@ -36,7 +36,7 @@ export interface EventView {
 export interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
 export interface EventChanges {
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
-  attendees?: string[]; busy?: boolean; visibility?: Visibility;
+  attendees?: string[]; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
 }
 export interface BusyAnswer {
   calendar: string; person?: string; busy?: { start: Instant; end: Instant }[]; error?: "unavailable";
@@ -73,6 +73,7 @@ export const calendarApi = {
   events: (input: { calendars?: string[]; from: Instant; to: Instant; timeZone: TimeZoneId }) =>
     callCapability<{ occurrences: Occurrence[] }>("calendar.event.list", input).then((answer) => answer.occurrences),
   event: (event: string) => callCapability<EventView>("calendar.event.get", { event }),
+  reminder: (event: string, minutes: number | null) => callCapability<{ minutes: number | null }>("calendar.reminder.set", { event, minutes }),
   create: (input: EventChanges & { time: TimeInput }) => capability<EventView>("calendar.event.create", input),
   update: (input: EventChanges & { event: string; expectedVersion: number; scope?: Scope; recurrenceId?: string }) =>
     capability<{ event: EventView; dropped?: string[] }>("calendar.event.update", input),

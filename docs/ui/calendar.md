@@ -64,6 +64,10 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | The board | One card per shown list, 680px wide, white, radius 16px, 1px `#f1f3f4`: the list's name 400 18px/24px `#1f1f1f` and ⋮; "Add a task" as a 662×32 text button (500 14px `#0b57d0` with an icon); each task an 18px ring, the title 14px/20px and under it a date chip 126×24, white, radius 15px, 1px `#c4c7c5`, with a clock and "Today, 4:30 PM" 500 12px/16px `#0b57d0`; on hover a drag handle, ⋮ and a star. A click opens the task in place: the row turns `#f0f4f9`, the title becomes editable, a "Details" field (12px/16px `#444746`) appears, the date chip gets ×, and a repeat button sits at the end |
 | Side panel | From Calendar's right rail, Tasks opens as a panel 320px wide, white, radius 28px, and the grid narrows: "TASKS" over the list chosen ("My Tasks ▾"), open in a new window, close; "Add a task" and ⋮; the tasks as on the board |
 
+## Private reminders and repeat intervals
+
+In the event editor, choose a repeat pattern and an interval. Monthly events can follow either their date or their weekday. The reminder row follows the notification and number controls measured above. Choose one of the usual leads or enter a number of minutes up to one week. An invited reader can change their own reminder in the event popover. Calendar delivers through the workspace notification inbox, including while the Calendar page is closed. The interaction is exercised in `tests/calendar-reminders.spec.ts`.
+
 ## In the workspace
 
 Built with L1 on 2026-11-24 from the measures above, without opening Google Calendar again: no screen of the workspace was put beside Google's at the same size, so what follows is what was taken from this page, and the comparison is still to be made.

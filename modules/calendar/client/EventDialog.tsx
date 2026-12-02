@@ -2,13 +2,14 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, Building, CalendarDays, Clock3, Globe, Lock, Repeat, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Repeat, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { addDays, createTimeService, dateOf, timeOf } from "@open-workspace/intl/time";
 import { CalendarRefusal, calendarApi, members, type CalendarView, type EventView, type Member, type Occurrence, type Scope, type TimeInput, type Visibility } from "./api";
 import type { SchedulingAnswer } from "@open-workspace/calendar-contracts/scheduling";
 import { SchedulingSuggestion } from "./SchedulingSuggestion";
-import { repeatChoices } from "./layout";
+import { formatRecurrence } from "@open-workspace/intl/recurrence";
+import { editableRepeat, repeatChoices } from "./layout";
 
 /*
  * Making and changing an event, after Google Calendar's event dialog (docs/ui/calendar.md: 448px wide, radius 28px,
@@ -24,7 +25,7 @@ export interface Draft { date: PlainDate; minutes?: number; allDay?: boolean }
 export function ScopeDialog({ title, onChoose, onClose, choices = ["this", "following", "all"] }: { title: string; onChoose: (scope: Scope) => void; onClose: () => void; choices?: Scope[] }) {
   const t = useT();
   const heading = useId();
-  const [scope, setScope] = useState<Scope>("this");
+  const [scope, setScope] = useState<Scope>(choices[0]);
   return <Modal className="cal-scope" labelledBy={heading} onClose={onClose}>
     <h2 id={heading}>{title}</h2>
     <div role="radiogroup" aria-labelledby={heading} className="cal-scope-choices">
@@ -44,6 +45,26 @@ const clock = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(
 
 const wallClock = createTimeService();
 const minuteOf = (clockTime: string) => Number(clockTime.slice(0, 2)) * 60 + Number(clockTime.slice(3, 5));
+
+const leads = [0, 5, 10, 15, 30, 60, 1440, 10080];
+
+export function ReminderField({ value, change }: { value: number | null; change(minutes: number | null): void }) {
+  const t = useT();
+  const [custom, setCustom] = useState(value !== null && !leads.includes(value));
+  return <div className="cal-fields">
+    <label>{t("calendar.myReminder")} <select value={custom ? "custom" : value ?? "off"} onChange={event => {
+      const choice = event.target.value;
+      setCustom(choice === "custom");
+      change(choice === "off" ? null : choice === "custom" ? value ?? 15 : Number(choice));
+    }}>
+      <option value="off">{t("calendar.reminder.off")}</option>
+      {leads.map(minutes => <option key={minutes} value={minutes}>{t("calendar.reminder.lead", { minutes })}</option>)}
+      <option value="custom">{t("calendar.reminder.custom")}</option>
+    </select></label>
+    {custom && <label>{t("calendar.reminder.minutes")} <input type="number" min={0} max={10080} required defaultValue={value ?? 15}
+      onChange={event => { if (event.target.validity.valid) change(event.target.valueAsNumber); }}/></label>}
+  </div>;
+}
 
 export function EventDialog({ me, draft, event, occurrence, calendars, zone, onClose, onSaved }: {
   me: string; draft?: Draft; event?: EventView; occurrence?: Occurrence; calendars: CalendarView[]; zone: TimeZoneId;
@@ -66,6 +87,8 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [endTime, setEndTime] = useState(time && time.kind !== "allDay" ? timeOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, "")).slice(0, 5) : clock(Math.min(startMinutes + 60, 24 * 60 - 1)));
   const [timeZone, setTimeZone] = useState<TimeZoneId>(time?.kind === "zoned" ? time.timeZone : zone);
   const [rule, setRule] = useState<string | null>(event?.recurrence ?? null);
+  const [interval, setIntervalText] = useState(() => String(editableRepeat(event?.recurrence ?? null)?.parsed.interval ?? 1));
+  const [reminder, setReminder] = useState<number | null>(event?.reminderMinutes ?? null);
   const [location, setLocation] = useState(event?.location ?? "");
   const [description, setDescription] = useState(event?.description ?? "");
   // An occurrence's guests are the event's and those invited to that occurrence alone (G7).
@@ -83,8 +106,9 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [saving, setSaving] = useState(false);
   useEffect(() => { void members().then(setDirectory); }, []);
   const zones = useMemo(() => { try { return Intl.supportedValuesOf("timeZone"); } catch { return [zone]; } }, [zone]);
-  const repeats = repeatChoices(startDate as PlainDate);
-  const known = repeats.find((entry) => entry.rule === rule);
+  const repeats = startDate ? repeatChoices(startDate as PlainDate) : [];
+  const repeating = editableRepeat(rule);
+  const known = repeats.find((entry) => entry.rule === (repeating?.base ?? rule));
 
   const [applied, setApplied] = useState<{ exact: Extract<SchedulingAnswer, { state: "suggested" }>; start: string; end: string; zone: string }>();
   const duration = minuteOf(endTime) - minuteOf(startTime);
@@ -99,6 +123,9 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   }
   const snapshot = () => JSON.stringify([allDay, startDate, endDate, startTime, endTime, timeZone]);
   const initial = useRef(snapshot());
+  const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy]);
+  const initialContent = useRef(content);
+  const onlyReminder = event && reminder !== (event.reminderMinutes ?? null) && initialContent.current === content && initial.current === snapshot() && !choice;
   const timeInput = (): TimeInput => {
     if (allDay) return { kind: "allDay", start: startDate, end: addDays(endDate < startDate ? startDate : endDate, 1) };
     if (!rule && applied && applied.zone === timeZone && applied.start === `${startDate}T${startTime}` && applied.end === `${endDate}T${endTime}`
@@ -130,9 +157,11 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
     try {
       const touched = snapshot() !== initial.current || Boolean(choice);
       if (!event) {
-        await calendarApi.create({ ...details(), time: timeInput(), ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
+        await calendarApi.create({ ...details(), ...(reminder !== null && { reminderMinutes: reminder }), time: timeInput(), ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
+      } else if (onlyReminder) {
+        await calendarApi.reminder(event.id, reminder);
       } else {
-        const base = { event: event.id, expectedVersion: event.version };
+        const base = { event: event.id, expectedVersion: event.version, ...(reminder !== (event.reminderMinutes ?? null) && { reminderMinutes: reminder }) };
         const moved = calendar && calendar !== event.calendar ? { calendar } : {};
         const rerule = rule !== (event.recurrence ?? null) ? { recurrence: rule } : {};
         // This event: its time where it was changed, and its guests, who are invited to it alone (G7).
@@ -156,7 +185,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   }
   const submit = (formEvent: FormEvent) => {
     formEvent.preventDefault();
-    if (event?.recurrence && occurrence) setAsking(true);
+    if (event?.recurrence && occurrence && !onlyReminder) setAsking(true);
     else void save();
   };
   const addGuest = () => {
@@ -195,13 +224,20 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
           <input type="radio" name="dst" checked={choice === option} onChange={() => setChoice(option)}/> {t(`calendar.dst.${option}`)}
         </label>)}
       </div>}
-      <div className="cal-row"><Repeat size={20} aria-hidden/>
-        <select aria-label={t("calendar.repeat")} value={known ? known.id : "custom"} disabled={Boolean(event?.recurrence && occurrence)}
-          onChange={(change) => setRule(repeats.find((entry) => entry.id === change.target.value)?.rule ?? null)}>
+      <div className="cal-row"><Repeat size={20} aria-hidden/><div className="cal-fields">
+        <select aria-label={t("calendar.repeat")} value={known ? known.id : "custom"}
+          onChange={(change) => { setRule(repeats.find((entry) => entry.id === change.target.value)?.rule ?? null); setIntervalText("1"); }}>
           {repeats.map((entry) => <option key={entry.id} value={entry.id}>{t(`calendar.repeat.${entry.id}`, { day: new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(`${startDate}T12:00:00Z`)) })}</option>)}
           {!known && <option value="custom">{rule}</option>}
         </select>
-      </div>
+        {repeating && <label className="cal-check">{t("calendar.repeatInterval")}
+          <input type="number" min={1} max={100000} required value={interval} onChange={change => {
+            setIntervalText(change.target.value);
+            if (change.target.validity.valid) setRule(formatRecurrence({ ...repeating.parsed, interval: change.target.valueAsNumber }));
+          }}/><span>{t("calendar.repeatUnit", { unit: repeating.parsed.freq, count: repeating.parsed.interval })}</span>
+        </label>}
+      </div></div>
+      {(event ? event.reminderMinutes !== undefined : calendars.some(entry => entry.remindersAvailable)) && <div className="cal-row"><Bell size={20} aria-hidden/><ReminderField value={reminder} change={setReminder}/></div>}
       <div className="cal-row"><Users size={20} aria-hidden/>
         <div className="cal-fields cal-guests">
           <input list={`${heading}-people`} aria-label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} value={guest} onChange={(change) => setGuest(change.target.value)}
@@ -244,6 +280,6 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
         <button type="submit" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</button>
       </div>
     </form>
-    {asking && <ScopeDialog title={t("calendar.editRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
+    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
   </Modal>;
 }

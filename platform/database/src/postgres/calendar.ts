@@ -1,12 +1,29 @@
-import type { CalendarRepository } from "@open-workspace/calendar-server/repository";
+import type { CalendarRepository, EventReminder } from "@open-workspace/calendar-server/repository";
 import {
   bookingValues, scheduleValues, businessCalendarRow, businessCalendarValues, businessCalendarVersionRow, businessCalendarVersionValues, calendarRow, calendarValues, eventRow, eventValues,
   type BusinessCalendarRow, type BusinessCalendarVersionRow, type CalendarRow, type EventRow,
 } from "../schema/calendar.ts";
-import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 export function postgresCalendar(database: PostgresDatabase): CalendarRepository {
-  return repositoryOf<CalendarRepository>(database, {
+  const store = calendar(database, []);
+  const guarded = calendar(database, ["access", "config", "identity", "organization"]);
+  return { ...store, deliverAtomically: change => guarded.atomically(inside => withTransactionReads(database, () => change(inside))) };
+}
+
+function calendar(database: PostgresDatabase, reads: string[]) {
+  return repositoryOf<Omit<CalendarRepository, "deliverAtomically">>(database, {
+    reminder: async (on, workspace, event, person) => (await on.query<EventReminder>("SELECT person_id AS person, minutes, selection FROM calendar_event_reminders WHERE workspace_id=$1 AND event_id=$2 AND person_id=$3", [workspace, event, person])).rows[0],
+    reminders: async (on, workspace, event) => (await on.query<EventReminder>("SELECT person_id AS person, minutes, selection FROM calendar_event_reminders WHERE workspace_id=$1 AND event_id=$2", [workspace, event])).rows,
+    async reminderEvents(on, workspace, person) {
+      const result = await on.query<{ event_id: string }>(`SELECT DISTINCT event_id FROM calendar_event_reminders WHERE workspace_id=$1${person === undefined ? "" : " AND person_id=$2"}`, person === undefined ? [workspace] : [workspace, person]);
+      return result.rows.map(row => row.event_id);
+    },
+    async saveReminder(on, workspace, event, reminder) {
+      await on.query(`INSERT INTO calendar_event_reminders(workspace_id,event_id,person_id,minutes,selection) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(workspace_id,event_id,person_id) DO UPDATE SET minutes=excluded.minutes, selection=excluded.selection`, [workspace, event, reminder.person, reminder.minutes, reminder.selection]);
+    },
+    async removeReminder(on, workspace, event, person) { await on.query("DELETE FROM calendar_event_reminders WHERE workspace_id=$1 AND event_id=$2 AND person_id=$3", [workspace, event, person]); },
     appointmentSchedules: async (on, workspace, calendar) =>
       (await on.query<{data: string}>("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=$1 AND calendar_id=$2 ORDER BY id", [workspace, calendar])).rows.map(r => JSON.parse(r.data)),
     async appointmentSchedule(on, workspace, id) {
@@ -60,8 +77,8 @@ export function postgresCalendar(database: PostgresDatabase): CalendarRepository
       "SELECT * FROM calendar_events WHERE workspace_id = $1 AND calendar_id = ANY($2::text[]) AND first_at < $3 AND (last_at IS NULL OR last_at > $4)", [workspace, calendars, to, from])).rows.map(eventRow),
     invitations: async (on, workspace, person, from, to) => (await on.query<EventRow>(`SELECT e.* FROM calendar_events e JOIN calendar_event_attendees a ON a.workspace_id = e.workspace_id AND a.event_id = e.id
       WHERE e.workspace_id = $1 AND a.person_id = $2 AND e.first_at < $3 AND (e.last_at IS NULL OR e.last_at > $4)`, [workspace, person, to, from])).rows.map(eventRow),
-    async event(on, workspace, id) {
-      const row = (await on.query<EventRow>("SELECT * FROM calendar_events WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+    async event(on, workspace, id, lock) {
+      const row = (await on.query<EventRow>("SELECT * FROM calendar_events WHERE workspace_id = $1 AND id = $2" + (lock === "update" ? " FOR UPDATE" : ""), [workspace, id])).rows[0];
       return row && eventRow(row);
     },
     async eventByUid(on, workspace, calendar, uid) {
@@ -103,5 +120,5 @@ export function postgresCalendar(database: PostgresDatabase): CalendarRepository
     },
     businessCalendarVersions: async (on, workspace, id) =>
       (await on.query<BusinessCalendarVersionRow>("SELECT * FROM calendar_business_calendar_versions WHERE workspace_id = $1 AND calendar_id = $2 ORDER BY version DESC", [workspace, id])).rows.map(businessCalendarVersionRow),
-  }, { lock: "calendar", readJoins: ["events", "invitations", "businessCalendar", "businessCalendarVersion"] });
+  }, { lock: "calendar", reads, readJoins: ["calendar", "event", "events", "invitations", "businessCalendar", "businessCalendarVersion"] });
 }

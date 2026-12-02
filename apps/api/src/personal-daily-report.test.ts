@@ -48,6 +48,8 @@ copilotScenario("WAT-04 the confirmed daily Chat names the personal secretary an
   const choice = { recipient: "Grace", source: "completedTasks", time: "18:00", timeZone: "UTC", through: "2027-01-05" };
   const delegated = await app.app("Routine editor", ada);
   assert.notEqual((await app.capability("copilot.dailyreport.confirm", { expectedVersion: 0, ...choice }, delegated.headers)).status, 200);
+  const protocol = await app.mcp("tools/call", { name: "copilot_dailyreport_confirm", arguments: { expectedVersion: 0, ...choice } }, delegated.headers);
+  assert.ok(protocol.body.error || protocol.body.result?.isError);
   const saved = await ok("copilot.dailyreport.confirm", { expectedVersion: 0, ...choice });
   assert.equal(saved.rule.recipientName, "Grace");
   assert.deepEqual(await ok("copilot.dailyreport.get", {}, bob), { version: 0 });

@@ -26,8 +26,9 @@ export function DailyReport() {
     if (!current || !revoke && !recipient) return;
     setBusy(true); setError("");
     try {
-      const next = await callCapability<DailyReportView>(revoke ? "copilot.dailyreport.revoke" : "copilot.dailyreport.confirm",
-        { expectedVersion: current.version, ...(!revoke && { recipient: recipient!.id, source, time, timeZone: zone, through }) });
+      const next = revoke
+        ? await callCapability<DailyReportView>("copilot.dailyreport.revoke", { expectedVersion: current.version })
+        : await callCapability<DailyReportView>("copilot.dailyreport.confirm", { expectedVersion: current.version, recipient: recipient!.id, source, time, timeZone: zone, through });
       setCurrent(next); setMode("view");
     } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
     finally { setBusy(false); }

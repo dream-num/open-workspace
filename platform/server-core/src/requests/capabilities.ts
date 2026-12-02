@@ -29,7 +29,7 @@ export function requestCapabilities(requests: Requests): Capability[] {
   const target = (id: unknown, context: ExecutionContext, action: string) => agentCall(context)
     ? [{ resource: { workspace: context.workspace, type: REQUEST_RESOURCE, id: String(id) }, action }] : [];
   return [
-    { definition: operations.list, run: (input: { role?: "asker" | "decider"; states?: RequestState[]; limit?: number }, context) => requests.list(context, input) },
+    { definition: operations.list, run: (input: { role?: "asker" | "decider" | "decided"; states?: RequestState[]; limit?: number }, context) => requests.list(context, input) },
     { definition: operations.get, resources: ({ id }, context) => target(id, context, "read"), run: (input: { id: string }, context) => requests.get(context, input.id) },
     { definition: operations.cancel, resources: ({ id }, context) => target(id, context, "edit"), run: (input: { id: string }, context) => requests.cancel(context, input.id) },
     {

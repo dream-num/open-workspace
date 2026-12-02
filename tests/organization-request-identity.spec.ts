@@ -35,6 +35,9 @@ test("a readable calendar approval shows the organization's current name and wai
     }, { timeout: 30000 }).toBe("waiting");
     await page.goto(new URL((await pending())!.link, server.origin).href);
     const header = page.getByRole("main").locator("header");
+    await expect(page.getByText("Proposed time", { exact: true })).toBeVisible();
+    await expect(page.getByText("Planning", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Jan 12, 2027.*All day/)).toBeVisible();
     await expect(header).toHaveText("Atlas");
     await expect(header.getByRole("img", { name: "Atlas" })).toHaveAttribute("data-state", "waiting");
     await expect(header.getByRole("img")).toHaveAttribute("data-shape", "rocket");

@@ -80,7 +80,11 @@ export interface ActShown {
   guests?: string[];
   audience?: string;
   targetVersion?: string;
+  calendar?: { id: string; name: string; title?: string; previous?: RequestEventTime; proposed?: RequestEventTime };
 }
+
+/** Calendar's wall time is kept together with its interpretation for the reviewer. */
+export interface RequestEventTime { kind: "allDay" | "instant" | "floating" | "zoned"; start: string; end: string; timeZone?: string }
 
 /**
  * What an act will really do, as its capability resolves it from the state its input points at (AGP-031): the
@@ -275,10 +279,14 @@ export const requestRefSchema: JsonSchema = {
   },
 };
 const names = { type: "array", items: { type: "string" } };
+const eventTime = { type: "object", required: ["kind", "start", "end"], properties: {
+  kind: { enum: ["allDay", "instant", "floating", "zoned"] }, start: { type: "string" }, end: { type: "string" }, timeZone: { type: "string" },
+} };
 export const actShownSchema: JsonSchema = {
   type: "object", additionalProperties: false,
   properties: {
     recipients: names, guests: names, audience: { type: "string" }, targetVersion: { type: "string" },
+    calendar: { type: "object", required: ["id", "name"], properties: { id, name: { type: "string" }, title: { type: "string" }, previous: eventTime, proposed: eventTime } },
     attachments: { type: "array", items: { type: "object", required: ["id"], properties: { id, version: { type: "string" }, name: { type: "string" } } } },
   },
 };
@@ -331,11 +339,11 @@ export const requestOperations = {
   list: {
     ...base, id: "workspace.request.list", kind: "query", effect: "none", idempotent: true, channels: everywhere,
     acts: [{ act: "read", resource: REQUEST_RESOURCE }],
-    description: "Lists requests, newest first: with role asker (the default) those the caller made, with role decider those the caller may decide now and nothing else. states keeps only requests in those states; limit is how many come back, 50 unless given. Each says what is asked, who decides, where it stands and when it ends.",
+    description: "Lists requests, newest first. The asker role lists the caller's requests. The decider role lists those waiting for the caller. The decided role lists approvals and declines made by the person, most recently decided first. states filters by state and limit defaults to 50.",
     input: {
       type: "object", additionalProperties: false,
       properties: {
-        role: { enum: ["asker", "decider"], description: "Whose requests: the caller's own askings, or those waiting for the caller's decision." },
+        role: { enum: ["asker", "decider", "decided"], description: "The caller's own requests, those waiting for their decision, or those they decided in person." },
         states: { type: "array", items: { enum: [...requestStates] } }, limit: { type: "integer", minimum: 1, maximum: 200 },
       },
     },

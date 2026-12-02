@@ -219,6 +219,10 @@ The [work package](https://github.com/dream-num/open-workspace/issues/501), on B
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
 
+## AP3 review details and decision history
+
+The [HTTP and MCP scenarios](../../apps/api/src/requests.test.ts) check personal history on both databases. The [calendar scenario](../../apps/api/src/organization-task-owner.test.ts) checks the preview and current task owner.
+
 ## X7 agent access
 
 The account menu opens Connect an AI assistant with MCP and command-line setup, copyable client configurations and the person’s revocable app grants. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).

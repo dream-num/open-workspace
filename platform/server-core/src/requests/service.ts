@@ -140,7 +140,7 @@ export interface Requests {
   /** Which of these requests came from this person's own agent, for notifications kept before the sender was recorded. */
   fromPersonalAgent(workspace: string, person: string, agent: string, ids: string[]): Promise<string[]>;
   get(context: ExecutionContext, id: string): Promise<WorkspaceRequest>;
-  list(context: ExecutionContext, input: { role?: "asker" | "decider"; states?: RequestState[]; limit?: number }): Promise<WorkspaceRequest[]>;
+  list(context: ExecutionContext, input: { role?: "asker" | "decider" | "decided"; states?: RequestState[]; limit?: number }): Promise<WorkspaceRequest[]>;
   decide(context: ExecutionContext, id: string, decision: "approve" | "decline", reason?: string): Promise<WorkspaceRequest>;
   cancel(context: ExecutionContext, id: string): Promise<WorkspaceRequest>;
   /** Whether the caller asked a request or may decide it now, for what reaches only them. */
@@ -622,14 +622,18 @@ export function createRequests(options: RequestsOptions): Requests {
       return view;
     },
     async list(context, input) {
+      if (input.role === "decided" && !inPerson(context)) return [];
       const keys = await keysOf(context);
       const limit = input.limit ?? 50;
       // The caller's own are filtered before the limit is applied: an app's list is not cut short by requests its
       // person made elsewhere, nor a decider's by those they asked themselves. The store is read in growing pages
       // until enough are kept or it has no more.
-      const read = (count: number) => input.role === "decider"
-        ? repository.list({ workspace: context.workspace, deciders: keys, states: ["waiting"], limit: count })
-        : repository.list({ workspace: context.workspace, asker: context.actor.id, ...(input.states ? { states: input.states } : {}), limit: count });
+      const read = (limit: number) => {
+        const filter = { workspace: context.workspace, states: input.states, limit };
+        if (input.role === "decider") return repository.list({ ...filter, deciders: keys, states: ["waiting"] });
+        if (input.role === "decided") return repository.list({ ...filter, decidedBy: context.actor.id });
+        return repository.list({ ...filter, asker: context.actor.id });
+      };
       let kept: RequestRecord[] = [];
       let alone = false;
       for (let count = limit; ; count *= 4) {

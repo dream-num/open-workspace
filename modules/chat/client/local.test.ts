@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatStorage } from "./local.ts";
+import { chatStorage, prepareChatDraft } from "./local.ts";
 import type { ComposerDraft } from "./mentions.ts";
 
 test("only the composing person in the same organization restores drafts and queued messages", (context) => {
@@ -53,6 +53,16 @@ test("only the composing person in the same organization restores drafts and que
   assert.equal(chatStorage("acme", "ada").microphone.get(), "message");
   assert.equal(chatStorage("acme", "grace").microphone.get(), "text");
   assert.equal(chatStorage("studio", "ada").microphone.get(), "text");
+  const suggestion = { workspace: "acme", user: "ada", conversation: "private", thread: "request", revision: "rev1", text: "Draft reply" };
+  ada.drafts.set("private", "request", { text: "My existing draft", picked: [], quote: "original" });
+  assert.equal(prepareChatDraft(suggestion), "/chat/c/private/t/request");
+  assert.equal(ada.drafts.get("private", "request")?.text, "My existing draft\n\nDraft reply");
+  ada.drafts.set("private", "request", { text: "My edited reply", picked: [], quote: "original" });
+  prepareChatDraft(suggestion);
+  assert.equal(ada.drafts.get("private", "request")?.text, "My edited reply");
+  assert.equal(ada.drafts.get("private", "request")?.quote, "original");
+  assert.equal(chatStorage("acme", "grace").drafts.get("private", "request"), undefined);
+  assert.equal(ada.outbox.all().some(item => item.conversation === "private"), false);
   ada.microphone.set("text");
   assert.equal(chatStorage("acme", "ada").microphone.get(), "text");
 });

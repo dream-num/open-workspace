@@ -161,6 +161,26 @@ copilotScenario("WAT-03 and WAT-08: the secretary privately reports personally r
   const item = await ok<{ title: string; owner: { id: string }; source: { id: string; anchor: { id: string } } }>("todos.item.get", { item: task.id }, ada);
   assert.deepEqual([item.owner.id, item.source.id, item.source.anchor.id], ["ada", room, root.id]);
   assert.equal((await output()).id, task.id);
+  await ok("todos.item.schedule", { item: task.id, start: "2026-12-03T14:00", end: "2026-12-03T14:45", timeZone: "UTC" }, ada);
+  const planned = await ok<{ planned: { startAt: string }; source: { anchor: { id: string } } }>("todos.item.get", { item: task.id }, ada);
+  assert.deepEqual([planned.planned.startAt, planned.source.anchor.id], ["2026-12-03T14:00:00.000Z", root.id]);
+  assert.equal((await capability("todos.item.get", { item: task.id }, grace)).status, 404);
+
+  const proposal = "Which budget figures should I include?";
+  const highlight = { id: group.id, revision: group.highlightRevision };
+  const retryReply = () => capability("copilot.agent.highlight.reply", highlight, { ...ada, "idempotency-key": "private-chat-reply" });
+  const before = (await requests()).length;
+  await script([{ text: proposal }]);
+  const reply = await retryReply();
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.deepEqual(reply.body, { workspace: "default", user: "ada", conversation: room, thread: root.id, text: proposal });
+  const after = (await requests()).length;
+  assert.ok(after > before);
+  assert.deepEqual((await retryReply()).body, reply.body);
+  assert.equal((await requests()).length, after);
+  assert.notEqual((await capability("copilot.agent.highlight.reply", highlight, grace)).status, 200);
+  const timeline = await ok<{ messages: { text: string }[] }>("chat.message.list", { conversation: room, thread: root.id }, grace);
+  assert.ok(timeline.messages.every(message => message.text !== proposal));
   const doc = await output("doc"), sheet = await output("sheet"), slides = await output("slide");
   assert.match(JSON.stringify(await ok("office.doc.read", { id: doc.id }, ada)), /Include the budget table/);
   const values = await ok<{ values: string[][] }>("office.sheet.read", { id: sheet.id, range: "A1:C3" }, ada);
@@ -172,6 +192,7 @@ copilotScenario("WAT-03 and WAT-08: the secretary privately reports personally r
   assert.deepEqual((await read()).notices.find(n => n.id === group.id)?.highlightOutputs, [{ format: "todo", id: task.id }, { format: "doc", id: doc.id }, { format: "sheet", id: sheet.id }, { format: "slide", id: slides.id }]);
   assert.equal((await capability("office.slide.read", { id: slides.id }, grace)).status, 404);
   await ok("chat.message.remove", { conversation: room, message: detail.id }, grace);
+  assert.equal((await retryReply()).status, 409);
   assert.equal((await capability("copilot.agent.highlight.create", { id: group.id, revision: group.highlightRevision, format: "doc" }, ada)).status, 409);
   assert.deepEqual((await read()).notices.find(n => n.id === group.id)?.highlight?.map(item => item.excerpt), ["@ada please deliver the report by Friday"]);
   await send(dm, "Yes, I reviewed it", {}, ada);

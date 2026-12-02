@@ -10,7 +10,7 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
   const key = randomUUID();
   const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
   const port = await matrix.listen(0);
-  const server = await freshServer(WITH_AI + ",chat", "embedded", {
+  const server = await freshServer(WITH_AI + ",chat,calendar,todos", "embedded", {
     WORKSPACE_CHAT_MATRIX_URL: `http://127.0.0.1:${port}`, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
   });
   const model = await startModelStub();
@@ -203,6 +203,45 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
       for (const passage of ["Monday delivery meeting", "reference 4311", "reference 7782"]) expect(content).toContain(passage);
       expect(content).not.toContain(unrelated);
       await info.attach("desktop-chat-attachment-answer", { body: await panel.screenshot(), contentType: "image/png" });
+    });
+    await test.step("Plan an employee's private work block and edit an unsent reply from a direct highlight", async () => {
+      await call("models.default.set", { kind: "fast", model: { connection: connection.id, model: "gpt-4.1-mini" } });
+      await turnOnWithDefaults(call, ["copilot.agentWork"]);
+      await call("copilot.agent.get");
+      const zone = new Date().getUTCHours() === 23 ? "Asia/Tokyo" : "UTC";
+      await call("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone: zone, workingDays: [1, 2, 3, 4, 5, 6, 7], hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } });
+      await call("copilot.agent.highlights.configure", { version: 0, sources: ["direct"], minutes: 15 });
+      const direct = await call("chat.conversation.create", { kind: "direct", people: [bob] });
+      const question = "Which figures should I use for Thursday?";
+      await api(member)("chat.message.send", { conversation: direct.id, text: question });
+      await expect.poll(async () => {
+        await call("copilot.agent.wake");
+        const thread = await call("copilot.agent.conversation.get");
+        return thread.notices.some((row: { highlight?: { excerpt: string }[] }) => row.highlight?.some(item => item.excerpt === question));
+      }, { timeout: 30000 }).toBe(true);
+      const privateChat = server.origin + "/#/chat/agent";
+      await page.goto(privateChat);
+      const card = page.getByRole("article").filter({ hasText: question });
+      await card.getByRole("button", { name: "Plan a private work block" }).click();
+      const dialog = page.getByRole("dialog", { name: "Task", exact: true });
+      await expect(dialog.getByPlaceholder("Title")).toHaveValue(question);
+      const task = page.url().split("/").pop()!;
+      await dialog.getByLabel("Planned date").fill("2026-12-03");
+      await dialog.getByLabel("Planned start").fill("14:00");
+      await dialog.getByLabel("Planned end").fill("14:45");
+      await dialog.getByRole("button", { name: "Save", exact: true }).click();
+      await expect.poll(async () => (await call("todos.item.get", { item: task })).planned?.start).toBe("2026-12-03T14:00:00");
+      await page.goto(privateChat);
+      await script([{ text: "Could you confirm which cost categories you need?" }]);
+      await card.getByRole("button", { name: "Draft a reply in Chat" }).click();
+      const editor = page.getByRole("textbox", { name: "Message", exact: true });
+      await expect(editor).toHaveValue("Could you confirm which cost categories you need?");
+      await editor.fill("Should I include travel expenses?");
+      await page.goto(privateChat);
+      await card.getByRole("button", { name: "Draft a reply in Chat" }).click();
+      await expect(editor).toHaveValue("Should I include travel expenses?");
+      const received = await api(member)("chat.message.list", { conversation: direct.id });
+      expect(received.messages.map((entry: { text: string }) => entry.text)).toEqual([question]);
     });
     await call("chat.member.remove", { conversation: room.id, user: bob });
     expect((await mcp(member, "copilot_run_start", { prompt: "Read it again", chatAction: "summarizeChat", context: envelope })).isError).toBe(true);

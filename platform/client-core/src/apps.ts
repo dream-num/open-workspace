@@ -160,6 +160,8 @@ export interface AppManifest {
     maxSeconds: number;
     onSend(clip: { audio: string; mediaType: string }, id: string): Promise<void>;
   }>;
+  /** Place a private suggestion in this person's local, unsent Chat composer. Returns its route if saved. */
+  prepareChatDraft?(input: { workspace: string; user: string; conversation: string; thread?: string; text: string; revision: string }): Promise<string | undefined>;
   /** Draws a supplied agent identity with the workspace's avatar engine. */
   AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState; still?: boolean }>;
   /** An entry the app offers on the company home to the current member. */

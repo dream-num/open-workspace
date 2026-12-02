@@ -33,6 +33,8 @@ The first-day checklist stores its editable setup rows in the original native wo
 
 ## Offers to others
 
+Flow can subscribe to direct cell edits and changes of stored cell values on a main sheet, intersecting exact ranges or named-range IDs. A committed revision can also announce a new chart, an added slide page or a document body edit. A worktree announces its own private revision. Merging it produces the normal main-document events at the coordinates the server committed.
+
 Document tools declare their acts on the Drive file. Queued submission declares the widest tool permission, editing a Drive file. Retrieving the result reads a workspace task. Page rendering and spreadsheet import previews act on supplied Office input, and export metadata is read from the export record (AGP-024, AGP-025).
 
 - `office.review.get` and `office.review.update`, a document's "Agent changes need review", and `office.worktree.list`, `get`, `open`, `preview`, `submit`, `review`, `merge` and `discard`, offered where the organization offers worktrees; `DOCUMENT_REVIEW` in `platform/server-core`, which the files module asks before it keeps an agent's content

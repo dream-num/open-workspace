@@ -37,8 +37,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const sqlite = url ? undefined : new DatabaseSync(join(data, "workspace.sqlite"));
     await pgClient?.connect();
     const exec = async (query: string) => pgClient ? (await pgClient.query(query)).rows : sqlite!.exec(query);
-    const failEvent = async (type: "changed" | "exported") => {
-      const name = `office.document.${type}`;
+    const failEvent = async (name: "office.document.changed" | "office.document.exported" | "office.sheet.range.changed") => {
       if (pgClient) {
         await exec(`CREATE OR REPLACE FUNCTION reject_office_event() RETURNS trigger LANGUAGE plpgsql AS $$
           BEGIN IF NEW.type = '${name}' THEN RAISE EXCEPTION 'simulated outbox failure'; END IF; RETURN NEW; END $$`);
@@ -61,12 +60,12 @@ for (const kind of ["sqlite", "postgres"] as const) {
     };
     try {
       const file = await ok("office.document.create", { kind: "doc", name: "Notes", text: "Start" });
-      await failEvent("changed");
+      await failEvent("office.document.changed");
       const append = { id: file.id, text: "Only once" };
       const text = await ok("office.doc.write", append, "one-change");
       assert.equal(await ok("office.doc.write", append, "one-change"), text);
       assert.equal((await ok("office.doc.read", { id: file.id })).split("Only once").length, 2);
-      const events = async (type: string) => (await ok("admin.event.list", { type, limit: 100 })).filter((event: { subject: string }) => event.subject === file.id);
+      const events = async (type: string, subject = file.id) => (await ok("admin.event.list", { type, limit: 100 })).filter((event: { subject: string }) => event.subject === subject);
       assert.equal((await events("office.document.changed")).length, 0);
       await api.close();
       await restore();
@@ -75,7 +74,21 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.equal((await events("office.document.changed"))[0].data.capability, "office.doc.write");
       assert.equal(await ok("office.doc.write", append, "one-change"), text);
 
-      await failEvent("exported");
+      // Restart after the edited event was delivered but before its changed sibling reached the outbox.
+      const sheet = await ok("office.document.create", { kind: "sheet", name: "Revisions" });
+      await failEvent("office.sheet.range.changed");
+      await ok("office.sheet.write", { id: sheet.id, cell: "B4", rows: [[23]] });
+      await until(async () => (await events("office.sheet.range.edited", sheet.id)).length === 1);
+      assert.deepEqual(await events("office.sheet.range.changed", sheet.id), []);
+      await api.close();
+      await restore();
+      api = await compose(config("embedded"));
+      await until(async () => (await events("office.sheet.range.changed", sheet.id)).length === 1);
+      assert.equal((await events("office.sheet.range.edited", sheet.id)).length, 1);
+      const [recovered] = await events("office.sheet.range.changed", sheet.id);
+      assert.deepEqual(recovered.data.ranges, [{ startRow: 3, endRow: 3, startColumn: 1, endColumn: 1 }]);
+
+      await failEvent("office.document.exported");
       const task = await ok("office.document.export", { id: file.id }, "one-export");
       const status = async () => ok("workspace.task.get", { id: task.id });
       await until(async () => (await status()).state === "retrying");
@@ -108,7 +121,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
       await api.close();
       api = await compose(config("embedded", "files,office,organization,admin"));
       const offline = await ok("office.document.create", { kind: "doc", name: "Snapshot", text: "Initial" });
-      await failEvent("changed");
+      await failEvent("office.document.changed");
       const fallback = { id: offline.id, text: "Append once" };
       assert.equal((await call("office.doc.write", fallback, "snapshot-change")).statusCode, 500);
       assert.equal(await ok("office.doc.read", { id: offline.id }), "Initial");

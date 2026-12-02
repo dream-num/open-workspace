@@ -146,6 +146,76 @@ const kinds: Record<string, { write(id: string, text: string): [string, object];
 };
 
 for (const kind of ["sqlite", "postgres"] as const) {
+  scenario(kind, "Office delivers committed sheet regions and keeps draft revisions separate until merge", async (context, variables) => {
+    const { module, held } = probe();
+    const server = await accountsServer(context, variables, [...installed, module]);
+    const { ok, tool } = callers(server);
+    const ada = await server.person("ada", "admin");
+    const assistant = await server.app("Sheet assistant", ada);
+    const file = (await ok("office.document.create", { kind: "sheet", name: "Updates", rows: [[5]] }, ada)).id as string;
+    const listed = await ok("office.range.list", { id: file }, ada);
+    const sheet = listed.sheets[0].id as string;
+    const owner: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" },
+      channel: "page", scopes: ["read", "write"], requestId: "browser-change", correlationId: "same-chain", causationId: "prior-step" };
+    const caller = { workspace: owner.workspace, user: owner.actor.id, context: owner };
+    const main = held.main!;
+    const cell = (row: number, col: number, v: number) => ({ id: "sheet.mutation.set-range-values",
+      params: { unitId: file, subUnitId: sheet, cellValue: { [row]: { [col]: { v, t: 2 } } } } });
+    const rect = (row: number, col: number) => ({ startRow: row, endRow: row, startColumn: col, endColumn: col });
+    const edited = "office.sheet.range.edited", changed = "office.sheet.range.changed", updated = "office.worktree.updated";
+    type Delivered = { subject: string; correlationid: string; causationid: string; data: { id: string; revision: number; [key: string]: unknown } };
+    const events = async (type: string, subject = file) => (await ok("admin.event.list", { type, limit: 100 }, ada) as Delivered[]).filter((e) => e.subject === subject);
+    async function delivered(type: string, revision?: number, subject = file) {
+      const deadline = Date.now() + 30_000;
+      while (true) {
+        const found = (await events(type, subject)).filter((e) => revision === undefined || e.data.revision === revision);
+        if (found.length) { assert.equal(found.length, 1); return found[0]; }
+        assert.ok(Date.now() < deadline, `Missing ${type} at revision ${revision}`);
+        await new Promise((resolve) => setTimeout(resolve, 75));
+      }
+    }
+
+    // Two writes in one browser changeset can leave the business value where it started.
+    const opened = await main.open(caller, file);
+    const unchanged = await main.submit(caller, file, [cell(0, 0, 7), cell(0, 0, 5)], opened.revision, { submissionId: "same-revision" });
+    const touched = await delivered(edited, unchanged);
+    assert.deepEqual(touched.data, { id: file, revision: unchanged, sheetId: sheet, ranges: [rect(0, 0)], namedRangeIds: [] });
+    assert.deepEqual([touched.correlationid, touched.causationid], ["same-chain", "prior-step"]);
+    assert.equal((await events(changed)).filter((e) => e.data.revision === unchanged).length, 0);
+
+    // A duplicate submission and a sparse paste must yield one event with the two exact regions.
+    const cells = [cell(1, 1, 12), cell(3, 2, 25)];
+    const sparse = await main.submit(caller, file, cells, unchanged, { submissionId: "sparse" });
+    assert.equal(await main.submit(caller, file, cells, unchanged, { submissionId: "sparse" }), sparse);
+    assert.deepEqual((await delivered(changed, sparse)).data.ranges, [rect(1, 1), rect(3, 2)]);
+
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    await ok("office.review.update", { id: file, expectedVersion: 0, enabled: true }, ada);
+    assert.equal((await tool("office.sheet.write", { id: file, cell: "C7", rows: [["Draft value"]] }, assistant.headers)).refused, false);
+    const [draft] = await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[];
+    const branch = await delivered(updated);
+    assert.deepEqual(branch.data, { id: draft.id, file, revision: branch.data.revision });
+    assert.equal((await events(edited)).filter((e) => e.data.revision > sparse).length, 0);
+    await ok("office.sheet.reshape", { id: file, change: "insert_rows", at: 1, count: 1 }, ada);
+    assert.equal((await tool("office.worktree.submit", { id: file, worktree: draft.id }, assistant.headers)).refused, false);
+    await ok("office.worktree.merge", { id: file, worktree: draft.id }, ada);
+    const merged = (await main.open(caller, file)).revision;
+    assert.deepEqual((await delivered(changed, merged)).data.ranges, [rect(7, 2)]);
+    assert.deepEqual((await delivered(edited, merged)).data.ranges, [rect(7, 2)]);
+
+    const chartAt = await main.submit(caller, file, [{ id: "sheet.mutation.insert-chart", params:
+      { unitId: file, subUnitId: sheet, chartId: "line", chartType: 2, range: rect(0, 0) } }], merged);
+    assert.deepEqual((await delivered("office.sheet.chart.added", chartAt)).data, { id: file, revision: chartAt, sheetId: sheet, chartId: "line" });
+    const doc = (await ok("office.document.create", { kind: "doc", name: "Body" }, ada)).id;
+    await ok("office.doc.write", { id: doc, text: "Keep the body private." }, ada);
+    const docAt = (await main.open(caller, doc)).revision;
+    assert.deepEqual((await delivered("office.doc.content.edited", docAt, doc)).data, { id: doc, revision: docAt });
+    const slides = (await ok("office.document.create", { kind: "slide", name: "Pages" }, ada)).id;
+    const page = await ok("office.slide.add", { id: slides, slides: [{ title: "A new page" }] }, ada);
+    const pageAt = (await main.open(caller, slides)).revision;
+    assert.deepEqual((await delivered("office.slide.page.added", pageAt, slides)).data, { id: slides, revision: pageAt, pageId: page.slides[0].id });
+  });
+
   scenario(kind, "AGP-050: the setting is offered by the organization, per kind of document, and never for a PDF", async (context, variables) => {
     const server = await accountsServer(context, variables);
     const { call, capability, person, app } = server;

@@ -30,6 +30,7 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
   const changeAgent = sql("UPDATE copilot_agents SET name = ?, persona = ?, face = ?, version = ?, updated_at = ? WHERE workspace_id = ? AND person_id = ? AND id = ? AND version = ?");
   const notes = sql("SELECT * FROM copilot_agent_notes WHERE workspace_id = ? AND person_id = ? ORDER BY updated_at DESC, id DESC");
   const addNotice = sql("INSERT INTO copilot_thread_notices (workspace_id, session_id, id, at, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const changeNotice = sql("UPDATE copilot_thread_notices SET body = ? WHERE workspace_id = ? AND session_id = ? AND id = ? AND body = ?");
   const notices = sql("SELECT body FROM copilot_thread_notices WHERE workspace_id = ? AND session_id = ? ORDER BY at DESC, id DESC LIMIT ?");
   const notice = sql("SELECT body FROM copilot_thread_notices WHERE workspace_id = ? AND session_id = ? AND id = ?");
   const putNote = sql(`INSERT INTO copilot_agent_notes (workspace_id, id, person_id, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -67,6 +68,7 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     putSession(entry) {
       if (!putSession.run(...sessionValues(entry)).changes) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
     },
+    changeNotice: (workspace, session, previous, entry) => changeNotice.run(JSON.stringify(entry), workspace, session, previous.id, JSON.stringify(previous)).changes > 0,
     addNotice: (workspace, session, entry) => addNotice.run(workspace, session, entry.id, entry.at, JSON.stringify(entry)).changes > 0,
     notices: (workspace, session, limit) => all<StoredNotice>(notices.all(workspace, session, limit)),
     notice: (workspace, session, id) => { const row = notice.get(workspace, session, id) as BodyRow | undefined; return row && bodyOf<StoredNotice>(row); },

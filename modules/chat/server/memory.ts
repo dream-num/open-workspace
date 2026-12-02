@@ -139,9 +139,10 @@ export function memoryChat(): ChatRepository {
         }
         return copy(deleted);
       },
-      async timeline(workspace, conversation, { thread, from, before, after, limit, order }) {
+      async timeline(workspace, conversation, { thread, from, before, after, author, limit, order }) {
         const found = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === thread && entry.position >= from
-          && (before === undefined || entry.position < before) && (after === undefined || entry.position > after));
+          && (before === undefined || entry.position < before) && (after === undefined || entry.position > after)
+          && (author === undefined || entry.sender === author && !entry.app && !entry.notice && !entry.removedAt));
         found.sort((left, right) => order === "asc" ? left.position - right.position : right.position - left.position);
         return copy(found.slice(0, limit));
       },

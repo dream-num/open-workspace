@@ -20,6 +20,7 @@ import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
 import { Followup } from "./Followup";
+import { HighlightCard } from "./ChatHighlights";
 import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { TimeNote } from "./TimeNote";
@@ -238,7 +239,7 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   return ["whatCanYouDo", "recentFiles", "newSheet"];
 }
 
-interface PrivateThread { store: typeof conversationStore; notices: AgentNotice[]; recorder: ReactNode }
+interface PrivateThread { store: typeof conversationStore; notices: AgentNotice[]; refresh(): Promise<void>; recorder: ReactNode }
 
 export function Conversation({ wide = false, onAgent, setupStore, privateThread }: {
   wide?: boolean; onAgent?: () => void; setupStore?: typeof conversationStore; privateThread?: PrivateThread;
@@ -369,6 +370,7 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
       <p><UserText>{notice.title}</UserText></p>
       {notice.todo && <a href={`#/calendar/tasks/item/${encodeURIComponent(notice.todo.id)}`}><UserText>{notice.todo.title}</UserText></a>}
       {notice.report && <a href={`#/file/${encodeURIComponent(notice.report.id)}`}><UserText>{notice.report.name}</UserText></a>}
+      {notice.highlight && <HighlightCard id={notice.id} items={notice.highlight} refresh={privateThread.refresh}/>}
       {notice.followup && <Followup key={`${notice.id}-${notice.followup.recipients.join(",")}`} notice={notice.id} mail={notice.followup}/>}
       {notice.minutes && <>
         {notice.minutes.points.length > 0 && <ul>{notice.minutes.points.map((point, index) => <li key={index}><UserText>{point}</UserText></li>)}</ul>}

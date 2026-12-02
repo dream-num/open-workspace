@@ -28,6 +28,13 @@ test("the personal agent's private reminder opens the original task due tomorrow
     const title = "Prepare the weekly report";
     const task = await call("todos.item.create", { title, due: addDays(createTimeService().today(timeZone), 1) });
     await page.goto(server.origin + "/#/chat/agent");
+    const settings = page.locator("details").filter({ has: page.getByText("Chat highlights", { exact: true }) });
+    await settings.locator("summary").click();
+    await expect(settings.getByLabel("Direct messages")).not.toBeChecked();
+    await settings.getByLabel("Messages that mention me").check();
+    await settings.getByLabel("Group messages every").selectOption("15");
+    await settings.getByRole("button", { name: "Save highlights" }).click();
+    await expect.poll(async () => (await call("copilot.agent.conversation.get", { includeNotices: false })).highlightPreferences).toEqual({ sources: ["mention"], minutes: 15, version: 1 });
     await Promise.all([call("copilot.agent.wake"), call("copilot.agent.wake")]);
     const reminder = page.getByRole("link", { name: title, exact: true });
     await expect(reminder).toHaveCount(1, { timeout: 30_000 });

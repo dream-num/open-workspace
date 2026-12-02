@@ -198,6 +198,45 @@ async function world(options: Options = {}) {
   };
 }
 
+test("a private Chat digest waits for work, resumes a snooze once, and keeps a dismissed receipt after replay", async t => {
+  const w = await world({ start: Date.parse("2026-11-24T08:57:00Z"), holidays: [], calendar: { timeZone: "UTC", workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }] } });
+  const origin = w.now;
+  const subscriber = w.subscribers.find(entry => entry.name === "copilot.agent-wakes")!;
+  const event: EventEnvelope = { specversion: "1.0", id: "origin", source: "/chat", type: "chat.notification.created", subject: "ada", time: new Date(origin).toISOString(),
+    datacontenttype: "application/json", data: { notification: "n", reason: "direct" }, typeversion: 1, workspace: "acme", module: "chat", actorid: "grace", actorkind: "person", requestid: "r", correlationid: "r" };
+  w.registry.register([
+    { definition: definitionOf("chat.notification.get", "none"), run: async () => ({ conversation: "dm", message: "m", at: origin }) },
+    { definition: definitionOf("chat.message.get", "none"), run: async (_, context) => {
+      assert.equal(context.actor.agent?.id, w.agent.id);
+      return { id: "m", text: "Review this estimate", sender: { name: "Grace" }, assistantRelation: { kind: "direct", answered: false } };
+    } },
+  ]);
+  const read = () => w.work.conversation.read(ada);
+  await subscriber.handle(event);
+  assert.deepEqual(await w.repository.inbox("acme", "ada", 10), []);
+  await w.work.conversation.configureHighlights(ada, { sources: ["direct"], minutes: 1, version: 0 });
+  await subscriber.handle(event);
+  await subscriber.handle(event);
+  await w.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
+  assert.deepEqual((await read()).notices, []);
+  w.at("2026-11-24T09:00:00Z");
+  await t.waitFor(async () => { await w.turn(); assert.equal((await read()).notices.length, 1); });
+  const id = (await read()).notices[0].id;
+  const tomorrow = Date.parse("2026-11-25T09:00:00Z");
+  await w.work.conversation.hideHighlight(ada, id, tomorrow - 60_000);
+  w.at(tomorrow - 60_000);
+  await w.turn();
+  assert.deepEqual((await read()).notices, []);
+  w.at(tomorrow);
+  await t.waitFor(async () => { await w.turn(); assert.equal((await read()).notices[0]?.id, id); });
+  assert.equal(w.told.length, 2);
+  await w.work.conversation.hideHighlight(ada, id, 0);
+  await subscriber.handle(event);
+  await w.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
+  assert.deepEqual((await read()).notices, []);
+  assert.deepEqual(w.calls, []);
+});
+
 test("private work delivered by agent id resolves the current employee's name", async () => {
   const { work, repository, agent, now } = await world();
   const stored = await repository.agent(ada.workspace, ada.actor.id);

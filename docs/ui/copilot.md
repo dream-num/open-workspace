@@ -204,6 +204,10 @@ Google Docs lets a writer preview, accept, discard and refresh a summary block. 
 
 At 1440 × 900 CSS pixels, the Docs panel measured 412 × 840 px and **Accept summary** measured 378 × 40 px. The Smart Docs panel measured 360 × 900 px and its button measured 327 × 38 px. The browser scenario captures the proposal and accepted body for both formats. [Desktop summary scenario](../../tests/doc-inline-summary.spec.ts)
 
+## Personal Chat highlights
+
+The private secretary conversation uses the Chat source link and sender as the reading entry for each relevant message. One rounded conversation card groups the selected thread excerpts with the existing 12 × 16 px card padding. The employee can dismiss the card or choose a reminder in one hour. The **Chat highlights** disclosure beside call settings uses native checkboxes and a digest interval selector. The desktop scenario checks saving sources and frequency. [Private secretary interaction](../../tests/agent-due-reminder.spec.ts)
+
 ## Asking about earlier mail
 
 Gmail's desktop assistant lets the reader ask about earlier messages and open the email supporting the answer. [Google's Gmail assistant guide](https://support.google.com/mail/answer/14355636)

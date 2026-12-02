@@ -1076,13 +1076,13 @@ export function createChat(deps: ChatDeps) {
       return { messages: await messageViews(context, conversation, member, stored), older, newer, ...(root ? { root } : {}), firstPosition: member.firstPosition };
     },
 
-    async message(context: ExecutionContext, input: { conversation: string; message: string }) {
+    async message(context: ExecutionContext, input: { conversation: string; message: string; forAssistant?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
-      const flow = context.channel === "automation";
-      if (flow && conversation.encrypted) throw messageNotFound();
+      const recheck = input.forAssistant || context.actor.agent || context.channel === "automation";
+      if (recheck && conversation.encrypted) throw messageNotFound();
       const stored = await oneMessage(context, conversation, member, input.message);
       const [view] = await messageViews(context, conversation, member, [stored]);
-      if (flow) {
+      if (recheck) {
         // Matrix can answer after the source or the reader's standing changed. Check the local index before releasing its text.
         let reader = context;
         if (context.actor.kind === "person") {
@@ -1098,6 +1098,18 @@ export function createChat(deps: ChatDeps) {
         if (latest.removedAt !== stored.removedAt) throw messageNotFound();
         if ((latest.editEvent ?? latest.eventId) !== (stored.editEvent ?? stored.eventId))
           throw new WorkspaceError("unavailable", "The message changed while Chat was reading it. Read it again.", { retryable: true });
+        if (input.forAssistant && !latest.removedAt && !latest.app && !latest.notice && latest.sender !== reader.actor.id && !current.member.muted && current.member.notify !== "none") {
+          const root = latest.thread || latest.id;
+          const follows = latest.thread && (await repository.follows(reader.workspace, reader.actor.id, conversation.id)).some(follow => follow.thread === root && follow.following);
+          const kind = current.conversation.kind === "direct" ? "direct" : latest.mentions.includes(reader.actor.id) ? "mention" : follows ? "thread" : undefined;
+          if (kind) {
+            const replied = async (thread: string) => (await repository.timeline(reader.workspace, conversation.id, {
+              thread, from: current.member.firstPosition, after: latest.position, author: reader.actor.id, limit: 1, order: "desc",
+            })).length > 0;
+            const answered = await replied(root) || kind === "direct" && !latest.thread && await replied("");
+            view.assistantRelation = { kind, answered };
+          }
+        }
       }
       return view;
     },

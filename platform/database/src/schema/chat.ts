@@ -454,12 +454,13 @@ export const chatStatements: ChatStatements = {
     }
     return (yield q(`DELETE FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)}) RETURNING *`, workspace, ...ids)).map(messageRow);
   },
-  *timeline(workspace, conversation, { thread, from, before, after, limit, order }) {
+  *timeline(workspace, conversation, { thread, from, before, after, author, limit, order }) {
     // Seek to the tighter lower bound. Giving SQLite both can make it scan from the
     // member's first visible position even when the client is catching up near the tail.
     const seekAfter = after !== undefined && after >= from;
     const where = ["workspace_id = ?", "conversation_id = ?", "thread_id = ?", seekAfter ? "position > ?" : "position >= ?"];
     const values: unknown[] = [workspace, conversation, thread, seekAfter ? after : from];
+    if (author !== undefined) { where.push("sender = ? AND app IS NULL AND notice IS NULL AND removed_at IS NULL"); values.push(author); }
     if (before !== undefined) { where.push("position < ?"); values.push(before); }
     return (yield q(`SELECT * FROM chat_messages WHERE ${where.join(" AND ")} ORDER BY position ${order === "asc" ? "ASC" : "DESC"} LIMIT ?`, ...values, limit)).map(messageRow);
   },

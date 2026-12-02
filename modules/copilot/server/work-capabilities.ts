@@ -3,7 +3,8 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { activityOutcomes, failureKinds, sourceKinds, workStates } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { CallDecision, ConfigureCalling } from "./conversation.ts";
-import { agentCallStates, conversationChanged } from "@open-workspace/copilot-contracts";
+import { agentCallStates, conversationChanged, highlightSources, type HighlightPreferences } from "@open-workspace/copilot-contracts";
+import { highlightIntervals } from "./chat-highlights.ts";
 import type { Work } from "./work.ts";
 import type { Agents } from "./workspace-agent.ts";
 
@@ -34,7 +35,13 @@ const calling: JsonSchema = { type: "object", required: ["enabled", "onProposal"
 const invitation: JsonSchema = { type: "object", required: ["id", "session", "state", "createdAt", "expiresAt"], properties: {
   id: { type: "string" }, session: { type: "string" }, state: { enum: [...agentCallStates] }, createdAt: { type: "integer" }, expiresAt: { type: "integer" },
 } };
+const highlightSettings: JsonSchema & { type: "object" } = { type: "object", required: ["sources", "minutes", "version"], additionalProperties: false, properties: {
+  sources: { type: "array", uniqueItems: true, items: { enum: [...highlightSources] } }, minutes: { type: "integer", enum: highlightIntervals }, version: { type: "integer", minimum: 0 },
+} };
 const notice: JsonSchema = { type: "object", required: ["id", "kind", "at", "title"], properties: {
+  highlight: { type: "array", items: { type: "object", required: ["author", "excerpt", "route", "reason"], properties: {
+    author: { type: "string" }, excerpt: { type: "string" }, route: { type: "string" }, reason: { enum: [...highlightSources] },
+  } } },
   todo: { type: "object", required: ["id", "title"], properties: { id: { type: "string" }, title: { type: "string" } } },
   id: { type: "string" }, kind: { enum: ["proposal", "work"] }, at: { type: "integer" }, title: { type: "string" },
   report: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
@@ -120,8 +127,17 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
     define<{ includeNotices?: boolean }>({ ...query, ...privateChannels, id: "copilot.agent.conversation.get", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Reads the signed-in employee's private agent conversation ID, recent proactive messages in chronological order, their calling preferences and the current invitation. Read or continue the same session with copilot.session.read and copilot.run.start.",
       input: { type: "object", additionalProperties: false, properties: { includeNotices: { type: "boolean", description: "False to read only the call state and preferences without loading message history." } } },
-      output: { type: "object", required: ["session", "notices", "calling"], properties: { session: { type: "string" }, generation: { type: "integer" }, notices: { type: "array", items: notice }, calling, invitation } },
+      output: { type: "object", required: ["session", "notices", "calling"], properties: { session: { type: "string" }, generation: { type: "integer" }, notices: { type: "array", items: notice }, highlightPreferences: highlightSettings, calling, invitation } },
     }, (input, call) => work.conversation.read(call, input.includeNotices)),
+    define<HighlightPreferences>({ ...command, ...privateChannels, id: "copilot.agent.highlights.configure", idempotent: false,
+      acts: [{ act: "edit", resource: "copilot.agent" }], description: "Choose which new Chat sources reach your private secretary and the interval for grouping them. An empty selection turns highlights off.",
+      input: highlightSettings, output: highlightSettings,
+    }, (input, call) => work.conversation.configureHighlights(call, input)),
+    define<{ id: string; until: number }>({ ...command, ...privateChannels, id: "copilot.agent.highlight.hide", idempotent: true,
+      acts: [{ act: "edit", resource: "copilot.agent" }], description: "Dismiss one of your private Chat highlights, or snooze it until a chosen time.",
+      input: { type: "object", additionalProperties: false, required: ["id", "until"], properties: { id: { type: "string" }, until: { type: "integer", minimum: 0, description: "Zero to dismiss, or a future instant in Unix milliseconds." } } },
+      output: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+    }, (input, call) => work.conversation.hideHighlight(call, input.id, input.until)),
     define<ConfigureCalling>({ ...command, ...privateChannels, id: "copilot.agent.call.configure", idempotent: false,
       acts: [{ act: "edit", resource: "copilot.agent" }], description: "Sets the employee's own permission to receive agent calls and the exact callback time or proposal rule they choose. Without both permission and a matching trigger, the agent leaves a private text.",
       input: { type: "object", additionalProperties: false, required: ["enabled", "onProposal", "expectedVersion"], properties: { ...callingFields, expectedVersion: { type: "integer", minimum: 0 } } }, output: calling,

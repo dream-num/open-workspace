@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createConversation, personalAgentSession } from "./conversation.ts";
+import { chatNotification, currentHighlight, highlightId, windowEnd } from "./chat-highlights.ts";
 import { createTimeService, type ITimeService } from "@open-workspace/intl/time";
 import { defineDueReminders } from "./due-reminders.ts";
 import { selectCapabilityActs } from "@open-workspace/core/capability";
@@ -177,6 +178,10 @@ const personFields = ["user", "userId", "person", "people", "recipients", "to", 
  */
 export function concerned(event: EventEnvelope): string[] {
   if (event.module === "copilot" || event.correlationid?.startsWith("copilot.") || !event.data || typeof event.data !== "object") return [];
+  if (event.module === "chat" && event.type === chatNotification) {
+    const data = event.data as Values;
+    return event.subject && typeof data.notification === "string" && ["direct", "mention", "thread"].includes(String(data.reason)) ? [event.subject] : [];
+  }
   if (event.module === "minutes" && event.type === "minutes.summary.ready")
     return event.actorkind === "person" && event.subject && (event.data as Values).summary === event.subject ? [event.actorid] : [];
   const found = new Set<string>();
@@ -204,6 +209,7 @@ export function createWork(options: WorkOptions) {
   const conversation = createConversation({
     repository, registry, models, events, tasks, notifications, documents: options.documents, now, time, contextFor: (workspace, person) => personContext(workspace, person),
     active: async (context, work) => !await idleBecause(context, work),
+    sourceActor: routineActor,
     waiting: async id => (await options.requests?.standing(id))?.state === "waiting",
     ensureAgent: async context => {
       const agent = await options.ensureConversationAgent?.(context) ?? await agentOf(context.workspace, context.actor.id);
@@ -656,6 +662,48 @@ export function createWork(options: WorkOptions) {
 
   const describe = (items: StoredInboxItem[]) => items.map((item) => ({ what: item.source.kind === "event" ? item.source.name : "task", at: new Date(item.at).toISOString(), data: item.text }));
 
+  async function deliverHighlights(context: ExecutionContext, items: StoredInboxItem[], agent: { id: string; name: string }, work: StoredWork, requested: boolean) {
+    const { workspace } = context, person = context.actor.id;
+    if (!items.length || !isWorking(await effectiveWorkingHours(registry, context, now()), now())) return;
+    const actor = await routineActor(context);
+    const groups = new Map<string, { receipts: string[]; items: string[]; at: number }>();
+    const skipped: string[] = [];
+    for (const item of items) {
+      const until = Number(item.text);
+      if (until > now() && !requested) continue;
+      const notification = item.source.id;
+      const current = notification && await currentHighlight(registry, actor, notification, work.chatHighlights);
+      if (!notification || !current || work.conversationClearedAt !== undefined && item.at <= work.conversationClearedAt) {
+        skipped.push(item.id);
+        continue;
+      }
+      const id = highlightId(context, current.conversation, current.root, until);
+      const group = groups.get(id) ?? { receipts: [], items: [], at: item.at };
+      group.receipts.push(notification);
+      group.items.push(item.id);
+      group.at = Math.max(item.at, group.at);
+      groups.set(id, group);
+    }
+    if (skipped.length) await repository.takeInbox(workspace, person, skipped);
+    for (const [id, group] of groups) await repository.atomically(async store => {
+      const latest = await store.work(workspace, person);
+      if (latest?.chatHighlights?.version !== work.chatHighlights?.version)
+        throw new WorkspaceError("conflict", "The employee changed their Chat highlight preferences.");
+      if (latest?.conversationClearedAt === undefined || latest.conversationClearedAt < group.at) {
+        await conversation.deliver(store, context, agent, { id, kind: "work", at: group.at, highlight: { notifications: group.receipts.slice(0, 12) } }, "work");
+        const session = personalAgentSession(person);
+        const existing = await store.notice(workspace, session, id);
+        if (existing?.highlight) {
+          const receipts = [...new Set([...existing.highlight.notifications, ...group.receipts])].slice(0, 12);
+          if (receipts.length > existing.highlight.notifications.length && !await store.changeNotice(workspace, session, existing, {
+            ...existing, highlight: { ...existing.highlight, notifications: receipts },
+          })) throw new WorkspaceError("conflict", "This private Chat highlight changed during delivery.");
+        }
+      }
+      await store.takeInbox(workspace, person, group.items);
+    });
+  }
+
   /** One wake of the agent: the task's body. */
   async function wake(input: { person: string; reason: "schedule" | "event" | "person" }, run: TaskRun) {
     const { context } = run;
@@ -699,7 +747,9 @@ export function createWork(options: WorkOptions) {
       }
       const asked = items.filter((item) => item.source.kind === "person");
       const minutes = items.filter(item => item.source.kind === "event" && item.source.name === "minutes.summary.ready");
-      const changed = items.filter(item => item.source.kind !== "person" && item.source.name !== "minutes.summary.ready");
+      const highlights = items.filter(item => item.source.kind === "event" && item.source.name === chatNotification);
+      await deliverHighlights(context, highlights, agent, work, input.reason === "person");
+      const changed = items.filter(item => item.source.kind !== "person" && item.source.name !== "minutes.summary.ready" && item.source.name !== chatNotification);
       // Each piece of work is let go once it was dealt with, so that a wake cut short does none of it twice.
       const prompts: { prompt: string; source: WorkSource; items: string[] }[] = asked.map((item) => ({ prompt: item.text, source: item.source, items: [item.id] }));
       for (const item of minutes) {
@@ -934,6 +984,19 @@ export function createWork(options: WorkOptions) {
             const context = personContext(event.workspace, person);
             // Nothing waits for an agent that cannot work on its own: off, or no model for it.
             if (!(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
+            if (event.module === "chat" && event.type === chatNotification) {
+              const state = (await repository.work(event.workspace, person))?.chatHighlights;
+              const happened = Date.parse(event.time);
+              if (!state || !Object.values(state.since).some(since => since <= happened)) continue;
+              const notification = (event.data as { notification: string }).notification;
+              const until = windowEnd(happened, state.minutes);
+              await repository.addInbox({ workspace: event.workspace, person, id: "chat:" + notification, at: happened,
+                source: { kind: "event", name: chatNotification, id: notification }, text: String(until) });
+              // A repeated outbox delivery repairs an enqueue failure without making a second wake.
+              await tasks.enqueue(WAKE, { person, reason: "event" }, context, { runAfter: until, priority: "batch", maxAttempts: 24,
+                idempotencyKey: "chat-highlights:" + person + ":" + until });
+              continue;
+            }
             const item: StoredInboxItem = {
               workspace: event.workspace, person, id: event.id, at: Date.parse(event.time) || now(),
               source: { kind: "event", name: event.type, id: event.id, ...(event.subject && event.resourcetype ? { resource: { workspace: event.workspace, type: event.resourcetype, id: event.subject } } : {}) },

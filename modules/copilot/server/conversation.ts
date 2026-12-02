@@ -9,18 +9,21 @@ import type { CapabilityRegistry } from "@open-workspace/server-core/capabilitie
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import type { Tasks } from "@open-workspace/server-core/tasks";
+import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { notificationTexts } from "./notification-texts.ts";
 import { currentFollowup } from "./mail-followups.ts";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
-import { dayOf } from "./hours.ts";
+import { dayOf, effectiveWorkingHours, nextWorking } from "./hours.ts";
 import type { CopilotRepository, StoredNotice, StoredWork } from "./repository.ts";
 import type { ITimeService } from "@open-workspace/intl/time";
 import { currentDueTodo } from "./due-reminders.ts";
+import { currentHighlight, highlightIntervals, highlightPreferences } from "./chat-highlights.ts";
+import { highlightSources, type HighlightPreferences } from "@open-workspace/copilot-contracts";
 
 export const privateChatPrefix = "agent-chat-";
 export const personalAgentSession = (person: string) => privateChatPrefix + createHash("sha256").update(person).digest("hex");
 const callback = "copilot.agent.callback";
+const resumeHighlight = "copilot.agent.highlight.resume";
 const defaultCalling: AgentCallingSettings = { enabled: false, onProposal: false, version: 0 };
 export type ConfigureCalling = Omit<AgentCallingSettings, "version"> & { expectedVersion: number };
 export type CallDecision = "accept" | "decline" | "end";
@@ -41,10 +44,11 @@ export async function updatePersonalWork(store: CopilotRepository, work: StoredW
 }
 
 export function createConversation(options: {
-  repository: CopilotRepository; registry: Pick<CapabilityRegistry, "execute">; events?: Events; tasks?: Tasks; notifications?: Notifications;
+  repository: CopilotRepository; registry: Pick<CapabilityRegistry, "execute" | "definitions" | "check">; events?: Events; tasks?: Tasks; notifications?: Notifications;
   models: Pick<ModelService, "speak">; now(): number; time: ITimeService;
   documents?: Pick<Documents, "metadata">;
   active(context: ExecutionContext, work: StoredWork): Promise<boolean>;
+  sourceActor(context: ExecutionContext): Promise<ExecutionContext>;
   contextFor(workspace: string, person: string): ExecutionContext;
   waiting?(id: string): Promise<boolean>;
   ensureAgent(context: ExecutionContext): Promise<{ id: string }>;
@@ -65,11 +69,12 @@ export function createConversation(options: {
   }
 
   function messageId(entry: StoredNotice) {
+    if (entry.highlight) return "copilot.notify.conversation.highlight";
     if (entry.due) return "copilot.notify.conversation.due";
     return "copilot.notify.conversation." + (entry.kind === "proposal" ? "proposal" : entry.scheduled ? "callback" : "work");
   }
 
-  async function present(context: ExecutionContext, entry: StoredNotice): Promise<AgentNotice> {
+  async function present(context: ExecutionContext, entry: StoredNotice, work?: StoredWork, sourceActor?: ExecutionContext): Promise<AgentNotice> {
     const event = entry.calendarEvent ? await calendar(context, entry.calendarEvent) : undefined;
     const texts = notificationTexts[context.localization?.uiLocale ?? "en-US"] ?? notificationTexts["en-US"];
     const title = texts[messageId(entry)];
@@ -90,7 +95,16 @@ export function createConversation(options: {
       if (!isWorkspaceError(error) || !["unavailable", "not_configured"].includes(error.code)) throw error;
       return undefined;
     });
+    const highlight: NonNullable<AgentNotice["highlight"]> = [];
+    if (entry.highlight && work?.chatHighlights && Object.keys(work.chatHighlights.since).length && entry.highlight.hiddenUntil === undefined) {
+      const actor = sourceActor ?? await options.sourceActor(context);
+      for (const id of entry.highlight.notifications) {
+        const current = await currentHighlight(registry, actor, id, work.chatHighlights);
+        if (current) highlight.push(current.display);
+      }
+    }
     return { id: entry.id, at: entry.at, kind: entry.kind, title: event ? title + " " + event.title : title,
+      ...(highlight.length > 0 && { highlight }),
       ...(report && { report: { id: report.id, name: report.name } }),
       ...(followup && mail && { followup: { ...followup, subject: mail.message.subject,
         recipients: mail.recipients, reply: mail.recipients.length ? followup.reply : undefined } }),
@@ -142,6 +156,27 @@ export function createConversation(options: {
   return {
     deliver, active,
     define() {
+      tasks?.define({ kind: resumeHighlight, queue: "copilot.agents", maxAttempts: 24, description: "Return a snoozed Chat highlight in its employee's working hours if the original messages still concern them.", async run(input: { id: string; until: number }, run) {
+        const context = run.context;
+        const session = personalAgentSession(context.actor.id);
+        const entry = await repository.notice(context.workspace, session, input.id);
+        if (entry?.highlight?.hiddenUntil !== input.until || !await active(context)) return;
+        const at = now();
+        const next = nextWorking(await effectiveWorkingHours(registry, context, at, true), Math.max(at, input.until), options.time);
+        if (next === undefined) return;
+        if (next > at) throw new RetryLater("This Chat reminder waits for the employee's working hours.", next - at);
+        const updated: StoredNotice = { ...entry, highlight: { notifications: entry.highlight.notifications } };
+        const shown = await present(context, updated, await workOf(repository, context));
+        if (!shown.highlight?.length) return;
+        await repository.atomically(async store => {
+          if (!await store.changeNotice(context.workspace, session, entry, updated)) return;
+          const agent = await store.agent(context.workspace, context.actor.id);
+          if (!agent) return;
+          await options.notifications?.notify(context, { app: "copilot", category: "message", recipients: [context.actor.id], includeActor: true,
+            key: "copilot.private:" + context.actor.id + ":" + entry.id + ":" + input.until, title: { id: messageId(entry) }, link: "/#/chat/agent" });
+          await changed(context, agent.id);
+        });
+      } });
       // A worker can stop after the preference commits and before the timer is queued. The committed event retries it.
       events?.subscribe({ name: "copilot.agent-callback-schedule", types: [conversationChanged], async handle(event) {
         if (!tasks || event.module !== "copilot") return;
@@ -169,7 +204,49 @@ export function createConversation(options: {
       const work = await workOf(repository, context);
       const entries = includeNotices ? await repository.notices(context.workspace, session, 50) : [];
       const current = await invitation(context, work);
-      return { session, ...(work.conversationClearedAt !== undefined && { generation: work.conversationClearedAt }), notices: await Promise.all(entries.reverse().map(entry => present(context, entry))), calling: work.calling ?? defaultCalling, ...(current ? { invitation: current } : {}) };
+      const notices: AgentNotice[] = [];
+      const actor = entries.some(entry => entry.highlight?.hiddenUntil === undefined && entry.highlight) && work.chatHighlights && Object.keys(work.chatHighlights.since).length
+        ? await options.sourceActor(context) : undefined;
+      // Limit concurrent source reads against Chat while preserving delivery order in the private conversation.
+      entries.reverse();
+      for (let start = 0; start < entries.length; start += 4) {
+        const batch = entries.slice(start, start + 4);
+        const shown = await Promise.all(batch.map(entry => present(context, entry, work, actor)));
+        notices.push(...shown.filter((notice, index) => !batch[index].highlight || notice.highlight));
+      }
+      return { session, ...(work.conversationClearedAt !== undefined && { generation: work.conversationClearedAt }), notices, highlightPreferences: highlightPreferences(work.chatHighlights), calling: work.calling ?? defaultCalling, ...(current ? { invitation: current } : {}) };
+    },
+    async configureHighlights(context: ExecutionContext, input: HighlightPreferences) {
+      requirePrivateChat(context);
+      if (!highlightIntervals.includes(input.minutes) || input.sources.some(source => !highlightSources.includes(source)))
+        throw new WorkspaceError("invalid_input", "Choose supported Chat sources and a digest interval.");
+      const agent = await options.ensureAgent(context);
+      return repository.atomically(async store => {
+        const work = await workOf(store, context);
+        const current = highlightPreferences(work.chatHighlights);
+        if (current.version !== input.version) throw new WorkspaceError("conflict", "Your Chat highlight settings changed. Read them again.");
+        const since = Object.fromEntries(input.sources.map(source => [source, work.chatHighlights?.since[source] ?? now()]));
+        const chatHighlights = { since, minutes: input.minutes, version: current.version + 1 };
+        await updatePersonalWork(store, work, { chatHighlights });
+        await changed(context, agent.id);
+        return highlightPreferences(chatHighlights);
+      });
+    },
+    async hideHighlight(context: ExecutionContext, id: string, until: number) {
+      requirePrivateChat(context);
+      if (!Number.isSafeInteger(until) || until < 0 || (until > 0 && until <= now())) throw new WorkspaceError("invalid_input", "Choose a future reminder time.");
+      const session = personalAgentSession(context.actor.id);
+      return repository.atomically(async store => {
+        const entry = await store.notice(context.workspace, session, id);
+        if (!entry?.highlight) throw new WorkspaceError("not_found", "There is no such Chat highlight in your conversation.");
+        if (until && !tasks) throw new WorkspaceError("not_configured", "A worker is needed for a reminder.");
+        if (until) await tasks!.enqueue(resumeHighlight, { id, until }, context, { runAfter: until, priority: "batch", idempotencyKey: id + ":" + until });
+        if (entry.highlight.hiddenUntil !== until && !await store.changeNotice(context.workspace, session, entry, { ...entry, highlight: { ...entry.highlight, hiddenUntil: until } }))
+          throw new WorkspaceError("conflict", "Your Chat highlight changed. Read it again.");
+        const agent = await store.agent(context.workspace, context.actor.id);
+        if (agent) await changed(context, agent.id);
+        return { id };
+      });
     },
     async configure(context: ExecutionContext, input: ConfigureCalling) {
       requirePrivateChat(context);

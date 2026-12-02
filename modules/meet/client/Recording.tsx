@@ -74,7 +74,7 @@ export function RecordingPanel({ status, refresh, organizer, requested, onReques
   const running = status.recording?.state === "recording" ? status.recording.id : undefined;
   return <div className="mrec">
     <h3 className="mr-title">{t("meet.recording.title")}</h3>
-    <p>{t("meet.recording.tracks")}</p>
+    <p>{t(on && status.recording?.mode === "tracks" ? "meet.recording.videoTracks" : "meet.recording.tracks")}</p>
     <p>{t(drive ? "meet.recording.drive" : "meet.recording.private")}</p>
     <p className="mr-note">{t("meet.recording.encryption")}</p>
     {status.recording?.state === "finalizing" && <p role="status">{t("meet.recording.saving")}</p>}

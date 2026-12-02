@@ -111,7 +111,7 @@ A call with several cameras on, screen sharing by someone else, a breakout room 
 
 ## Recordings
 
-R5 adds a checkbox for cameras and shared screens to the start confirmation. For a multi-track recording, the player labels each source with its participant and selects its matching audio or video and download. The existing Meet panel and dialog dimensions apply.
+R5 adds a checkbox for cameras and shared screens to the start confirmation. For a multi-track recording, the player labels each source with its participant and selects its matching audio or video and download. The existing Meet panel and dialog dimensions apply. Google documents a single recording of the active speaker and presented material. OWS also offers a participant source selector. [Google Meet recording help](https://support.google.com/meet/answer/9308681)
 
 R5, 2026-11-25. Not measured: no Google account was opened for this package, so what is built takes the values already recorded above for Recording (the "Record your video call" panel, the 560×220 dialog on `#e9eef6` with a 28px radius, the 48px "Start recording" button on `#a8c7fa`, the "Make sure everyone is ready" and "Stop recording?" dialogs, and the "Recording" pill at the top). What follows are this build's own values, to be compared with Google Meet at 1440×900 and 390×844 before the package is done.
 

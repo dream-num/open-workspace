@@ -175,6 +175,7 @@ export default {
   "meet.recording.cancel": "取消",
   "meet.recording.list": "录制内容",
   "meet.recording.none": "没有你可以打开的录制内容。",
+  "meet.recording.videoTracks": "正在分别录制麦克风、摄像头和共享屏幕。",
   "meet.recording.includeVideo": "同时录制摄像头和共享屏幕",
   "meet.recording.sourceLabel": "录制轨道",
   "meet.recording.screen": "共享屏幕",

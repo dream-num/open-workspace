@@ -173,6 +173,7 @@ export default {
   "meet.recording.cancel": "Cancel",
   "meet.recording.list": "Recordings",
   "meet.recording.none": "No recordings you can open.",
+  "meet.recording.videoTracks": "Microphones, cameras and shared screens are being recorded as separate tracks.",
   "meet.recording.includeVideo": "Include cameras and shared screens",
   "meet.recording.sourceLabel": "Recording track",
   "meet.recording.screen": "Shared screen",

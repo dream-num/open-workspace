@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { made, watchCapture, type Recorded, type Signaled } from "./support/meet-capture";
+import { made, shareTestTab, watchCapture, type Recorded, type Signaled } from "./support/meet-capture";
 import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -84,25 +84,7 @@ test("two people see and hear each other, share a screen, and devices open only 
   const [host, member] = pages;
   try {
     for (const page of pages) await watchCapture(page, PAGE);
-    // A stand-in for the browser's picker of what to share: a drawing that changes, as a shared tab does.
-    await host.addInitScript(() => {
-      if (!navigator.mediaDevices) return;
-      navigator.mediaDevices.getDisplayMedia = async () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 640; canvas.height = 360;
-        const pen = canvas.getContext("2d")!;
-        let frame = 0;
-        const draw = () => { pen.fillStyle = `hsl(${frame++ % 360} 80% 50%)`; pen.fillRect(0, 0, 640, 360); };
-        draw();
-        const timer = setInterval(draw, 100);
-        const stream = canvas.captureStream(10);
-        const [shared] = stream.getVideoTracks();
-        const stop = shared.stop.bind(shared);
-        shared.stop = () => { clearInterval(timer); stop(); document.documentElement.dataset.shared = "stopped"; };
-        document.documentElement.dataset.shared = "live";
-        return stream;
-      };
-    });
+    await shareTestTab(host);
     const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
 
     // The host turns both on before joining, which is the act that opens them in the call (RTC-010).

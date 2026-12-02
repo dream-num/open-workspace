@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
-import { made, watchCapture } from "./support/meet-capture";
+import { made, shareTestTab, watchCapture } from "./support/meet-capture";
 import type { RecordingView } from "../platform/core/src/call-artifacts.ts";
 import { row, side } from "./support/workspace";
 
@@ -50,6 +51,7 @@ test("the organizer and an invitee play a filed recording, and an uninvited coll
       { title, start: Date.now() - 60_000, end: Date.now() + 3_600_000, invitees: [adaId] });
 
     // Hedy starts capture. Ada joins after it starts, with an independent microphone and camera.
+    await shareTestTab(host);
     await joinWithMicrophone(host, meeting.code);
     await host.locator(".mc-bar-end").getByRole("button", { name: "Recording", exact: true }).click();
     const panel = host.getByRole("complementary", { name: "Recording" });
@@ -57,26 +59,36 @@ test("the organizer and an invitee play a filed recording, and an uninvited coll
     await panel.getByRole("button", { name: "Start recording" }).click();
     const start = host.getByRole("dialog", { name: "Make sure everyone is ready" });
     await start.getByRole("checkbox", { name: "Include cameras and shared screens" }).check();
+    await start.screenshot({ path: test.info().outputPath("recording-mode.png") });
     await start.getByRole("button", { name: "Start", exact: true }).click();
     await expect(host.locator(".mr-pill")).toBeVisible();
+    await expect(panel).toContainText("Microphones, cameras and shared screens are being recorded");
     await joinWithMicrophone(ada, meeting.code, 2);
     await ada.getByRole("button", { name: "Turn on camera", exact: true }).click();
+    await host.getByRole("button", { name: "Present", exact: true }).click();
     await expect.poll(async () => {
       const { recordings } = await call<{ recordings: RecordingView[] }>(host, "recording.recording.list", { origin: { type: "meet.meeting", id: meeting.id } });
       return recordings[0]?.tracks.filter(track => track.state === "receiving").map(track => track.source).sort();
-    }, { timeout: 30_000 }).toEqual(["camera", "microphone", "microphone"]);
+    }, { timeout: 30_000 }).toEqual(["camera", "microphone", "microphone", "screen"]);
     await recordAudio(host, meeting.id);
     await panel.getByRole("button", { name: "Stop recording" }).click();
     await host.getByRole("dialog", { name: "Stop recording?" }).getByRole("button", { name: "Stop recording", exact: true }).click();
     await expect(host.locator(".mr-pill")).toHaveCount(0);
     await ada.getByRole("button", { name: "Leave call" }).click();
-    await host.getByRole("button", { name: "Leave call" }).click();
     let file = "";
     await expect.poll(async () => {
       file = (await call<{ recordings: { drive?: { file: string } }[] }>(host, "recording.recording.list",
         { origin: { type: "meet.meeting", id: meeting.id } })).recordings[0]?.drive?.file ?? "";
       return file;
     }, { timeout: 60_000 }).toBeTruthy();
+
+    await host.getByRole("button", { name: "Meeting details", exact: true }).click();
+    const details = host.getByRole("complementary", { name: "Meeting details" });
+    await details.getByRole("combobox", { name: "Recording track" }).selectOption({ label: "Hedy Lamarr · Shared screen" });
+    const presentation = details.locator("video");
+    await presentation.evaluate((element: HTMLVideoElement) => element.play());
+    await expect.poll(() => presentation.evaluate((element: HTMLVideoElement) => element.videoWidth)).toBeGreaterThan(0);
+    await host.getByRole("button", { name: "Leave call" }).click();
 
     // It is in her My Drive, in Meet Recordings, and opens with its player.
     await visit(host, "#/files");
@@ -99,7 +111,7 @@ test("the organizer and an invitee play a filed recording, and an uninvited coll
     await expect(ada.getByRole("link", { name: "Download" })).toBeVisible();
 
     const tracks = ada.getByRole("combobox", { name: "Recording track" });
-    await expect(tracks.getByRole("option")).toHaveCount(3);
+    await expect(tracks.getByRole("option")).toHaveCount(4);
     await tracks.selectOption({ label: "Ada Lovelace · Microphone" });
     await expect(ada.locator("audio.mr-player")).toBeVisible();
     const audio = await ada.locator("audio.mr-player").getAttribute("src");
@@ -109,7 +121,16 @@ test("the organizer and an invitee play a filed recording, and an uninvited coll
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.videoWidth)).toBeGreaterThan(0);
     const selected = await video.getAttribute("src");
     expect(selected).not.toBe(audio);
-    await expect(ada.getByRole("link", { name: "Download" })).toHaveAttribute("href", selected + "?download=1");
+    await ada.locator(".mr-file-body").screenshot({ path: test.info().outputPath("recording-tracks.png") });
+    const download = ada.getByRole("link", { name: "Download" });
+    await expect(download).toHaveAttribute("href", selected + "?download=1");
+    const [exported] = await Promise.all([ada.waitForEvent("download"), download.click()]);
+    const source = (await call<RecordingView>(ada, "recording.recording.get", { recording: file })).objects.find(item => item.name === exported.suggestedFilename());
+    expect(source?.mediaType.startsWith("video/")).toBe(true);
+    const digest = createHash("sha256");
+    const stream = await exported.createReadStream();
+    for await (const chunk of stream!) digest.update(chunk);
+    expect(digest.digest("hex")).toBe(source!.sha256);
 
     // The same Drive link the organizer shares opens the ordinary access request for an uninvited colleague.
     const link = `#/file/${encodeURIComponent(file)}`;

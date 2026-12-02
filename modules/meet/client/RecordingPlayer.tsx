@@ -23,7 +23,7 @@ export function RecordingPlayer({ recording, position }: { recording: RecordingV
     const caption = t("meet.recording.source", { name: track.user.name, source });
     const repeated = recording.tracks.filter(item => item.user.id === track.user.id && item.source === track.source);
     const title = repeated.length > 1 ? t("meet.recording.take", { source: caption, number: repeated.indexOf(track) + 1 }) : caption;
-    const part = track.segments.find(segment => segment.object === name && name !== track.object);
+    const part = track.segments.find(segment => segment.object === name);
     return part ? t("meet.recording.segment", { source: title, number: part.index + 1 }) : title;
   }
   const player = {

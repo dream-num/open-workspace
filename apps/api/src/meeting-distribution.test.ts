@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { AsyncResource } from "node:async_hooks";
+import { isWorkspaceError } from "@open-workspace/core/errors";
+import { MEETING_MINUTES_SOURCE, type MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { copilotScenario } from "./copilot-testing.ts";
 import { configureMinutes } from "./minutes.testing.ts";
+import { installed } from "./modules.ts";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 copilotScenario("WAT-06 asks the meeting organizer to share exact highlights with actual attending employees only", async (t, db) => {
@@ -8,11 +13,17 @@ copilotScenario("WAT-06 asks the meeting organizer to share exact highlights wit
   const { weeklyReportActions } = await import(new URL("../../../tests/support/weekly-report-actions.ts", import.meta.url).href);
   const stub = await startModelStub();
   t.after(() => stub.close());
+  let source!: MeetingMinutesSource;
+  const observer: ServerModule = {
+    manifest: { id: "audienceobserver", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [MEETING_MINUTES_SOURCE] },
+    start(_host, services) { source = services.get(MEETING_MINUTES_SOURCE); return {}; },
+  };
   const app = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,rtc,meet,recording,transcription,models,minutes,todos,calendar,notifications,copilot" });
+    WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,rtc,meet,recording,transcription,models,minutes,todos,calendar,notifications,copilot,audienceobserver" }, [...installed, observer]);
   const admin = await app.person("admin", "owner", "default", 600000);
   const ada = await app.person("ada", "member", "default", 600000), bob = await app.person("bob", "member", "default", 600000);
   const grace = await app.person("grace", "member", "default", 600000), absent = await app.person("absent", "member", "default", 600000);
+  const ivy = await app.person("ivy", "member", "default", 600000);
   await app.database.accounts.addAdministrator("admin@example.com", Date.now());
   await app.database.accounts.claimAdministrator("admin@example.com", "admin");
   const settings = (id: string, input: object) => app.capability(id, input, admin);
@@ -25,14 +36,16 @@ copilotScenario("WAT-06 asks the meeting organizer to share exact highlights wit
   const chat = (await ok("models.feature.list", {}, admin)).defaults.find((entry: { kind: string }) => entry.kind === "chat").model;
   await ok("models.default.set", { kind: "fast", model: { connection: chat.connection, model: "gpt-4.1-mini" } }, admin);
   assert.deepEqual(await turnOnWithDefaults(settings, ["copilot.agentWork"]), ["copilot.agentWork"]);
-  const { meeting } = await ok("meet.meeting.create", { title: "Budget review", access: "trusted", invitees: ["bob", "grace", "absent"] });
+  const { meeting } = await ok("meet.meeting.create", { title: "Budget review", access: "trusted", invitees: ["bob", "grace", "ivy", "absent"] });
   const joined = (await ok("meet.session.join", { code: meeting.code })).join;
   const selection = { call: joined.call.id, meeting: meeting.id };
   await ok("meet.attendance.set", { ...selection, enabled: true, expectedVersion: 0 });
   await ok("meet.session.join", { code: meeting.code }, bob);
   await ok("meet.session.join", { code: meeting.code }, grace);
+  await ok("meet.session.join", { code: meeting.code }, ivy);
   await ok("rtc.call.end", { call: selection.call });
   assert.equal((await ok("meet.attendance.get", selection)).state, "ready");
+  await ok("organization.member.update", { userId: "ivy", role: "guest" }, admin);
   await ok("copilot.agent.get", {});
   const { recording } = await weeklyReportActions(app.database, app.data, "ada", "default", stub.port);
   const row = await app.database.recordings.get("default", recording);
@@ -70,11 +83,34 @@ copilotScenario("WAT-06 asks the meeting organizer to share exact highlights wit
   const current = await ok("workspace.request.get", { id: second.request });
   assert.ok(current.input.text.includes("Deliver the revised weekly report"));
   assert.equal((await delivered(grace)).length, 0);
+  // Change eligibility after the request's last usual confirmation check and before the export transaction acquires its locks.
+  const guardedExport = source.withOrganizerExport!;
+  // The administrator's independent HTTP request must not inherit the secretary's confirmation or transaction context.
+  const promote = AsyncResource.bind(() => ok("organization.member.update", { userId: "ivy", role: "member" }, admin));
+  let deliveryOutcome = "waiting";
+  const promoteBeforeExport: typeof guardedExport = async (context, summary, revision, deliver) => {
+    deliveryOutcome = "changing the role";
+    try {
+      await promote();
+      deliveryOutcome = "entering export";
+      const sent = await guardedExport(context, summary, revision, deliver);
+      deliveryOutcome = "sent";
+      return sent;
+    } catch (error) { deliveryOutcome = isWorkspaceError(error) ? error.code : String(error); throw error; }
+  };
+  t.mock.method(source, "withOrganizerExport", promoteBeforeExport, { times: 1 });
   await ok("workspace.request.decide", { id: second.request, decision: "approve" });
-  await ok("workspace.request.decide", { id: second.request, decision: "approve" });
-  for (const who of [bob, grace]) {
+  await t.waitFor(() => assert.equal(deliveryOutcome, "conflict"), { timeout: 15000 });
+  for (const who of [bob, grace, ivy]) assert.equal((await delivered(who)).length, 0);
+  const third = await ok("copilot.meeting.reviewdistribution", { summary });
+  assert.notEqual(third.request, second.request);
+  const final = await ok("workspace.request.get", { id: third.request });
+  assert.deepEqual(final.input.recipients, ["bob", "grace", "ivy"]);
+  await ok("workspace.request.decide", { id: third.request, decision: "approve" });
+  await ok("workspace.request.decide", { id: third.request, decision: "approve" });
+  for (const who of [bob, grace, ivy]) {
     await t.waitFor(async () => assert.equal((await delivered(who)).length, 1), { timeout: 15000 }).catch(blocked);
-    assert.equal((await delivered(who))[0].body, current.input.text);
+    assert.equal((await delivered(who))[0].body, final.input.text);
     assert.notEqual((await app.capability("minutes.summary.get", { summary }, who)).status, 200);
   }
   assert.equal((await delivered(absent)).length, 0);

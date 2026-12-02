@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { Action } from "@open-workspace/core/access";
 import {
-  CatalogError, contentRevision, fileEntrySchema, fileSavedEvent, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
+  CatalogError, contentRevision, fileEntrySchema, fileSavedEvent, folderItemAdded, folderItemEdited, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -86,6 +86,10 @@ const fileEvents = [
   fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back. `fields` names what changed.",
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
   fileSavedEvent,
+  fileEvent(folderItemAdded, "A file or subfolder was created in or moved directly into this folder.",
+    { folder: { type: "string" }, item: { type: "string" }, kind: { type: "string" } }),
+  fileEvent(folderItemEdited, "The content of a direct child of this folder was saved.",
+    { folder: { type: "string" }, item: { type: "string" }, kind: { type: "string" }, revision: { type: "number" } }),
   fileEvent("files.file.deleted", "Files in Trash were deleted for good.", { ids: { type: "array", items: { type: "string" } } }),
   fileEvent("files.file.transferred", "An administrator handed a file to another owner from Admin. `from` and `to` are the previous and the new owner.",
     { id: { type: "string" }, kind: { type: "string" }, from: { type: "string" }, to: { type: "string" } }),
@@ -137,9 +141,15 @@ export const files: ServerModule = {
     const events = services.find(EVENTS);
     const declaredTeamEvents = new Set(events?.definitions().map(({ type }) => type));
     // Called inside the change's transaction, so the event is kept exactly when the change is.
-    const announce: Announce = async (caller, type, data, subject) => {
+    const announce: Announce = async (caller, type, data, subject, parent) => {
       if (events && caller.context && (!type.startsWith("drive.drive.") || declaredTeamEvents.has(type))) {
         await events.publish(caller.context, type, data, { subject });
+        const folder = type === "files.file.created" ? data.parentId : parent;
+        if (typeof folder === "string") {
+          const saved = type === "files.file.saved";
+          await events.publish(caller.context, saved ? folderItemEdited : folderItemAdded,
+            { folder, item: subject, kind: data.kind, ...(saved && { revision: data.revision }) }, { subject: folder });
+        }
       }
     };
     const authorization = services.find(AUTHORIZATION);
@@ -255,7 +265,7 @@ export const files: ServerModule = {
       if (move) await move(store, catalog, entry, required);
       else if (entry.parentId !== previous?.parentId) throw new WorkspaceError("conflict", "The file moved. Try the change again.");
       await store.put(workspace, user, entry);
-      await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id);
+      await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id, entry.parentId !== previous?.parentId ? entry.parentId : undefined);
       const driveFields = Object.keys(fields).filter((field) => field === "name" || field === "trashedAt");
       if (entry.kind === "project" && driveFields.length) await announce(caller, teamDriveEvents.changed.type, { id, fields: driveFields }, id);
     }
@@ -409,7 +419,7 @@ export const files: ServerModule = {
             const personalUpload = entry.kind === "upload" && current.savedAt === undefined && directUpload(caller) && !await store.content(workspace, id);
             await store.put(workspace, user, entry);
             await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
-            await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry), ...(personalUpload ? { personalUpload: true } : {}) }, id);
+            await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry), ...(personalUpload ? { personalUpload: true } : {}) }, id, entry.parentId);
           });
           state = "named";
           return reply.send(await access.view(caller, id));
@@ -532,7 +542,7 @@ export const files: ServerModule = {
           const entry = planSave(await store.catalog(workspace), id, request.body.preview, Date.now(), request.body.base);
           await store.put(workspace, user, entry);
           await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
-          await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
+          await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
           return entry;
         });
         // An Office file that waited here to be converted has become the snapshot just saved: its bytes went with the

@@ -81,6 +81,7 @@ export interface TodoService {
 export function todoService(options: {
   repository: TodoRepository; events: Events; time: ITimeService; authorization?: Authorization; memberships?: Memberships; notifications?: Notifications;
   checkMinutes?: (context: ExecutionContext, id: string) => Promise<void>;
+  canReadMessage?: (context: ExecutionContext, conversation: string, message: string, thread?: string) => Promise<boolean>;
   agentWork?: ReturnType<typeof todoAgentWork>;
   /** Asks for a reminder at an instant (milliseconds), as a task. Without tasks there are no reminders. */
   schedule?: (context: ExecutionContext, item: string, dueAt: number) => Promise<void>;
@@ -279,10 +280,12 @@ export function todoService(options: {
   async function sourceView(context: ExecutionContext, record: TodoRecord, cache: Map<string, boolean>): Promise<TodoView["source"]> {
     const source = record.source;
     if (!source) return undefined;
-    const key = `${source.type}\n${source.id}`;
+    const message = source.type === "chat.conversation" && source.anchor?.kind === "message" ? source.anchor : undefined;
+    const key = JSON.stringify([source.type, source.id, message?.thread, message?.id]);
     let open = cache.get(key);
     if (open === undefined) {
-      open = source.type === "minutes.summary" ? !!options.checkMinutes && await options.checkMinutes(context, source.id).then(() => true, () => false) : authorization
+      if (message) open = !!options.canReadMessage && await options.canReadMessage(context, source.id, message.id, message.thread);
+      else open = source.type === "minutes.summary" ? !!options.checkMinutes && await options.checkMinutes(context, source.id).then(() => true, () => false) : authorization
         ? await authorization.check(context, ref(context.workspace, source.type, source.id), "read").then(() => true, () => false)
         : record.createdBy.for === context.actor.id || record.createdBy.id === context.actor.id;
       cache.set(key, open);
@@ -381,6 +384,8 @@ export function todoService(options: {
     return top.length ? Math.min(...top.map((todo) => todo.position)) - 1 : 0;
   }
   async function checkedSource(context: ExecutionContext, source: TodoSource): Promise<TodoSource> {
+    if (source.type === "chat.conversation" && source.anchor?.kind === "message" && !await options.canReadMessage?.(context, source.id, source.anchor.id, source.anchor.thread))
+      throw new WorkspaceError("not_found", "The source message is no longer readable.");
     if (authorization) {
       await authorization.check(context, ref(context.workspace, source.type, source.id), "read").catch(() => {
         throw new WorkspaceError("not_found", "There is no such source, or you cannot read it: a to-do keeps only a source its maker may read.");

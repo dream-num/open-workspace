@@ -221,7 +221,7 @@ export function uploadsOf(options: UploadOptions) {
         const changed = current.kind === "upload" ? { ...current, size: facts.size, modifiedAt: savedAt, savedAt } : current;
         await store.put(workspace, user, changed);
         await store.putContent(workspace, fileId, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
-        await announce(caller, "files.file.saved", { id: fileId, kind: changed.kind, revision: contentRevision(changed) }, fileId);
+        await announce(caller, "files.file.saved", { id: fileId, kind: changed.kind, revision: contentRevision(changed) }, fileId, changed.parentId);
       });
     } catch (error) {
       // The bytes are committed and no row names them: they go now, and the session with them.

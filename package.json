@@ -202,6 +202,7 @@
     "@univerjs/presets": "1.6.0",
     "@univerjs/protocol": "1.6.0",
     "@univerjs/rpc": "1.6.0",
+    "@univerjs/sheets": "1.6.0",
     "@univerjs/sheets-crosshair-highlight": "1.6.0",
     "@univerjs/sheets-data-validation-ui": "1.6.0",
     "@univerjs/sheets-filter-ui": "1.6.0",

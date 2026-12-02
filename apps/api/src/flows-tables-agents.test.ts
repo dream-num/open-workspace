@@ -105,6 +105,67 @@ async function outsideAgent(context: TestContext) {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: a folder starter follows direct children and rechecks its runner's Drive membership`, async (context) => {
+    const { ok, done, turnOn, ada, bob, run } = await workspace(context, engine);
+    const make = (name: string, parent?: string) => ok<{ id: string }>("drive.folder.create", { name, folder: parent }, bob);
+    const folder = await make("Project"), sub = await make("Archive", folder.id);
+    const grant = { id: folder.id, subject: { kind: "user", id: "ada" } };
+    const added = "files.folder.item.added", edited = "files.folder.item.edited";
+    const watch = (type: string, wait = false): FlowDocument => ({
+      document: head(wait ? "hold" : type.split(".").at(-1)!, "Watch Project"),
+      schedule: { on: { one: { with: { type, subject: folder.id } } } },
+      do: [...(wait ? [{ pause: { wait: { seconds: 3 } } }] : []), { record: { set: { file: "${ $workflow.input[0].data.item }" } } }],
+    });
+    const arrivals = await done<FlowView>("automation_flow_create", { definition: watch(added) }, ada);
+    const revision = { id: arrivals.id, revision: arrivals.draftRevision };
+    const refused = await ok<{ findings: { code: string }[] }>("automation.flow.verify", revision, ada);
+    assert.ok(refused.findings.some(finding => finding.code === "folder_scope"));
+    await ok("drive.access.grant", { ...grant, role: "viewer" }, bob);
+    await turnOn(arrivals);
+    const updates = await turnOn(await ok<FlowView>("automation.flow.create", { definition: watch(edited, true) }, ada));
+    const list = (flow: string) => ok<{ id: string; state: string }[]>("automation.run.list", { format: "document", flow }, ada);
+    const child = await make("New direct folder", folder.id);
+    await make("Nested file folder", sub.id);
+    const book = await ok<{ id: string }>("office.document.create", { name: "Moved budget", kind: "sheet", rows: [[1]] }, bob);
+    await ok("drive.access.grant", { id: book.id, subject: grant.subject, role: "viewer" }, bob);
+    await ok("drive.file.update", { id: book.id, folder: folder.id }, bob);
+    await ok("drive.file.update", { id: book.id, name: "Renamed budget" }, bob);
+    const arrived = await until(() => list(arrivals.id), rows => rows.filter(r => r.state === "done").length >= 2);
+    const files = await Promise.all(arrived.map(async row => (await run(row.id)).steps[0].outputValue as { file: string }));
+    assert.deepEqual(files.map(result => result.file).sort(), [child.id, book.id].sort());
+    await ok("office.sheet.write", { id: book.id, cell: "A1", rows: [[2]] }, bob);
+    const pending = await until(() => list(updates.id), rows => rows.some(row => row.state === "waiting"));
+    await ok("drive.access.revoke", grant, bob);
+    const stopped = await until(() => run(pending[0].id), current => current.state === "failed");
+    assert.equal(stopped.error?.code, "forbidden");
+    assert.ok(!stopped.steps.some(step => step.name === "record"));
+    await make("After revocation", folder.id);
+    assert.equal((await list(arrivals.id)).length, 2);
+  });
+
+  test(`${engine}: a committed Office edit starts the matching named-range Flow over HTTP and MCP`, async (context) => {
+    const { ok, done, turnOn, events, ada, bob } = await workspace(context, engine);
+    const book = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Budget", rows: [[1, 2]] }, ada)).id;
+    const target = await done<{ sheet: { id: string }; name: { id: string } }>("office_range_name", { id: book, range: "A1", name: "Budget" }, ada);
+    const type = "office.sheet.range.changed";
+    assert.ok((await ok<{ type: string }[]>("automation.starter.list", {}, ada)).some((starter) => starter.type === type));
+    const definition: FlowDocument = {
+      document: head("budget", "Budget changed", { sheetRange: { name: target.name.id } }),
+      schedule: { on: { one: { with: { type, subject: book, data: { sheetId: target.sheet.id } } } } },
+      do: [{ record: { set: { revision: "${ $workflow.input[0].data.revision }" } } }],
+    };
+    const flow = await done<FlowView>("automation_flow_create", { definition }, ada);
+    await turnOn(flow);
+    const other = await ok<FlowView>("automation.flow.create", { definition }, bob);
+    const denied = await ok<{ findings: { code: string }[] }>("automation.flow.verify", { id: other.id, revision: other.draftRevision }, bob);
+    assert.ok(denied.findings.some((finding) => finding.code === "sheet_range"));
+    await ok("office.sheet.write", { id: book, cell: "B1", rows: [[3]] }, ada);
+    await until(() => events(type), (page) => page.some((event) => event.id === book));
+    const runs = () => ok<{ state: string }[]>("automation.run.list", { format: "document", flow: flow.id }, ada);
+    assert.deepEqual(await runs(), []);
+    await ok("office.sheet.write", { id: book, cell: "A1", rows: [[4]] }, ada);
+    assert.deepEqual((await until(runs, (entries) => entries.some((run) => run.state === "done"))).map((run) => run.state), ["done"]);
+  });
   test(`${engine}: F4 a flow on a spreadsheet's table starts once for a record added after it was turned on, read as its owner; Find records over HTTP and MCP`, async (context) => {
     const { ok, done, tool, capability, ada, bob, run, events, turnOn } = await workspace(context, engine);
     const book = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Orders", rows: [["Name", "Amount"], ["Ada", 10]] }, ada)).id;

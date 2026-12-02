@@ -4,6 +4,10 @@ The copilot module ([modules/copilot](../../modules/copilot/README.md), [design/
 
 Read from Google Drive on 2026-11-20 in a window 1440×747 CSS pixels, light theme, by opening Gemini from the header and asking nothing. Nothing was changed in the account.
 
+## Private meeting previews
+
+In the agent's meeting preparation settings, the employee can choose a short Chat preview. Each point links to its source. A single action creates the editable Smart Doc for this meeting. Reopening the card reads current permissions and the current calendar occurrence.
+
 ## Ask Gemini in Drive
 
 In Drive, the Gemini button at the top right opens a page of its own (`drive.google.com/drive/ai`), not a side panel.
@@ -204,8 +208,18 @@ Google Docs lets a writer preview, accept, discard and refresh a summary block. 
 
 At 1440 × 900 CSS pixels, the Docs panel measured 412 × 840 px and **Accept summary** measured 378 × 40 px. The Smart Docs panel measured 360 × 900 px and its button measured 327 × 38 px. The browser scenario captures the proposal and accepted body for both formats. [Desktop summary scenario](../../tests/doc-inline-summary.spec.ts)
 
+## Personal Chat highlights
+
+The private secretary conversation uses the Chat source link and sender as the reading entry for each relevant message. One rounded conversation card groups the selected thread excerpts with the existing 12 × 16 px card padding. The employee can dismiss the card or choose a reminder in one hour. Its output selector offers a personal task, document, spreadsheet or presentation and opens an existing output when the same source revision was already used. The **Chat highlights** disclosure beside call settings uses native checkboxes and a digest interval selector. The desktop scenario checks saving sources and frequency. [Private secretary interaction](../../tests/agent-due-reminder.spec.ts)
+
 ## Asking about earlier mail
 
 Gmail's desktop assistant lets the reader ask about earlier messages and open the email supporting the answer. [Google's Gmail assistant guide](https://support.google.com/mail/answer/14355636)
 
 In Mail, **Ask about earlier mail** opens inside the existing Copilot panel. The label names the selected mailbox. **Find an answer** searches its All Mail and displays an excerpt with a link that opens the cited conversation. The ordinary composer remains available below it. At 1440×900 the desktop check uses the shared 360 px panel, 16 px side margins and 14 px source-control text. The Mail control uses the existing source disclosure and suggestion button.
+
+## Daily report delivery
+
+The employee chooses a single directory member, a source, daily or Calendar-working-day delivery, a local send time, a time zone and a last delivery date on the Agent page. Review shows the recipient and every limit together before the employee confirms recurring delivery. Working-day delivery checks the employee’s current Calendar hours, holidays and exceptions in that calendar’s zone, including immediately before sending. With no personal hours it uses Monday to Friday in the delivery zone. The active rule can be reopened or stopped there. The recipient sees the secretary's configured face and its name alongside the employee's name in Chat.
+
+The settings use the existing Agent page controls, with 10 px between fields and 4 px between a field and its label. The browser scenario checks the review at 1440 × 900 and 390 × 844 and attaches both views. [Daily report acceptance](../../tests/personal-daily-report.spec.ts) · [Existing Google Chat comparison](chat.md)

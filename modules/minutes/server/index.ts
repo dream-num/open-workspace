@@ -65,7 +65,18 @@ export const minutes: ServerModule = {
           }
         }
         : undefined);
-    services.provide(MEETING_MINUTES_SOURCE, { async checkRead(context, id) {
+    services.provide(MEETING_MINUTES_SOURCE, { async withOrganizerExport(context, summary, expectedRevision, deliver) {
+      if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
+      return services.get(MEETING_SUMMARIES).editAtomically(async () => {
+        await permissions.artifact(context, { workspace: context.workspace, type: "minutes.summary", id: summary }, "minutes.export");
+        const checked = await service.get(context, summary);
+        if (checked.state !== "ready" || checked.revision !== expectedRevision) throw new WorkspaceError("conflict", "Review the current minutes revision before sending.");
+        const { transcript } = await reader.read(context, checked.transcriptRef.id, checked.sourceRevision);
+        const organizer = await services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(context, transcript.recordingRef.id);
+        if (organizer !== context.actor.id) throw new WorkspaceError("forbidden", "Only the current meeting organizer may distribute these highlights.");
+        return deliver();
+      });
+    }, async checkRead(context, id) {
       if (!await server.isOn(context.workspace)) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
       if (context.delegation || context.actor.agent) {
         const { refusal } = await registry.check("minutes.summary.get", { summary: id }, context);
@@ -233,9 +244,19 @@ export const minutes: ServerModule = {
     };
     const find: Capability<{ transcript: string; revision?: number }> = {
       definition: { ...read, id: "minutes.summary.find", acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
-        description: "Find your private minutes for a readable transcript revision, defaulting to the latest. Only the current revision can generate a new draft.", input: object({ transcript: id, revision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
+        description: "Find your private minutes or the organizer’s minutes shared with you for a readable transcript revision, defaulting to the latest. Only the current revision can generate a new draft.", input: object({ transcript: id, revision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
       async run({ transcript, revision }, ctx) {
-        const found = await service.find(ctx, transcript, revision);
+        const found = await service.find(ctx, transcript, revision, {
+          organizer: async recording => services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(ctx, recording),
+          async check(summary) {
+            if ((await registry.check("minutes.summary.get", { summary }, ctx)).refusal) return false;
+            try { await service.get(ctx, summary); return true; }
+            catch (error) {
+              if (error instanceof WorkspaceError && ["not_found", "forbidden", "not_enabled"].includes(error.code)) return false;
+              throw error;
+            }
+          },
+        });
         if (found.summary) return { summary: found.summary };
         if (found.historical) return { canGenerate: false };
         const allowed = await registry.check("minutes.summary.generate", { transcript }, ctx);

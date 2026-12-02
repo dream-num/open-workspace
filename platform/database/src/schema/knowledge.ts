@@ -76,3 +76,11 @@ export const knowledgeGraphMigration: Migration = {
   id: 167, name: "knowledge graph: entities, relations and the sources each relation was taken from", sqlite: graph, postgres: graph,
 };
 export const knowledgeGraphTables = ["knowledge_entities", "knowledge_relations", "knowledge_provenance"] as const;
+
+const ontologyVersions = `CREATE TABLE knowledge_ontology_versions (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id), revision INTEGER NOT NULL, published INTEGER NOT NULL,
+  document TEXT NOT NULL, PRIMARY KEY(workspace_id,revision)
+);`;
+export const knowledgeOntologyMigration: Migration = {
+  id: 310, name: "organization ontology drafts and preserved published mappings", sqlite: ontologyVersions, postgres: ontologyVersions,
+};

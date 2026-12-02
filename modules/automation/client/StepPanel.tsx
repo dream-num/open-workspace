@@ -4,16 +4,20 @@ import { useId, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowStarter, FlowTask } from "@open-workspace/automation-contracts";
 import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePath, type Piece, type Reference } from "@open-workspace/automation-contracts/expression";
 import {
-  addPath, readFlow, removePath, replaceTask, setPathCondition, slotOf, taskAt, variablesAt, type FlowNode, type FunctionShape, type Slot, type Variable,
+  addPath, listFilterOf, readFlow, removePath, replaceTask, schemaOfValue, setPathCondition, slotOf, taskAt, variablesAt, withListFilter, type FlowNode, type FunctionShape, type ListFilter, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
-import { durationParts } from "@open-workspace/automation-contracts/durable";
+import { durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
+import { isSheetRangeEvent, sheetWatch, withSheetWatch, type SheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
+import { isContainer, isFolderItemEvent } from "@open-workspace/core/files";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
+import { withCalendarOffset, type CalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
-import { chatMessageCreated, chatStarter, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
+import { chatMessageCreated, chatStarter, isReactionEvent, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
-import { Popover } from "@open-workspace/client-core/shell";
+import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { ChatSendAction } from "./ChatSendAction";
@@ -245,13 +249,16 @@ type Operator = (typeof OPERATORS)[number];
 interface Condition { left?: Reference; operator: Operator; right: string }
 
 /** A condition the form can show: a variable, how it compares, and a value. */
-export function readCondition(when: string | undefined): Condition | undefined {
+export function readCondition(when: string | undefined, item = false): Condition | undefined {
   if (!when) return undefined;
   const body = isExpression(when) ? expressionBody(when) : when;
   const contains = /^\((.+) \| tostring \| contains\((".*")\)\)$/.exec(body);
   const empty = /^\((.+) == null or \1 == ""\)$/.exec(body);
-  const compare = /^(\$[^\s]+) (==|!=|>=|<=|>|<) (.+)$/.exec(body);
-  const left = (source: string) => { try { return pathOf(parse(source)); } catch { return undefined; } };
+  const compare = /^(.+?) (==|!=|>=|<=|>|<) (.+)$/.exec(body);
+  const left = (source: string) => {
+    if (item && source.startsWith(".")) source = "$item" + (source === "." ? "" : source.startsWith(".[") ? source.slice(1) : source);
+    try { return pathOf(parse(source)); } catch { return undefined; }
+  };
   if (contains) { const reference = left(contains[1]); return reference && { left: reference, operator: "contains", right: JSON.parse(contains[2]) as string }; }
   if (empty) { const reference = left(empty[1]); return reference && { left: reference, operator: "empty", right: "" }; }
   if (compare) {
@@ -264,10 +271,14 @@ export function readCondition(when: string | undefined): Condition | undefined {
   return undefined;
 }
 
-export function writeCondition({ left, operator, right }: Condition): string {
+export function writeCondition({ left, operator, right }: Condition, item = false, textValue = false): string {
   if (!left) return "${ true }";
-  const path = writePath(left);
-  const literal = right.trim() !== "" && Number.isFinite(Number(right)) ? String(Number(right)) : right === "true" || right === "false" ? right : JSON.stringify(right);
+  let path = writePath(left);
+  if (item) {
+    const fields = path.slice(left.variable.length + 1);
+    path = fields.startsWith(".") ? fields : "." + fields;
+  }
+  const literal = textValue ? JSON.stringify(right) : right.trim() !== "" && Number.isFinite(Number(right)) ? String(Number(right)) : right === "true" || right === "false" ? right : JSON.stringify(right);
   if (operator === "contains") return `\${ (${path} | tostring | contains(${JSON.stringify(right)})) }`;
   if (operator === "empty") return `\${ (${path} == null or ${path} == "") }`;
   return `\${ ${path} ${operator} ${literal} }`;
@@ -286,11 +297,44 @@ function ConditionEditor({ when, variables, onChange, label }: { when: string; v
   return <div className="fl-condition" role="group" aria-label={label}>
     {condition.left ? <Chip reference={condition.left} onRemove={() => set({ left: undefined })}/>
       : <VariablePicker variables={variables} onPick={(reference) => set({ left: reference })}/>}
-    <select aria-label={t("flows.panel.operator")} value={condition.operator} onChange={(event) => set({ operator: event.target.value as Operator })}>
-      {OPERATORS.map((operator) => <option key={operator} value={operator}>{t(`flows.operator.${operator === "==" ? "is" : operator === "!=" ? "isNot" : operator === ">" ? "more" : operator === ">=" ? "atLeast" : operator === "<" ? "less" : operator === "<=" ? "atMost" : operator}`)}</option>)}
-    </select>
+    <OperatorChoice value={condition.operator} onChange={(operator) => set({ operator })}/>
     {condition.operator !== "empty" && <input aria-label={t("flows.panel.compareWith")} value={condition.right} onChange={(event) => set({ right: event.target.value })}/>}
   </div>;
+}
+
+function OperatorChoice({ value, onChange }: { value: Operator; onChange(value: Operator): void }) {
+  const t = useT();
+  return <select aria-label={t("flows.panel.operator")} value={value} onChange={(event) => onChange(event.target.value as Operator)}>
+    {OPERATORS.map((operator) => <option key={operator} value={operator}>{t(`flows.operator.${operator === "==" ? "is" : operator === "!=" ? "isNot" : operator === ">" ? "more" : operator === ">=" ? "atLeast" : operator === "<" ? "less" : operator === "<=" ? "atMost" : operator}`)}</option>)}
+  </select>;
+}
+
+function FilterFields({ filter, variables, onChange, editable }: { filter: ListFilter; variables: Variable[]; onChange(value: ListFilter): void; editable: boolean }) {
+  const t = useT();
+  const id = useId();
+  const source = piecesOf(filter.list);
+  const reference = source?.length === 1 && typeof source[0] !== "string" ? source[0] : undefined;
+  const item = schemaOfValue(filter.list, variables)?.items as Schema | undefined;
+  const fields = (item?.properties ?? {}) as Record<string, Schema>;
+  const condition = readCondition(filter.when, true);
+  const field = String(condition?.left?.path[0] ?? "");
+  const change = (field: string, operator: Operator, right: string) => onChange({
+    ...filter, when: writeCondition({ left: { variable: "item", path: field ? [field] : [] }, operator, right }, true, (field ? fields[field] : item)?.type === "string"),
+  });
+  return <fieldset className="fl-panel-form" disabled={!editable}>
+    <div className="fl-field"><label>{t("flows.panel.filterList")}</label>
+      {reference ? <Chip reference={reference} onRemove={() => onChange({ ...filter, list: "${ [] }" })}/>
+        : <VariablePicker variables={variables.filter((entry) => entry.schema.type === "array" || !entry.schema.type)} onPick={(ref) => onChange({ ...filter, list: `\${ ${writePath(ref)} }` })}/>}
+    </div>
+    {condition && (!condition.left || (condition.left.variable === "item" && condition.left.path.length <= 1)) ? <>
+      <label className="fl-field">{t("flows.panel.filterField")}<input list={id} placeholder={t("flows.panel.wholeItem")} value={field} onChange={(event) => change(event.target.value, condition.operator, condition.right)}/></label>
+      <datalist id={id}>{Object.keys(fields).map((key) => <option key={key} value={key}/>)}</datalist>
+      <OperatorChoice value={condition.operator} onChange={(operator) => change(field, operator, condition.right)}/>
+      {condition.operator !== "empty" && <label className="fl-field">{t("flows.panel.compareWith")}<input value={condition.right} onChange={(event) => change(field, condition.operator, event.target.value)}/></label>}
+    </> : <PiecesInput label={t("flows.panel.filterField")} value={filter.when} variables={variables} onChange={(when) => {
+      if (isExpression(when)) onChange({ ...filter, when });
+    }}/>}
+  </fieldset>;
 }
 
 
@@ -299,6 +343,41 @@ type TableValue = { file?: string; sheet?: string; table?: string; name?: string
 /** A spreadsheet's id from what a person pastes: the id itself, or a link whose last part it is. */
 const fileIdOf = (given: string) => given.trim().split(/[/#?&=]/).filter(Boolean).pop() ?? "";
 
+function SpreadsheetChoice({ value, onOpen }: { value?: string; onOpen(file: string): void }) {
+  const t = useT(), id = useId();
+  const [file, setFile] = useState(value ?? "");
+  const open = () => onOpen(fileIdOf(file));
+  return <div className="fl-field">
+    <label htmlFor={id}>{t("flows.table.file")} *</label>
+    <p className="fl-field-hint">{t("flows.table.fileHint")}</p>
+    <div className="fl-pair">
+      <input id={id} value={file} onChange={(e) => setFile(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(); } }}/>
+      <button type="button" className="fl-text-button" onClick={open}>{t("flows.table.open")}</button>
+    </div>
+  </div>;
+}
+
+function SheetRangeFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
+  const t = useT();
+  const watch = sheetWatch(definition)!;
+  const type = definition.schedule!.on!.one!.with.type;
+  const ranges = useLoaded(() => watch.file ? api.tables(watch.file) : Promise.resolve(undefined), [watch.file]);
+  const change = (watch: SheetWatch) => onChange(withSheetWatch(definition, type, { ...watch, address: watch.name ? undefined : watch.address }));
+  return <div className="fl-object">
+    <SpreadsheetChoice value={watch.file} onOpen={(file) => change({ file, sheet: "" })}/>
+    {Boolean(ranges.error) && <p className="fl-field-problem">{t("flows.table.unreadable")}</p>}
+    <label className="fl-field">{t("flows.range.worksheet")}<select value={watch.sheet} disabled={!ranges.value} onChange={(e) => change({ file: watch.file, sheet: e.target.value })}>
+      <option value="">{t("flows.panel.choose")}</option>
+      {ranges.value?.sheets.map((sheet) => <option value={sheet.id} key={sheet.id}>{sheet.name}</option>)}
+    </select></label>
+    <label className="fl-field">{t("flows.range.watch")}<select disabled={!watch.sheet} value={watch.name ?? ""} onChange={(e) => change({ ...watch, name: e.target.value })}>
+      <option value="">{t("flows.range.fixed")}</option>
+      {ranges.value?.names.filter((name) => name.sheet === watch.sheet).map((name) => <option value={name.id} key={name.id}>{name.name} · {name.range}</option>)}
+    </select></label>
+    {!watch.name && <label className="fl-field">{t("flows.range.address")}<input disabled={!watch.sheet} value={watch.address ?? ""} onChange={(e) => change({ ...watch, address: e.target.value })}/></label>}
+  </div>;
+}
+
 /**
  * The spreadsheet and its table or named range (F4), chosen by name from what office.range.list answers as the person
  * choosing: a table is kept by the ids that stay through renames, never by its cells' addresses.
@@ -306,7 +385,6 @@ const fileIdOf = (given: string) => given.trim().split(/[/#?&=]/).filter(Boolean
 function TableChoice({ value, onChange, problem }: { value: TableValue; onChange(next: TableValue): void; problem?: FlowFinding }) {
   const t = useT();
   const id = useId();
-  const [file, setFile] = useState(value.file ?? "");
   const ranges = useLoaded(() => value.file ? api.tables(value.file) : Promise.resolve(undefined), [value.file]);
   const sheetName = (sheet: string | null) => ranges.value?.sheets.find((entry) => entry.id === sheet)?.name ?? "";
   const choices = [
@@ -315,15 +393,7 @@ function TableChoice({ value, onChange, problem }: { value: TableValue; onChange
   ];
   const chosen = value.table ? `table:${value.table}` : value.name ? `name:${value.name}` : "";
   return <>
-    <div className="fl-field">
-      <label htmlFor={`${id}-file`}>{t("flows.table.file")} *</label>
-      <p className="fl-field-hint">{t("flows.table.fileHint")}</p>
-      <div className="fl-pair">
-        <input id={`${id}-file`} value={file} onChange={(event) => setFile(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onChange({ file: fileIdOf(file) || undefined }); } }}/>
-        <button type="button" className="fl-text-button" onClick={() => onChange({ file: fileIdOf(file) || undefined })}>{t("flows.table.open")}</button>
-      </div>
-    </div>
+    <SpreadsheetChoice value={value.file} onOpen={(file) => onChange({ file: file || undefined })}/>
     <div className={`fl-field ${problem ? "invalid" : ""}`}>
       <label htmlFor={`${id}-table`}>{t("flows.table.table")} *</label>
       <select id={`${id}-table`} value={chosen} disabled={!value.file || !ranges.value} onChange={(event) => {
@@ -437,6 +507,7 @@ export function StepPanel(props: PanelProps) {
     const input = ((node.task as { with?: Record<string, unknown> }).with ?? {});
     const properties = ((fn?.input.properties ?? {}) as Record<string, Schema>);
     const required = (fn?.input.required ?? []) as string[];
+    const until = node.function.split(":")[0] === waitUntilStep.id;
     const outside = connectionStepIds.includes(node.function.split(":")[0]);
     const finds = node.function.split(":")[0] === tableSteps.find.id;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
@@ -461,7 +532,16 @@ export function StepPanel(props: PanelProps) {
           const { file: _file, sheet: _sheet, table: _table, name: _name, ...rest } = input;
           change({ ...rest, ...next });
         }}/>}
-        {!chatSend && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {until && <div className="fl-field">
+          <label htmlFor="fl-until">{t("flows.panel.waitUntil")}</label>
+          {isExpression(input.at) ? <PiecesInput label={t("flows.panel.waitUntil")} value={input.at} variables={variables} onChange={(at) => change({ at })}/>
+            : <><input id="fl-until" type="datetime-local" step="0.001" value={typeof input.at === "string" ? input.at.replace(/Z$/, "") : ""} onChange={(event) => {
+              const value = event.currentTarget.value;
+              change(value ? { at: `${value.length === 16 ? `${value}:00` : value}Z` } : {});
+            }}/><VariablePicker variables={variables} schema={properties.at} onPick={(reference) => change({ at: `\${ ${writePath(reference)} }` })}/></>}
+          {problemAt(`${node.pointer}/with/at`) && <p className="fl-field-problem">{problemAt(`${node.pointer}/with/at`)?.message}</p>}
+        </div>}
+        {!chatSend && !until && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
         {asks && <JsonField name={t("flows.agentStep.output")} hint={t("flows.agentStep.outputHint")} value={input.output}
@@ -513,6 +593,11 @@ export function StepPanel(props: PanelProps) {
     </div>;
   }
   if (node.kind === "set") {
+    const filter = listFilterOf(node.task);
+    if (filter) return <div className="fl-panel-form">
+      <div className="fl-panel-head"><h2>{t("flows.step.filter")}</h2>{actions}</div>
+      <FilterFields filter={filter} editable={editable} variables={variables} onChange={(value) => replace(withListFilter(node.task, value))}/>
+    </div>;
     return <div className="fl-panel-form">
       <div className="fl-panel-head"><h2>{t("flows.step.set")}</h2>{actions}</div>
       <ObjectField name={node.name} schema={{ type: "object", additionalProperties: {} }} value={(node.task as { set: Record<string, unknown> }).set} variables={variables}
@@ -693,6 +778,69 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
   </>;
 }
 
+function ReactionStarterFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
+  const t = useT();
+  const rooms = useLoaded(api.chatRooms, []);
+  const filter = definition.schedule!.on!.one!.with;
+  const data = (filter.data ?? {}) as Record<string, string>;
+  function change(field: string, value: string) {
+    const next = { ...data };
+    if (value) next[field] = value; else delete next[field];
+    onChange({ ...definition, schedule: { on: { one: { with: { ...filter, data: next } } } } });
+  }
+  return <div className="fl-object">
+    <label className="fl-field">{t("flows.reaction.emoji")}<input value={data.emoji ?? ""} onChange={e => change("emoji", e.target.value)}/></label>
+    <label className="fl-field">{t("flows.reaction.conversation")}<select value={data.conversation ?? ""} onChange={e => change("conversation", e.target.value)}>
+      <option value="">{t("flows.reaction.allRooms")}</option>
+      {rooms.value?.filter(room => !room.encrypted).map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+    </select></label>
+  </div>;
+}
+
+function FolderStarterField({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
+  const t = useT();
+  const folders = useLoaded(api.folders, []);
+  const filter = definition.schedule!.on!.one!.with;
+  const value = filter.subject ?? (filter.data as { folder?: string } | undefined)?.folder;
+  return <label className="fl-field">{t("flows.folder.container")}<select value={typeof value === "string" ? value : ""}
+    onChange={event => onChange({ ...definition, schedule: { on: { one: { with: { type: filter.type, subject: event.target.value } } } } })}>
+    <option value="">{t("flows.panel.choose")}</option>
+    {folders.value?.filter(file => isContainer(file.kind)).map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+  </select></label>;
+}
+
+function CalendarOffsetFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
+  const t = useT();
+  const calendars = useLoaded(api.calendars, []);
+  const value: CalendarOffset = { calendar: "", anchor: "start", minutes: -15, ...(definition.document.metadata?.calendarOffset as Partial<CalendarOffset> | undefined) };
+  const storedSubject = definition.schedule?.on?.one?.with.subject;
+  const subject = storedSubject === undefined ? undefined : String(storedSubject);
+  const change = (fields: Partial<CalendarOffset>) => onChange(withCalendarOffset(definition, { ...value, ...fields }, subject));
+  return <div className="fl-object">
+    <label className="fl-field">{t("flows.offset.calendar")}<select value={value.calendar} onChange={(event) => change({ calendar: event.target.value })}>
+      <option value="">{t("flows.panel.choose")}</option>
+      {calendars.value?.filter(calendar => calendar.access !== "freeBusy").map(calendar => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
+    </select></label>
+    {Boolean(calendars.error) && <p className="fl-field-problem" role="note">{errorText(calendars.error)}</p>}
+    <label className="fl-field">{t("flows.offset.scope")}<select value={subject === undefined ? "all" : "one"}
+      onChange={(event) => onChange(withCalendarOffset(definition, value, event.target.value === "all" ? undefined : ""))}>
+      <option value="all">{t("flows.offset.all")}</option><option value="one">{t("flows.offset.one")}</option>
+    </select></label>
+    {subject !== undefined && <label className="fl-field">{t("flows.offset.event")}<input value={subject}
+      onChange={(event) => onChange(withCalendarOffset(definition, value, event.target.value.trim()))}/></label>}
+    <label className="fl-field">{t("flows.offset.anchor")}<select value={value.anchor} onChange={(event) => change({ anchor: event.target.value as CalendarOffset["anchor"] })}>
+      <option value="start">{t("flows.offset.start")}</option><option value="end">{t("flows.offset.end")}</option>
+    </select></label>
+    <label className="fl-field">{t("flows.offset.direction")}<select value={value.minutes <= 0 ? "before" : "after"} onChange={(event) => change({ minutes: (event.target.value === "before" ? -1 : 1) * (Math.abs(value.minutes) || 1) })}>
+      <option value="before">{t("flows.offset.before")}</option><option value="after">{t("flows.offset.after")}</option>
+    </select></label>
+    <label className="fl-field">{t("flows.offset.minutes")}<input type="number" min={0} step={1} value={Math.abs(value.minutes)} onChange={(event) => {
+      const minutes = Number(event.target.value);
+      if (Number.isSafeInteger(minutes) && minutes >= 0) change({ minutes: (value.minutes > 0 ? 1 : -1) * minutes });
+    }}/></label>
+  </div>;
+}
+
 function MentionStarterFields({ definition, onChange }: Pick<PanelProps, "definition" | "onChange">) {
   const t = useT(), id = useId();
   const sources = useLoaded(api.mentionSources, []);
@@ -740,7 +888,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
         <select id="fl-starter" value={type ?? ""} onChange={(event) => {
           const next = { ...definition };
           // Only the agent starter keeps a condition beside the events it watches.
-          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
+          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
           next.document = { ...definition.document, metadata };
           if (event.target.value === JUDGED) {
             next.schedule = { on: { any: [] } };
@@ -771,7 +919,11 @@ function StarterPanel({ definition, starters, editable, onChange, findings }: Pa
       </div>}
       {type === chatMessageCreated && <ChatStarterFields definition={definition} onChange={onChange}/>}
       {type === ownMentionReceived && <MentionStarterFields definition={definition} onChange={onChange}/>}
-      {starter && type !== TABLE_RECORD_ADDED && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
+      {isReactionEvent(type) && <ReactionStarterFields definition={definition} onChange={onChange}/>}
+      {isFolderItemEvent(type) && <FolderStarterField definition={definition} onChange={onChange}/>}
+      {isSheetRangeEvent(type) && <SheetRangeFields definition={definition} onChange={onChange}/>}
+      {type === calendarOccurrenceDue.type && <CalendarOffsetFields definition={definition} onChange={onChange}/>}
+      {starter && type !== TABLE_RECORD_ADDED && !isReactionEvent(type) && !isFolderItemEvent(type) && !isSheetRangeEvent(type) && type !== calendarOccurrenceDue.type && type !== chatMessageCreated && type !== ownMentionReceived && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.panel.filterLead")}</p>
         {Object.entries(((starter.data as Schema).properties ?? {}) as Record<string, Schema>).filter(([, schema]) => ["string", "number", "boolean"].some((kind) => typesOf(schema).includes(kind))).map(([field]) => {
           const data = (filter?.data ?? {}) as Record<string, unknown>;

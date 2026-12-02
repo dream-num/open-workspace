@@ -262,6 +262,9 @@ async function seeded() {
     facts: [{ id: "wrote", type: "authorOf", module: "files", origin: "module", from: { id: "ada", type: "Person", principal: "u-ada" }, to: { id: "budget", type: "Document", resource } }],
   });
   await knowledge.setEnabled({ workspace: "default", module: "mail" }, false);
+  const report = { id: "org.report", kind: "type" as const, source: "Document", description: "A team report" };
+  await knowledge.writeMappings("default", 0, [report], true, async () => {});
+  await knowledge.writeMappings("default", 1, [{ ...report, description: "A revised team report" }], false, async () => {});
   // Something Ada was told, what she chose for one app, her phone, and that it was sent there.
   const notifications = sqliteNotifications(database);
   await notifications.add({
@@ -335,6 +338,7 @@ function expectedTables() {
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
+    { table: "knowledge_ontology_versions", rows: 2 },
     { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
@@ -427,6 +431,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual((await knowledge.search({ workspace: "default", words: ["budget"], place, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.deepEqual((await knowledge.search({ workspace: "default", words: [], vector: { model: "small", connection: "c1", values: [1, 0] }, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.equal(await knowledge.enabled("default", "mail", []), false);
+  assert.deepEqual(await knowledge.mappingState("default"), await sqliteKnowledge(source).mappingState("default"));
+  assert.deepEqual(await knowledge.publishedMappings("default", 1), await sqliteKnowledge(source).publishedMappings("default", 1));
   assert.deepEqual(await knowledge.relationsOf("default", ["budget"], { limit: 5 }), await sqliteKnowledge(source).relationsOf("default", ["budget"], { limit: 5 }));
   assert.deepEqual((await knowledge.relationsOf("default", ["ada"], { limit: 5 })).map(relation => [relation.type, relation.to, relation.sources[0].resource.id]), [["authorOf", "budget", "sheet"]]);
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));

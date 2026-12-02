@@ -46,7 +46,7 @@ export interface TodoSource {
   type: string;
   id: string;
   /** The place in it: the action item of minutes, a message; `at` is a moment of a recording, in milliseconds. */
-  anchor?: { kind: string; id: string; at?: number };
+  anchor?: { kind: string; id: string; at?: number; thread?: string };
 }
 
 /** Who made a to-do: a person, a person's Workspace Agent, or an app working for a person (CAL-002). */

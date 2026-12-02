@@ -1,3 +1,4 @@
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
@@ -152,7 +153,7 @@ export function agentStarterFindings(definition: FlowDocument, events: EventDefi
     const at = Array.isArray((schedule?.on as { any?: unknown } | undefined)?.any) ? `/schedule/on/any/${index}/with` : "/schedule/on/one/with";
     const type = filter.type;
     if (typeof type !== "string") { error("agent_watch_event", "A watched change names no event.", "Choose the event the agent looks at.", at); continue; }
-    if (personalMentionEvent(type) || !events.some((event) => event.type === type)) error("starter_unknown", `${type} is not an event of this workspace.`, "Choose another event: the list shows every event the installed modules publish.", at);
+    if (type === calendarOccurrenceDue.type || personalMentionEvent(type) || !events.some((event) => event.type === type)) error("starter_unknown", `${type} is not an event of this workspace.`, "Choose another event: the list shows every event the installed modules publish.", at);
     else if (blocked.has(type.split(".")[0])) error("starter_blocked", `Your organization keeps ${type.split(".")[0]} from flows.`, "Choose another event, or ask an administrator.", at);
   }
   return findings;
@@ -336,6 +337,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
       if (!node.event) error("listen_event", `${node.name} does not say which event it waits for.`, "Choose the event to wait for.", `${node.pointer}/listen/to/one/with/type`);
       else if (!declared) error("listen_unknown", `${node.event} is not an event of this workspace.`, "Choose an event an installed module publishes.", `${node.pointer}/listen/to/one/with/type`);
       else if (blocked.has(node.event.split(".")[0])) error("listen_blocked", `Your organization keeps ${node.event.split(".")[0]} from flows.`, "Choose another event, or ask an administrator.", `${node.pointer}/listen/to/one/with/type`);
+      if (filter?.type === calendarOccurrenceDue.type) error("listen_calendar", "Each Calendar deadline belongs to its enabled subscription.", "Choose Calendar occurrence as the starter and set its offset.", node.pointer);
       if (personalMentionEvent(filter?.type)) error("listen_private", "A linked mention requires its named personal starter.", "Select a linked app conversation as the starter.", node.pointer);
       const other = Object.keys((node.task as { listen?: { to?: object } }).listen?.to ?? {}).filter((key) => key !== "one");
       if (other.length) error("listen_shape", `${node.name} waits for ${other.join(", ")}; a flow waits for one event at a time.`, "Wait for one event with listen.to.one.", `${node.pointer}/listen/to`);

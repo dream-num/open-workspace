@@ -20,6 +20,8 @@ import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
 import { Followup } from "./Followup";
+import { HighlightCard } from "./ChatHighlights";
+import { MeetingPreview } from "./MeetingPreview";
 import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { TimeNote } from "./TimeNote";
@@ -177,6 +179,7 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
         : dismissed ? null : <div key={part.message + index} className="cp-text">{passage || title || box || summary ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown>}</div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
+    {run.flowDraft && <a href={`#/flows/f/${encodeURIComponent(run.flowDraft)}`}>{t("copilot.flow.previewDraft")}</a>}
     {turn.proofreading && run.state === "done" && !run.answer && <p role="status">{t("copilot.doc.noCorrections")}</p>}
     {run.state === "done" && run.answer.trim() && (passage || title || summary || (box && run.context?.slideParagraphs)) && !target && applied !== "done" && !dismissed && <>
       <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(summary ? "copilot.doc.acceptSummary" : box ? "copilot.slide.applyText" : title ? "copilot.slide.applyTitle" : turn.proofreading ? "copilot.doc.applyCorrections" : "copilot.doc.applyPassage")}</button>
@@ -238,7 +241,7 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   return ["whatCanYouDo", "recentFiles", "newSheet"];
 }
 
-interface PrivateThread { store: typeof conversationStore; notices: AgentNotice[]; recorder: ReactNode }
+interface PrivateThread { store: typeof conversationStore; notices: AgentNotice[]; refresh(): Promise<void>; recorder: ReactNode }
 
 export function Conversation({ wide = false, onAgent, setupStore, privateThread }: {
   wide?: boolean; onAgent?: () => void; setupStore?: typeof conversationStore; privateThread?: PrivateThread;
@@ -369,9 +372,12 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
       <p><UserText>{notice.title}</UserText></p>
       {notice.todo && <a href={`#/calendar/tasks/item/${encodeURIComponent(notice.todo.id)}`}><UserText>{notice.todo.title}</UserText></a>}
       {notice.report && <a href={`#/file/${encodeURIComponent(notice.report.id)}`}><UserText>{notice.report.name}</UserText></a>}
+      {notice.highlight && <HighlightCard key={notice.highlightRevision} id={notice.id} items={notice.highlight} revision={notice.highlightRevision} outputs={notice.highlightOutputs} refresh={privateThread.refresh}/>}
       {notice.followup && <Followup key={`${notice.id}-${notice.followup.recipients.join(",")}`} notice={notice.id} mail={notice.followup}/>}
+      {notice.preparation && <MeetingPreview preview={notice.preparation}/>}
       {notice.minutes && <>
         {notice.minutes.points.length > 0 && <ul>{notice.minutes.points.map((point, index) => <li key={index}><UserText>{point}</UserText></li>)}</ul>}
+        {notice.minutes.todos?.map(todo => <a key={todo.id} href={`#/calendar/tasks/item/${encodeURIComponent(todo.id)}`}><UserText>{todo.title}</UserText></a>)}
         <a href={`#/file/${encodeURIComponent(notice.minutes.recording)}`}>{t("copilot.private.meetingRecord")}</a>
       </>}
       {notice.request && <a href={requestPage(notice.request)}>{t("copilot.work.openRequest")}</a>}

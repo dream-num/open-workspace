@@ -4,6 +4,41 @@ import { SERVER, startEmpty } from "./support/workspace";
 
 test.beforeEach(startEmpty);
 
+test("Admin previews, publishes and restores an organization ontology mapping", async ({ page }) => {
+  await page.goto("/#/admin/knowledge");
+  const editor = page.getByRole("region", { name: "Organization ontology mappings" });
+  const catalog = page.getByRole("region", { name: "Knowledge ontology" });
+  const terms = catalog.getByLabel("Entity type or relation");
+  await editor.getByRole("button", { name: "Add entity type" }).click();
+  await editor.getByLabel("Organization term").fill("org.Report");
+  await editor.getByLabel("Source term").selectOption("Document");
+  await editor.getByLabel("Meaning").fill("A reviewed report.");
+  await editor.getByRole("button", { name: "Map a field" }).click();
+  await editor.getByLabel("Field name").fill("subject");
+  await editor.getByRole("button", { name: "Save mapping draft" }).click();
+  await expect(editor.getByText("Draft revision 1, published version 0")).toBeVisible();
+  await expect(terms.locator('option[value="org.Report"]')).toHaveCount(0);
+  await editor.getByRole("button", { name: "Preview changes" }).click();
+  await expect(editor.getByText("Added terms: org.Report")).toBeVisible();
+  await editor.getByRole("button", { name: "Publish this draft" }).click();
+  await expect(editor.getByText("Draft revision 2, published version 2")).toBeVisible();
+  await terms.selectOption("org.Report");
+  await expect(catalog.getByText("A reviewed report.")).toBeVisible();
+  await editor.getByLabel("Meaning").fill("A revised report.");
+  await editor.getByRole("button", { name: "Save mapping draft" }).click();
+  await editor.getByRole("button", { name: "Preview changes" }).click();
+  await editor.getByRole("button", { name: "Publish this draft" }).click();
+  await editor.getByLabel("Published versions").selectOption("2");
+  await expect(catalog.getByText("A revised report.")).toBeVisible();
+  await editor.getByRole("button", { name: "Preview rollback" }).click();
+  await expect(editor.getByText("Changed terms: org.Report")).toBeVisible();
+  await editor.getByRole("button", { name: "Restore as a new version" }).click();
+  await expect(editor.getByText("Draft revision 5, published version 5")).toBeVisible();
+  await expect(catalog.getByText("A reviewed report.")).toBeVisible();
+  await page.reload();
+  await expect(editor.getByLabel("Meaning")).toHaveValue("A reviewed report.");
+});
+
 test("Admin controls indexing for a Drive folder and the organization without opening its content", async ({ page, request }) => {
   const api = async (id: string, input: object) => {
     const response = await request.post(SERVER + "/workspace-api/capabilities/" + id, { data: input });
@@ -65,6 +100,12 @@ test("KAT-05: an administrator turns off indexing of a space in Admin, and its m
     // The administrator is not in the space: Admin names it and switches it, and never finds its messages.
     expect(await found(hedy)).toBe(0);
     await visit(hedy, "#/admin/knowledge");
+    const ontology = hedy.getByRole("region", { name: "Knowledge ontology" });
+    await ontology.getByLabel("Entity type or relation").selectOption("authorOf");
+    await expect(ontology.getByText(/Source events:/)).toContainText("chat.message.created");
+    await ontology.getByLabel("Search your accessible examples").fill(word);
+    await ontology.getByRole("button", { name: "Find examples" }).click();
+    await expect(ontology.getByRole("status")).toHaveText("No accessible examples match this search.");
     const controls = hedy.getByRole("region", { name: "Content indexing", exact: true });
     await controls.getByLabel("Content source").selectOption({ label: "Chat" });
     await expect(controls.getByRole("checkbox", { name: "Index content from Chat" })).toBeChecked();
@@ -80,6 +121,21 @@ test("KAT-05: an administrator turns off indexing of a space in Admin, and its m
     expect(await hedy.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await scope.check();
     await expect.poll(() => found(), { timeout: 30_000 }).toBe(1);
+    const hedyId: string = (await (await hedy.request.get(api("session"))).json()).principal.user.id;
+    await call(ada, "chat.member.add", { conversation: room.id, people: [hedyId] });
+    const shared = `Newexample${stamp}`;
+    await call(ada, "chat.message.send", { conversation: room.id, text: shared });
+    await expect.poll(async () => (await call<{ entities: unknown[] }>(hedy, "knowledge.entity.search", { query: shared })).entities.length,
+      { timeout: 30_000 }).toBe(1);
+    await ontology.getByLabel("Search your accessible examples").fill(shared);
+    const find = ontology.getByRole("button", { name: "Find examples" });
+    await find.click();
+    await ontology.getByRole("combobox", { name: "Example", exact: true }).selectOption({ index: 1 });
+    await expect(ontology.getByText(/→ authorOf →/)).toBeVisible();
+    await call(ada, "chat.member.remove", { conversation: room.id, user: hedyId });
+    await find.click();
+    await expect(ontology.getByRole("status")).toHaveText("No accessible examples match this search.");
+    await expect(ontology.getByText(/→ authorOf →/)).toHaveCount(0);
   } finally {
     await closeAccounts(accounts);
   }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { FlowRunView } from "@open-workspace/automation-server/flows";
+import { flowDslVersion, type FlowRunView } from "@open-workspace/automation-server/flows";
 import type { NotificationView } from "@open-workspace/core/notification";
 import { authorizationDetailType } from "@open-workspace/core/grant";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -27,7 +27,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
     return module.start(...args);
   } });
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "600000",
-    WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,rtc,meet,recording,transcription,models,minutes,todos,calendar,automation,copilot,notifications,mail",
+    WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,exchange,office,rtc,meet,recording,transcription,models,minutes,todos,calendar,automation,copilot,notifications,mail,sites",
+    WORKSPACE_SITES_ORIGIN: "http://sites.localhost:4998",
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }, modules).finally(() => { if (pg) t.after(() => pg.stop()); });
   const ada = await app.person("ada", "owner", "default", 600_000), bob = await app.person("bob", "member", "default", 600_000), grace = await app.person("grace", "member", "default", 600_000);
@@ -123,6 +124,52 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   assert.match(reviewedLink, /\?review=[a-f0-9]{64}$/);
   await ok("todos.item.complete", item, bob);
   assert.equal((await read()).state, "done");
+
+  // Bob's secretary updates the budget in a worktree. The Site reads his accepted report only after he merges.
+  const budget = (await ok("office.document.create", { kind: "sheet", name: "Weekly budget", rows: [["Approved total"], [100]] }, bob)).id;
+  const target = await ok("office.range.name", { id: budget, range: "A2", name: "ApprovedTotal" }, bob);
+  const site = (await ok("sites.project.create", { name: "Weekly report" }, bob)).id;
+  const reportFlow = await ok("automation.flow.create", { definition: {
+    document: { dsl: flowDslVersion, namespace: "default", name: "weekly-report-site", version: "1.0.0",
+      title: "Prepare the weekly report site", metadata: { sheetRange: { name: target.name.id } } },
+    schedule: { on: { one: { with: { type: "office.sheet.range.changed", subject: budget, data: { sheetId: target.sheet.id } } } } },
+    do: [
+      { report: { call: "office.doc.read:1@default", with: { id: file.id, expectedDigest: reviewedLink.split("?review=")[1] },
+        export: { as: "${ $context + { report: . } }" } } },
+      { draft: { call: "sites.draft.update:1@default", with: { site, baseVersion: 1, put: [
+        { path: "index.html", content: '<h1>Weekly report</h1><a href="report.txt">Read the accepted report</a>' },
+        { path: "report.txt", content: "${ $context.report }" },
+      ] } } },
+    ],
+  } }, bob);
+  await ok("automation.flow.turnon", { id: reportFlow.id, revision: reportFlow.draftRevision }, bob);
+  await ok("admin.setting.change", { key: "features.worktree.enabled", value: true, expectedVersion: 0 });
+  await ok("office.review.update", { id: budget, expectedVersion: 0, enabled: true }, bob);
+  const editor = await app.app("Weekly budget editor", bob);
+  async function editBudget(name: string, input: object) {
+    const result = (await app.mcp("tools/call", { name, arguments: { id: budget, ...input } }, editor.headers)).body.result;
+    assert.ok(!result.isError, JSON.stringify(result.content));
+  }
+  await editBudget("office_sheet_write", { cell: "A2", rows: [[120]] });
+  const [worktree] = await ok("office.worktree.list", { id: budget }, bob);
+  await editBudget("office_worktree_submit", { worktree: worktree.id });
+  const runs = () => ok("automation.run.list", { flow: reportFlow.id, format: "document" }, bob);
+  await until(async () => {
+    const updates = await ok("admin.event.list", { type: "office.worktree.updated" });
+    assert.ok(updates.some((event: { data: { id: string; file: string } }) => event.data.id === worktree.id && event.data.file === budget));
+  });
+  await tick(); await tasks.idle();
+  assert.deepEqual(await runs(), []);
+  assert.equal((await ok("sites.project.get", { site }, bob)).version, 1);
+  await ok("office.worktree.merge", { id: budget, worktree: worktree.id }, bob);
+  await until(async () => assert.deepEqual((await runs()).map((run: FlowRunView) => run.state), ["done"]));
+  const staged = await ok("sites.project.get", { site }, bob);
+  assert.deepEqual([staged.version, staged.published], [2, null]);
+  assert.equal((await ok("sites.file.read", { site, version: 2, path: "report.txt" }, bob)).content.trim(), acceptedText.trim());
+  const { publication } = await ok("sites.preview.create", { site, version: 2, publication: true }, bob);
+  assert.deepEqual(publication.audience, [{ kind: "user", id: "bob" }]);
+  const released = await ok("sites.release.publish", { site, version: 2, review: publication.token }, bob);
+  assert.deepEqual([released.release.number, released.release.version], [1, 2]);
 
   await tasks.stop();
   await tick(); await tasks.idle();

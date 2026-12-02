@@ -61,4 +61,28 @@ copilotScenario("WAT-07 links a sourced private brief only from its attendee's o
     assert.ok(current && current !== file!);
     assert.ok((await call(ada, "drive.file.read", { id: current })).includes(encodeURIComponent(moved.start)));
   }, { timeout: 20000 });
+
+  await call(ada, "copilot.meetingprep.format", { lightweight: true, expectedVersion: 0 });
+  await call(bob, "drive.access.grant", { id: hidden.id, subject: { kind: "user", id: "ada" }, role: "viewer" });
+  const before = (await api.database.files.list("default", "ada")).length;
+  const shortMeeting = await call(bob, "calendar.event.create", { title: "Acme", time: { kind: "instant", start, end }, attendees: ["ada"], attachments: [{ type: "drive.file", id: hidden.id }] });
+  const shortOccurrence = (await call(ada, "calendar.event.list", { from: start, to: end })).occurrences.find((item: { event: string }) => item.event === shortMeeting.id);
+  const shortSlot = { event: shortMeeting.id, start: shortOccurrence.start, recurrenceId: shortOccurrence.recurrenceId };
+  const preview = async () => (await call(ada, "copilot.agent.conversation.get")).notices.find((notice: { preparation?: { event: string } }) => notice.preparation?.event === shortSlot.event)?.preparation;
+  await t.waitFor(async () => assert.equal((await preview())?.points.length, 3), { timeout: 20000 });
+  assert.deepEqual((await preview()).points.map((point: { text: string }) => point.text), ["Acme", "Acme estimate for Ada", "Private Acme budget"]);
+  assert.equal((await api.database.files.list("default", "ada")).length, before, "a preview creates no personal file");
+  assert.deepEqual(await call(bob, "copilot.meetingprep.get", shortSlot), {});
+  assert.notEqual((await api.capability("copilot.meetingprep.expand", shortSlot, bob)).status, 200);
+  await call(bob, "drive.access.revoke", { id: hidden.id, subject: { kind: "user", id: "ada" } });
+  assert.deepEqual((await preview()).points.map((point: { text: string }) => point.text), ["Acme", "Acme estimate for Ada"]);
+  const expanded = await call(ada, "copilot.meetingprep.expand", shortSlot);
+  assert.equal((await call(ada, "copilot.meetingprep.expand", shortSlot)).file, expanded.file);
+  assert.equal((await preview()).file, expanded.file);
+  const contents = await call(ada, "drive.file.read", { id: expanded.file });
+  assert.ok(contents.includes("Acme estimate for Ada"));
+  assert.ok(!contents.includes("Private Acme budget"));
+  await call(bob, "calendar.event.delete", { event: shortSlot.event, expectedVersion: shortMeeting.version });
+  assert.deepEqual(await call(ada, "copilot.meetingprep.get", shortSlot), {});
+  assert.equal(await preview(), undefined);
 });

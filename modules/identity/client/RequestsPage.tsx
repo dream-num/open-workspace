@@ -8,8 +8,8 @@ import { UserText } from "@open-workspace/client-core/text";
 import { requestEvents, requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Layers, MessageSquareText, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
-import { personalReplyPreview } from "./RequestReply.tsx";
-import { FactList, RequestPreview } from "./RequestPreview";
+import { meetingHighlightsPreview, personalReplyPreview } from "./RequestReply.tsx";
+import { calendarAction, FactList, RequestPreview } from "./RequestPreview";
 import "./requests.css";
 
 /*
@@ -33,6 +33,8 @@ function deciderText(decider: RequestDecider, t: Translate) {
 
 function titleOf(request: WorkspaceRequest, t: Translate) {
   const who = request.app?.name ?? request.asker.name;
+  const action = calendarAction(request);
+  if (action) return t("identity.request.calendar.title", { who, action });
   if (request.kind === "confirmation" && request.capability === "mail.message.send") return t("identity.request.mail.title", { who });
   if (request.kind === "access") return t("identity.request.title.access", { who: request.asker.name, access: accessOf(request.action), named: request.resource?.name ? "yes" : "no", name: request.resource?.name ?? "" });
   return t(`identity.request.title.${request.kind}`, { who });
@@ -42,6 +44,8 @@ function titleOf(request: WorkspaceRequest, t: Translate) {
 function approveText(request: WorkspaceRequest, t: Translate) {
   if (request.kind === "access") return t("identity.request.approve.access", { who: request.asker.name, access: accessOf(request.action) });
   if (request.kind === "plan") return t("identity.request.approve.plan", { count: request.plan?.acts.length ?? 0 });
+  const action = calendarAction(request);
+  if (action) return t("identity.request.calendar.approve", { action });
   const recipients = request.shown?.recipients ?? request.shown?.guests ?? [];
   if (request.capability === "mail.message.send" && recipients.length) return t("identity.request.approve.mail", { count: recipients.length, recipient: recipients[0] });
   return recipients.length ? t("identity.request.approve.once.to", { recipients: recipients.join(", "), count: recipients.length }) : t("identity.request.approve.once");
@@ -58,6 +62,7 @@ function RequestDetails({ request }: { request: WorkspaceRequest }) {
     rows.push([t("identity.request.fact.until"), <time dateTime={new Date(request.expiresAt).toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(request.expiresAt)}</time>]);
   }
   if (request.decidedBy) rows.push([t("identity.request.fact.decidedBy"), <UserText>{request.decidedBy.name}</UserText>]);
+  if (request.systemMessage === "organizationReview") rows.push([t("identity.request.fact.review"), t("identity.request.organizationReview")]);
   if (request.rule) rows.push([t("identity.request.fact.rule"), <UserText>{t("identity.request.fact.ruleLevel", { rule: request.rule.key, level: request.rule.level })}</UserText>]);
   return rows.length > 0 && <details className="rq-details"><summary><ShieldCheck size={18}/>{t("identity.request.details")}<ChevronDown size={18}/></summary><FactList rows={rows}/></details>;
 }
@@ -147,7 +152,8 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
 
   const reviewingMail = request?.mayDecide && request.kind === "confirmation" && request.capability === "mail.message.send";
   const mail = reviewingMail ? request.input : undefined;
-  const missingReply = !!request && personalReplyPreview(request) === null;
+  const calendar = request && calendarAction(request);
+  const missingReply = !!request && (personalReplyPreview(request) === null || meetingHighlightsPreview(request) === null);
   return <main className="rq-page"><div className="rq-column">
     <a className="rq-back" href="#/requests"><ArrowLeft size={18}/>{t("identity.request.all")}</a>
     <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>
@@ -160,7 +166,7 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
       </div>
       {request.mayDecide && <section className="rq-decision" aria-label={t("identity.request.decision")}>
         <h2>{t("identity.request.decision")}</h2>
-        <p>{t(mail ? "identity.request.effect.mail" : `identity.request.effect.${request.kind}`)}</p>
+        <p>{calendar ? t("identity.request.calendar.effect", { action: calendar }) : t(mail ? "identity.request.effect.mail" : `identity.request.effect.${request.kind}`)}</p>
         <div className="rq-controls">{!missingReply && <details className="rq-reason">
           <summary><MessageSquareText size={17}/>{t("identity.request.addReason")}</summary>
           <input aria-label={t("identity.request.reason")} value={reason} disabled={busy} maxLength={1000} autoComplete="off" onChange={event => setReason(event.target.value)}/>
@@ -180,13 +186,14 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
 
 function All() {
   const t = useT();
-  const [lists, setLists] = useState<{ decide: WorkspaceRequest[]; asked: WorkspaceRequest[] }>();
+  const [lists, setLists] = useState<{ decide: WorkspaceRequest[]; asked: WorkspaceRequest[]; decided: WorkspaceRequest[] }>();
   const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
-    Promise.all([callCapability<WorkspaceRequest[]>(ops.list.id, { role: "decider" }), callCapability<WorkspaceRequest[]>(ops.list.id, { role: "asker", limit: 50 })])
-      .then(([decide, asked]) => setLists({ decide, asked }), () => setFailed(true));
+    Promise.all((["decider", "asker", "decided"] as const).map(role => callCapability<WorkspaceRequest[]>(ops.list.id, { role, limit: 50 })))
+      .then(([decide, asked, decided]) => { setFailed(false); setLists({ decide, asked, decided }); }, () => setFailed(true));
   }, []);
   useEffect(load, [load]);
+  useLiveEvents([...requestEvents.map(event => event.type), "automation.flow.taskownerchanged"], load, load);
   const group = (requests: WorkspaceRequest[], heading: string, empty: string) => <section className="rq-group rq-paper">
     <h2>{heading}</h2>
     {requests.length ? <ul aria-label={heading}>{requests.map(item => <li key={item.id}>
@@ -203,6 +210,7 @@ function All() {
     {failed ? <p className="rq-alert" role="alert">{t("identity.request.loadFailed")}</p> : !lists ? <p role="status">{t("identity.request.loading")}</p> : <>
       {group(lists.decide, t("identity.request.toDecide"), t("identity.request.noneToDecide"))}
       {group(lists.asked, t("identity.request.asked"), t("identity.request.noneAsked"))}
+      {group(lists.decided, t("identity.request.decided"), t("identity.request.noneDecided"))}
     </>}
   </div></main>;
 }

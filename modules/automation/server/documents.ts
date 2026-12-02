@@ -1,4 +1,9 @@
+import { onCalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import type { TaskOwners } from "./task-owners.ts";
+import { sheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
+import { folderSubscriptions, watchedFolder } from "./folder-items.ts";
+import { isReactionEvent } from "@open-workspace/automation-contracts/chat";
+import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { isReportDelivery } from "./draft.ts";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
@@ -8,10 +13,11 @@ import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import {
   checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
-  type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
+  type FlowCallFilter, type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
 import { readFlow, requiresOrganizationReview, stepCount, walk } from "@open-workspace/automation-contracts/tree";
+import { isExpression } from "@open-workspace/automation-contracts/expression";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -69,6 +75,7 @@ export interface DocumentOptions {
   senderAddresses?(workspace: string, service: string): Promise<string[]>;
   /** The longest a run waits at one step, in days (F3). */
   waitDays?(workspace: string): Promise<number>;
+  calendarStarter?: NonNullable<VerifyOptions["starter"]>;
   chatStarter?: NonNullable<VerifyOptions["starter"]>;
   /** Flows that start on a table (F4): their checks, and what the table holds when one is turned on. */
   tables?: Pick<Tables, "verify" | "baseline">;
@@ -105,6 +112,8 @@ export function normalized(definition: FlowDocument, workspace: string, name: st
 
 export function documentCapabilities(options: DocumentOptions) {
   const { repository, registry, events, runner, settings } = options;
+  const sheets = sheetSubscriptions(registry);
+  const folders = folderSubscriptions(options.documents);
   const documents = () => {
     if (!options.documents) throw new WorkspaceError("not_configured", "Flows are kept as files, and this server has no Drive. Load the files module.");
     return options.documents;
@@ -179,7 +188,7 @@ export function documentCapabilities(options: DocumentOptions) {
   async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
     const waitDays = await options.waitDays?.(context.workspace);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? []] });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? [], ...await sheets.verify(asking, checked), ...await folders.verify(asking, checked), ...await options.calendarStarter?.(asking, checked) ?? []] });
   }
 
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext, id: string = randomUUID()): Promise<FlowView> {
@@ -276,7 +285,7 @@ export function documentCapabilities(options: DocumentOptions) {
         }
         on.service = { ...on.service, ...(owner && { taskOwner: owner }), taskOwnerVersion: (active?.service?.taskOwnerVersion ?? 0) + 1, reviewActivation: randomUUID() };
       }
-      if (personal || addressed) {
+      if (personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent)) {
         if (active?.enabled && active.activeRevision === revision && active.enabledBy?.id === runAs.actor.id && active.personalActivation) {
           on = active;
           return;
@@ -285,7 +294,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const kept = await store.revision(context.workspace, id, revision);
       await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
       const enabled = await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
-      if (personal || addressed) {
+      if (personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent)) {
         on.personalActivation = await events.position(context.workspace, enabled.id);
         if (!on.personalActivation) throw new WorkspaceError("unavailable", "The personal activation was not recorded.");
       }
@@ -384,14 +393,27 @@ export function documentCapabilities(options: DocumentOptions) {
       }));
   }
 
-  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule"): Promise<FlowView[]> {
+  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule", uses?: FlowCallFilter): Promise<FlowView[]> {
     const found: FlowView[] = [];
+    const containsCall = (document: FlowDocument, filter: FlowCallFilter) => {
+      for (const node of walk(readFlow(document))) {
+        if (node.kind !== "call" || node.function.split(":")[0] !== filter.capability) continue;
+        const value = "with" in node.task ? node.task.with?.[filter.field] : undefined;
+        if (typeof value === "string" && (isExpression(value) || filter.values.includes(value))) return true;
+      }
+      return false;
+    };
     for (const flow of await repository.documentFlows(context.workspace)) {
       const file = await documents().find(callerOf(context), flow.id);
       if (!file) continue;
       const shown = await view(context, { ...flow, name: file.name }, file);
       const kind = !shown.definition.schedule ? "manual" : scheduleOf(shown.definition) ? "schedule" : "event";
       if (starter && starter !== kind) continue;
+      if (uses && !containsCall(shown.definition, uses)) {
+        if (!flow.enabled || !flow.activeRevision || flow.activeRevision === shown.draftRevision) continue;
+        const active = await repository.revision(context.workspace, flow.id, flow.activeRevision);
+        if (!active || !containsCall(active.definition, uses)) continue;
+      }
       found.push(shown);
     }
     return found;

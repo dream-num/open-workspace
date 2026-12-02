@@ -1,5 +1,7 @@
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { flowDocumentSchema, type FlowDocument, type FlowFinding } from "./index.ts";
+import type { CalendarOffset } from "./calendar.ts";
+import type { SheetWatch } from "./sheet-ranges.ts";
 import { AGENT_STEP } from "./judgment.ts";
 
 /*
@@ -226,7 +228,8 @@ export interface FlowPlan {
   name: string;
   starter:
     | { kind: "manual"; values?: { name: string; type?: "string" | "number" | "boolean"; description?: string; required?: boolean }[] }
-    | { kind: "event"; event: string; onlyRunnerEvents?: boolean; where?: Record<string, string | number | boolean> }
+    | { kind: "event"; event: string; onlyRunnerEvents?: boolean; where?: Record<string, string | number | boolean>;
+        sheetRange?: Partial<SheetWatch>; calendarOffset?: Partial<CalendarOffset> & { event?: string | null } }
     | { kind: "schedule"; cron: string; timeZone?: string };
   steps: FlowPlanStep[];
 }
@@ -255,7 +258,14 @@ export const flowPlanSchema = {
         },
         {
           type: "object", required: ["kind", "event"], additionalProperties: false,
-          properties: { kind: { const: "event" }, onlyRunnerEvents: { type: "boolean" }, event: { ...text, description: "The type of an event of the list given." }, where: { type: "object", additionalProperties: { type: ["string", "number", "boolean"] } } },
+          properties: { kind: { const: "event" }, onlyRunnerEvents: { type: "boolean" }, event: { ...text, description: "The type of an event of the list given." }, where: { type: "object", additionalProperties: { type: ["string", "number", "boolean"] } },
+            sheetRange: { type: "object", additionalProperties: false, description: "For office.sheet.range.edited or changed. Use the specified file, worksheet and one A1 address or defined name. A reference is an ID or an exact name.", properties: {
+              file: text, sheet: text, address: text, name: text,
+            } },
+            calendarOffset: { type: "object", additionalProperties: false, description: "For calendar.occurrence.due. Calendar ID or exact name, start or end, signed minutes (negative for before).", properties: {
+              calendar: text, event: { type: ["string", "null"], description: "The specific event ID or reference. Use null only when the person wants every event in the calendar. Leave missing references for the editor." }, anchor: { enum: ["start", "end"] }, minutes: { type: "integer" },
+            } },
+          },
         },
         {
           type: "object", required: ["kind", "cron"], additionalProperties: false,

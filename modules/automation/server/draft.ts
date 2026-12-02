@@ -8,6 +8,10 @@ import {
   aiSteps, aiUses, draftOperations, flowPlanSchema, type FlowDiscover, type FlowDraft, type FlowPlan, type FlowPlanPath, type FlowPlanStep, type FlowTemplate,
 } from "@open-workspace/automation-contracts/ai";
 import { isExpression } from "@open-workspace/automation-contracts/expression";
+import { isSheetRangeEvent, withSheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
+import { withCalendarOffset } from "@open-workspace/automation-contracts/calendar";
+import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
+import { resolveDraftScope } from "./draft-scope.ts";
 import { exportAs, uniqueName } from "@open-workspace/automation-contracts/tree";
 import type { Availability, CapabilityDefinition, CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -97,11 +101,20 @@ export function buildPlan(plan: FlowPlan, catalog: PlanCatalog, namespace: strin
     return tasks;
   };
 
-  const definition: FlowDocument = { ...head };
+  let definition: FlowDocument = { ...head };
   const { starter } = plan;
   if (starter.kind === "event") {
     if (starter.onlyRunnerEvents) definition.document.metadata = { ...definition.document.metadata, [FLOW_PERSONAL_EVENT_METADATA]: true };
     if (!catalog.events.has(starter.event)) problems.push(`${starter.event} is not an event of the list: use only the types given, or a manual starter.`);
+    else if (starter.sheetRange || starter.calendarOffset) {
+      if ((starter.sheetRange && !isSheetRangeEvent(starter.event)) || (starter.calendarOffset && starter.event !== calendarOccurrenceDue.type) || Object.keys(starter.where ?? {}).length) {
+        problems.push("Use one range or calendar offset on its matching event, with all its restrictions in that scope.");
+      } else if (starter.sheetRange) definition = withSheetWatch(definition, starter.event, starter.sheetRange);
+      else if (starter.calendarOffset) {
+        const { event, ...offset } = starter.calendarOffset;
+        definition = withCalendarOffset(definition, offset, event === null ? undefined : event ?? "");
+      }
+    }
     else definition.schedule = { on: { one: { with: { type: starter.event, ...(starter.where && Object.keys(starter.where).length ? { data: starter.where } : {}) } } } };
   } else if (starter.kind === "schedule") {
     definition.schedule = { cron: starter.cron };
@@ -153,6 +166,7 @@ const PLAN_RULES = [
   "You draft automations, called flows, for a person in Open Workspace. You are given the events a flow may start on and the functions it may call. Answer with a plan as JSON that fits the schema you are given, and nothing else. You run nothing: the person reads your plan as a flowchart and decides.",
   "Rules of a plan:",
   "- The starter is an event of the list, a schedule (cron), or manual, when a person starts it with values they give.",
+  "- Use office.sheet.range.edited or office.sheet.range.changed with sheetRange for a worksheet region. Keep the given workbook, worksheet, A1 address or defined name. For a meeting-relative starter use calendar.occurrence.due with calendarOffset, the specified calendar, start/end and signed minutes. Keep any specific event reference. Set event to null only when the person means every event on that calendar. Use exact names or supplied IDs, leave missing fields for the editor, and never substitute a broader event.",
   "- A step calls one function of the list by its id. Never name a function or an event that is not in the list. When no function does what is asked, leave that part out.",
   "- A step's input is the function's input fields. A value is a literal, or a runtime expression in ${ } that reads what came before: ${ $workflow.input[0].data.<field> } for a field of the starting event, ${ $workflow.input.<name> } for a manual value, ${ $context.<stepName>.<field> } for a field of an earlier step's output, ${ $item.<field> } inside forEach. Text with values in it is written ${ \"Invoice from \\($context.read.from)\" }.",
   "- A checkIf takes one path when its condition holds and the other otherwise: ${ $context.extract.values.amount > 1000 }. A forEach repeats its steps for each item of a list.",
@@ -212,8 +226,9 @@ export function startDrafts(options: DraftOptions) {
       const built = buildPlan(plan as unknown as FlowPlan, catalog, context.workspace);
       if (!built.definition) { problems = built.problems; continue; }
       // The checks of every flow, as the person: the proposal says what is still to fill in before it may be turned on.
-      const { findings } = await options.verify(context, built.definition);
-      return { name: built.definition.document.title ?? (plan as unknown as FlowPlan).name, definition: built.definition, findings };
+      const definition = await resolveDraftScope(registry, context, built.definition);
+      const { findings } = await options.verify(context, definition);
+      return { name: definition.document.title ?? (plan as unknown as FlowPlan).name, definition, findings };
     }
     throw new WorkspaceError("precondition_failed", `No flow could be drafted from this description. ${problems[0] ?? ""}`.trim(), {
       hint: "Describe it in other words, naming the apps involved, or build it by hand from Start from scratch.", retryable: true,

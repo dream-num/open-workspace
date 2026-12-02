@@ -9,11 +9,13 @@
     "./agents": "./agents.ts",
     "./ai": "./ai.ts",
     "./chat": "./chat.ts",
+    "./calendar": "./calendar.ts",
     "./connections": "./connections.ts",
     "./connectors": "./connectors.ts",
     "./durable": "./durable.ts",
     "./expression": "./expression.ts",
     "./judgment": "./judgment.ts",
+    "./sheet-ranges": "./sheet-ranges.ts",
     "./tables": "./tables.ts",
     "./tree": "./tree.ts"
   },

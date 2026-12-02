@@ -59,12 +59,12 @@ const personProperties = {
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
 /** An app's sender id is its connector id. A person keeps their directory profile. */
-export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; face?: AgentFace; platform?: "slack" };
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; personalAgent?: true; face?: AgentFace; platform?: "slack" };
 export const chatAuthorSchema: JsonSchema = {
   oneOf: [
     { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
     { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { const: "app" }, organizationAgent: { const: true }, face: agentFaceSchema, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+      properties: { kind: { const: "app" }, organizationAgent: { const: true }, personalAgent: { const: true }, face: agentFaceSchema, platform: { const: "slack" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
   ],
 };
 
@@ -219,6 +219,8 @@ export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "
 }
 
 export interface ChatMessage {
+  /** Returned for an assistant read when the message concerns the reader. */
+  assistantRelation?: { kind: "direct" | "mention" | "thread"; answered: boolean };
   quote?: MessageQuote;
   /** The source link is returned only while this reader can still open the original message. */
   forwarded?: ForwardedMessage;
@@ -431,6 +433,8 @@ export const chatEvents: EventDefinition[] = [
     { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention"] } }),
   conversationEvent("chat.message.transcribed", "A voice message's transcript was made, or could not be. With `ready` the message's text is the transcript: read it with chat.message.get.",
     { conversation, message, thread, state: { type: "string", enum: ["ready", "none", "failed"] } }),
+  ...(["added", "removed"] as const).map(change => conversationEvent("chat.reaction." + change, "A specific emoji reaction was " + change + " on a readable Chat message.",
+    { conversation, message, thread, emoji: id("The exact emoji."), reactor: id("The person whose reaction changed.") })),
   conversationEvent("chat.reaction.changed", "Someone added or took back an emoji reaction to a message.", { conversation, message, thread }),
   conversationEvent("chat.call.changed", "A call started from the conversation was answered or ended: its card in the timeline changed. Read the card with chat.message.get.",
     { conversation, message, call: id("The call, as rtc.call.get reads it."), state: { type: "string", enum: ["active", "ended"] } }),

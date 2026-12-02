@@ -372,6 +372,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         // Grace approves, as she would from her phone: the file is shared by Drive's own sharing, and the task goes on.
         assert.equal((await ok<WorkspaceRequest>("workspace.request.decide", { id: asked.id, decision: "approve" }, grace)).state, "approved");
         assert.equal((await ok<WorkspaceRequest>("workspace.request.decide", { id: asked.id, decision: "approve" }, grace)).state, "approved");
+        const decisions = (who: Headers) => ok<WorkspaceRequest[]>("workspace.request.list", { role: "decided", states: ["approved"] }, who);
+        assert.equal((await decisions(grace)).filter(entry => entry.id === asked.id).length, 1);
+        for (const who of [owner, member, agent.headers]) assert.equal((await decisions(who)).some(entry => entry.id === asked.id), false);
         const access = await ok<{ grants: { subject: { kind: string; id?: string }; role: string }[] }>("drive.access.get", { id: file }, owner);
         assert.ok(access.grants.some((grant) => grant.subject.id === "member" && grant.role === "editor"), JSON.stringify(access.grants));
         await turn();

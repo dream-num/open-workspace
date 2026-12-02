@@ -6,6 +6,13 @@ import { token } from "./module.ts";
 
 export type { ChatTaskState } from "@open-workspace/core/mention-task";
 
+/** Delivers a personal agent report to one named member after the employee’s current rule is checked at the provider. */
+export interface PersonalReportChat {
+  available(workspace: string): Promise<boolean>;
+  send(context: ExecutionContext, input: { recipient: string; id: string; text: string; face: AgentFace }, authorize: () => Promise<void>): Promise<{ id: string; conversation: string }>;
+}
+export const PERSONAL_REPORT_CHAT = token<PersonalReportChat>("workspace.personal-report-chat", "an authorized personal agent report in a direct Chat", "on-use");
+
 export interface ChatPostTarget {
   workspace: string;
   conversation: string;

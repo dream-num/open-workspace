@@ -102,6 +102,12 @@ export const todos: ServerModule = {
     services.provide(PERSONAL_TASK_RULES, rules?.worker ?? { enabled: async () => false, run: async () => {}, owner: async () => undefined });
     const service = todoService({
       repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), time, agentWork, checkMinutes,
+      async canReadMessage(context, conversation, message, thread) {
+        if (!registry) return false;
+        const found = await registry.execute("chat.message.locate", { conversation, message, ...(thread && { thread }) }, context)
+          .catch(() => undefined) as { conversation: string; thread: string; message: string } | undefined;
+        return found?.conversation === "ok" && found.message === "ok" && (!thread || found.thread === "ok");
+      },
       ...(services.find(AUTHORIZATION) ? { authorization: services.find(AUTHORIZATION)! } : {}),
       ...(services.find(MEMBERSHIPS) ? { memberships: services.find(MEMBERSHIPS)! } : {}),
       ...(notifications ? { notifications } : {}),

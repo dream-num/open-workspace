@@ -1,6 +1,7 @@
 import { wav } from "./testing-voice-recording.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { device, mediaStandIn, opus, signalingClient, track } from "./rtc-media.testing.ts";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -1584,22 +1585,49 @@ copilotScenario("a meeting employee can review a pending private action on a sec
 copilotScenario("a spoken meeting task belongs to the connected employee and survives a retry once", async (t, db) => {
   const secret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret);
-  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",rtc,meet",
-    WORKSPACE_RTC_GRANT_KEY: secret, WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_WORKER: "embedded" });
-  const owner = await site.person("owner", "owner"), member = await site.person("member", "member");
+  const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
+  const matrix = createHomeserver({ jwtKey: secret, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+  const matrixPort = await matrix.listen(0);
+  t.after(() => matrix.close());
+  const jmap = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: "admin:" + secret }, stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(async () => { const closed = once(jmap, "exit"); jmap.kill(); await closed; });
+  const [line] = await once(createInterface({ input: jmap.stdout! }), "line") as [string];
+  const mailUrl = /http:\/\/\S+/.exec(line)![0];
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",rtc,meet,automation,chat,mail,knowledge,exchange",
+    WORKSPACE_CHAT_MATRIX_URL: `http://127.0.0.1:${matrixPort}`, WORKSPACE_CHAT_MATRIX_JWT_KEY: secret,
+    WORKSPACE_RTC_GRANT_KEY: secret, WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret,
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+  const admin = await site.person("owner", "owner"), employee = await site.person("employee", "member"), member = await site.person("member", "member");
   await site.database.accounts.addAdministrator("owner@example.com", Date.now());
   await site.database.accounts.claimAdministrator("owner@example.com", "owner");
-  const cap = (id: string, input: object = {}, who = owner) => site.capability(id, input, who);
-  await connect({ capability: cap });
+  const cap = (id: string, input: object = {}, who = employee) => site.capability(id, input, who);
+  await connect({ capability: (id, input) => cap(id, input, admin) });
   await site.server.app.listen({ port: 0, host: "127.0.0.1" });
   const { port } = site.server.app.server.address() as AddressInfo;
-  const { meeting } = (await cap("meet.meeting.create")).body;
-  const { join } = (await cap("meet.session.join", { code: meeting.code })).body;
+  const ok = async (id: string, input: object = {}, who = employee) => {
+    const result = await cap(id, input, who);
+    assert.equal(result.status, 200, id + ": " + JSON.stringify(result.body));
+    return result.body;
+  };
+  const mailbox = "alice@openworkspace.test";
+  for (const [key, value] of [["mode", "test"], ["url", mailUrl], ["secret", secret]])
+    await ok("admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 }, admin);
+  await ok("mail.admin.binding.set", { user: "employee", address: mailbox, bound: true }, admin);
+  await ok("mail.message.send", { mailbox, to: [mailbox], subject: "Marzipan delivery time", text: "We can deliver on Tuesday." });
+  await ok("office.document.create", { kind: "doc", name: "Marzipan estimates", text: "Marzipan requires blue granite." });
+  await ok("office.document.create", { kind: "doc", name: "Marzipan unshared forecast", text: "Marzipan unshared patent rights." }, member);
+  const direct = await ok("chat.conversation.create", { kind: "direct", people: ["owner"] });
+  await ok("chat.message.send", { conversation: direct.id, text: "Marzipan planning moved to Thursday." });
+  const { meeting } = await ok("meet.meeting.create");
+  const { join } = await ok("meet.session.join", { code: meeting.code });
+  await ok("meet.session.join", { code: meeting.code }, member);
   const task = { call: join.call.id, endpoint: join.endpoint, prompt: "Prepare the budget review.", utterance: randomUUID() };
-  const ask = (who = owner, input = task) => cap("copilot.meeting.ask", input, who);
+  const ask = (who = employee, input = task) => cap("copilot.meeting.ask", input, who);
   const early = await ask();
   assert.equal(early.status, 403, JSON.stringify(early.body));
-  const client = await signalingClient(t, port, owner, { callId: task.call, endpointId: task.endpoint, mediaEpoch: join.call.mediaEpoch });
+  const client = await signalingClient(t, port, employee, { callId: task.call, endpointId: task.endpoint, mediaEpoch: join.call.mediaEpoch });
   await client.ok("session.open", { grant: join.grant });
   assert.equal((await ask()).status, 403);
   const transports = await client.transports(device(opus));
@@ -1608,7 +1636,7 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   assert.equal((await ask()).status, 403);
   await client.ok("producer.resume", { producer });
   assert.equal((await ask(member)).status, 403);
-  assert.equal((await ask(owner, { ...task, endpoint: randomUUID() })).status, 403);
+  assert.equal((await ask(employee, { ...task, endpoint: randomUUID() })).status, 403);
   await script([{ text: "Start with last quarter's budget." }]);
   const [first, retry] = await Promise.all([ask(), ask()]);
   assert.equal(first.status, 200, JSON.stringify(first.body));
@@ -1622,9 +1650,133 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   const session = (await cap("copilot.agent.conversation.get", { includeNotices: false })).body.session;
   assert.equal(first.body.session, session);
   assert.equal((await cap("copilot.run.read", { id: first.body.id }, member)).status, 404);
-  assert.equal((await ask(owner, { ...task, prompt: "Different instruction." })).status, 409);
+  assert.equal((await ask(employee, { ...task, prompt: "Different instruction." })).status, 409);
+
+  const book = (await cap("office.document.create", { name: "预算表", kind: "sheet", rows: [[1]] })).body;
+  const worksheet = (await cap("office.range.list", { id: book.id })).body.sheets[0];
+  const prompt = "帮我创建一个自动化工作流，预算表的 " + worksheet.name + " 工作表 B2:D20 有改动时列出我的文件。我先预览后再启用。";
+  const plan = { name: "Watch the budget", starter: { kind: "event", event: "office.sheet.range.edited", sheetRange: { file: "预算表", sheet: worksheet.name, address: "B2:D20" } },
+    steps: [{ kind: "step", name: "files", function: "drive.file.list", input: {} }] };
+  await script([
+    { toolCalls: [{ name: "automation_flow_draft", arguments: { description: prompt } }] }, { text: JSON.stringify(plan) },
+    { toolCalls: [{ name: "automation_flow_create", arguments: {} }] }, { text: "已创建草稿，可以预览。" },
+  ]);
+  const utterance = { ...task, prompt, utterance: randomUUID() };
+  const started = await ask(employee, utterance);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const decisions = new Set<string>();
+  let preview;
+  for (;;) {
+    preview = await until({ capability: cap }, started.body.id, view => ended(view) || Boolean(view.ask && !decisions.has(view.ask.id)));
+    if (!preview.ask) break;
+    decisions.add(preview.ask.id);
+    assert.equal((await cap("workspace.request.decide", { id: preview.ask.id, decision: "approve" })).status, 200);
+  }
+  assert.equal(preview.state, "done", JSON.stringify(preview.steps));
+  assert.ok(preview.flowDraft, JSON.stringify(preview.steps));
+  const visible = (await cap("automation.flow.get", { id: preview.flowDraft })).body;
+  assert.equal(visible.owner.id, "employee");
+  assert.equal(visible.enabled, false);
+  assert.deepEqual(visible.definition.schedule.on.one.with, { type: "office.sheet.range.edited", subject: book.id, data: { sheetId: worksheet.id } });
+  assert.deepEqual(visible.definition.document.metadata.sheetRange, { address: "B2:D20" });
+  assert.equal(visible.definition.do[0].files.call, "drive.file.list:1@default");
+  assert.equal((await cap("automation.flow.get", { id: preview.flowDraft }, member)).status, 404);
+  const revision = { id: visible.id, revision: visible.draftRevision };
+  const checks = (await cap("automation.flow.verify", revision)).body.findings;
+  assert.ok(!checks.some((f: { severity: string }) => f.severity === "error"), JSON.stringify(checks));
+  assert.equal((await ask(employee, utterance)).body.id, started.body.id);
+  assert.equal((await cap("automation.flow.list", { format: "document" })).body.length, 1);
+  assert.ok((await cap("automation.flow.turnon", revision)).body.enabled);
+  const traffic = await asked(stub.port);
+  assert.ok(requests[0].tools.length >= 128, "the ordinary tool catalog reached the model limit");
+  assert.deepEqual(traffic[1].tools.filter(tool => tool.startsWith("automation_")).sort(), ["automation_flow_create", "automation_flow_draft"]);
+  assert.ok(JSON.stringify(traffic.find(request => !request.tools.length)?.messages).includes(prompt));
+
+  await t.waitFor(async () => {
+    const indexed = await site.database.knowledge.search({ workspace: "default", words: ["marzipan"], type: "drive.file", limit: 10 });
+    assert.equal(indexed.filter(({ passage }) => passage.anchor.kind === "paragraph").length, 2);
+  });
+  const search = [
+    { name: "drive_file_search", arguments: { query: "Marzipan" }, result: "Marzipan estimates" },
+    { name: "mail_message_search", arguments: { mailbox, subject: "Marzipan" }, result: "Marzipan delivery time" },
+    { name: "chat_message_search", arguments: { query: "Marzipan" }, result: "Marzipan planning moved to Thursday." },
+    { name: "knowledge_search", arguments: { query: "Marzipan" }, result: "Marzipan requires blue granite." },
+  ];
+  await script([{ toolCalls: search.map(({ name, arguments: input }) => ({ name, arguments: input })) }, { text: "找到了相关资料。" }]);
+  const lookup = await ok("copilot.meeting.ask", { ...task, prompt: "请查找我的文件、邮件、聊天记录和知识中与 Marzipan 有关的资料。", utterance: randomUUID() });
+  assert.equal(lookup.session, session);
+  const result = await until({ capability: cap }, lookup.id, ended);
+  assert.equal(result.state, "done");
+  const [offered, answered] = (await asked()).slice(traffic.length);
+  assert.equal(offered.tools.length, 128);
+  assert.deepEqual(search.filter(({ name }) => !offered.tools.includes(name)).map(({ name }) => name), []);
+  assert.deepEqual(result.steps.map((step: { capability: string; outcome: string }) => [step.capability, step.outcome]),
+    search.map(({ name }) => [name.replaceAll("_", "."), "done"]), JSON.stringify(result.steps));
+  const evidence = answered.messages.filter(message => message.role === "tool").map(message => String(message.content));
+  assert.equal(evidence.length, search.length);
+  search.forEach(({ result }, index) => assert.ok(evidence[index].includes(result), evidence[index]));
+  assert.doesNotMatch(evidence.join(" "), /unshared forecast|unshared patent rights/);
+  assert.equal((await cap("copilot.run.read", { id: lookup.id }, member)).status, 404);
   await cap("copilot.session.remove", { id: session });
   assert.equal((await ask()).status, 409);
   await cap("rtc.call.end", { call: task.call });
   assert.equal((await ask()).status, 403);
+});
+
+copilotScenario("a natural-language Flow draft preserves authorized worksheet regions and meeting offsets", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES + ",calendar,automation" });
+  const admin = await site.person("owner", "owner"), employee = await site.person("employee", "member"), colleague = await site.person("other", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const ok = async (id: string, input: object, who = employee) => {
+    const response = await site.capability(id, input, who);
+    assert.equal(response.status, 200, id + ": " + JSON.stringify(response.body));
+    return response.body;
+  };
+  await connect({ capability: (id, input) => site.capability(id, input ?? {}, admin) });
+  const proposal = async (description: string, event: string, scope: object) => {
+    const plan = { name: "Personal follow-up", starter: { kind: "event", event, ...scope },
+      steps: [{ kind: "step", name: "list", function: "drive.file.list", input: {} }] };
+    await script([{ text: JSON.stringify(plan) }]);
+    const { result } = (await site.mcp("tools/call", { name: "automation_flow_draft", arguments: { description } }, employee)).body;
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const book = await ok("office.document.create", { kind: "sheet", name: "Budget review", rows: [[1]] });
+  const range = await ok("office.range.name", { id: book.id, range: "B2:C5", name: "Totals" });
+  const sheet = "office.sheet.range.changed", calendar = "calendar.occurrence.due";
+  const changed = await proposal("Use the Totals range in my Budget review sheet.", sheet, { sheetRange: { file: book.id, sheet: range.sheet.name, name: "Totals" } });
+  assert.deepEqual(changed.definition.schedule.on.one.with, { type: sheet, subject: book.id, data: { sheetId: range.sheet.id } });
+  assert.deepEqual(changed.definition.document.metadata.sheetRange, { name: range.name.id });
+
+  const team = await ok("calendar.calendar.create", { name: "Staff meetings", timeZone: "UTC" });
+  const appointment = await ok("calendar.event.create", { calendar: team.id, title: "Stand-up", time: { kind: "allDay", start: "2027-01-13", end: "2027-01-14" } });
+  const offset = await proposal("Run ten minutes after this stand-up ends.", calendar, { calendarOffset: { calendar: "Staff meetings", event: appointment.id, anchor: "end", minutes: 10 } });
+  assert.deepEqual(offset.definition.schedule.on.one.with, { type: calendar, subject: appointment.id });
+  assert.deepEqual(offset.definition.document.metadata.calendarOffset, { calendar: team.id, anchor: "end", minutes: 10 });
+  const before = await proposal("Run five minutes before every meeting in Staff meetings.", calendar, { calendarOffset: { calendar: team.id, event: null, anchor: "start", minutes: -5 } });
+  assert.deepEqual(before.definition.schedule.on.one.with, { type: calendar });
+  for (const draft of [changed, offset, before]) assert.ok(!draft.findings.some((f: { severity: string }) => f.severity === "error"), JSON.stringify(draft.findings));
+  assert.deepEqual(await ok("automation.flow.list", { format: "document" }), []);
+
+  await ok("office.document.create", { kind: "sheet", name: "Budget review", rows: [[2]] });
+  const privateBook = await ok("office.document.create", { kind: "sheet", name: "Private", rows: [[3]] }, colleague);
+  const privateCalendar = await ok("calendar.calendar.create", { name: "Private meetings", timeZone: "UTC" }, colleague);
+  const privateEvent = await ok("calendar.event.create", { calendar: privateCalendar.id, title: "Private review", time: { kind: "allDay", start: "2027-01-13", end: "2027-01-14" } }, colleague);
+  for (const [event, scope, code] of [
+    [sheet, { sheetRange: { file: "Budget review", sheet: range.sheet.name, address: "A:A" } }, "sheet_range"],
+    [sheet, { sheetRange: { file: privateBook.id, sheet: range.sheet.id, address: "C1" } }, "sheet_range"],
+    [calendar, { calendarOffset: { calendar: privateCalendar.id, anchor: "start", minutes: -10 } }, "calendar_offset"],
+    [calendar, { calendarOffset: { calendar: team.id, event: privateEvent.id, anchor: "start", minutes: -10 } }, "calendar_offset"],
+    [calendar, { calendarOffset: { calendar: team.id, anchor: "start", minutes: -10 } }, "calendar_offset"],
+    [calendar, { calendarOffset: { calendar: team.id, event: "unknown stand-up", anchor: "end", minutes: 5 } }, "calendar_offset"],
+  ] as const) {
+    const unresolved = await proposal("Draft this personal follow-up for review.", event, scope);
+    assert.equal(unresolved.definition.schedule.on.one.with.type, event);
+    assert.ok(unresolved.findings.some((f: { code: string; severity: string }) => f.code === code && f.severity === "error"), JSON.stringify(unresolved.findings));
+    const saved = await ok("automation.flow.create", { definition: unresolved.definition });
+    assert.equal(saved.enabled, false);
+    assert.notEqual((await site.capability("automation.flow.turnon", { id: saved.id, revision: saved.draftRevision }, employee)).status, 200);
+  }
+  assert.deepEqual(await ok("automation.run.list", { format: "document" }), []);
 });

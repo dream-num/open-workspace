@@ -25,7 +25,7 @@ export interface TodoListView { id: string; title: string; owner: PersonView; pr
 
 export interface DueView { date: PlainDate; time?: PlainTime; timeZone?: TimeZoneId; at?: Instant }
 export interface PlannedView { start: LocalDateTime; end: LocalDateTime; timeZone: TimeZoneId; startAt: Instant; endAt: Instant; afterDue: boolean }
-export type SourceView = { type: string; id: string; anchor?: { kind: string; id: string; at?: number }; available: true } | { type: string; available: false };
+export type SourceView = { type: string; id: string; anchor?: { kind: string; id: string; at?: number; thread?: string }; available: true } | { type: string; available: false };
 
 export interface TodoView {
   id: string;
@@ -94,7 +94,7 @@ const sourceInput: JsonSchema = {
     id: { type: "string", minLength: 1, description: "The resource's id." },
     anchor: {
       type: "object", additionalProperties: false, required: ["kind", "id"], description: "The place in it, such as the action item of minutes.",
-      properties: { kind: { type: "string", minLength: 1 }, id: { type: "string", minLength: 1 }, at: { type: "integer", minimum: 0, description: "A moment of a recording, in milliseconds." } },
+      properties: { kind: { type: "string", minLength: 1 }, id: { type: "string", minLength: 1 }, at: { type: "integer", minimum: 0, description: "A moment of a recording, in milliseconds." }, thread: { type: "string", minLength: 1, description: "The root when the original Chat message is a reply." } },
     },
   },
 };
@@ -390,7 +390,8 @@ export const todoEvents = {
   completed: changedItem("todos.item.completed", "A to-do was finished, or a repeating one's occurrence skipped; next names the occurrence it made.",
     itemData({ next: { type: "string", description: "The next occurrence of a repeating to-do." }, skipped: { type: "boolean" } })),
   reopened: changedItem("todos.item.reopened", "A finished to-do was opened again."),
-  assigned: changedItem("todos.item.assigned", "A to-do was given to a member; it waits in their pending.", itemData({ to: { type: "string" } }, ["to"])),
+  assigned: { ...changedItem("todos.item.assigned", "A to-do was given to a member; it waits in their pending.", itemData({ to: { type: "string" } }, ["to"])),
+    attention: { people: ["to"], read: { capability: "todos.item.get", argument: "item", people: ["assignedTo"] } } },
   deleted: { type: "todos.item.deleted", version: 1, resource: LIST, description: "A to-do was deleted, with its steps, from a list.", data: itemData() } satisfies EventDefinition,
   listCreated: { type: "todos.list.created", version: 1, resource: LIST, description: "A person made a list of to-dos.", data: listData } satisfies EventDefinition,
   listChanged: { type: "todos.list.changed", version: 1, resource: LIST, description: "A list of to-dos was renamed by its owner.", data: listData } satisfies EventDefinition,

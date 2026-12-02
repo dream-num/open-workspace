@@ -12,6 +12,10 @@ import type { ResourceRef } from "./resource.ts";
 export const FILE_RESOURCE_TYPE = "drive.file";
 export const fileRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: FILE_RESOURCE_TYPE, id });
 
+export const folderItemAdded = "files.folder.item.added";
+export const folderItemEdited = "files.folder.item.edited";
+export const isFolderItemEvent = (type: unknown) => type === folderItemAdded || type === folderItemEdited;
+
 /** Only a person's own completed binary upload can serve as a first-hour source for their agent (SET-024). */
 export const fileSavedEvent = {
   type: "files.file.saved", version: 1, resource: FILE_RESOURCE_TYPE,

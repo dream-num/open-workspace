@@ -9,7 +9,25 @@ const documentEvent = (type: string, description: string, properties: Record<str
   type, version: 1, description, resource: "drive.file", data: { type: "object", required: Object.keys(properties), properties },
 });
 
+const string = { type: "string" };
+const integer = { type: "integer", minimum: 0 };
+const commit = { id: string, revision: integer };
+const range = { startRow: integer, endRow: integer, startColumn: integer, endColumn: integer };
+const sheetCommit = {
+  ...commit, sheetId: string,
+  ranges: { type: "array", items: { type: "object", required: Object.keys(range), properties: range } },
+  namedRangeIds: { type: "array", items: string },
+};
+
 export const officeEvents = {
+  rangeEdited: documentEvent("office.sheet.range.edited",
+    "A main sheet revision wrote literal cell content. Ranges use zero-based inclusive coordinates in the committed sheet. Named ranges are identified at that revision.", sheetCommit),
+  rangeChanged: documentEvent("office.sheet.range.changed",
+    "Directly written cells have a different stored value than in the preceding main revision. Ranges contain only those cells, without their values.", sheetCommit),
+  chartAdded: documentEvent("office.sheet.chart.added", "A main sheet revision added a chart.", { ...commit, sheetId: string, chartId: string }),
+  pageAdded: documentEvent("office.slide.page.added", "A main presentation revision added a slide page.", { ...commit, pageId: string }),
+  contentEdited: documentEvent("office.doc.content.edited", "A main document revision edited its body.", commit),
+  draftUpdated: documentEvent("office.worktree.updated", "A private worktree received a draft revision. Its content stays in the worktree.", { ...commit, file: string }),
   changed: documentEvent("office.document.changed",
     "A program's tool changed what is in a document of the editors: a sheet's cells or shape, a document's text, a presentation's slides, a smart table's records or fields, a whiteboard's elements. `capability` names the tool, `revision` the content's new revision.",
     { id: { type: "string" }, kind: { type: "string" }, capability: { type: "string" }, revision: { type: "number" } }),

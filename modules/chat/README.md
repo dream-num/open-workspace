@@ -22,6 +22,8 @@ Members can also ask that agent about the space's shared files. The read-only `c
 
 Administrators can choose the service account's name, face, writing style and a space for the company home entry. `chat.agent.home` returns that entry to current members of the space while the agent is available there. Chat shows the configured face and name in its agent picker and on messages written by the account.
 
+The **Awaiting my reply** thread filter lists direct messages, personal mentions and followed threads that still need the caller to answer. Reading a message leaves it pending. A later reply, removal or loss of membership drops it. `chat.reaction.added` and `chat.reaction.removed` identify an exact emoji and the original reacting person without carrying message text.
+
 ## Owns
 
 - Conversations as resources of the workspace, with messages, members and rooms behind a provider

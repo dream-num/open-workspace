@@ -8,6 +8,10 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Contracts
 
+Office projects semantic events from changesets accepted by the Univer collaboration services. Before the SDK's compare-and-swap, a durable workspace task records the file, proposed revision, submission identity and actor context. The commit callback wakes the worker. Recovery reads the stored revision and checks the winning submission. Outbox IDs include the workspace, file, revision, semantic event and resource identity, so partial delivery and process restarts can replay safely.
+
+Main sheet events carry exact, zero-based inclusive rectangles and the stable IDs of named ranges intersected at that revision. Direct writes and clears contribute to `office.sheet.range.edited`. `office.sheet.range.changed` compares final stored values with those in the preceding main revision. Formula-expression changes and derived calculation results are outside this subscription. Chart and page additions use the SDK object ID. The separate `office.worktree.updated` event carries the worktree ID, file and draft revision. All six events omit document content.
+
 A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
 
 ```ts

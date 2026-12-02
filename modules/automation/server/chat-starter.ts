@@ -1,6 +1,6 @@
 import { ownMentionCapabilities, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import type { FlowDocument, FlowFinding } from "@open-workspace/automation-contracts";
-import { chatStarter, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
+import { chatStarter, isReactionEvent, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -17,8 +17,23 @@ interface Message {
   unavailable?: boolean;
 }
 
+const unavailable = (problem: unknown) => isWorkspaceError(problem) && ["not_found", "forbidden", "not_enabled", "unauthenticated"].includes(problem.code);
+
+/** A reaction carries metadata only; Chat decides whether the run identity can still read its message. */
+export async function readableReaction(registry: Pick<CapabilityRegistry, "execute">, context: ExecutionContext, event: EventEnvelope) {
+  const data = event.data as { conversation?: string; message?: string };
+  if (event.module !== "chat" || event.workspace !== context.workspace || !data.conversation || data.conversation !== event.subject || !data.message) return false;
+  try {
+    const message = await registry.execute("chat.message.get", { conversation: data.conversation, message: data.message, forAssistant: true }, { ...context, idempotencyKey: undefined }) as Message;
+    if (message.unavailable) throw new WorkspaceError("unavailable", "Chat could not read the source message.");
+    return !message.removed && !message.notice;
+  } catch (error) {
+    if (unavailable(error)) return false;
+    throw error;
+  }
+}
+
 export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">, memberships?: Pick<Memberships, "of">) {
-  const unavailable = (problem: unknown) => isWorkspaceError(problem) && ["not_found", "forbidden", "not_enabled", "unauthenticated"].includes(problem.code);
   async function room(context: ExecutionContext, conversation: string) {
     return await registry.execute("chat.conversation.get", { conversation }, context) as { encrypted?: boolean };
   }
@@ -31,6 +46,15 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
   return {
     async verify(context: ExecutionContext, definition: FlowDocument): Promise<FlowFinding[]> {
       const scheduled = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : undefined;
+      if (isReactionEvent(scheduled)) {
+        const data = definition.schedule?.on?.one?.with.data as { conversation?: string } | undefined;
+        if (!data?.conversation) return [];
+        try {
+          const room = await registry.execute("chat.conversation.get", { conversation: data.conversation }, context) as { encrypted?: boolean };
+          if (!room.encrypted) return [];
+        } catch (error) { if (!unavailable(error)) throw error; }
+        return [{ severity: "error", code: "reaction_source", message: "The runner cannot read reactions in this conversation.", fix: "Choose a readable Chat conversation.", pointer: "/schedule/on/one/with/data/conversation" }];
+      }
       if (scheduled === ownMentionReceived) {
         const selected = ownMentionSource(definition);
         if (selected) {

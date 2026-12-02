@@ -1,4 +1,4 @@
-import { CellValueType, type CellValue } from "@univerjs/core";
+import { CellValueType, type CellValue, type IWorkbookData } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { columnName, SheetError, type Cell, type Workbook } from "./sheets.ts";
 
@@ -65,10 +65,15 @@ interface DefinedName { id: string; name: string; formulaOrRefString: string }
  * alone, which changes when someone renames it; the id that stays is in the workbook's own record of them.
  */
 function definedNames(workbook: Workbook): DefinedName[] {
-  const kept = workbook.save().resources?.find((resource) => resource.name === "SHEET_DEFINED_NAME_PLUGIN")?.data;
+  return savedDefinedNames(workbook.save());
+}
+
+export function savedDefinedNames(workbook: Pick<IWorkbookData, "resources">): DefinedName[] {
+  const kept = workbook.resources?.find((resource) => resource.name === "SHEET_DEFINED_NAME_PLUGIN")?.data;
   if (!kept) return [];
   try {
-    return Object.values(JSON.parse(kept) as Record<string, DefinedName>).filter((entry) => entry && typeof entry.id === "string" && typeof entry.name === "string");
+    return Object.values(JSON.parse(kept) as Record<string, DefinedName>).filter((entry) =>
+      entry && typeof entry.id === "string" && typeof entry.name === "string" && typeof entry.formulaOrRefString === "string");
   } catch {
     return [];
   }

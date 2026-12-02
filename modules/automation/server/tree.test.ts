@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flowDslVersion, type FlowDocument } from "@open-workspace/automation-contracts";
 import {
-  addPath, checkIfTask, exportAs, insertTask, isAvailable, loopTask, moveTask, readFlow, removePath, removeTask, schemaOfValue, slotOf, taskAt, variablesAt, walk,
+  addPath, checkIfTask, exportAs, insertTask, isAvailable, listFilterOf, listFilterTask, loopTask, moveTask, readFlow, removePath, removeTask, schemaOfValue, slotOf, taskAt, variablesAt, walk, withListFilter,
   type FunctionShape,
 } from "@open-workspace/automation-contracts/tree";
 
@@ -16,6 +16,19 @@ const functions: Record<string, FunctionShape> = {
 };
 const shape = (name: string) => functions[name];
 const chips = (document: FlowDocument, pointer: string) => variablesAt(document, slotOf(pointer), shape).map((variable) => variable.label);
+
+test("a visual filter exposes the source item schema to later loops and preserves manual edits", () => {
+  const flow = empty();
+  const itemSchema = { type: "object", properties: { owner: { type: "string" } } };
+  const filter = { list: "${ $workflow.input[0].data.tasks }", when: "${ .owner == \"Bob\" }" };
+  const { name, task } = listFilterTask(flow);
+  const configured = withListFilter(task, filter);
+  flow.do = [{ [name]: configured }, { loop: loopTask(flow, "${ $context.filter.items }").task }];
+  assert.deepEqual(listFilterOf(configured), filter);
+  const vars = variablesAt(flow, { sequence: "/do/1/loop/do", index: 0 }, () => undefined, { properties: { tasks: { type: "array", items: itemSchema } } });
+  assert.deepEqual(schemaOfValue("${ $item.owner }", vars), itemSchema.properties.owner);
+  assert.equal(listFilterOf({ ...configured, set: { items: "${ [] }" } }), undefined, "a changed expression reopens as the authored set");
+});
 
 test("a Check if is a block of a switch and one sequence per path, drawn side by side and joining below", () => {
   let flow = empty();

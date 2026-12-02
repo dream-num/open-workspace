@@ -1,3 +1,4 @@
+import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
 import type { ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import { token } from "@open-workspace/server-core/module";
@@ -78,7 +79,7 @@ export interface StoredMessage {
   thread: string;
   /** A person's id, or the connector's id when the app posted this message. */
   sender: string;
-  app?: { name: string; organizationAgent?: true; platform?: "slack"; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
+  app?: { name: string; organizationAgent?: true; personalFace?: AgentFace; platform?: "slack"; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
   /** Highest task state sequence projected from the provider. */
   stateSequence?: number;
   sentAt: number;
@@ -192,7 +193,7 @@ export interface ChatRepository {
    * The messages of the main timeline (`thread` "") or of a thread, from `from` on, before or after a position,
    * newest first or oldest first.
    */
-  timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; limit: number; order: "asc" | "desc" }): Promise<StoredMessage[]>;
+  timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; author?: string; limit: number; order: "asc" | "desc" }): Promise<StoredMessage[]>;
   /** What each of these roots' threads holds from `from` on, not counting removed replies. */
   threads(workspace: string, conversation: string, roots: string[], from: number): Promise<ThreadStats[]>;
 
@@ -215,6 +216,8 @@ export interface ChatRepository {
   /** The threads a person follows, across conversations, most recent reply first. */
   followed(workspace: string, user: string, limit: number): Promise<Follow[]>;
 
+  /** Newest addressed message with no later personal reply, once per accessible conversation/thread. */
+  awaitingReply(workspace: string, user: string, conversation: string | undefined, limit: number): Promise<{ conversation: string; root: string; source: string }[]>;
   /** Messages that mention the person by id, newest first, across their conversations, not removed. */
   mentioning(workspace: string, user: string, query: { before?: number; limit: number }): Promise<StoredMessage[]>;
   /** Messages with files in a conversation, newest first (CHAT-045). */

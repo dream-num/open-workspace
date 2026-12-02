@@ -127,6 +127,8 @@ Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-work
 
 The first WA3 routine uses the employee's local date, Calendar working hours and private Chat. A durable delivery task per employee, to-do and due date rechecks completion, ownership, deadline and proactive settings. Concurrent wakes and a cleared conversation share the same delivery key. The worker, both databases and the desktop link are covered by [the work tests](server/work.test.ts), [the API scenario](../../apps/api/src/agent-work.test.ts) and [the browser scenario](../../tests/agent-due-reminder.spec.ts).
 
+Personal Chat highlights use the native notification recipient and the current message revision. Each employee chooses direct messages, personal mentions and followed replies, and a digest interval. The private conversation rereads Chat after replies, edits, removals and membership changes. A dismissed receipt stays dismissed after event replay. A snoozed receipt is rechecked in working hours. The employee can create a private task or a populated editable Doc, Sheet or presentation using the exact current message revisions. [Queue scenarios](server/work.test.ts) and [SQLite and PostgreSQL acceptance](../../apps/api/src/agent-flows.test.ts).
+
 ## AP4: Feeding My agents
 
 Needs: AP1. [Decision 0069](../../docs/decisions/0069-agent-delegation-and-confirmations.md), item 7; AGP-040, AGP-042.
@@ -137,6 +139,12 @@ Needs: AP1. [Decision 0069](../../docs/decisions/0069-agent-delegation-and-confi
 - [x] A paused agent makes no call; what was undone in My agents leaves "Made by your agent".
 
 ## WA3 meeting preparation
+
+A private Chat highlight can open the same task for a Calendar work block or put an editable suggestion in the original Chat composer. The employee sends the reply. A colleague's request for a private document appears only in the owner's private conversation. [Personal requests on both databases](../../apps/api/src/agent-flows.test.ts)
+
+Employees can confirm a daily direct report for one colleague, source, local time and expiry. Calendar working-day delivery follows the employee's calendar. My agents records the rule version behind the delivery. [Daily reports](../../apps/api/src/personal-daily-report.test.ts)
+
+A shared meeting has one set of minutes. Each secretary reads it with its own employee's access. Personal rules can confirm eligible action items. The organizer reviews the attending employees and the exact text before distributing decisions and actions. [Personal task rules](../../apps/api/src/personal-task-rules.test.ts) · [Attendee distribution](../../apps/api/src/meeting-distribution.test.ts)
 
 WAT-07 uses an employee's own Calendar attendance, working hours and current agent permissions. The worker keeps a private receipt for each occurrence and its actual start. A rescheduled occurrence receives a fresh source-linked Smart Doc. [HTTP, MCP and both SQL engines](../../apps/api/src/meeting-prep.test.ts) cover source access and rescheduling. [The browser scenario](../../tests/meeting-prep.spec.ts) opens the private document from Calendar.
 

@@ -1,4 +1,4 @@
-import type { CapabilityDefinition, JsonSchema } from "./capability.ts";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import type { ExecutionContext } from "./context.ts";
 import type { ResourceRef } from "./resource.ts";
 
@@ -183,6 +183,25 @@ export interface DescribedRelation {
 }
 export interface OntologyDescription { types: DescribedType[]; relations: DescribedRelation[] }
 
+export const mappedKnowledgeFields = ["id", "type", "name", "principal", "resourceId"] as const;
+/** Organization terms project facts already disclosed by an installed source. */
+export interface OntologyMapping {
+  id: string; kind: "type" | "relation"; source: string; description: string;
+  fields?: { name: string; source: typeof mappedKnowledgeFields[number] }[];
+}
+export interface OntologyMappingState { revision: number; published: number; mappings: OntologyMapping[]; versions: number[] }
+export interface OntologyMappingInput {
+  expectedWorkspace: string; expectedRevision: number; action: "draft" | "publish" | "restore";
+  mappings?: OntologyMapping[]; version?: number;
+}
+export interface MappedKnowledgeSample {
+  entity: KnowledgeEntity; fields: Record<string, string>; relations: KnowledgeRelation[]; entities: KnowledgeEntity[];
+}
+export interface MappingPreview {
+  added: string[]; changed: string[]; removed: string[]; sample?: MappedKnowledgeSample;
+  flows?: { id: string; name: string }[];
+}
+
 export interface KnowledgeAnswerInput { question: string; module?: string; type?: string; place?: ResourceRef; limit?: number }
 export interface KnowledgeAnswer {
   /** False when nothing the caller may read answers the question; then there is no answer and no source. */
@@ -217,6 +236,38 @@ const typeSchema = object({
 const relationTypeSchema = object({
   id: nonempty, module: nonempty, description: nonempty, sameAs: nonempty, inverseOf: nonempty, from: words, to: words, events: words,
 }, ["id", "module", "description", "events"]);
+
+const mappingField = object({ name: { ...nonempty, pattern: "^[a-z][a-zA-Z0-9]{0,47}$" }, source: { enum: mappedKnowledgeFields } });
+const mappingSchema = object({
+  id: { ...nonempty, pattern: "^org\\.[A-Za-z][A-Za-z0-9]{0,47}$" }, kind: { enum: ["type", "relation"] }, source: { ...nonempty, maxLength: 120 },
+  description: { ...nonempty, maxLength: 400 }, fields: { type: "array", maxItems: 16, items: mappingField },
+}, ["id", "kind", "source", "description"]);
+const mappings = { type: "array", maxItems: 100, items: mappingSchema };
+const mappingState = object({ revision: offset, published: offset, mappings, versions: { type: "array", items: offset } });
+const publishedVersion = { type: "integer", minimum: 1 };
+const mappedSample = object({ entity: knowledgeEntitySchema, fields: { type: "object", additionalProperties: { type: "string" } },
+  relations: { type: "array", items: knowledgeRelationSchema }, entities: { type: "array", items: knowledgeEntitySchema } });
+const readOntology = [{ act: "read", resource: "knowledge.ontology" }] as const;
+const mappingAdmin = { ...query, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut } as const;
+
+export const knowledgeMappingCapabilities = {
+  settings: { ...mappingAdmin, id: "knowledge.ontology.settings", openWorld: false, acts: [...readOntology],
+    description: "Reads the organization's mapping draft, revision, active version and published version history for an authorized editor.",
+    input: object({}), output: mappingState },
+  change: { ...mappingAdmin, id: "knowledge.ontology.change", kind: "command", effect: "write", openWorld: false, idempotent: false,
+    requires: { scopes: ["write"] }, acts: [{ act: "set_policy", resource: "knowledge.ontology" }],
+    description: "Saves a draft, publishes the reviewed draft, or restores a previously published mapping version in this organization. Requires its rule administrator and the last observed revision.",
+    input: object({ expectedWorkspace: nonempty, expectedRevision: offset, action: { enum: ["draft", "publish", "restore"] }, mappings, version: publishedVersion }, ["expectedWorkspace", "expectedRevision", "action"]),
+    output: mappingState },
+  preview: { ...mappingAdmin, id: "knowledge.ontology.preview", openWorld: false, acts: [...readOntology, { act: "read", resource: "knowledge.entity" }],
+    description: "Compares a proposed mapping with the active version, optionally applying one term to an example visible to the editor. Changes no data.",
+    input: object({ mappings, version: publishedVersion, term: nonempty, example: object(entityReference, []) }, []),
+    output: object({ added: words, changed: words, removed: words, sample: mappedSample, flows: { type: "array", items: object({ id: nonempty, name: nonempty }) } }, ["added", "changed", "removed"]) },
+  apply: { ...query, id: "knowledge.ontology.apply", openWorld: false, acts: [...readOntology, { act: "read", resource: "knowledge.entity" }],
+    description: "Applies one organization term at a specific published version to an accessible graph entity. Flow steps keep this version on later runs.",
+    input: object({ version: publishedVersion, term: nonempty, example: object(entityReference, []) }),
+    output: mappedSample },
+} satisfies Record<string, CapabilityDefinition>;
 
 export const knowledgeAnswerUse = "knowledge.answer";
 

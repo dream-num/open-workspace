@@ -33,10 +33,11 @@ export async function meetingMaterials(options: { registry: Pick<CapabilityRegis
       if (!isWorkspaceError(error) || !["forbidden", "not_found", "not_enabled", "not_configured", "unavailable"].includes(error.code)) throw error;
     }
   }
-  const sections: string[] = [];
+  const sections: string[] = [], points: Source[] = [];
   const prefix = options.origin ? options.origin.replace(/\/$/, "") + "/#" : "#";
   function section(name: string, items: Source[]) {
     if (!items.length) return;
+    if (points.length < 3) points.push({ text: items[0].text.replace(/\s+/g, " ").trim().slice(0, 240), route: items[0].route });
     sections.push("## " + name, ...items.slice(0, 12).map(item => "- " + plain(item.text) + " [" + words.source + "](" + prefix + item.route + ")"), "");
   }
   const title = event.title.trim();
@@ -83,5 +84,5 @@ export async function meetingMaterials(options: { registry: Pick<CapabilityRegis
     }
     section(words.mail, mail);
   }
-  return { kind: "smartdoc", name: words.brief + " · " + title, text: ["# " + plain(title), plain(start), "", ...sections].join("\n") };
+  return { points, kind: "smartdoc", name: words.brief + " · " + title, text: ["# " + plain(title), plain(start), "", ...sections].join("\n") };
 }

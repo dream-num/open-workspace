@@ -110,19 +110,21 @@ test(`${database}: a Site publisher confirms the exact draft, audience and addre
   assert.deepEqual((await capability("sites.release.list", { site }, publisher)).body, []);
   await approve(wider.id);
   // Admission and invocation each read the review. Move the draft after both, just before its release transaction.
-  const reached = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  let reached!: () => void, resume!: () => void;
+  const beforePublication = new Promise<void>(resolve => { reached = resolve; });
+  const continuePublication = new Promise<void>(resolve => { resume = resolve; });
   let transactions = 0;
   beforeWrite = async () => {
     if (++transactions !== 3) return;
     beforeWrite = undefined;
-    reached.resolve();
-    await resume.promise;
+    reached();
+    await continuePublication;
   };
   const racing = publish();
-  await Promise.race([reached.promise, racing.then(() => assert.fail("Expected to pause before publishing."))]);
+  await Promise.race([beforePublication, racing.then(() => assert.fail("Expected to pause before publishing."))]);
   try {
     assert.equal((await capability("sites.draft.update", { site, baseVersion: 2, put: [{ path: "index.html", content: "<h1>Final report</h1>" }] }, publisher)).status, 200);
-  } finally { resume.resolve(); }
+  } finally { resume(); }
   const withheld = await racing;
   const replacement = withheld.body.detail?.request?.id;
   assert.ok(replacement && replacement !== wider.id, JSON.stringify(withheld.body));

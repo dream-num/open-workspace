@@ -130,7 +130,7 @@ test("KAT-05: an administrator turns off indexing of a space in Admin, and its m
     await ontology.getByLabel("Search your accessible examples").fill(shared);
     const find = ontology.getByRole("button", { name: "Find examples" });
     await find.click();
-    await ontology.getByLabel("Example", { exact: true }).selectOption({ index: 1 });
+    await ontology.getByRole("combobox", { name: "Example", exact: true }).selectOption({ index: 1 });
     await expect(ontology.getByText(/→ authorOf →/)).toBeVisible();
     await call(ada, "chat.member.remove", { conversation: room.id, user: hedyId });
     await find.click();

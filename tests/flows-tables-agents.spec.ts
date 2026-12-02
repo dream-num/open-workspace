@@ -40,7 +40,7 @@ test.describe("Tables and agents in Flows", () => {
     await panel.getByLabel("Spreadsheet").fill(target.file);
     await panel.getByRole("button", { name: "Open" }).click();
     await panel.getByLabel("Worksheet").selectOption(target.sheet);
-    await panel.getByLabel("Watch", { exact: true }).selectOption(target.name);
+    await panel.getByRole("combobox", { name: "Watch", exact: true }).selectOption(target.name);
     await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
     await page.getByRole("switch").click();
     await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "true");

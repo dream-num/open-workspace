@@ -39,7 +39,7 @@ In `platform/core/src/notification.ts`: `NotificationRequest` (what a module han
 | A call, iOS with CallKit | `apns-push-type: voip` to the PushKit token, topic `<bundle id>.voip`, priority 10 | `kind: "call"` with `call: { id, state: "ringing", expiresAt, video, caller }` |
 | A call, iOS without CallKit (mainland China) | An alert as above, `time-sensitive`: the device registered no PushKit token | The same |
 | A call, Android | A data message at high priority that lives as long as it rings | The same |
-| Stop ringing | VoIP to PushKit tokens, `background` to the others, a data message on Android | `call.state: "stopped"` |
+| Stop ringing | Background APNs to the ordinary iOS token, a data message on Android | `call.state: "stopped"` |
 
 ## Data
 

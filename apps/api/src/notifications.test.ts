@@ -190,7 +190,7 @@ test(database + ": a call rings on a closed phone through the port and stops whe
   assert.deepEqual([ring.type, ring.token, ring.payload.kind, ring.payload.call?.state, ring.payload.call?.caller?.name], ["voip", iphone.voipToken, "call", "ringing", "ada"]);
   await ok("notificationsfixture.call.ring", { users: ["bob"], call: "call-1", stop: true }, ada);
   const stop = (await until(pushes, (received) => received.length >= 2))[1];
-  assert.deepEqual([stop.type, stop.payload.call?.state], ["voip", "stopped"]);
+  assert.deepEqual([stop.type, stop.token, stop.payload.call?.state], ["background", iphone.token, "stopped"]);
   assert.equal((await ok<NotificationPage>("notifications.notification.list", {}, bob)).notifications.length, 0);
 });
 

@@ -24,20 +24,21 @@ export default function RecordingFile({ file, back }: FileViewProps) {
   return <RecordingReader file={file} back={back}/>;
 }
 
-export function MinutesSource({ summary, item, revision }: { summary: string; item: number; revision?: number }) {
+export function MinutesSource({ summary, item, revision, evidence }: { summary: string; item: number; revision?: number; evidence?: number }) {
   const t = useT();
   const notes = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", summary);
   const source = useRecordingResult<Transcript>("transcription.transcript.get", "transcript", notes.result?.transcriptRef.id, notes.result?.sourceRevision);
   if (notes.problem || source.problem) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
   if (!notes.result || !source.result) return <p role="status">{t("meet.recordingFile.loading")}</p>;
   const point = notes.result.structuredResult[item];
-  if (!point || revision !== undefined && notes.result.revision !== revision) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
+  const segment = evidence === undefined ? undefined : point?.evidence[evidence]?.segmentId;
+  if (!point || (evidence !== undefined && !segment) || (revision !== undefined && notes.result.revision !== revision)) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
   return <RecordingReader file={{ id: source.result.recordingRef.id, name: t("meet.minutes.title") }}
     back={point.todo ? `#/calendar/tasks/item/${encodeURIComponent(point.todo)}` : point.kind === "action" ? "#/calendar/tasks" : "#/meet"}
-    targetMinutes={{ transcript: source.result, summary, item, revision }}/>;
+    targetMinutes={{ transcript: source.result, summary, item, revision, segment }}/>;
 }
 
-function RecordingReader({ file, back, targetMinutes }: { file: { id: string; name: string }; back: string; targetMinutes?: { transcript: Transcript; summary: string; item: number; revision?: number } }) {
+function RecordingReader({ file, back, targetMinutes }: { file: { id: string; name: string }; back: string; targetMinutes?: { transcript: Transcript; summary: string; item: number; revision?: number; segment?: string } }) {
   const t = useT();
   const locale = useLocale();
   const [playAt, setPlayAt] = useState<{ file: string; object: string; seconds: number; sequence: number }>();

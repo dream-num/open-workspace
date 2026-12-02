@@ -34,7 +34,7 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
     await call("models.feature.enable", { feature: "knowledge.meetingFacts", expectedVersion: 0 });
     const decision = "The budget review moved to noon.";
     const { recording, script } = await weeklyReportActions(db, server.blobs, principal.user.id, principal.workspace.id, models.port,
-      [{ kind: "decision", text: decision, segments: ["mic-1:2"], owner: null, due: null }]);
+      [{ kind: "decision", text: decision, segments: ["mic-1:2", "mic-1:1"], owner: null, due: null }]);
     const { transcript } = await call("transcription.transcript.create", { recording });
     await expect.poll(async () => (await call("transcription.transcript.get", { transcript })).state).toBe("ready");
     const { summary } = await call("minutes.summary.generate", { transcript });
@@ -61,6 +61,9 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
     await target.getByRole("button", { name: "0:06" }).click();
     await expect.poll(() => page.getByLabel("Play the recording").evaluate((media: HTMLMediaElement) => media.currentTime)).toBeGreaterThanOrEqual(5.72);
     await test.info().attach("meeting-decision-with-source", { body: await target.screenshot(), contentType: "image/png" });
+    await page.goto(server.origin + "/" + href + "/1");
+    const laterCitation = page.locator("span[tabindex='-1']").filter({ hasText: "Prepare the staffing forecast." });
+    await expect(laterCitation).toBeFocused();
     await call("minutes.summary.edit", { summary, expectedRevision: revision, item: 2, text: "The review moved to 13:00." });
     await page.reload();
     await expect(page.getByRole("alert")).toHaveText("This cited meeting item is unavailable.");

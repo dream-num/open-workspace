@@ -98,6 +98,41 @@ test("an administrator chooses a calendar interval for the checks employees see 
   }
 });
 
+test("a monthly AI budget has its own employee-facing notice in English and Chinese", async ({ page, request }) => {
+  const api = ok(request);
+  const agent = await agentOf(request);
+  const key = "models.budget.ownWorkMonthlyLimit";
+  const setting = async () => ((await api("admin.setting.list", { scope: "organization" })) as { key: string; own: { version: number; value?: number } }[])
+    .find(row => row.key === key)!.own;
+  const language = async () => (await api("localization.preferences.get", {})).preferences.uiLocale as { version: number; own?: string };
+  const original = await setting();
+  const locale = await language();
+  const notices = async () => (await api("notifications.notification.list", {})).notifications.map((notice: { title: string }) => notice.title);
+  try {
+    await api("admin.setting.change", { key, value: 0, expectedVersion: original.version });
+    await api("copilot.agent.wake", { task: "Check the monthly report." });
+    await expect.poll(async () => (await api("copilot.agent.status", {})).failures.some((failure: { budgetPeriod?: string }) => failure.budgetPeriod === "month")).toBe(true);
+    await api("localization.preferences.update", { changes: { uiLocale: { value: "en-US", expectedVersion: locale.version } } });
+    await page.goto("/#/agent");
+    await expect(page.getByText(`A monthly AI budget paused ${agent.name}'s work`, { exact: true })).toBeVisible();
+    await expect.poll(notices).toContainEqual(expect.stringContaining("A monthly AI budget paused a task."));
+    await api("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: (await language()).version } } });
+    await page.reload();
+    const monthly = page.getByText("的自主工作受到本月 AI 预算限制", { exact: false });
+    await expect(monthly).toBeVisible();
+    await expect(monthly).toContainText(agent.name);
+    await expect.poll(notices).toContainEqual(expect.stringContaining("本月 AI 预算限制"));
+  } finally {
+    const version = (await language()).version;
+    if (locale.own) await api("localization.preferences.update", { changes: { uiLocale: { value: locale.own, expectedVersion: version } } });
+    else await api("localization.preferences.reset", { expectedVersions: { uiLocale: version } });
+    await api("admin.setting.change", { key, value: original.value, expectedVersion: (await setting()).version });
+    await script([{ text: "The monthly report is ready." }]);
+    await api("copilot.agent.wake", {});
+    await expect.poll(async () => (await api("copilot.agent.status", {})).failures.some((failure: { budgetPeriod?: string }) => failure.budgetPeriod === "month")).toBe(false);
+  }
+});
+
 test("with proactive mode on, the launcher has an Agent entry under the agent's name and face, and its page shows its state, work, proposals, activity, outputs, budget and settings; off, the entry goes (WAT-19)", async ({ page, request }) => {
   const agent = await agentOf(request);
   await ownRule(request, "copilot.agentProactive", true);

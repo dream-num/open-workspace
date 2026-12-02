@@ -28,6 +28,7 @@ import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import type { AgentProvider, AgentRun, AgentTask } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import { memoryCopilot } from "./memory.ts";
+import { notificationTexts } from "./notification-texts.ts";
 import { createPolicy, policySettings } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
@@ -586,7 +587,13 @@ test("no agent spends past its daily budget; it says so and goes on tomorrow (WS
   assert.deepEqual((await world_.repository.inbox("acme", "ada", 10)).map((entry) => entry.id), ["t3", "t4"], "what was not done waits; what was done is not done twice");
   const status = await world_.work.status(ada);
   assert.deepEqual([status.state, status.budget.used, status.budget.limit], ["outOfBudget", 3, 3]);
-  assert.deepEqual(status.failures.map((failure) => [failure.kind, failure.count]), [["budget", 1]]);
+  assert.deepEqual(status.failures.map(failure => [failure.kind, failure.budgetPeriod, failure.count]), [["budget", "day", 1]]);
+  const daily = await world_.repository.failure("acme", "ada", `budget:${status.budget.day}`);
+  assert.ok(daily);
+  const { budgetPeriod: _period, ...legacy } = daily;
+  await world_.repository.putFailure(legacy);
+  assert.equal((await world_.work.status(ada)).failures[0].budgetPeriod, "day");
+  assert.ok(world_.told.some(notice => notice.title.id === "copilot.notify.failure.budget"));
   // The next day it goes on with what waited.
   world_.at(TUESDAY_10 + 24 * 60 * 60_000);
   await world_.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
@@ -612,7 +619,9 @@ test("a monthly refusal keeps the original work for its next scheduled wake with
   w.at(scheduled);
   await w.turn();
   const waiting = await w.work.status(ada);
-  assert.deepEqual(waiting.failures.map(failure => [failure.kind, failure.count]), [["budget", 2]]);
+  assert.deepEqual(waiting.failures.map(failure => [failure.kind, failure.budgetPeriod, failure.count]), [["budget", "month", 2]]);
+  assert.match(waiting.reason, /monthly limit/);
+  assert.deepEqual(w.published.filter(event => event.type === "copilot.agent.failed").map(event => [event.data.kind, event.data.budgetPeriod]), [["budget", "month"]]);
   assert.deepEqual(await w.repository.inbox("acme", "ada", 10), pending);
   assert.ok(waiting.nextWake && waiting.nextWake > scheduled);
 
@@ -637,12 +646,14 @@ test("a monthly refusal notifies once per UTC month, across local midnight and a
   } });
   const person = { ...ada, localization: { ...utc, timeZone: "Asia/Tokyo" } };
   const wake = () => w.work.wake({ person: "ada", reason: "person" }, wakeOf(person));
-  const notices = () => w.told.filter(notice => notice.title.id === "copilot.notify.failure.budget");
+  const notices = () => w.told.filter(notice => notice.title.id === "copilot.notify.failure.monthlyBudget");
   await w.handTask("Prepare the slides.");
   await wake();
   w.at("2026-11-30T15:01Z");
   await wake();
   assert.equal(notices().length, 1, "December started for this person, while the UTC budget still belongs to November");
+  assert.match(notificationTexts["en-US"][notices()[0].title.id], /monthly AI budget/);
+  assert.match(notificationTexts["zh-CN"][notices()[0].title.id], /本月 AI 预算/);
   w.at("2026-12-01T00:01Z");
   await wake();
   assert.equal(notices().length, 2);

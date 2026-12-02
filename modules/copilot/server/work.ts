@@ -318,6 +318,7 @@ export function createWork(options: WorkOptions) {
     const count = (open?.count ?? 0) + 1;
     const stored: StoredFailure = {
       workspace, person, key, id: lastNotice?.id ?? randomUUID(), kind: failure.kind, code: failure.code, message: failure.message,
+      ...(failure.kind === "budget" && { budgetPeriod: monthly ? "month" : "day" }),
       ...(failure.subject ? { subject: failure.subject } : {}), ...(failure.action ? { action: failure.action } : {}), ...(failure.routine ? { routine: failure.routine } : {}),
       paused: Boolean(failure.routine) && count >= FAILURES_BEFORE_PAUSE, count, firstAt: open?.firstAt ?? now(), lastAt: now(),
     };
@@ -327,10 +328,10 @@ export function createWork(options: WorkOptions) {
       await store.putFailure(stored);
       if (lastNotice || !agent) return;
       // The monthly key also identifies the same notice when two nodes encounter it together.
-      await events?.publish(context, "copilot.agent.failed", { agent: agent.id, failure: stored.id, kind: stored.kind, code: stored.code, ...(stored.routine ? { routine: stored.routine } : {}) }, { subject: agent.id });
+      await events?.publish(context, "copilot.agent.failed", { agent: agent.id, failure: stored.id, kind: stored.kind, code: stored.code, ...(stored.budgetPeriod && { budgetPeriod: stored.budgetPeriod }), ...(stored.routine ? { routine: stored.routine } : {}) }, { subject: agent.id });
       await notifications?.notify(context, {
         recipients: [person], includeActor: true, app: "copilot", category: "reminder", key: noticeKey, link: `/${AGENT_PAGE}`,
-        title: { id: `copilot.notify.failure.${stored.kind}`, params: { agent: agent.name, subject: stored.subject ?? "" } },
+        title: { id: `copilot.notify.failure.${monthly ? "monthlyBudget" : stored.kind}`, params: { agent: agent.name, subject: stored.subject ?? "" } },
       });
     });
     if (stored.paused && !open?.paused && agent) await events?.publish(context, "copilot.agent.failed", { agent: agent.id, failure: stored.id, kind: stored.kind, code: stored.code, routine: stored.routine!, paused: true }, { subject: agent.id });
@@ -946,9 +947,15 @@ export function createWork(options: WorkOptions) {
     const idle = await idleBecause(context, work);
     const hours = await effectiveWorkingHours(registry, context, now());
     const current = runs?.current(context.workspace, context.actor.id) ?? [];
+    const failures = (await repository.failures(context.workspace, context.actor.id)).map(entry => {
+      const failure = view(entry) as FailureView;
+      if (failure.kind === "budget" && !failure.budgetPeriod) failure.budgetPeriod = entry.key.startsWith("budget:month:") ? "month" : "day";
+      return failure;
+    });
+    const idleReason = failures.find(failure => failure.budgetPeriod === "month")?.message ?? "Waiting for something to do.";
     const working = isWorking(hours, now());
     const state: WorkState = idle?.state ?? (current.length ? "working" : working ? "idle" : "outsideHours");
-    const reason = idle?.reason ?? (current.length ? `Working on ${current.length === 1 ? "one task" : `${current.length} tasks`}.` : working ? "Waiting for something to do." : "Outside its person's working hours.");
+    const reason = idle?.reason ?? (current.length ? `Working on ${current.length === 1 ? "one task" : `${current.length} tasks`}.` : working ? idleReason : "Outside its person's working hours.");
     const day = dayOf(now(), zoneOf(context));
     const outputs = (await repository.activities(context.workspace, context.actor.id, { limit: 100 })).filter((entry) => entry.outcome === "done" && entry.resource && entry.undoneAt === undefined).slice(0, 20);
     return {
@@ -960,7 +967,7 @@ export function createWork(options: WorkOptions) {
       budget: { day, used: work.day === day ? work.calls : 0, limit: await numberSetting(DAILY_BUDGET_SETTING, context, workDefaults.dailyBudget) },
       hours: { timeZone: hours.timeZone, workingDays: hours.workingDays, hours: hours.hours, source: hours.source, working },
       waiting: (await waitingFor(context, agent.id).catch(() => [])).length,
-      failures: (await repository.failures(context.workspace, context.actor.id)).map((entry) => view(entry) as FailureView),
+      failures,
       outputs: outputs.map((entry) => view(entry) as ActivityView),
     };
   }

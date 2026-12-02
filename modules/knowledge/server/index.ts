@@ -88,14 +88,18 @@ export const knowledge: ServerModule = {
     } });
     const tasks = services.get(TASKS);
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
-    const extract = meetingExtraction(store, types, services.find(MODELS), extractionEnabled);
+    const models = services.find(MODELS);
+    const extract = meetingExtraction(store, types, models, extractionEnabled);
     tasks.defineQueue({ name: "knowledge.extract", concurrency: 2, organizationShare: 1, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50 });
     tasks.define({ kind: "knowledge.resource.extract", queue: "knowledge.extract", description: "Index cited decisions and actions from the current minutes.",
       run: (input: ExtractionJob, { context, signal }) => extract(input, context, signal) });
     async function indexResource(resource: ResourceRef, context: ExecutionContext, signal: AbortSignal, facts?: GraphFact[]) {
       const job = await index.index(resource, context, signal, facts);
-      if (job && await extractionEnabled(resource.workspace) && await store.needsExtraction(resource, job.generation, job.revision))
-        await tasks.enqueue("knowledge.resource.extract", job, context, { idempotencyKey: JSON.stringify(["knowledge.extract.v1", resource, job.generation]) });
+      if (!job || !models || !await extractionEnabled(resource.workspace)) return;
+      const generation = await store.extractionGeneration(resource, job.revision);
+      if (generation === undefined || (await models.available(knowledgeExtractionUse, context)).state !== "ready") return;
+      const task = await tasks.enqueue("knowledge.resource.extract", { ...job, generation }, context, { idempotencyKey: JSON.stringify(["knowledge.extract.v1", resource, generation]) });
+      if (task.state === "failed") await tasks.retry(task.id);
     }
     tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", description: "Update the passages of a changed resource.",
       // `facts`: what the event that asked for this said for certain, with this resource as its source (KG2).
@@ -166,9 +170,10 @@ export const knowledge: ServerModule = {
       }
     });
     services.get(EVENTS).subscribe({
-      name: "knowledge.models", types: ["models.use.changed", "models.connection.changed", "models.feature.changed"],
+      name: "knowledge.models", types: ["models.use.changed", "models.connection.changed", "models.feature.changed", "models.policy.changed"],
       wants(event) {
-        const data = event.data as { use?: string; kind?: string; change?: string; fields?: string[]; feature?: string };
+        const data = event.data as { use?: string; kind?: string; change?: string; fields?: string[]; feature?: string; scope?: string };
+        if (event.type === "models.policy.changed") return data.scope === "organization";
         if (event.type === "models.feature.changed") return data.feature === "knowledge.meetingFacts" && data.change === "enabled";
         return event.type === "models.use.changed" ? data.use === knowledgeEmbeddingUse || data.use === knowledgeExtractionUse || data.kind === "embedding" || data.kind === "chat"
           : data.change === "removed" || Boolean(data.fields?.some(field => ["private", "address", "enabled", "models"].includes(field)));
@@ -179,7 +184,7 @@ export const knowledge: ServerModule = {
         const shared = connection || Boolean(data.kind);
         const embeddings = connection || data.kind === "embedding" || data.use === knowledgeEmbeddingUse;
         for (const workspace of shared ? await store.workspaceIds() : [event.workspace]) {
-          const extraction = (connection || event.type === "models.feature.changed" || data.kind === "chat" || data.use === knowledgeExtractionUse) && await extractionEnabled(workspace);
+          const extraction = (connection || event.type === "models.feature.changed" || event.type === "models.policy.changed" || data.kind === "chat" || data.use === knowledgeExtractionUse) && await extractionEnabled(workspace);
           for (const [type, source] of types) {
             if ((embeddings || extraction && type === "minutes.summary") && (await source.existing(workspace, undefined, 1)).resources.length)
               await backfill(workspace, type, event.id);

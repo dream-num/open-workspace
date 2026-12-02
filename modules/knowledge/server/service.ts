@@ -88,10 +88,11 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       }
     }
     signal?.throwIfAborted();
-    const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages, facts });
+    const extractionRevision = snapshot.extraction && passages.length ? snapshot.revision : undefined;
+    const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages, facts, extractionRevision });
     // A later reservation publishes the text, and knows nothing of these facts: they are handed over again.
     if (!published && facts.length) throw new RetryLater("A later change of the source is being indexed.", 250);
-    if (published && snapshot.extraction && passages.length) return { resource, revision: snapshot.revision, generation };
+    if (published && extractionRevision !== undefined) return { resource, revision: extractionRevision };
   }
 
   async function visible(context: ExecutionContext, candidates: KnowledgePassage[]) {

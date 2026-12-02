@@ -21,6 +21,8 @@ export interface ResourceIndex {
   resource: ResourceRef;
   places: ResourceRef[];
   passages: IndexedPassage[];
+  /** Only sources that support model observations reserve a revision for extraction. */
+  extractionRevision?: string;
   /** Facts taken from this resource, added to the ones kept: a fact stays until its source leaves the index. */
   facts?: GraphFact[];
 }
@@ -62,8 +64,8 @@ export interface KnowledgeRepository {
    * nothing else states. A disabled scope must reject repopulation.
    */
   replace(resource: ResourceRef, generation: number, index?: ResourceIndex): Promise<boolean>;
-  /** A worker may publish a model observation only for the current index generation, once per source revision. */
-  needsExtraction(resource: ResourceRef, generation: number, revision: string): Promise<boolean>;
+  /** A pending revision keeps its reservation while its text or embeddings are reindexed. */
+  extractionGeneration(resource: ResourceRef, revision: string): Promise<number | undefined>;
   replaceExtraction(resource: ResourceRef, generation: number, revision: string, facts: GraphFact[]): Promise<void>;
   forgetExtractions(workspace: string, module: string): Promise<void>;
   /** Every read is workspace-scoped. The caller checks the returned revisions and permissions before disclosure. */

@@ -76,6 +76,8 @@ export const knowledgeGraphMigration: Migration = {
   id: 167, name: "knowledge graph: entities, relations and the sources each relation was taken from", sqlite: graph, postgres: graph,
 };
 const observations = `ALTER TABLE knowledge_provenance ADD COLUMN evidence TEXT;
+  ALTER TABLE knowledge_resources ADD COLUMN extraction_revision TEXT;
+  ALTER TABLE knowledge_resources ADD COLUMN extraction_generation BIGINT;
   ALTER TABLE knowledge_resources ADD COLUMN extracted_revision TEXT;`;
 export const knowledgeEvidenceMigration: Migration = {
   id: 315, name: "revision-bound provenance for model observations", sqlite: observations, postgres: observations,

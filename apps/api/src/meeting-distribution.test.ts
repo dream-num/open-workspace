@@ -56,6 +56,11 @@ copilotScenario("WAT-06 asks the meeting organizer to share exact highlights wit
   assert.deepEqual(first.input.recipients, ["bob", "grace"]);
   assert.ok(first.input.text.includes("Deliver the weekly report"));
   assert.ok(first.shown.recipients.some((person: string) => person.includes("bob")));
+  const stored = await app.database.work.requests.get(first.id);
+  assert.ok(stored);
+  const incomplete = await app.database.work.requests.add({ ...stored, id: "incomplete-" + stored.id, key: "incomplete:" + stored.key, input: undefined, task: undefined });
+  assert.equal((await app.capability("workspace.request.decide", { id: incomplete.id, decision: "approve" }, ada)).status, 412);
+  await ok("workspace.request.decide", { id: incomplete.id, decision: "decline" });
   assert.equal((await delivered(bob)).length, 0);
   assert.notEqual((await app.capability("workspace.request.decide", { id: first.id, decision: "approve" }, admin)).status, 200);
   await ok("minutes.summary.edit", { summary, expectedRevision: ready.revision, item: 0, text: "Deliver the revised weekly report" });

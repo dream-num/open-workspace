@@ -82,8 +82,9 @@ export const sites: ServerModule = {
       throw new SettingError("WORKSPACE_SITES_ORIGIN is the workspace's own origin. Sites are served from an origin apart from it, such as https://sites.example.com.");
     }
     // Derive a separate encryption key for frame links on every node using the deployment's existing secret.
-    const tokens = makeTickets(() => createHmac("sha256", secretKey(context.config.secretKey, join(context.config.data, "secret.key")))
-      .update("open-workspace.sites.frame.v1").digest());
+    const siteKey = (purpose: string) => createHmac("sha256", secretKey(context.config.secretKey, join(context.config.data, "secret.key")))
+      .update(purpose).digest();
+    const tokens = makeTickets(() => siteKey("open-workspace.sites.frame.v1"));
     const tickets = async () => tokens;
 
     const access = siteAccess(documents, authorization, repository);
@@ -118,6 +119,7 @@ export const sites: ServerModule = {
     const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry });
     const capabilities = siteCapabilities({
       repository, drafts, bindings, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
+      signPublication: material => createHmac("sha256", siteKey("open-workspace.sites.publication.v1")).update(material).digest("hex"),
       limits,
       publishing,
       // A release of the company home is recorded as one, with who published or restored it (SITE-12): the pipeline's

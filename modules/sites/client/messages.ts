@@ -339,5 +339,4 @@ export default {
   "sites.viewPublished": "View published site",
   "sites.webAddress": "Web address",
   "sites.whoCanView": "Who can view my site",
-  "sites.whoCanViewHint": "The people and groups added in Share › Published site, and the Site's editors.",
 } satisfies Record<string, string>;

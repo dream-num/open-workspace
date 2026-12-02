@@ -252,6 +252,10 @@ test("an employee pushes media with the signed-in CLI and publishes under the or
     await change(true);
     const publish = cli(profile, "sites", "publish", folder);
     expect(await publish.ended, publish.errors()).toBe(0);
+    const published = await call<{ publishedUrl: string }>(employee, "sites.project.get", { site: project.id });
+    await employee.goto(new URL(published.publishedUrl, PAGE).href);
+    const releasedVideo = employee.locator("iframe.ss-frame").contentFrame().getByLabel("Department briefing");
+    await expect.poll(() => releasedVideo.evaluate(el => (el as HTMLVideoElement).videoWidth)).toBe(32);
     const audit = await call<{ actor: { name: string }; delegation?: { name: string }; outcome: string; resource?: { id: string } }[]>(admin,
       "admin.audit.list", { capability: "sites.release.publish" });
     expect(audit.some((entry) => entry.outcome === "done" && entry.actor.name === "Grace Hopper" && entry.delegation?.name === "Open Workspace CLI")).toBe(true);

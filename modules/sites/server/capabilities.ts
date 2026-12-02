@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { roles, type Role, type Subject } from "@open-workspace/core/access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -154,6 +154,7 @@ export interface CapabilityOptions {
   workspaceUrl?: string;
   limits(context: ExecutionContext): Promise<Limits>;
   origin?: string;
+  signPublication(material: string): string;
   publishing(context: ExecutionContext, site: string): Promise<void>;
   /** Told when a release was published or restored, for what is recorded beside it. */
   released?(context: ExecutionContext, site: string, action: "publish" | "restore"): Promise<void>;
@@ -176,7 +177,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     const readAudience = () => authorization.publicationAudience!(context, [siteRef(context.workspace, id), { workspace: context.workspace, type: "drive.file", id }]);
     const audience = authorization.withTransactionReads ? await authorization.withTransactionReads(readAudience) : await readAudience();
     const media = files.map(({ path, hash }) => ({ path, hash })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-    const token = createHash("sha256").update(JSON.stringify([context.workspace, id, version, audience.revision, media])).digest("hex");
+    const token = options.signPublication(JSON.stringify([context.workspace, context.actor.kind, context.actor.id, id, version, audience.revision, media]));
     return { token, media, audience: audience.subjects, inherited: audience.inherited };
   }
   const announce = async (context: ExecutionContext, type: string, data: Record<string, unknown>, id: string) => {

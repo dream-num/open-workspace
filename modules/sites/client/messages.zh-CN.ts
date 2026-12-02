@@ -356,5 +356,4 @@ export default {
   "sites.viewPublished": "查看已发布的网站",
   "sites.webAddress": "网址",
   "sites.whoCanView": "谁可以查看我的网站",
-  "sites.whoCanViewHint": "在“共享 › 已发布的网站”中添加的用户和群组，以及网站的编辑者。",
 } satisfies Record<string, string>;

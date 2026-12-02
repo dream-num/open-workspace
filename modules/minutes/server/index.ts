@@ -65,7 +65,18 @@ export const minutes: ServerModule = {
           }
         }
         : undefined);
-    services.provide(MEETING_MINUTES_SOURCE, { async checkRead(context, id) {
+    services.provide(MEETING_MINUTES_SOURCE, { async withOrganizerExport(context, summary, expectedRevision, deliver) {
+      if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
+      return services.get(MEETING_SUMMARIES).editAtomically(async () => {
+        await permissions.artifact(context, { workspace: context.workspace, type: "minutes.summary", id: summary }, "minutes.export");
+        const checked = await service.get(context, summary);
+        if (checked.state !== "ready" || checked.revision !== expectedRevision) throw new WorkspaceError("conflict", "Review the current minutes revision before sending.");
+        const { transcript } = await reader.read(context, checked.transcriptRef.id, checked.sourceRevision);
+        const organizer = await services.find(RECORDING_SPEECH_SOURCE)?.organizer?.(context, transcript.recordingRef.id);
+        if (organizer !== context.actor.id) throw new WorkspaceError("forbidden", "Only the current meeting organizer may distribute these highlights.");
+        return deliver();
+      });
+    }, async checkRead(context, id) {
       if (!await server.isOn(context.workspace)) throw new WorkspaceError("not_enabled", "Meeting minutes are turned off.");
       if (context.delegation || context.actor.agent) {
         const { refusal } = await registry.check("minutes.summary.get", { summary: id }, context);

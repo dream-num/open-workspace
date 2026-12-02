@@ -385,6 +385,15 @@ export function confirmedActOf(context: ExecutionContext): ConfirmedAct | undefi
   return (context as { [confirmedActKey]?: ConfirmedAct })[confirmedActKey];
 }
 
+/** Resolve one read-only source for an act under review. The source still passes its own policies and grants. */
+export function readForConfirmation(registry: Pick<CapabilityRegistry, "definitions" | "execute">, id: string, input: unknown, context: ExecutionContext) {
+  const source = registry.definitions().find(entry => entry.id === id);
+  if (!source) throw new WorkspaceError("not_found", "This source capability is unavailable.");
+  if (source.kind !== "query" || source.effect !== "none") throw new WorkspaceError("forbidden", "Resolving a confirmation requires a read-only source.");
+  const { [forcedAsk]: _outerRequest, [confirmedActKey]: _outerApproval, idempotencyKey: _outerKey, ...reader } = context as GrantContext & { [confirmedActKey]?: ConfirmedAct };
+  return registry.execute(id, input, reader);
+}
+
 /** The context as a call that was not confirmed runs with: without the approval of a call that made this one. */
 function withoutConfirmed(context: ExecutionContext, operation: NonNullable<AuditRecord["operation"]>): ExecutionContext {
   if (!(confirmedActKey in context)) return context;

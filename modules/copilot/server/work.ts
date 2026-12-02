@@ -203,6 +203,7 @@ export function concerned(event: EventEnvelope): string[] {
 
 export function createWork(options: WorkOptions) {
   const { repository, registry, models, configuration, events, notifications, tasks } = options;
+  let minutesReady: ((context: ExecutionContext, summary: string) => Promise<unknown>) | undefined;
   const now = options.now ?? Date.now;
   const routines = new Map<string, Routine>();
   const time = options.time ?? createTimeService();
@@ -413,7 +414,7 @@ export function createWork(options: WorkOptions) {
       // step in My agents.
       capability: proposal.capability, effect: proposal.effect, outcome: "proposed", source: proposal.source, confirmation: asked.id, chain: acting.correlationId, request: acting.requestId,
       input: proposal.input, ...(proposal.run ? { run: proposal.run } : {}), ...(proposal.rule ? { rule: proposal.rule } : {}), reason: why, title, ...(proposal.sources ? { sources: proposal.sources } : {}),
-    }, delivery && { task: delivery.run.task.id, firstHour: !delivery.partner });
+    }, delivery ? { task: delivery.run.task.id, firstHour: !delivery.partner } : proposal.operation ? { task: key, firstHour: false } : undefined);
     return { request: asked.id, ...(task ? { task: task.id } : {}) };
   }
 
@@ -755,8 +756,9 @@ export function createWork(options: WorkOptions) {
       for (const item of minutes) {
         run.signal.throwIfAborted();
         const active = await conversation.active(context);
+        const summary = item.source.resource;
+        if (active && summary?.type === "minutes.summary") await minutesReady?.(context, summary.id);
         await repository.atomically(async store => {
-          const summary = item.source.resource;
           if (active && item.recording && summary?.type === "minutes.summary") {
             // The private reader resolves the current revision. Notifications and the queue carry no meeting text.
             await conversation.deliver(store, context, agent, { id: "minutes-" + item.id, at: item.at, kind: "work",
@@ -912,6 +914,7 @@ export function createWork(options: WorkOptions) {
     },
     wake,
     noticeChange: (context: ExecutionContext) => soon(context, "event"),
+    onMinutesReady(handler: NonNullable<typeof minutesReady>) { minutesReady = handler; },
     plan,
     record,
     propose,

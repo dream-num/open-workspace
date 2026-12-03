@@ -15,7 +15,7 @@ export type { AppActions, Exchange, MountOptions, SelectionFormat } from "@open-
 export interface CommandBridge {
   has(id: string): boolean;
   execute(id: string, params?: object): Promise<boolean>;
-  openComment?(unitId: string, subUnitId: string, commentId: string): Promise<boolean>;
+  openComment?(kind: string, unitId: string, subUnitId: string, threadId: string): Promise<boolean>;
   /** Sets one of the SDK's context values, the switches its features read. */
   setContext(key: string, value: boolean): void;
 }

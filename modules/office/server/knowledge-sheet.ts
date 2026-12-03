@@ -2,7 +2,7 @@ import { CellValueType, type ICellData, type IRange, type IWorkbookData } from "
 import type { IChartSnapshot } from "@univerjs-pro/engine-chart";
 import type { IChartSourceHeaderTitle } from "@univerjs-pro/engine-chart";
 import type { AddPassage } from "./knowledge.ts";
-import { savedResource } from "./knowledge-comments.ts";
+import { savedResource, visibleSheets } from "./knowledge-comments.ts";
 import { parsedReference, savedDefinedNames } from "./tools/ranges.ts";
 import { columnName } from "./tools/sheets.ts";
 
@@ -26,15 +26,15 @@ const a1 = (r: IRange) => columnName(r.startColumn) + (r.startRow + 1) + ":" + c
 const validRange = (r?: IRange) => !!r && [r.startRow, r.endRow, r.startColumn, r.endColumn].every(n => Number.isSafeInteger(n) && n >= 0) &&
   r.startRow <= r.endRow && r.startColumn <= r.endColumn;
 
-function chartText(book: IWorkbookData, chart: SavedChart) {
+function chartText(book: IWorkbookData, chart: SavedChart, sheets: ReturnType<typeof visibleSheets>) {
   const parts = new Set<string>();
   function title(s?: string) { if (typeof s === "string" && s.trim()) parts.add(s.trim()); }
   const titles = chart.style?.titles;
   for (const label of [titles?.title, titles?.subtitle, titles?.xAxisTitle, titles?.yAxisTitle, titles?.rightYAxisTitle, titles?.depthAxisTitle]) title(label?.content);
   function source(item?: SourceRange) {
     if (!item || item.unitId !== book.id || !validRange(item.range)) return;
-    const sheet = book.sheets?.[item.subUnitId];
-    if (!sheet || sheet.hidden) return;
+    const sheet = sheets.get(item.subUnitId);
+    if (!sheet) return;
     title(sheet.name + "!" + a1(item.range));
     return sheet;
   }
@@ -88,9 +88,8 @@ export function sheetCharts(book: IWorkbookData) {
 export function indexWorkbook(book: IWorkbookData, add: AddPassage) {
   const sheetsByName = new Map<string, string>();
   const charts = sheetCharts(book);
-  for (const sheetId of book.sheetOrder ?? []) {
-    const sheet = book.sheets?.[sheetId];
-    if (!sheet || sheet.hidden) continue;
+  const sheets = visibleSheets(book);
+  for (const [sheetId, sheet] of sheets) {
     if (sheet.name) sheetsByName.set(sheet.name, sheetId);
     for (const [row, cells] of Object.entries(sheet.cellData ?? {})) {
       for (const column of Object.keys(cells ?? {})) {
@@ -99,7 +98,7 @@ export function indexWorkbook(book: IWorkbookData, add: AddPassage) {
       }
     }
     if (Array.isArray(charts[sheetId])) for (const chart of charts[sheetId]) {
-      if (typeof chart?.id === "string" && chart.id) add({ kind: "chart", sheetId, chartId: chart.id }, chartText(book, chart), "chart");
+      if (typeof chart?.id === "string" && chart.id) add({ kind: "chart", sheetId, chartId: chart.id }, chartText(book, chart, sheets), "chart");
     }
   }
   for (const name of savedDefinedNames(book)) {

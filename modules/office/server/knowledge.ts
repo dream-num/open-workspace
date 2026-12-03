@@ -6,7 +6,7 @@ import type { IPdfUnitData } from "@univerjs-pro/pdfs";
 import type { ISlideData } from "@univerjs-pro/slides";
 import { slideElementText } from "./slide-text.ts";
 import { indexWorkbook } from "./knowledge-sheet.ts";
-import { commentLocations } from "./knowledge-comments.ts";
+import { commentLocations, visibleBoardPages, visibleSlides } from "./knowledge-comments.ts";
 
 export type AddPassage = (anchor: SourcePassage["anchor"], text: string | undefined, field?: SourcePassage["field"], key?: string) => void;
 
@@ -44,6 +44,7 @@ function indexBase(base: IBaseSnapshot, add: AddPassage) {
     const table = base.tables?.[tableId];
     if (!table) continue;
     for (const [recordId, record] of Object.entries(table.records ?? {})) {
+      if (!record) continue;
       const parts: string[] = [];
       for (const fieldId of table.fieldOrder ?? []) {
         const field = table.fields?.[fieldId];
@@ -89,9 +90,7 @@ export function officePassages(kind: string, snapshot: unknown, includeSnapshotC
     indexWorkbook(snapshot as IWorkbookData, add);
   } else if (kind === "slide") {
     const deck = snapshot as ISlideData;
-    for (const slideId of deck.slideOrder ?? []) {
-      const slide = deck.slides?.[slideId];
-      if (!slide || slide.visible === false) continue;
+    for (const [slideId, slide] of visibleSlides(deck)) {
       for (const elementId of slide.elementOrder ?? []) {
         const element = slide.elements?.[elementId];
         if (element && element.visible !== false) add({ kind: "slide", slideId, elementId }, slideElementText(element));
@@ -104,9 +103,7 @@ export function officePassages(kind: string, snapshot: unknown, includeSnapshotC
     indexBase(snapshot as IBaseSnapshot, add);
   } else if (kind === "board") {
     const board = snapshot as IBoardData;
-    for (const pageId of board.pageOrder ?? board.slideOrder ?? []) {
-      const page = board.pages?.[pageId] ?? board.slides?.[pageId];
-      if (!page || page.visible === false) continue;
+    for (const [pageId, page] of visibleBoardPages(board)) {
       for (const elementId of page.elementOrder ?? []) {
         const element = page.elements?.[elementId];
         if (element && element.visible !== false) add({ kind: "boardElement", pageId, elementId }, boardText(element));

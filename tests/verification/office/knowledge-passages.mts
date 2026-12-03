@@ -9,10 +9,13 @@ import { documentRoute } from "../../../platform/core/src/navigation.ts";
 import { startTestPostgres } from "../../../platform/database/src/testing/postgres.ts";
 import { startGateway } from "../../../platform/server-core/src/cluster/gateway.ts";
 import { issueCertificate, makeAuthority, makeNodeKeys } from "../../../platform/server-core/src/cluster/x509.ts";
+import { installed } from "../../../apps/api/src/server.ts";
+import { COLLABORATION, type Collaboration } from "../../../modules/office/server/collaboration.ts";
+import type { ServerModule } from "../../../platform/server-core/src/module.ts";
 import { accountsServer } from "../../../apps/api/src/testing.ts";
 
 // Build the normal web client first. The real Copilot context card observes the Univer editor's current selection.
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations open the native worksheet range, document paragraph and slide element", { timeout: 150_000 }, async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations open native ranges, paragraphs, slide elements and comment threads", { timeout: 150_000 }, async t => {
   let address = "";
   const key = makeNodeKeys(), cert = issueCertificate(makeAuthority("office-passages"), { node: "localhost", publicKey: key.publicKey, names: ["127.0.0.1"] });
   const gateway = await startGateway({ tls: { bundle: Buffer.from(cert.certificate + key.privateKey) }, routes: async () => {
@@ -21,9 +24,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
   const origin = "https://127.0.0.1:" + await gateway.listen(0, "127.0.0.1");
   t.after(() => gateway.close(0));
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  let main: Collaboration;
+  const probe: ServerModule = { manifest: { id: "probe", version: "0.0.1", platform: 1, requires: [COLLABORATION] },
+    start(_context, services) { main = services.get(COLLABORATION); return {}; } };
   const app = await accountsServer(t, { WORKSPACE_WEB_ROOT: resolve(process.env.WORKSPACE_WEB_ROOT ?? "dist"), WORKSPACE_URL: origin, WORKSPACE_TESTING: "1",
-    WORKSPACE_MODULES: "organization,authorization,files,drive,office,exchange,knowledge,models,copilot", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }).finally(() => { if (pg) t.after(pg.stop); });
+    WORKSPACE_MODULES: "organization,authorization,files,drive,office,exchange,knowledge,models,copilot,probe", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, probe]).finally(() => { if (pg) t.after(pg.stop); });
   address = new URL(await app.server.app.listen({ host: "127.0.0.1", port: 0 })).host;
   await gateway.reload();
   const owner = await app.person("ada", "owner", "default", 240_000);
@@ -45,6 +51,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
       assert.ok(Date.now() < end, "Missing indexed passage: " + query); await wait(80);
     }
   }
+  async function comment(action: string, body: object) {
+    const res = await fetch("http://" + address + "/universer-api/comment/unit/" + sheet + "/" + action, { method: "POST",
+      headers: { ...owner, host: new URL(origin).host, "content-type": "application/json" },
+      body: JSON.stringify({ unitId: sheet, memberId: "editor-session", mention: [], ...body }) });
+    assert.equal(res.status, 200); return res.json();
+  }
+  const rootText = "Consider the regional forecast", replyText = "The forecast was reviewed";
+  const nativeText = (text: string) => ({ dataStream: text + "\r\n", paragraphs: [{ startIndex: text.length }], textRuns: [] });
+  const { comment: root } = await comment("add", { content: JSON.stringify(nativeText(rootText)) });
+  const { reply } = await comment("reply", { threadId: root.threadId, content: JSON.stringify(nativeText(replyText)) });
+  const sheetId = (await call("office.range.list", { id: sheet })).sheets.find((s: { name: string }) => s.name === "Forecast").id;
+  const actor = { workspace: "default", user: "ada", context: { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" as const },
+    channel: "page" as const, scopes: ["read", "write"], requestId: "open-visible-comment" } };
+  const head = await main!.open(actor, sheet);
+  await main!.submit(actor, sheet, [{ id: "thread-comment.mutation.add-comment", params: { unitId: sheet, subUnitId: sheetId, sync: true, comment: {
+    id: root.replies[0].replyId, threadId: root.threadId, ref: "G24", personId: "ada", dT: new Date(0).toISOString(), unitId: sheet, subUnitId: sheetId,
+    text: nativeText(rootText), children: [{ id: reply.replyId, threadId: root.threadId, parentId: root.replies[0].replyId, ref: "G24", personId: "ada",
+      dT: new Date(1).toISOString(), unitId: sheet, subUnitId: sheetId, text: nativeText(replyText) }],
+  } } }], head.revision);
   const sheetHit = await hit(sheet, "NovemberForecast", "namedRange"), docHit = await hit(doc, "Renewal decision"), slideHit = await hit(deck, "November milestones");
   const browser = await chromium.launch({ channel: "chromium", args: ["--disable-dev-shm-usage"] });
   t.after(() => browser.close());
@@ -53,7 +78,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
   const page = await context.newPage();
   const captures = process.env.WORKSPACE_CAPTURE_DIR;
   if (captures) await mkdir(captures, { recursive: true });
-  async function select(p: KnowledgePassage, query: string) {
+  async function follow(p: KnowledgePassage, query: string) {
     await page.goto(origin + "/#/drive");
     const input = page.getByRole("searchbox", { name: "Search in Drive" });
     await input.fill(query);
@@ -67,6 +92,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
     await citation.click();
     await opened;
     await expect(page.locator(".univer-host canvas:visible").first()).toBeVisible({ timeout: 15_000 });
+  }
+  async function select(p: KnowledgePassage, query: string) {
+    await follow(p, query);
     const panel = page.locator('button[data-panel="copilot"]');
     await expect(panel).toBeVisible();
     const resolved = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.context.resolve") && r.ok());
@@ -85,6 +113,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
   assert.deepEqual(await select(docHit, "Renewal decision"), { start: docHit.anchor.start, end: docHit.anchor.start + docHit.text.length });
   assert.equal(slideHit.anchor.kind, "slide");
   assert.deepEqual(await select(slideHit, "November milestones"), { slide: slideHit.anchor.slideId, element: slideHit.anchor.elementId });
+  for (const word of [rootText, replyText]) {
+    const visible = await hit(sheet, word, "comment");
+    await follow(visible, word);
+    await expect(page.getByText(rootText, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(replyText, { exact: true }).first()).toBeVisible();
+    if (captures) await page.screenshot({ path: join(captures, engine + (word === rootText ? "-root-comment.png" : "-reply-comment.png")) });
+  }
   const current = new URL(page.url());
   current.hash = "#" + documentRoute(deck) + "?" + new URLSearchParams({ passage: slideHit.id, revision: "expired" });
   await page.goto(current.href);

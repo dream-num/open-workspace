@@ -90,7 +90,7 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
           const stop = watch(session, file.id, events, grown);
           // Temporary import/template editors are mounted too; only the shell's live session is watched.
           const stopPassage = !file.protected && app === undefined && !(options as OfficeMountOptions).view
-            ? watchPassage(container, session, file.id, options.locale) : undefined;
+            ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
           return () => { stopPassage?.(); stop(); };
         },
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the

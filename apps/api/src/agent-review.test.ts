@@ -190,6 +190,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const ada = await server.person("ada", "admin"), other = await server.person("bob", "member");
     const file = (await ok("office.document.create", { kind: "sheet", name: "Comment source", rows: [["Reviewed"]] }, ada)).id;
     const sheet = (await ok("office.range.list", { id: file }, ada)).sheets[0].id;
+    await ok("office.sheet.write", { id: file, sheet: "Other", cell: "A1", rows: [["Visible worksheet"]] }, ada);
     const origin: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, channel: "page", scopes: ["read", "write"], requestId: "native-comment" };
     const caller = { workspace: "default", user: "ada", context: origin }, resource = { workspace: "default", id: file, type: "drive.file" };
     const main = held.main!, provider = held.passages!.canonical!("sheet")!;
@@ -221,10 +222,68 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.notEqual((await server.capability("knowledge.passage.get", { id: hit.id }, other)).status, 200);
     const reply = (await native("reply", { threadId, content: content("Reviewed in thread") })).reply;
     assert.deepEqual((await provider.read(resource, await current())).filter(p => p.field === "comment").map(p => p.text).sort(), ["NovemberTarget", "Reviewed in thread"]);
+    const currentHits = async () => (await ok("knowledge.search", { query: "Reviewed in thread", field: "comment" }, ada) as KnowledgeSearchPage).passages;
+    await context.waitFor(async () => assert.ok((await currentHits()).some(p => p.text === "Reviewed in thread"), "The authorized reply should be in the workspace index."), { timeout: 20_000 });
+    const replyHit = (await currentHits()).find(p => p.text === "Reviewed in thread")!;
+    const open = (id: string) => server.capability("knowledge.passage.get", { id }, ada);
+    assert.equal((await open(replyHit.id)).status, 200);
+    async function change(id: string, params: object) {
+      const { revision } = await main.open(caller, file);
+      await main.submit(caller, file, [{ id, params: { unitId: file, subUnitId: sheet, ...params } }], revision);
+    }
+    await change("sheet.mutation.set-worksheet-hidden", { hidden: 1 });
+    assert.deepEqual((await provider.read(resource, await current())).filter(p => p.field === "comment"), []);
+    assert.deepEqual(await currentHits(), []);
+    for (const entry of [hit, replyHit]) assert.notEqual((await open(entry.id)).status, 200);
+    await change("sheet.mutation.set-worksheet-hidden", { hidden: 0 });
+    const shown = (await provider.read(resource, await current())).filter(p => p.field === "comment");
+    assert.deepEqual(shown.map(p => p.text).sort(), ["NovemberTarget", "Reviewed in thread"]);
+    await context.waitFor(async () => assert.ok((await currentHits()).some(p => p.text === "Reviewed in thread"), "Unhiding the sheet should restore its indexed comment."), { timeout: 20_000 });
+    await change("sheet.mutation.remove-sheet", {});
+    assert.deepEqual((await provider.read(resource, await current())).filter(p => p.field === "comment"), []);
+    assert.deepEqual(await currentHits(), []);
+    assert.notEqual((await open(replyHit.id)).status, 200);
     await native("delete", { threadId, replyId: reply.replyId });
     await native("delete", { threadId });
     assert.equal((await provider.read(resource, await current())).filter(p => p.field === "comment").length, 0);
     assert.notEqual((await server.capability("knowledge.passage.get", { id: hit.id }, ada)).status, 200);
+  });
+
+  scenario(kind, "Office reads live SDK comment roots and replies only for visible presentation and board pages", async (context, variables) => {
+    const { module, held } = probe();
+    const server = await accountsServer(context, variables, [...installed, module]), { ok } = callers(server);
+    const { raw } = await sdkRoutes(server, context), owner = await server.person("ada", "admin");
+    const { LocaleType } = await import("@univerjs/core");
+    const { getSlidesEmptySnapshot } = await import("@univerjs-pro/slides");
+    const { getBoardsEmptySnapshot } = await import("@univerjs-pro/boards");
+    const { serializeThreadCommentAnchor, ThreadCommentAnchorKind } = await import("@univerjs/thread-comment");
+    const actor: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, channel: "page", scopes: ["read", "write"], requestId: "page-comments" };
+    const caller = { workspace: actor.workspace, user: actor.actor.id, context: actor };
+    for (const product of ["slide", "board"] as const) {
+      const file = (await server.call("POST", "/workspace-api/files", { kind: product, name: "Comments", parentId: null }, json(owner))).body.id;
+      const data = product === "slide" ? getSlidesEmptySnapshot(file, LocaleType.EN_US, "Comments") : getBoardsEmptySnapshot(file, "Comments");
+      const template = data.slides![data.slideOrder![0]];
+      const pages = { shown: { ...template, id: "shown" }, hidden: { ...template, id: "hidden", visible: false } };
+      const order = ["shown", "hidden"], roots: Record<string, object[]> = {};
+      const native = async (action: string, payload: object) => {
+        const result = await raw("POST", "/universer-api/comment/unit/" + file + "/" + action, owner, { unitId: file, memberId: "page-reader", mention: [], ...payload });
+        assert.equal(result.status, 200, JSON.stringify(result.body)); return result.body;
+      };
+      for (const subUnitId of [...order, "deleted"]) {
+        const text = subUnitId + " root", content = JSON.stringify({ dataStream: text });
+        const { comment } = await native("add", { content });
+        await native("reply", { threadId: comment.threadId, content: JSON.stringify({ dataStream: subUnitId + " reply" }) });
+        const ref = serializeThreadCommentAnchor({ kind: product === "slide" ? ThreadCommentAnchorKind.SLIDE_POSITION : ThreadCommentAnchorKind.BOARD_POSITION, x: 1, y: 1, pageId: subUnitId });
+        roots[subUnitId] = [{ id: comment.replies[0].replyId, threadId: comment.threadId, ref, personId: "ada", dT: new Date(0).toISOString(), unitId: file, subUnitId, text: { dataStream: text } }];
+      }
+      await held.main!.open(caller, file, { ...data, slideOrder: order, slides: pages, activeSlideId: "shown",
+        ...(product === "board" && { pageOrder: order, pages, activePageId: "shown" }),
+        resources: [{ name: product.toUpperCase() + "_UNIVER_THREAD_COMMENT_PLUGIN", data: JSON.stringify(roots) }] });
+      const projection = held.passages!.canonical!(product)!;
+      const revision = (await projection.revisions("default", [file])).get(file)!;
+      const passages = await projection.read({ workspace: "default", type: "drive.file", id: file }, revision);
+      assert.deepEqual(passages.filter(p => p.field === "comment").map(p => p.text).sort(), ["shown reply", "shown root"], product);
+    }
   });
 
   scenario(kind, "PDF sources expose physical page text and image-only OCR candidates through the installed exchange", async (context, variables) => {

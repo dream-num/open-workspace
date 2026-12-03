@@ -4,17 +4,25 @@ import type { ITextWatermarkConfig } from "@univerjs/engine-render";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import type { CommandBridge } from "./session";
 
+const commentPanels: Record<string, string> = {
+  sheet: "sheet.operation.open-comment-panel", doc: "docs.operation.show-comment-panel", smartdoc: "docs.operation.show-comment-panel",
+  slide: "slide.operation.open-comment-panel", base: "base.operation.open-comment-panel", board: "board.operation.open-comment-panel",
+};
+
 export function commandBridge(univer: Univer): CommandBridge {
   const injector = univer.__getInjector();
   const service = injector.get(ICommandService);
   return {
     has: (id) => service.hasCommand(id),
     execute: (id, params) => service.executeCommand(id, params),
-    async openComment(unitId, subUnitId, commentId) {
+    async openComment(kind, unitId, subUnitId, threadId) {
+      const command = commentPanels[kind];
+      if (!command || !service.hasCommand(command)) return false;
+      const { ThreadCommentModel } = await import("@univerjs/thread-comment");
+      const root = injector.get(ThreadCommentModel).getRootComment(unitId, subUnitId, threadId);
+      if (!root || !await service.executeCommand(command)) return false;
       const { ThreadCommentPanelService } = await import("@univerjs/thread-comment-ui");
-      const panel = injector.get(ThreadCommentPanelService);
-      panel.setPanelVisible(true);
-      panel.setActiveComment({ unitId, subUnitId, commentId });
+      injector.get(ThreadCommentPanelService).setActiveComment({ unitId, subUnitId, commentId: root.id });
       return true;
     },
     setContext: (key, value) => injector.get(IContextService).setContextValue(key, value),

@@ -238,7 +238,7 @@ The host can set the agent to speak only when named, for a call or for part of o
 ### 5.4 Sharing and explaining a file (MA4)
 
 **AGH-130 P0 The agent presents a file**
-The agent opens a document, a presentation, a spreadsheet or a PDF from Drive and presents it to the call, beside the people. It opens the file under its person's access.
+The agent opens a document, a presentation, a spreadsheet or a PDF from Drive and presents it to the call, beside the people. It opens the file under its person's access. How the file is drawn for everyone is the design's to settle (section 11, k).
 
 **AGH-131 P0 Which file it may present**
 A file every participant present may read is presented at once. A file someone present may not open is presented only when the host named it for this meeting, in the agenda or in the call, since showing it is then the host's act, as sharing a screen is; otherwise the agent asks the host first. Presenting grants nobody access to the file: its link in the call opens under each reader's own access.
@@ -324,7 +324,7 @@ A quiz is a poll with right answers and a score shown when it closes. The agent 
 Appointed, the agent does without asking (owner, 2026-12-04): muting a participant, admitting from the waiting room by the host's rule, speaking, presenting, posting in-call messages, lowering hands, running polls and the questions queue, and what else among the host's controls takes nothing from anyone that they cannot take back themselves at once. It never turns anyone's microphone or camera on (RTC-010, RTC-012).
 
 **AGH-171 P0 What asks the host first**
-Removing a person from the call, ending the call for everyone and starting a recording ask the host first by default (section 11, a): a confirmation in the call (AGP-031), answered by a tap or by the host's spoken yes from the host's own microphone. The host sets each to allowed or to never, within the organization's policy. The agent stops a recording it started when the meeting closes, and asks before stopping one a person started.
+Removing a person from the call, ending the call for everyone and starting a recording ask the host first by default (section 11, a): a confirmation in the call (AGP-031), answered by a tap or by the host's spoken yes from the host's own microphone. The host sets each to allowed or to never, within the organization's policy. The agent stops a recording it started when the meeting closes, and asks before stopping one a person started (section 11, j).
 
 **AGH-172 P0 Admitting by rule**
 The host's rule names whom the agent admits: the invited, the organization's members, named guests. Anyone else stays in the waiting room and the host is told. The agent turns nobody away and admits nobody the meeting's policy refuses (RTC-022).
@@ -622,8 +622,8 @@ The lead's readings of the owner's answers, which this document follows until th
 
 Found while these requirements were written, each with the proposal the document follows until answered:
 
-- **d. Whether the live transcript is kept.** Proposed: kept as the meeting's transcript, owned by the host, while the hosting agent takes notes, because cited minutes need it; dropped at the end of the call otherwise. The listening notice then also says that notes are taken. The other way is Google's, which keeps no caption data after the meeting; minutes would then cite nothing unless the meeting is recorded (AGH-114).
-- **e. Captions without an agent.** Proposed: as in Google Meet, any participant turns captions on for themselves and nobody is told. The other way treats captions like hearing: turned on by the host and shown to everyone (AGH-113).
+- **d. Whether the live transcript is kept.** Proposed: kept as the meeting's transcript, owned by the host, while the hosting agent takes notes, because cited minutes need it; dropped at the end of the call otherwise. The listening notice then also says that notes are taken. The other way is that of Google's Ask Gemini in Meet, which keeps no caption data after the meeting; minutes would then cite nothing unless the meeting is recorded (AGH-114).
+- **e. Captions without an agent.** Proposed: each participant turns captions on for themselves and nobody else is told, to be compared with Google Meet's captions when the interface is measured. The other way treats captions like hearing: turned on by the host and shown to everyone (AGH-113).
 - **f. A spoken yes to an action item.** Proposed: an owner's yes from their own microphone marks the to-do "accepted in the meeting" and it still waits for their confirmation. The other way confirms it at once (AGH-182).
 - **g. Posting the minutes back.** Proposed: posted without the host's review by default, since the decisions were confirmed aloud, with "show me first" as the host's choice. WAT-06 has the summary wait as a proposal for an agent that was not appointed (AGH-180).
 - **h. Agents attending for absent people.** Proposed: allowed for the organization's members unless the host refuses it for the meeting; an attending agent hears the room, shown as listening, without the host turning hearing on (AGH-190, AGH-191).

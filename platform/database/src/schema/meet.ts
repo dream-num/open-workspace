@@ -1,4 +1,4 @@
-import type { MeetingRecord, MessageRecord } from "@open-workspace/meet-server/repository";
+import type { AgentAppointmentRecord, MeetingRecord, MessageRecord } from "@open-workspace/meet-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -41,11 +41,48 @@ const tables = (big: string) => `
 
 // G7 (GLB-050): the languages of a meeting's captions and transcript, each its own, as JSON text; none chosen is NULL.
 const languages = "ALTER TABLE meet_meetings ADD COLUMN languages TEXT;";
+/*
+ * A host's appointment of their agent to a meeting (MA1): one per meeting, waiting for the meeting's next call or in
+ * force for one. The appointment itself is a delegation, kept beside the grants; what the host chose is JSON text.
+ */
+const appointments = (big: string) => `
+  CREATE TABLE meet_agent_appointments (
+    workspace_id TEXT NOT NULL,
+    meeting_id TEXT NOT NULL REFERENCES meet_meetings (id) ON DELETE CASCADE,
+    host TEXT NOT NULL,
+    state TEXT NOT NULL,
+    call_id TEXT,
+    delegation_id TEXT,
+    series INTEGER NOT NULL,
+    settings TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, meeting_id)
+  );
+  CREATE INDEX meet_agent_appointments_call ON meet_agent_appointments (workspace_id, call_id) WHERE call_id IS NOT NULL;
+`;
+
 export const meetMigrations: Migration[] = [
+  { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 121, name: "meetings and the messages of their calls", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 215, name: "the languages of a meeting's captions and transcript", sqlite: languages, postgres: languages },
 ];
-export const meetTables = ["meet_meetings", "meet_messages"] as const;
+export const meetTables = ["meet_meetings", "meet_messages", "meet_agent_appointments"] as const;
+
+export interface AgentAppointmentRow {
+  workspace_id: string; meeting_id: string; host: string; state: string; call_id: string | null; delegation_id: string | null; series: number; settings: string;
+  revision: number; updated_at: number | string;
+}
+export const agentAppointmentColumns = "workspace_id, meeting_id, host, state, call_id, delegation_id, series, settings, revision, updated_at";
+export const agentAppointmentUpdate = "host = excluded.host, state = excluded.state, call_id = excluded.call_id, delegation_id = excluded.delegation_id, series = excluded.series, settings = excluded.settings, revision = excluded.revision, updated_at = excluded.updated_at";
+export const agentAppointmentValues = (entry: AgentAppointmentRecord) => [
+  entry.workspace, entry.meeting, entry.host, entry.state, entry.call ?? null, entry.delegation ?? null, entry.series ? 1 : 0, JSON.stringify(entry.settings), entry.revision, entry.updatedAt,
+];
+export const agentAppointmentRow = (row: AgentAppointmentRow): AgentAppointmentRecord => ({
+  workspace: row.workspace_id, meeting: row.meeting_id, host: row.host, state: row.state as AgentAppointmentRecord["state"],
+  ...(row.call_id === null ? {} : { call: row.call_id }), ...(row.delegation_id === null ? {} : { delegation: row.delegation_id }),
+  series: Number(row.series) === 1, settings: JSON.parse(row.settings) as AgentAppointmentRecord["settings"], revision: Number(row.revision), updatedAt: Number(row.updated_at),
+});
 
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
 

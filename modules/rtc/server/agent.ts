@@ -176,6 +176,8 @@ export function createCallAgents(options: {
       return participantView(joined.participant, joined.endpoints);
     },
 
+    async ready() { return await media.configured() ? { ready: true } : { ready: false, reason: noMediaForAgents }; },
+
     async leave(workspace, call, delegation) { await left(workspace, call, delegation); },
 
     async get(workspace, call, delegation): Promise<CallAgentPlace | undefined> {

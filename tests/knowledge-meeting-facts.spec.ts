@@ -6,7 +6,7 @@ import { startModelStub } from "./support/model-stub.mjs";
 import { weeklyReportActions } from "./support/weekly-report-actions.ts";
 
 test("an organizer enables meeting extraction and opens a cited decision at its original audio", async ({ page }) => {
-  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,minutes,models,todos,calendar,knowledge", "embedded");
+  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,minutes,models,todos,calendar,knowledge,copilot", "embedded");
   const models = await startModelStub();
   const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
   const capability = async (name: string, data: object) => {
@@ -37,6 +37,8 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
       [{ kind: "decision", text: decision, segments: ["mic-1:2", "mic-1:1"], owner: null, due: null }]);
     const { transcript } = await call("transcription.transcript.create", { recording });
     await expect.poll(async () => (await call("transcription.transcript.get", { transcript })).state).toBe("ready");
+    const unreviewed = await call("transcription.transcript.get", { transcript });
+    await call("transcription.transcript.edit", { transcript, expectedRevision: unreviewed.revision, segmentId: "mic-1:2", confirmedUserId: principal.user.id });
     const { summary } = await call("minutes.summary.generate", { transcript });
     await expect.poll(async () => (await call("minutes.summary.get", { summary })).state).toBe("ready");
     const { revision } = await call("minutes.summary.get", { summary });
@@ -64,6 +66,18 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
     await page.goto(server.origin + "/" + href + "/1");
     const laterCitation = page.locator("span[tabindex='-1']").filter({ hasText: "Prepare the staffing forecast." });
     await expect(laterCitation).toBeFocused();
+    await call("admin.setting.change", { key: "knowledge.expertise", value: true, expectedVersion: 0 });
+    await expect.poll(async () => (await call("knowledge.expertise.search", { query: "budget" })).entries.length).toBe(1);
+    await page.goto(server.origin + "/#/copilot");
+    await page.getByRole("tab", { name: "Your agent" }).click();
+    const profile = page.getByRole("region", { name: "My knowledge contributions" });
+    const statement = profile.getByRole("listitem").filter({ has: page.getByRole("link", { name: decision, exact: true }) });
+    await statement.getByRole("button", { name: "Hide from suggestions" }).click();
+    await expect(statement.getByRole("button", { name: "Include in suggestions" })).toBeVisible();
+    await statement.getByRole("button", { name: "Include in suggestions" }).click();
+    await statement.getByRole("link", { name: decision, exact: true }).click();
+    await expect(target).toBeFocused();
+    await page.goto(server.origin + "/" + href + "/1");
     await call("minutes.summary.edit", { summary, expectedRevision: revision, item: 2, text: "The review moved to 13:00." });
     await page.reload();
     await expect(page.getByRole("alert")).toHaveText("This cited meeting item is unavailable.");

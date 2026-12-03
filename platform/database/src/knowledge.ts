@@ -53,7 +53,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
     },
     setContribution: (workspace, person, personEntity, relation, hidden, onChange) => sql.atomically(async tx => {
       const own = await tx.rows(`SELECT id FROM knowledge_relations WHERE workspace_id=$1 AND id=$2 AND
-        ((type IN ('authorOf','owns','memberOf') AND from_id=$3) OR (type='assignedTo' AND to_id=$3))`, [workspace, relation, personEntity]);
+        ((type IN ('authorOf','owns','memberOf','minutes.speakerOf') AND from_id=$3) OR (type='assignedTo' AND to_id=$3))`, [workspace, relation, personEntity]);
       if (!own.length) throw new WorkspaceError("not_found", "This contribution is unavailable.");
       const values = [workspace, person, relation];
       const changed = await tx.rows(hidden
@@ -106,7 +106,8 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       const revision = index?.extractionRevision ?? null;
       const sameRevision = revision !== null && owner.extraction_revision === revision;
       const reservation = sameRevision ? Number(owner.extraction_generation) : generation;
-      if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, true);
+      if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, "model");
+      if (index?.citedFacts) await dropFactsOf(tx, resource, "citedModule");
       await tx.write(`UPDATE knowledge_resources SET module=$3, extraction_revision=$4, extraction_generation=$5,
         extracted_revision=$6 WHERE workspace_id=$1 AND resource_key=$2`, [...coordinates, index?.module ?? null, revision,
         revision === null ? null : reservation, sameRevision && owner.extracted_revision != null ? revision : null]);
@@ -123,6 +124,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
           words.join(" "), embedding?.connection ?? null, embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null]);
       }
       if (index.facts?.length) await addFacts(tx, resource, index.facts);
+      if (index.citedFacts?.length) await addFacts(tx, resource, index.citedFacts);
       return true;
     }),
     forgetExtractions: (workspace, module) => sql.atomically(async tx => {
@@ -141,7 +143,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         AND extraction_generation=$3 AND extraction_revision=$4 AND extracted_revision IS NULL
         AND EXISTS (SELECT 1 FROM knowledge_passages p WHERE p.workspace_id=$1 AND p.resource_key=$2) RETURNING module`, coordinates);
       if (!claimed.length) return;
-      await dropFactsOf(tx, resource, true);
+      await dropFactsOf(tx, resource, "model");
       await addFacts(tx, resource, facts);
     }),
     async passage(workspace, id) {

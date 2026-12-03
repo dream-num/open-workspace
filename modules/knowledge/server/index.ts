@@ -47,7 +47,7 @@ export const knowledge: ServerModule = {
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." },
       { key: "knowledge.extractMeetings", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
         label: "Extract decisions and actions from meeting minutes", description: "Use the configured knowledge extraction model to index cited observations from meeting minutes. Turning this off removes its observations." },
-      { key: "knowledge.expertise", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
+      { key: "knowledge.expertise", version: 1, type: "boolean", retainResetVersion: true, default: false, scopes: ["organization"], effect: "live",
         label: "Find colleagues by their contributions", description: "Suggest colleagues using cited sources the person asking may read. Employees can hide or restore their own contributions." },
       { key: "knowledge.extractChatTopics", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
         label: "Extract topics from shared Chat spaces", description: "Index cited projects, customers and topics from messages in internal spaces where their manager enables extraction." },
@@ -92,7 +92,9 @@ export const knowledge: ServerModule = {
     }
     const extractionTypes = async (workspace: string) => new Set((await Promise.all(extractionSources.map(async source =>
       await extractionEnabled(workspace, source.type) ? source.type : undefined))).filter(type => type !== undefined));
-    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionTypes });
+    const expertiseEnabled = async (workspace: string) => await host.isOn(workspace, { fresh: true }) &&
+      await services.get(CONFIGURATION).value<boolean>("knowledge.expertise", { organization: workspace }) === true;
+    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionTypes, expertise: expertiseEnabled });
     const memberships = services.find(MEMBERSHIPS);
     async function ownProfile(context: ExecutionContext) {
       if (context.actor.kind !== "person" || !memberships) return false;
@@ -103,8 +105,7 @@ export const knowledge: ServerModule = {
     services.find(AUTHORIZATION)?.register({ type: knowledgeProfile, async resolve(workspace, ids, context) {
       return workspace === context.workspace && ids.includes(context.actor.id) && await ownProfile(context) ? new Map([[context.actor.id, { owner: context.actor.id, parents: [] }]]) : new Map();
     } });
-    const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), async workspace =>
-      await host.isOn(workspace, { fresh: true }) && await services.get(CONFIGURATION).value<boolean>("knowledge.expertise", { organization: workspace }) === true, ownProfile);
+    const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES));
     const answers = knowledgeAnswers(index, services.find(MODELS));
     services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal, persona) {
@@ -181,6 +182,8 @@ export const knowledge: ServerModule = {
     });
     services.get(CONFIGURATION).onChange("knowledge", async (scope, at, changes, reader, context) => {
       if (scope !== "organization" || !at.organization) return;
+      const expertise = changes.find(change => change.key === "knowledge.expertise");
+      if (expertise && types.has("minutes.summary")) await backfill(at.organization, "minutes.summary", "expertise:" + expertise.state.version);
       const privacy = changes.find(change => change.key === "knowledge.privateEmbeddings");
       if (privacy) for (const type of types.keys()) await backfill(at.organization, type, "privacy:" + privacy.state.version);
       for (const source of extractionSources) {

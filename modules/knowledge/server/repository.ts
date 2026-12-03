@@ -11,7 +11,7 @@ export interface ObservationEvidence {
   passage: Pick<KnowledgePassage, "id" | "anchor" | "revision">;
   confidence: number;
 }
-type Provenance = { origin: "module" } | { origin: "model"; evidence: ObservationEvidence };
+type Provenance = { origin: "module"; evidence?: Pick<ObservationEvidence, "passage"> } | { origin: "model"; evidence: ObservationEvidence };
 export type GraphFact = { id: string; type: string; from: GraphEntity; to: GraphEntity; module: string } & Provenance;
 export type GraphSource = { resource: ResourceRef; module: string } & Provenance;
 export interface GraphRelation { id: string; type: string; from: string; to: string; sources: GraphSource[] }
@@ -25,6 +25,8 @@ export interface ResourceIndex {
   extractionRevision?: string;
   /** Facts taken from this resource, added to the ones kept: a fact stays until its source leaves the index. */
   facts?: GraphFact[];
+  /** Replace cited source facts whenever their current snapshot is published. */
+  citedFacts?: GraphFact[];
 }
 
 export interface CandidateCursor { score: number; id: string }

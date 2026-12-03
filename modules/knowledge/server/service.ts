@@ -1,8 +1,9 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { knowledgeEmbeddingUse, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import { confirmedSpeechType, knowledgeEmbeddingUse, speakerRelation, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { entityOf, relationId } from "./ontology.ts";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { passageVectors } from "./embeddings.ts";
 import type { IndexedSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
@@ -90,7 +91,15 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
     signal?.throwIfAborted();
     const extractionRevision = snapshot.extraction && passages.length ? snapshot.revision : undefined;
-    const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages, facts, extractionRevision });
+    const citedFacts = snapshot.confirmedSpeech?.map(statement => {
+      const passage = { id: passageId(resource, statement.passageKey), revision: snapshot.revision, anchor: statement.anchor };
+      const from = entityOf(resource.workspace, "Person", { principal: statement.speaker });
+      const to = { id: keyOf([confirmedSpeechType, identityOf(resource), statement.segmentId]), type: confirmedSpeechType,
+        resource, passage: passage.id, quote: statement.text };
+      return { id: relationId(resource.workspace, speakerRelation, from.id, to.id), type: speakerRelation, from, to, module: source.module,
+        origin: "module" as const, evidence: { passage } };
+    });
+    const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages, facts, citedFacts, extractionRevision });
     // A later reservation publishes the text, and knows nothing of these facts: they are handed over again.
     if (!published && facts.length) throw new RetryLater("A later change of the source is being indexed.", 250);
     if (published && extractionRevision !== undefined) return { resource, revision: extractionRevision };

@@ -390,6 +390,7 @@ export default {
   "copilot.rule.agentAppKnowledge": "Knowledge",
   "copilot.rule.agentAppMedia": "Images and videos",
   "copilot.knowledge.contributions": "My knowledge contributions",
+  "copilot.knowledge.confirmedSpeaker": "Confirmed meeting statement",
   "copilot.knowledge.explanation": "Colleagues can find you through sources they can read. Choose which contributions can suggest you.",
   "copilot.knowledge.noContributions": "There are no contributions to review.",
   "copilot.knowledge.include": "Include in suggestions",

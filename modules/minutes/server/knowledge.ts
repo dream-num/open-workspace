@@ -13,7 +13,8 @@ const ref = (workspace: string, id: string): ResourceRef => ({ workspace, type, 
 
 /** Both indexing and reading respect the recording and transcript underlying the current summary. */
 export function minutesPassages(store: MeetingSummaryRepository, reader: MeetingTranscriptSource, permissions: ArtifactPermissions,
-  members: Memberships, tasks: Tasks, enabled: (workspace: string) => Promise<boolean>, mayRead: (context: ExecutionContext, id: string) => Promise<boolean>): IndexedSource {
+  members: Memberships, tasks: Tasks, enabled: (workspace: string) => Promise<boolean>, mayRead: (context: ExecutionContext, id: string) => Promise<boolean>,
+  expertise: (workspace: string) => Promise<boolean | undefined>): IndexedSource {
   async function current(row: MeetingSummaryRecord, context: ExecutionContext) {
     if (row.state !== "ready" || !await enabled(context.workspace)) return;
     try {
@@ -59,6 +60,8 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
       const meeting = { workspace: row.workspace, type: "rtc.call", id: row.call };
       const points = new Map<string, ExtractionPoint>();
       const passages: SourcePassage[] = [];
+      const confirmed = new Map((await expertise(row.workspace) ? transcript.segments : []).filter(segment => segment.speaker.confirmedUserId).map(segment => [segment.segmentId, segment]));
+      const confirmedSpeech = [];
       const task = await tasks.get(row.task);
       let updatedAt = task?.endedAt ?? task?.createdAt ?? 0;
       for (const [item, point] of row.structuredResult.entries()) {
@@ -68,6 +71,12 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
         const href = "#/meet/minutes/" + encodeURIComponent(row.id) + "/" + item + "/" + row.revision;
         const anchor = (evidence: typeof citation, index = 0) => ({ kind: "minutes" as const, item, revision: row.revision,
           segmentId: evidence.segmentId, startMs: evidence.startMs, endMs: evidence.endMs, href: index ? href + "/" + index : href });
+        for (const [index, evidence] of point.evidence.entries()) {
+          const segment = confirmed.get(evidence.segmentId);
+          if (!segment?.speaker.confirmedUserId || !segment.text.trim()) continue;
+          confirmed.delete(segment.segmentId);
+          confirmedSpeech.push({ passageKey: key, segmentId: segment.segmentId, speaker: segment.speaker.confirmedUserId, text: segment.text, anchor: anchor(evidence, index) });
+        }
         if (point.kind === "decision") points.set(key, { kind: "Decision" });
         if (point.kind === "action") {
           const ownerSegment = point.assigneeId ? undefined : point.suggestedOwner?.segmentId;
@@ -78,7 +87,7 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
         if (point.edited) updatedAt = Math.max(updatedAt, point.edited.at);
         passages.push({ key, text: point.text, language: transcript.language || "und", anchor: anchor(citation) });
       }
-      return { resource, places: [meeting], passages, updatedAt, revision: revision(row), extraction: { subject: { type: "Meeting", resource: meeting }, points } };
+      return { resource, places: [meeting], passages, confirmedSpeech, updatedAt, revision: revision(row), extraction: { subject: { type: "Meeting", resource: meeting }, points } };
     },
     async readableRevisions(context, resources) {
       const readable = new Map<string, string | undefined>();

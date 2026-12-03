@@ -4,94 +4,142 @@ import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capabili
 import type { EventDefinition } from "./event.ts";
 
 /*
- * The space agent (CA1; docs/design/agent-host.md, section 10): an organization's agent appointed to one Chat space
- * by a manager of the space. Its appointment is an agent delegation of the place `chat.conversation`, kept by Chat.
- * It is written here because Chat keeps it, Copilot runs the agent, Admin offers the agents and sets the limits, and
- * none of them imports another. Nothing here is registered by a module yet.
+ * The space agent (CA1; requirements-agent-host, AGH-200 to AGH-204; docs/design/agent-host.md, section 10): an agent
+ * a manager of a Chat space appoints to that space. Its appointment is an agent delegation of the place
+ * `chat.conversation`, kept by Chat. It is written here because Chat keeps it, Copilot runs the agent, Admin sets the
+ * policy and the limits, and none of them imports another. Nothing here is registered by a module yet.
  *
- * - `mentioned`, the default: the agent answers when a member mentions it, in that thread.
- * - `managed`: it also answers by itself where one of its duties applies (the owner, 2026-12-04). A manager turns it
- *   on per space; an organization may forbid it.
- * - In either mode it uses only what every member of the space may read (audience.ts). A mode never widens sources.
+ * - Whose agent (AGH-002): the appointing manager's own Workspace Agent, or the organization's agent in the spaces
+ *   its administrators give it. A space has one; direct, group and encrypted conversations have none (AGH-200).
+ * - `mentioned`, the default: the agent acts only on a member's message that mentions it, and posts nothing
+ *   unprompted. `managed`, turned on by a manager: it also answers and does its duties without being mentioned (the
+ *   owner, 2026-12-04; AGH-202).
+ * - In either mode a public answer uses only what every member of the space may read (audience.ts, AGH-010). A mode
+ *   and a source list never widen that.
  */
 
 export const spaceAgentModes = ["mentioned", "managed"] as const;
 export type SpaceAgentMode = (typeof spaceAgentModes)[number];
 
-/** What a managed agent does by itself. `answer`: questions asked in the space that nobody answered. A later package adds its own by name. */
-export const spaceAgentDuties = ["answer"] as const;
+/**
+ * What the managers turn on for the space's agent, each on its own (AGH-201). A duty is done by the package that
+ * builds it: `answering` CA2, `welcoming` and `housekeeping` CA3, `todos` CA4, `summaries` CA5, `meetings` CA6,
+ * `polls` and `standups` CA7. A duty nobody built yet is kept and does nothing.
+ */
+export const spaceAgentDuties = ["answering", "welcoming", "housekeeping", "todos", "summaries", "meetings", "polls", "standups"] as const;
 export type SpaceAgentDuty = (typeof spaceAgentDuties)[number];
+
+/** A source the agent may use besides the space's own messages and files: a folder, a file, a site or a knowledge source (AGH-201). */
+export const spaceSourceTypes = ["drive.folder", "drive.file", "sites.site", "knowledge.source"] as const;
+export interface SpaceAgentSource {
+  type: (typeof spaceSourceTypes)[number];
+  id: string;
+  /** How many current members cannot open it, as the settings say; above zero it is not used in public (AGH-010). */
+  unreadableBy?: number;
+}
 
 export interface SpaceAgentView {
   conversation: string;
-  /** The organization's agent, by its service account. */
-  agent: { id: string; name: string; face?: AgentFace };
+  /** The appointing manager's own agent, by its agent account, or the organization's, by its service account. */
+  agent: { kind: "personal" | "organization"; id: string; name: string; person?: string; face?: AgentFace };
   mode: SpaceAgentMode;
-  /** The duties a manager turned on; none is done in the mode `mentioned`. */
+  /** The duties turned on. */
   duties: SpaceAgentDuty[];
+  sources: SpaceAgentSource[];
+  /** The tone it writes in, in the managers' words. */
+  tone?: string;
   appointedBy: string;
   appointedAt: number;
+  /** When the appointment ends unless renewed, in milliseconds since 1970; absent for one that lasts until revoked. */
+  expiresAt?: number;
   /** Raised by every change. */
   revision: number;
 }
 
 /**
- * What keeps a managed agent from flooding a space. Each is a setting administrators change (`chat.managedQuietSeconds`,
- * `chat.managedAnswersPerHour`, `chat.managedConcurrent`); none has a published default, so they are ours.
+ * What keeps a managed agent from flooding a space, from the requirements' settings and defaults (section 8; AGH-032,
+ * AGH-212). Each is a setting administrators change, and a manager within what they allow; all are reasoned, since
+ * Google publishes none.
  */
 export const MANAGED_DEFAULTS = {
-  /** How long a thread is left to people before the agent looks at it, in seconds. */
-  quietSeconds: 20,
-  /** The most answers the agent gives by itself in one space in an hour. */
-  answersPerHour: 6,
-  /** How many of its runs go at once in one space. */
-  concurrent: 1,
+  /** How long people are left to answer before an unprompted answer, in seconds. */
+  waitSeconds: 120,
+  /** The most unprompted messages of the agent in one space, in an hour and in a day. */
+  perHour: 6,
+  perDay: 30,
+  /** Unprompted replies in one thread before a person writes again. */
+  perThread: 1,
+  /** A space's appointment lasts 90 days, among the durations of AGP-032 (AGH-003). */
+  appointmentDays: 90,
 } as const;
 
-/** What the rules know of a message before any model is asked. */
+/** What the rules know of a message before any model is asked (AGH-306). */
 export interface ManagedMessage {
   author: "person" | "agent" | "app";
   /** An edit of an earlier message, or a notice the workspace wrote. */
   edited?: boolean;
   notice?: boolean;
   encrypted?: boolean;
-  /** A person answered in the thread since, within the quiet time. */
-  answered?: boolean;
-  /** The message mentions the agent, which the mentioned mode answers already. */
+  /** It mentions the agent, which the mentioned mode acts on already. */
   mentionsAgent?: boolean;
+  /** It is addressed to a named person, by a mention (AGH-212). */
+  addressed?: boolean;
+  /** A person answered in the thread since it was written. */
+  answered?: boolean;
+  /** A member told the agent to stay out of this thread, or not to address them (AGH-203, AGH-212). */
+  declined?: boolean;
+  /** Unprompted replies of the agent in the thread since a person last wrote. */
+  repliesInThread?: number;
 }
-export const managedSkips = ["mode", "author", "edited", "notice", "encrypted", "answered", "mentioned", "rate"] as const;
+export const managedSkips = ["mode", "author", "encrypted", "notice", "edited", "mentioned", "addressed", "declined", "answered", "thread", "hour", "day"] as const;
 export type ManagedSkip = (typeof managedSkips)[number];
+export type ManagedLimits = { perHour: number; perDay: number; perThread: number };
 
 /**
- * Why a message wakes no run of a managed agent, by the rules alone, or `undefined` when the fast model is asked next:
- * rules come before any model (decision 0033). `given` are the times of the answers it gave by itself in this space.
+ * Why a message wakes no unprompted run of a managed agent, by the rules alone, or `undefined` when the next step may
+ * ask: rules come before any model (WSA-014, AGH-306), and a message an agent or an app posted starts nothing
+ * (AGH-027). `given` are the times of the unprompted messages the agent posted in this space.
  */
 export function managedSkip(agent: Pick<SpaceAgentView, "mode" | "duties">, message: ManagedMessage, given: readonly number[], now: number,
-  limits: { answersPerHour: number } = MANAGED_DEFAULTS): ManagedSkip | undefined {
+  limits: ManagedLimits = MANAGED_DEFAULTS): ManagedSkip | undefined {
   if (agent.mode !== "managed" || !agent.duties.length) return "mode";
   if (message.author !== "person") return "author";
   if (message.encrypted) return "encrypted";
   if (message.notice) return "notice";
   if (message.edited) return "edited";
   if (message.mentionsAgent) return "mentioned";
+  if (message.addressed) return "addressed";
+  if (message.declined) return "declined";
   if (message.answered) return "answered";
-  if (given.filter((at) => at > now - 3_600_000 && at <= now).length >= limits.answersPerHour) return "rate";
+  if ((message.repliesInThread ?? 0) >= limits.perThread) return "thread";
+  const since = (ms: number) => given.filter((at) => at > now - ms && at <= now).length;
+  if (since(3_600_000) >= limits.perHour) return "hour";
+  if (since(86_400_000) >= limits.perDay) return "day";
   return undefined;
 }
 
 const id = { type: "string", minLength: 1, maxLength: 200 } as const;
 const conversation = { ...id, description: "The space's conversation id, from chat.conversation.list." } as const;
+const duties = { type: "array", uniqueItems: true, items: { enum: [...spaceAgentDuties] }, description: "The duties turned on; the others are off." } as const;
+const source = {
+  type: "object", required: ["type", "id"], additionalProperties: false,
+  properties: { type: { enum: [...spaceSourceTypes] }, id, unreadableBy: { type: "integer", minimum: 0, description: "How many current members cannot open it; above zero it is not used in public." } },
+} as const;
+const sources = { type: "array", maxItems: 50, items: source, description: "What it may use besides the space's own messages and files." } as const;
+const tone = { type: "string", maxLength: 500, description: "The tone it writes in, in the managers' words." } as const;
 
 export const spaceAgentViewSchema = {
-  type: "object", required: ["conversation", "agent", "mode", "duties", "appointedBy", "appointedAt", "revision"], additionalProperties: false,
+  type: "object", required: ["conversation", "agent", "mode", "duties", "sources", "appointedBy", "appointedAt", "revision"], additionalProperties: false,
   properties: {
     conversation,
-    agent: { type: "object", required: ["id", "name"], additionalProperties: false, properties: { id, name: id, face: agentFaceSchema } },
-    mode: { enum: [...spaceAgentModes], description: "mentioned: it answers when mentioned. managed: it also answers by itself where a duty applies." },
-    duties: { type: "array", uniqueItems: true, items: { enum: [...spaceAgentDuties] }, description: "What it does by itself in managed mode." },
+    agent: {
+      type: "object", required: ["kind", "id", "name"], additionalProperties: false,
+      properties: { kind: { enum: ["personal", "organization"], description: "personal: the appointing manager's own agent; organization: the organization's agent." }, id, name: id, person: id, face: agentFaceSchema },
+    },
+    mode: { enum: [...spaceAgentModes], description: "mentioned: it acts only when mentioned. managed: it also answers and does its duties by itself." },
+    duties, sources, tone,
     appointedBy: { ...id, description: "The manager who appointed it, by user id." },
-    appointedAt: { type: "integer", minimum: 0 }, revision: { type: "integer", minimum: 1 },
+    appointedAt: { type: "integer", minimum: 0 }, expiresAt: { type: "integer", minimum: 0 }, revision: { type: "integer", minimum: 1 },
   },
 } as const satisfies JsonSchema;
 
@@ -100,46 +148,48 @@ const manages: CapabilityAct[] = [{ act: "manage_access", resource: "chat.conver
 const answer = { type: "object", required: ["agent"], properties: { agent: spaceAgentViewSchema, delegation: agentDelegationSchema } } as const;
 const revision = { type: "integer", minimum: 1, description: "The appointment's revision as read with chat.agent.get." } as const;
 
+/** The ids are the requirements' proposals (AGH-045). Chat registers them with its implementation (CA1). */
 export const spaceAgentCapabilities = {
   appoint: {
     ...all, id: "chat.agent.appoint", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "enable", resource: "copilot.agent" }],
-    description: "Appoints one of the organization's agents to a Chat space, as a manager of the space, in the mode mentioned: it answers when a member mentions it, from what every member may read. A space has one agent; appointing another replaces it. Answers the space agent and its delegation.",
+    description: "Appoints an agent to a Chat space, as a manager of the space: your own Workspace Agent, or the organization's agent where its administrators offer it to this space. It starts in the mode mentioned, acting only when a member mentions it. A space has one agent; nobody appoints another person's. Answers the space agent and its delegation.",
     input: {
-      type: "object", required: ["conversation", "agent"], additionalProperties: false,
-      properties: { conversation, agent: { ...id, description: "The organization's agent, by its service account id, among those offered to spaces." } },
+      type: "object", required: ["conversation"], additionalProperties: false,
+      properties: {
+        conversation, agent: { ...id, description: "The organization's agent, by its service account id; your own agent when left out." },
+        duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "How long it lasts: 90 days when left out, until revoked only where the organization allows it." },
+        duties, sources, tone,
+      },
     },
     output: answer,
   },
   get: {
     ...all, id: "chat.agent.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
-    description: "Answers the agent appointed to a Chat space you are a member of: which agent, its mode, the duties turned on and who appointed it. Answers nothing under agent when the space has none.",
+    description: "Answers the agent appointed to a Chat space you are a member of: which agent and whose, its mode, its duties, the names of its sources and who appointed it. Answers nothing under agent when the space has none.",
     input: { type: "object", required: ["conversation"], additionalProperties: false, properties: { conversation } },
     output: { type: "object", properties: { agent: spaceAgentViewSchema } },
   },
-  change: {
-    ...all, id: "chat.agent.change", kind: "command", effect: "write", idempotent: true, acts: manages,
-    description: "Changes a space agent's mode or duties, as a manager of the space: managed lets it answer by itself where a duty applies, mentioned only when it is mentioned. Refused where the organization forbids managed mode. Name the revision read. Answers the space agent.",
+  update: {
+    ...all, id: "chat.agent.update", kind: "command", effect: "write", idempotent: true, acts: manages,
+    description: "Changes a space agent's duties, sources or tone, or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Name the revision read; a changed appointment is a conflict. Answers the space agent.",
     input: {
       type: "object", required: ["conversation", "revision"], additionalProperties: false,
-      properties: {
-        conversation, revision, mode: { enum: [...spaceAgentModes] },
-        duties: { type: "array", uniqueItems: true, items: { enum: [...spaceAgentDuties] }, description: "The duties turned on; the others are off." },
-      },
+      properties: { conversation, revision, duties, sources, tone, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
     },
     output: answer,
   },
-  stop: {
-    ...all, id: "chat.agent.stop", kind: "command", effect: "write", idempotent: true, acts: manages,
-    description: "Stops a managed space agent at once, as a manager of the space or an administrator: what it is answering now and what waits is cancelled, and its mode becomes mentioned. It stays appointed. Answers the space agent and how many runs were cancelled.",
-    input: { type: "object", required: ["conversation"], additionalProperties: false, properties: { conversation } },
-    output: { type: "object", required: ["agent", "cancelled"], properties: { agent: spaceAgentViewSchema, cancelled: { type: "integer", minimum: 0 } } },
+  mode: {
+    ...all, id: "chat.agent.mode.set", kind: "command", effect: "write", idempotent: true, acts: manages,
+    description: "Turns managed mode on or off for a space's agent, as a manager of the space, and posts a notice in the space. Turned off, what the agent was doing unprompted is cancelled within five seconds and it acts only when mentioned. Refused where the organization forbids managed mode. Answers the space agent.",
+    input: { type: "object", required: ["conversation", "mode"], additionalProperties: false, properties: { conversation, mode: { enum: [...spaceAgentModes] } } },
+    output: answer,
   },
-  dismiss: {
-    ...all, id: "chat.agent.dismiss", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "disable", resource: "copilot.agent" }],
-    description: "Ends an agent's appointment to a Chat space, as a manager of the space: it no longer answers there, mentioned or not, and what it was answering is cancelled. Its earlier messages stay. Answers whether the space had an agent.",
+  stop: {
+    ...all, id: "chat.agent.stop", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "disable", resource: "copilot.agent" }],
+    description: "Ends an agent's appointment to a Chat space, as its appointer, any manager of the space or an administrator: within five seconds nothing more is posted, what waited is dropped, and the other managers are told. Its earlier messages stay. Answers the ended delegation.",
     input: { type: "object", required: ["conversation"], additionalProperties: false, properties: { conversation } },
-    output: { type: "object", required: ["dismissed"], properties: { dismissed: { type: "boolean" } } },
+    output: { type: "object", required: ["delegation"], properties: { delegation: agentDelegationSchema } },
   },
 } satisfies Record<string, CapabilityDefinition>;
 
@@ -147,16 +197,14 @@ const event = (type: string, description: string, properties: Record<string, unk
   type, version: 1, description, resource: "chat.conversation",
   data: { type: "object", required: ["conversation"], properties: { conversation: { type: "string", description: "The space's conversation id." }, ...properties } },
 });
-const agent = { type: "string", description: "The agent's service account id." } as const;
+const agent = { type: "string", description: "The agent's account id: an agent account's or a service account's." } as const;
 const by = { type: "string", description: "Who did it, by user id." } as const;
 
 export const spaceAgentEvents: EventDefinition[] = [
-  event("chat.agent.appointed", "A manager appointed one of the organization's agents to a Chat space.", { agent, by }),
-  event("chat.agent.changed", "A space agent's mode or duties changed, or it was stopped and set back to answering only when mentioned.", {
-    agent, by, mode: { type: "string", enum: [...spaceAgentModes] }, stopped: { type: "boolean", description: "Whether the change was a stop, which also cancelled its runs." },
-    revision: { type: "integer", description: "The appointment's revision now." },
-  }),
-  event("chat.agent.dismissed", "An agent's appointment to a Chat space ended: it no longer answers there.", {
+  event("chat.agent.appointed", "A manager appointed an agent to a Chat space.", { agent, by, delegation: { type: "string", description: "The appointment's id." } }),
+  event("chat.agent.updated", "A space agent's duties, sources or tone changed, or its appointment was renewed.", { agent, by, revision: { type: "integer", description: "The appointment's revision now." } }),
+  event("chat.agent.mode.changed", "Managed mode was turned on or off for a space's agent; the space is told by a notice.", { agent, by, mode: { type: "string", enum: [...spaceAgentModes] } }),
+  event("chat.agent.stopped", "An agent's appointment to a Chat space ended: it no longer acts there.", {
     agent, by, reason: { type: "string", enum: ["stopped", "expired", "place_ended", "appointer_left", "agent_paused", "removed", "replaced"], description: "Why the appointment ended." },
   }),
 ];

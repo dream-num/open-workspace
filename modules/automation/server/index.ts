@@ -291,7 +291,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     }) : undefined;
     // Connectors to outside MCP servers and the connections through them (X8), for flows, Copilot and the agent.
     const connectors: Connectors | undefined = secrets && documents ? startConnectors({
-      repository, secrets, events, transport, now, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
+      repository, secrets, events, transport, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
       settings: {
         peopleAdd: (workspace) => value<boolean>(PEOPLE_ADD_SERVERS, workspace),
         // The models module declares the policy on kinds of data; without it nothing is held back by that policy.

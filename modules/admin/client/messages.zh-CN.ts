@@ -442,6 +442,8 @@ export default {
   "admin.setting.authorization.minimum.take_out.label": "下载、打印、导出和创建副本：至少",
   "admin.setting.authorization.shareWithMembers.description": "是否可以一次与组织的所有成员共享文件。访客从不包括在内。",
   "admin.setting.authorization.shareWithMembers.label": "与整个组织共享",
+  "admin.setting.exchange.clusterLicense.description": "部署管理员在「Office 导入和导出」中设置的 Univer 许可凭据，以加密形式保存。",
+  "admin.setting.exchange.clusterLicense.label": "Office 服务端许可",
   "admin.setting.exchange.unitRuntime.description": "协作服务在何处把更改应用到打开的文档、导出时在何处读取文档：worker 表示在独立线程中，in-process 表示在服务器自身的线程中。",
   "admin.setting.exchange.unitRuntime.label": "文档的处理位置",
   "admin.setting.exchange.unitWorkers.description": "在 worker 模式下处理文档的线程数。0 表示由协作服务根据处理器和内存决定。",

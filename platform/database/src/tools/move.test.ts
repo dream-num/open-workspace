@@ -270,6 +270,11 @@ async function seeded() {
     // A fact of the graph taken from the sheet: who made it.
     facts: [{ id: "wrote", type: "authorOf", module: "files", origin: "module", from: { id: "ada", type: "Person", principal: "u-ada" }, to: { id: "budget", type: "Document", resource } }],
   });
+  await knowledge.setContribution("default", "u-ada", "ada", "wrote", true, async () => {});
+  const searchStart = await knowledge.searchCheckpoint("default", "cluster");
+  const [indexed] = await knowledge.searchChanges("default", searchStart, 1);
+  assert.ok(indexed);
+  await knowledge.saveSearchCheckpoint("default", "cluster", searchStart, indexed);
   await knowledge.setEnabled({ workspace: "default", module: "mail" }, false);
   const report = { id: "org.report", kind: "type" as const, source: "Document", description: "A team report" };
   await knowledge.writeMappings("default", 0, [report], true, async () => {});
@@ -347,6 +352,7 @@ function expectedTables() {
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
+    { table: "knowledge_expertise_exclusions", rows: 1 }, { table: "knowledge_search_checkpoints", rows: 1 },
     { table: "knowledge_ontology_versions", rows: 2 },
     { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
@@ -439,6 +445,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await knowledge.passage("default", "sheet-cell"), await sqliteKnowledge(source).passage("default", "sheet-cell"));
   assert.deepEqual((await knowledge.search({ workspace: "default", words: ["budget"], place, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.deepEqual((await knowledge.search({ workspace: "default", words: [], vector: { model: "small", connection: "c1", values: [1, 0] }, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
+  assert.deepEqual(await knowledge.hiddenContributions("default", ["wrote"]), ["wrote"]);
+  const checkpoint = await knowledge.searchCheckpoint("default", "cluster");
+  assert.deepEqual(checkpoint, await sqliteKnowledge(source).searchCheckpoint("default", "cluster"));
+  assert.ok(checkpoint.version > 0);
+  assert.deepEqual(await knowledge.searchChanges("default", checkpoint, 1), []);
   assert.equal(await knowledge.enabled("default", "mail", []), false);
   assert.deepEqual(await knowledge.mappingState("default"), await sqliteKnowledge(source).mappingState("default"));
   assert.deepEqual(await knowledge.publishedMappings("default", 1), await sqliteKnowledge(source).publishedMappings("default", 1));

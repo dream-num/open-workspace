@@ -329,4 +329,47 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     assert.equal(most, 1, "never two holdings at once");
     assert.deepEqual(events, ["open", "closed", "open"]);
   });
+  test(`${name}: a source with a lease of its own is renewed and taken over by its own lengths, beside the keeper's`, async () => {
+    const { leases } = await store();
+    // The keeper's lease lasts a minute and its rounds are a minute apart; the short source's lease is 300 ms, renewed every 60.
+    const make = (holder: string) => keptConnections({ leases, holder, leaseMs: 60_000, intervalMs: 60_000, backoff: () => 5 });
+    const short = (wanted: string[]) => { const made = source(wanted); made.entry.name = "short"; made.entry.lease = { leaseMs, intervalMs: 60 }; return made; };
+    const one = make("one"), two = make("two");
+    const slow = source(["s"]), quick = short(["q"]), second = short(["q"]);
+    one.add(slow.entry);
+    one.add(quick.entry);
+    assert.throws(() => make("three").add({ ...short([]).entry, lease: { leaseMs: 100, intervalMs: 80 } }), /at least two of its rounds/);
+    await one.round();
+    await until(() => slow.open.has("s") && quick.open.has("q"), "both are held by the first");
+    const first = await one.leaseOf("short", "q"), long = await one.leaseOf("test", "s");
+    assert.ok(first && long && first.until - first.fence <= 2 * leaseMs && long.until - long.fence >= 59_000, "each lease has its source's length");
+    // The first is not renewed again, as a process that died: the short holding closes by its own deadline, the other stands.
+    await wait(leaseMs + 20);
+    assert.ok(!quick.open.has("q") && slow.open.has("s"), "the short lease lapsed by its own length, the keeper's did not");
+    two.add(second.entry);
+    await until(async () => { await two.round(); return second.open.has("q"); }, "another process takes the short connection over");
+    assert.ok(second.fences.get("q")![0] > first.fence, "under a later fence");
+    assert.equal((await two.leaseOf("test", "s"))?.holder, "one", "the keeper's own lease is still the first's");
+    await one.stop();
+    await two.stop();
+
+    // Started, the source is renewed by a timer of its own interval, long before the keeper's next round a minute away.
+    const three = make("three"), timed = short(["t"]);
+    three.add(timed.entry);
+    three.start();
+    await until(() => timed.open.has("t"), "held once started");
+    const taken = await three.leaseOf("short", "t");
+    await wait(2 * leaseMs);
+    const renewed = await three.leaseOf("short", "t");
+    assert.equal(renewed?.holder, "three");
+    assert.equal(renewed?.fence, taken?.fence, "the same holding, renewed past its first length");
+    assert.ok(timed.open.has("t") && timed.holds() === 1, "never closed and opened again");
+    // A source added after the start gets its rounds too.
+    const late = source(["l"]);
+    late.entry.name = "late";
+    late.entry.lease = { leaseMs, intervalMs: 50 };
+    three.add(late.entry);
+    await until(() => late.open.has("l"), "a source added after the start is held");
+    await three.stop();
+  });
 }

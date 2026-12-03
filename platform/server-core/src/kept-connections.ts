@@ -58,6 +58,13 @@ export interface KeptConnectionSource {
   hold(key: string, held: KeptConnectionHold): Promise<KeptConnectionEnd>;
   /** Told when a connection held here ended and waits to be opened again. */
   report?(key: string, status: KeptConnectionStatus, fence: number): Promise<void>;
+  /**
+   * A lease of this source's own length: how long it lasts unless renewed, and how often it is renewed and the
+   * source's wanted connections are looked for. Without it the keeper's lengths hold. A source whose holder must be
+   * replaced within seconds names a short one, as a call's voice session does (AGH-305); every renewal is a write to
+   * the database for each connection held, so a short lease is for sources with few connections that need it.
+   */
+  lease?: { leaseMs: number; intervalMs: number };
 }
 
 export interface KeptConnections {
@@ -177,8 +184,12 @@ export function keptConnections(options: {
   const { leases, holder } = options;
   const leaseMs = options.leaseMs ?? 30_000;
   const intervalMs = options.intervalMs ?? 10_000;
-  // A lease is treated as lapsed this much before the database would let another process take it.
-  const margin = Math.min(5_000, Math.floor(leaseMs / 5));
+  /** A source's lease and rounds: its own where it names them, the keeper's otherwise. */
+  const lengths = (source: KeptConnectionSource) => {
+    const lease = source.lease?.leaseMs ?? leaseMs;
+    // A lease is treated as lapsed this much before the database would let another process take it.
+    return { leaseMs: lease, intervalMs: source.lease?.intervalMs ?? intervalMs, margin: Math.min(5_000, Math.floor(lease / 5)) };
+  };
   const backoff = options.backoff ?? taskBackoff;
   const clock = options.clock ?? (() => performance.now());
   const deadlineTimer = options.deadlineTimer ?? ((delay, expire) => {
@@ -191,10 +202,15 @@ export function keptConnections(options: {
   // Each lease name's holding that is closing: none is opened again under that name until it has closed, so that one
   // process never holds a connection twice, and a closing holding's last words cannot follow the next one's first.
   const closing = new Map<string, Promise<void>>();
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let running: Promise<void> = Promise.resolve();
+  // One timer and one chain of rounds for each interval a source asks for: a slow round of the sources that renew
+  // every ten seconds never holds up one that renews every two.
+  const timers = new Map<number, ReturnType<typeof setInterval>>();
+  const chains = new Map<number, Promise<void>>();
+  let started = false;
   let stopped = false;
   let rounds = 0;
+  /** How many processes keep connections, as the last round that asked read it. */
+  let processes = 1;
   const fail = (error: unknown) => options.onError?.(error);
   const alive = (entry: Held) => !entry.controller.signal.aborted && clock() < entry.deadline;
 
@@ -256,17 +272,20 @@ export function keptConnections(options: {
     return closed;
   }
 
-  async function round() {
+  /**
+   * One round for the sources given, or for all. `whole` is false for a round of the sources that renew at an interval
+   * of their own: it leaves this process's own lease and the forgetting of old leases to the keeper's rounds.
+   */
+  async function round(only?: KeptConnectionSource[], whole = true) {
     if (stopped) return;
-    rounds++;
+    if (whole) rounds++;
     // One reading of the database's time for the round, and this process's own clock taken before any lease is asked
     // for: a deadline counted from it is never later than the lease the database records.
-    const started = clock();
+    const began = clock();
     let at: number;
     try { at = await leases.now(); } catch (error) { fail(error); return; }
-    const deadline = started + leaseMs - margin;
     const wanted: { source: KeptConnectionSource; key: string; name: string }[] = [];
-    for (const source of sources.values()) {
+    for (const source of only ?? sources.values()) {
       let keys: string[];
       try { keys = await source.wanted(); } catch (error) {
         fail(error);
@@ -282,21 +301,25 @@ export function keptConnections(options: {
     // more, so that a process that starts takes its part and one that stops is replaced at once.
     let share = Infinity;
     try {
-      await leases.takeLease(processPrefix + holder, holder, at, at + leaseMs);
-      const processes = (await leases.leases(processPrefix)).filter((lease) => lease.expiresAt > at).length;
+      if (whole) {
+        await leases.takeLease(processPrefix + holder, holder, at, at + leaseMs);
+        processes = (await leases.leases(processPrefix)).filter((lease) => lease.expiresAt > at).length;
+      }
       share = Math.ceil(wanted.length / Math.max(1, processes)) + 1;
     } catch (error) { fail(error); }
     // Connections another process holds now are not asked for: only those held here are renewed, and free ones taken.
     let others = new Set<string>();
     try {
-      others = new Set((await leases.leases(connectionPrefix)).filter((lease) => lease.holder !== holder && lease.expiresAt > at).map((lease) => lease.name));
+      const prefix = only?.length === 1 ? leaseName(only[0].name, "") : connectionPrefix;
+      others = new Set((await leases.leases(prefix)).filter((lease) => lease.holder !== holder && lease.expiresAt > at).map((lease) => lease.name));
     } catch (error) { fail(error); }
     let room = share - wanted.filter((item) => held.has(item.name)).length;
     // A name whose last holding is still closing is not taken again before it has closed.
     const asked = wanted.filter((item) => held.has(item.name) || (!others.has(item.name) && !closing.has(item.name) && room-- > 0));
     await Promise.all(asked.map(async ({ source, key, name }) => {
+      const length = lengths(source), deadline = began + length.leaseMs - length.margin;
       try {
-        const lease = await leases.takeLease(name, holder, at, at + leaseMs);
+        const lease = await leases.takeLease(name, holder, at, at + length.leaseMs);
         const mine = held.get(name);
         if (stopped) return;
         if (lease.holder !== holder) {
@@ -318,14 +341,37 @@ export function keptConnections(options: {
       }
     }));
     // Leases nobody renewed for long are forgotten: those of connections no longer wanted and of processes gone.
-    if (rounds % 30 === 1) await leases.forgetLeases(connectionPrefix.slice(0, -1), at - 10 * leaseMs).catch(fail);
+    if (whole && rounds % 30 === 1) await leases.forgetLeases(connectionPrefix.slice(0, -1), at - 10 * leaseMs).catch(fail);
+  }
+
+  /** Queues a round behind the rounds of its interval. */
+  const queue = (interval: number, run: () => Promise<void>) => {
+    const next = (chains.get(interval) ?? Promise.resolve()).then(run).catch(fail);
+    chains.set(interval, next);
+    return next;
+  };
+  /** The rounds of one interval: the keeper's own, which every source without a lease of its own shares, or a source's. */
+  function arm(interval: number) {
+    if (timers.has(interval) || stopped) return;
+    const run = () => interval === intervalMs
+      ? round([...sources.values()].filter((source) => lengths(source).intervalMs === intervalMs))
+      : round([...sources.values()].filter((source) => lengths(source).intervalMs === interval), false);
+    const timer = setInterval(() => { void queue(interval, run); }, interval);
+    timer.unref();
+    timers.set(interval, timer);
+    void queue(interval, run);
   }
 
   return {
     holder,
     add(source) {
       if (sources.has(source.name)) throw new Error(`The kept connections of ${source.name} are already added.`);
+      const own = source.lease;
+      if (own && !(own.intervalMs > 0 && own.leaseMs >= 2 * own.intervalMs)) {
+        throw new Error(`The lease of ${source.name} lasts at least two of its rounds.`);
+      }
       sources.set(source.name, source);
+      if (started) arm(lengths(source).intervalMs);
     },
     async leaseOf(source, key) {
       const [lease, at] = await Promise.all([leases.lease(leaseName(source, key)), leases.now()]);
@@ -333,17 +379,22 @@ export function keptConnections(options: {
     },
     held: (source) => [...held.values()].filter((entry) => entry.source.name === source).map((entry) => entry.key),
     start() {
-      if (timer || stopped) return;
-      timer = setInterval(() => { running = running.then(round).catch(fail); }, intervalMs);
-      timer.unref();
-      running = running.then(round).catch(fail);
+      if (started || stopped) return;
+      started = true;
+      for (const interval of new Set([intervalMs, ...[...sources.values()].map((source) => lengths(source).intervalMs)])) arm(interval);
     },
-    round: () => (running = running.then(round)),
+    round() {
+      // After every round that runs now, and before any that a timer queues meanwhile: one round at a time per source.
+      const all = Promise.all(chains.values()).then(() => round());
+      const settled = all.catch(() => undefined);
+      for (const interval of new Set([intervalMs, ...chains.keys()])) chains.set(interval, settled);
+      return all;
+    },
     async stop() {
       if (stopped) { await Promise.all(closing.values()); return; }
       stopped = true;
-      clearInterval(timer);
-      await running.catch(() => undefined);
+      for (const timer of timers.values()) clearInterval(timer);
+      await Promise.all(chains.values());
       await Promise.all([...[...held.keys()].map((name) => close(name, true)), ...closing.values()]);
       await leases.releaseLease(processPrefix + holder, holder).catch(fail);
     },

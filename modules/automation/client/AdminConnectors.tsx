@@ -242,7 +242,8 @@ function ConnectionsDialog({ connector, onClose }: { connector: ConnectorView; o
     void listed.reload();
   };
   const signIn = (connection: ConnectorConnectionView) => act(async () => {
-    const started = await callCapability<{ authorizationUrl?: string }>("automation.connector.connect", { connector: connector.id, connection: connection.id, returnTo: window.location.pathname });
+    const { pathname, search, hash } = window.location;
+    const started = await callCapability<{ authorizationUrl?: string }>("automation.connector.connect", { connector: connector.id, connection: connection.id, returnTo: pathname + search + hash });
     if (started.authorizationUrl) window.location.assign(started.authorizationUrl);
   });
   return <Dialog title={t("flows.connectors.peopleTitle", { name: connector.name })} onClose={onClose}>

@@ -100,6 +100,10 @@ The native Chat starter uses the existing message-created event. The editor sele
 
 The recipient action, preview and ordered rule conversion are implemented. A converted rule opens in the ordinary editor with its fixed source and target and its message and permitted file links. Native and outside delivery are qualified on both databases. A linked person can also start a Flow on their own verified mention in a selected Slack, Feishu, Lark or Discord app conversation. The signed delivery must follow the current activation. A held outside post checks the same activation and the speaker’s current link after reading credentials. A member of a paired space can select one of its active private Slack channels for ordinary signed messages. The channel source is checked again before each queued step. These posts preserve Slack mentions as plain text. The editor offers phrase filtering, and verification rejects a native app-mention condition on this source. Other ordinary outside channels and providers still need qualification.
 
+## X9: Personal source connections
+
+The Connections app contributes its Settings manager to private secretary chats. Members can connect an allowed service, check the selected account's tool catalog and return from OAuth to their unsent question. Replacing credentials issues a fresh grant for that logical connection. Both databases exercise private PKCE onboarding, connection withdrawal and the published connector/connection pair. The browser covers provider presets, account selection, testing, reconnection and removal. A deployment can qualify its own external accounts from the same UI.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -164,7 +164,7 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
           if (id !== hit._id || !Number.isFinite(score) || after && (score > after.score || score === after.score && id <= after.id)) throw unavailable();
           after = { score, id };
           const row = byId.get(id);
-          if (row && row.passage.revision === hit._source.revision && (!query.type || row.passage.resource.type === query.type) &&
+          if (row && row.passage.field !== "formula" && row.passage.revision === hit._source.revision && (!query.type || row.passage.resource.type === query.type) &&
             (!query.module || row.module === query.module) && row.words.split(" ").some(term => query.words.includes(term))) candidates.push({ cursor: after, passage: row.passage });
           if (candidates.length === query.limit) break;
         }

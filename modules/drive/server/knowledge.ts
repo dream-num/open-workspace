@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { ancestry, contentRevision, FILE_RESOURCE_TYPE, fileRef, isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callerOf } from "@open-workspace/server-core/documents";
@@ -9,6 +10,13 @@ import type { FilesRepository } from "./repository.ts";
 const current = (ref: ResourceRef, workspace: string) => ref.workspace === workspace && ref.type === FILE_RESOURCE_TYPE && ref.source === undefined;
 const revisionOf = (file: WorkspaceFile, places: WorkspaceFile[], native?: string) => createHash("sha256")
   .update(JSON.stringify([file.kind, file.name, native === undefined ? contentRevision(file) : ["native", native], places.map(({ id }) => id)])).digest("hex");
+
+function previousRevision(checkpoint: string, scope: string) {
+  try {
+    const value: unknown = JSON.parse(checkpoint);
+    if (Array.isArray(value) && value[0] === scope && typeof value[1] === "string") return value[1];
+  } catch { /* A checkpoint from another source version requires a full read. */ }
+}
 
 export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources): IndexedSource {
   return {
@@ -45,7 +53,7 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       }
       return affected;
     },
-    async read(resource) {
+    async read(resource, previousCheckpoint) {
       if (!current(resource, resource.workspace)) return undefined;
       const saved = await store.atomically(async transaction => {
         const files = await transaction.catalog(resource.workspace, [resource.id]);
@@ -53,22 +61,38 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
         if (!file || isTrashed(files, file)) return undefined;
         const parents = ancestry(files, file);
         const places = (isContainer(file.kind) ? [...parents, file] : parents).map(p => fileRef(resource.workspace, p.id));
-        const content = await transaction.content(resource.workspace, file.id);
-        return { file, content, places, parents };
+        return { file, places, parents };
       });
       if (!saved) return undefined;
       // Release the file transaction before parsing a potentially large editor snapshot.
-      const { file, content, places, parents } = saved;
+      const { file, places, parents } = saved;
       // The index holds a protected file's name and nothing of its content (ENT-024): search finds it by name only.
       const shielded = await access.isProtected(resource.workspace, file.id);
       const provider = !shielded ? sources.canonical?.(file.kind) : undefined;
       const native = provider && (await provider.revisions(resource.workspace, [file.id])).get(file.id);
       const version = revisionOf(file, parents, native);
       const revision = shielded ? `${version}:protected` : version;
-      const passages = provider && native !== undefined ? await provider.read(resource, native) :
-        !shielded && content?.kind === "snapshot" && content.body ? sources.project(file.kind, JSON.parse(content.body)) : [];
+      const scope = JSON.stringify([file.kind, file.name, file.owner, places.map(place => place.id)]);
+      const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
+      if (provider?.changes && native !== undefined && previousCheckpoint && checkpoint) {
+        const from = previousRevision(previousCheckpoint, scope);
+        if (from !== undefined) {
+          const delta = from === native ? { keys: [], passages: [] } : await provider.changes(resource, from, native);
+          if (delta) return { resource, places, revision, updatedAt: file.modifiedAt, passages: delta.passages, checkpoint, changedKeys: delta.keys };
+        }
+      }
+      // Only the snapshot fallback needs the potentially large Drive blob. Read it with its catalog revision.
+      const content = !shielded && native === undefined && await store.atomically(async transaction => {
+        const entries = await transaction.catalog(resource.workspace, [file.id]);
+        const latest = entries.find(entry => entry.id === file.id);
+        if (!latest || isTrashed(entries, latest) || revisionOf(latest, ancestry(entries, latest)) !== version)
+          throw new WorkspaceError("precondition_failed", "The source changed before its snapshot could be read.");
+        return transaction.content(resource.workspace, file.id);
+      });
+      const passages = provider && native !== undefined ? await provider.read(resource, native)
+        : content && content.kind === "snapshot" && content.body ? sources.project(file.kind, JSON.parse(content.body)) : [];
       passages.unshift({ key: "name", anchor: { kind: "file" }, language: "und", text: file.name });
-      return { resource, places, revision, updatedAt: file.modifiedAt, passages };
+      return { resource, places, revision, updatedAt: file.modifiedAt, passages, checkpoint };
     },
     async readableRevisions(context, resources) {
       // Reach uses the listing's live grants and shared-drive rules. Every candidate's real ancestors

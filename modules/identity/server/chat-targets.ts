@@ -18,7 +18,7 @@ import type { GuardedOutsideTransport } from "@open-workspace/server-core/outsid
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
-import { knownInstallation, inAppWorkspace, type StoredInstallation, type PlatformMessagePair } from "./chat-platform-repository.ts";
+import { knownInstallation, inAppWorkspace, publicPlatformSettings, type StoredInstallation, type PlatformMessagePair } from "./chat-platform-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
 import english from "./messages.ts";
@@ -120,7 +120,8 @@ export function chatTargets(chat: ChatTargetServices) {
   function view(row: StoredTarget): AdministeredTarget {
     const webhook = row.connection === "webhook" ? platforms.webhook(row.platform) : undefined;
     const fields = webhook ? [WEBHOOK_ADDRESS, ...webhook.secrets.map(field => field.id)] : Object.keys(row.secrets);
-    return { ...target(row), ...(row.installation ? { installation: row.installation } : {}), audience: row.audience,
+    const sourceScopes = row.connection === "app" ? platforms.get(row.platform)?.conversations?.privateEvents?.scopes : undefined;
+    return { ...target(row), ...(sourceScopes && { sourceScopes: [...sourceScopes] }), ...(row.installation ? { installation: row.installation } : {}), audience: row.audience,
       ...(row.connection === "webhook" ? { secrets: fields.map(id => ({ id, set: Boolean(row.secrets[id]) })) } : {}),
       ...(row.tested ? { tested: row.tested } : {}), createdAt: row.createdAt, updatedAt: row.updatedAt, createdBy: row.createdBy };
   }
@@ -236,10 +237,15 @@ export function chatTargets(chat: ChatTargetServices) {
     if (!installation || installation.state !== "active" || !row.conversation) return failure("connection_off");
     const paired = platforms.get(row.platform)?.conversations?.pairedText;
     if (pair && !paired) return failure("not_allowed");
-    const request = pair && paired ? paired.post(row.conversation, text, pair.marker, pair.thread)
-      : sender.connector(installation).answer({ conversation: row.conversation, text });
-    if (request.kind === "unsupported") return failure("unknown");
     try {
+      let thread = pair?.thread;
+      if (thread && paired?.thread) {
+        const mapped = await sender.ask(installation, paired.thread.get(row.conversation, thread), response => paired.thread!.read(response, row.conversation!, thread!), authorize, "privateChannel");
+        if ("kind" in mapped || "failed" in mapped || !mapped.thread) return failure("not_allowed");
+        thread = mapped.thread;
+      }
+      const request = pair && paired ? paired.post(row.conversation, text, pair.marker, thread) : sender.connector(installation).answer({ conversation: row.conversation, text });
+      if (request.kind === "unsupported") return failure("unknown");
       const result = await sender.sendNow(installation.id, request, as, undefined, authorize);
       return "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true, ...(pair && { remote: result.message }) };
     } catch (error) {
@@ -396,7 +402,7 @@ export function chatTargets(chat: ChatTargetServices) {
         try {
           const { history, receipt } = lookup;
           for (let page = 0; history && receipt && page < SEARCH_PAGES; page++) {
-            const answer = await sender.ask(installed, history(pair.conversation, thread, cursor),
+            const answer = await sender.ask(installed, history(pair.conversation, thread, cursor, marker),
               response => receipt(response, bot, marker!, thread), confirm);
             if ("kind" in answer) break;
             if ("failed" in answer) {
@@ -427,7 +433,7 @@ export function chatTargets(chat: ChatTargetServices) {
       const receipt: TargetSent = result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
       let accepted: PairReceipt | undefined;
       if (result.sent && pair && review?.rule) {
-        if (!result.remote || !pairedApi?.acceptsMessage(result.remote)) return finish(failure("unknown"));
+        if (!result.remote || !pairedApi?.acceptsMessage(result.remote, pair.conversation)) return finish(failure("unknown"));
         accepted = { ids: { installation: pair.installation, conversation: pair.conversation, rule: review.rule.id,
           outside: result.remote, native: review.message } };
       }
@@ -483,7 +489,7 @@ export function chatTargets(chat: ChatTargetServices) {
         if (input.link !== undefined) {
           const link = conversations.link(input.link);
           if (!link) throw new WorkspaceError("invalid_input", `This is not a link to a ${conversations.name} conversation the app can reach. Copy the conversation's link on ${conversations.name}, or find it by name.`);
-          if (!inAppWorkspace(conversations, installation, link.workspace)) throw elsewhere();
+          if (link.workspace !== undefined && !inAppWorkspace(conversations, installation, link.workspace)) throw elsewhere();
           linkedWorkspace = link.workspace;
           conversation = link.conversation;
         }
@@ -536,6 +542,37 @@ export function chatTargets(chat: ChatTargetServices) {
       await changed(as, row, "removed");
       return { removed: true };
     })),
+    admin<{ id: string }>(ops.sourceCheck, async (input, as) => {
+      const target = await existing(targets, as, input.id);
+      const app = target.installation && await repository.installation(as.workspace, target.installation);
+      const connector = platforms.get(target.platform)?.conversations, source = connector?.privateEvents, channel = target.conversation;
+      if (!app || app.state !== "active" || !app.privateChannelMessages || !connector || !source || !channel) return { ready: false, why: "connection_off" };
+      const authorized = async () => {
+        const live = await repository.installation(as.workspace, app.id);
+        if (!live?.privateChannelMessages || live.updatedAt !== app.updatedAt || !(await targets.get(as.workspace, target.id))) {
+          throw new WorkspaceError("forbidden", "The source settings changed.");
+        }
+      };
+      try {
+        const space = await sender.ask(app, connector.describe(channel), response => connector.described(response, channel), authorized, "privateChannel");
+        if ("failed" in space) return { ready: false, why: targetFailureOf(space.failed) };
+        if ("kind" in space || space.privateChannel !== channel || !space.workspace || !inAppWorkspace(connector, app, space.workspace)) return { ready: false, why: "not_allowed" };
+        if (connector.members) {
+          const roster = connector.members;
+          const page = await sender.ask(app, roster.list(channel), r => roster.read(r, publicPlatformSettings(app)), authorized, roster.usesAppBearer ? undefined : "privateChannel");
+          if ("failed" in page) return { ready: false, why: targetFailureOf(page.failed) };
+          if ("kind" in page) return { ready: false, why: "not_allowed" };
+        }
+        const end = now();
+        const result = await sender.ask(app, source.list(channel, end - 1, end), response => source.read(response, channel, app.installation, publicPlatformSettings(app), { start: end - 1, end }), authorized, "privateChannel");
+        if ("failed" in result) return { ready: false, why: targetFailureOf(result.failed) };
+        return "kind" in result ? { ready: false, why: "not_allowed" } : { ready: true };
+      } catch (error) {
+        if (error instanceof RetryLater || isWorkspaceError(error) && error.code === "rate_limited") return { ready: false, why: "rate_limited" };
+        if (isWorkspaceError(error)) return { ready: false, why: error.code === "forbidden" ? "not_allowed" : "unreachable" };
+        throw error;
+      }
+    }),
     admin<{ id: string }>(ops.test, async (input, as) => {
       const row = await existing(targets, as, input.id);
       const { retryAfterMs: _wait, ...result } = await send(as, row, testText(as, row));
@@ -667,17 +704,25 @@ export function chatTargets(chat: ChatTargetServices) {
           throw new WorkspaceError("forbidden", "The private channel is no longer authorized.");
       }
       async function sameChannel() {
-        const info = await sender.ask(connection, connector!.describe(conversation), response => connector!.described(response, conversation), authorize);
+        const info = await sender.ask(connection, connector!.describe(conversation), response => connector!.described(response, conversation), authorize, connector!.privateEvents ? "privateChannel" : undefined);
         return !("failed" in info || "kind" in info) && info.privateChannel === conversation &&
           (info.privateTenant ? info.privateTenant === connection.tenant : info.workspace !== undefined && inAppWorkspace(connector!, connection, info.workspace));
       }
       if (!await sameChannel()) return;
       const address = { installation: connection.id, conversation };
       if (post?.speaker === undefined) { await authorize(); return address; }
-      const { speaker, text } = post;
+      const { speaker } = post;
+      let text = post.text;
       const people = connector.privateSpeaker, roster = connector.members, access = connector.mentionAccess;
       if (!roster && !access) return;
-      const references = people?.personReferences?.(text) ?? [];
+      const currentText = connector.privateEvents?.currentText;
+      if (post.message && currentText) {
+        const id = post.message;
+        const answer = await sender.ask(connection, currentText.get(conversation, id), response => currentText.read(response, conversation, id, speaker, publicPlatformSettings(connection)), authorize, "privateChannel");
+        if ("failed" in answer || "kind" in answer || answer.text === undefined || answer.text.length > post.textLimit) return;
+        text = answer.text;
+      }
+      const references = people?.personReferences?.(text) ?? roster?.personReferences?.(text) ?? [];
       const requested = new Set([speaker, ...references.map(ref => ref.user)]);
       const visiblePeople = async () => {
         const visible = new Map<string, string>(), visited = new Set<string>();
@@ -690,7 +735,7 @@ export function chatTargets(chat: ChatTargetServices) {
         }
         let cursor: string | undefined;
         do {
-          const page = await sender.ask(connection, roster!.list(conversation, cursor), roster!.read, authorize);
+          const page = await sender.ask(connection, roster!.list(conversation, cursor), response => roster!.read(response, publicPlatformSettings(connection)), authorize, connector.privateEvents && !roster!.usesAppBearer ? "privateChannel" : undefined);
           if ("kind" in page || "failed" in page) return;
           for (const user of page.members) if (requested.has(user)) visible.set(user, "");
           for (const person of page.people ?? []) if (requested.has(person.id)) visible.set(person.id, person.name);

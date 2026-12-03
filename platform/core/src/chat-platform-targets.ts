@@ -39,6 +39,9 @@ export const targetFailureReasons: Readonly<Record<TargetFailure, string>> = {
 /** What a send answers: sent, or why not. */
 export type TargetSent = { sent: true } | { sent: false; why: TargetFailure; reason: string };
 
+const sourceIssues = ["connection_off", "not_allowed", "not_in_conversation", "credentials_refused", "missing_permission", "unknown", "unreachable", "rate_limited"] as const;
+export type SourceAccess = { ready: true } | { ready: false; why: (typeof sourceIssues)[number] };
+
 /** The failure a connector's request names, in the words of a target: a platform that cannot answer now is unreachable. */
 export function targetFailureOf(failure: PlatformFailure["failed"]): TargetFailure {
   return failure === "revoked" ? "credentials_refused" : failure === "unavailable" ? "unreachable" : failure;
@@ -138,18 +141,37 @@ export const slackTextLimit = 40_000;
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 export const slackTextLength = (text: string) => [...slackText(text)].length;
 
+/** Pages of authoritative events read from an explicitly paired conversation. Event IDs stay inside the receiver. */
+export interface PrivateConversationEvents {
+  scopes: readonly string[];
+  list(conversation: string, start: number, end: number, cursor?: string): PlatformRequest;
+  read(response: PlatformResponse, conversation: string, installation: string, settings: PlatformCredentials, page?: { start: number; end: number; cursor?: string }):
+    { events: { id: string; at: number; message: PlatformPrivateMessage; threadName?: string }[]; next?: string } | PlatformFailure;
+  /** Get the current visible text as that provider speaker, before projecting an outside post. */
+  currentText?: {
+    get(conversation: string, message: string): PlatformRequest;
+    read(response: PlatformResponse, conversation: string, message: string, speaker: string, settings: PlatformCredentials): { text?: string } | PlatformFailure;
+  };
+  /** Resolve a reply to the actual first message of that thread, where the provider has separate IDs. */
+  root?(conversation: string, thread: string): PlatformRequest;
+  rootOf?(response: PlatformResponse, conversation: string, thread: string): { message?: string } | PlatformFailure;
+}
+
 export interface ChatConversations {
+  privateEvents?: PrivateConversationEvents;
   /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
   fits?(text: string): boolean;
   files?: ConversationFiles;
   /** Read back an ambiguous paired post using a marker chosen before the single write. */
   pairedText?: {
-    acceptsMessage(id: string): boolean;
+    acceptsMessage(id: string, conversation?: string): boolean;
     post(conversation: string, text: string, marker: string, thread?: string): PlatformRequest;
     revise(conversation: string, message: string, text?: string): PlatformRequest;
     /** An edit to an already removed copy is final and has no successful delivery receipt. */
     revised(response: PlatformResponse, conversation: string, message: string, removed: boolean): { sent: boolean } | PlatformFailure;
-    history?(conversation: string, thread?: string, cursor?: string): PlatformRequest;
+    /** Read the parent's actual thread before creating a paired provider reply. */
+    thread?: { get(conversation: string, message: string): PlatformRequest; read(response: PlatformResponse, conversation: string, message: string): { thread?: string } | PlatformFailure };
+    history?(conversation: string, thread?: string, cursor?: string, marker?: string): PlatformRequest;
     receipt?(response: PlatformResponse, bot: string, marker: string, thread?: string): { message?: string; next?: string } | PlatformFailure;
     /** The provider guarantees that repeating the same operation key within this interval cannot create a second message. */
     deduplicationMs?: number;
@@ -168,8 +190,12 @@ export interface ChatConversations {
   /** Private channel member pages contain both stable user IDs and authoritative display names. */
   privateRosterNames?: boolean;
   members?: {
+    /** A provider that accepts the ordinary app grant for its roster can keep the event grant restricted to its own endpoints. */
+    usesAppBearer?: true;
+    /** Person tokens in the current message that can be labelled directly from this roster. */
+    personReferences?(text: string): { user: string; start: number; end: number }[];
     list(conversation: string, cursor?: string): PlatformRequest;
-    read(response: PlatformResponse): { members: string[]; next?: string; people?: { id: string; name: string }[] } | PlatformFailure;
+    read(response: PlatformResponse, settings?: PlatformCredentials): { members: string[]; next?: string; people?: { id: string; name: string }[] } | PlatformFailure;
   };
   /** The platform's name, as people know it. */
   readonly name: string;
@@ -211,6 +237,7 @@ export interface TargetTest { at: number; sent: boolean; why?: TargetFailure; re
 
 /** A target as an administrator sees it. A webhook's address and secrets are said to be set, never shown. */
 export interface AdministeredTarget extends ChatTarget {
+  sourceScopes?: string[];
   /** For a target reached through an app: the installation, by the workspace's id. */
   installation?: string;
   audience: TargetAudience;
@@ -248,6 +275,7 @@ export const administeredTargetSchema: JsonSchema = {
     ...(chatTargetSchema.properties as Record<string, JsonSchema>),
     installation: { ...id, description: "For a target reached through an app: the installation, as identity.platform.installation.list gives it." },
     audience: targetAudienceSchema,
+    sourceScopes: { type: "array", items: id },
     secrets: { type: "array", items: object({ id, set: { type: "boolean" } }), description: "For a webhook: its address and its platform's secrets, whether each is set. Never their values." },
     tested: targetTestSchema,
     createdAt: time, updatedAt: time, createdBy: id,
@@ -321,6 +349,12 @@ export const chatTargetCapabilities = {
     acts: [{ act: "delete", resource: "identity.app", target: "id" }],
     description: "Removes a chat target. A webhook's address and secrets are forgotten; nobody can send to it any more.",
     input: object({ id: { ...id, description: "The target's id." } }), output: object({ removed: { type: "boolean" } }),
+  },
+  sourceCheck: {
+    ...query, id: `${prefix}.source.check`, openWorld: true,
+    acts: [{ act: "read", resource: "identity.app", target: "id" }],
+    description: "Check current administrator consent, private space ownership, membership visibility and permission to read ordinary chat events at this installed target. Reads provider metadata without returning its content.",
+    input: object({ id }), output: object({ ready: { type: "boolean" }, why: { enum: sourceIssues } }, ["ready"]),
   },
   test: {
     ...command, effect: "external", openWorld: true, id: `${prefix}.test`,

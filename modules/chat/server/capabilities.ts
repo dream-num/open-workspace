@@ -247,7 +247,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({ ...forwardingRules.create, openWorld: true, idempotent: true,
       description: "As a current space manager, enable standing forwarding or explicitly receive text from a read-only private channel selected through chat.recipient.search. A fresh operation ID creates a new rule.",
       acts: [{ act: "share", resource: CONVERSATION, target: "conversation", reaches: ["people", "outside"] }] },
-      (input, context) => deps.rules.create(context, String(input.conversation), input.recipient as RuleRecipient, String(input.operation), input.receivePrivateText === true)),
+      (input, context) => deps.rules.create(context, String(input.conversation), input.recipient as RuleRecipient, String(input.operation), input.receivePrivateText === true, input.sendPairedText === true)),
     command({ ...forwardingRules.customize, effect: "external", openWorld: true, idempotent: true,
       description: "Open this space's forwarding rule as its own editable Flow. The previous sender finishes its accepted messages. Reopening returns the same file under its existing Drive permissions.",
       acts: [{ act: "edit", resource: "chat.forwardrule", target: "rule" }, { act: "create", resource: "automation.flow" }] },

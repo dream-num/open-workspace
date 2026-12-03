@@ -29,7 +29,7 @@ test("only an exact channel in the configured tenant and team receives an applic
   const grant = bot.authorize!(testCredentials, "privateChannel");
   assert.ok("body" in grant); assert.equal(new URLSearchParams(grant.body).get("scope"), "https://graph.microsoft.com/.default");
   assert.equal(bot.speakerSigned, false); assert.ok(!bot.origins?.includes("https://graph.microsoft.com"));
-  assert.equal(channels.pairedText, undefined); assert.equal(channels.can.post, false);
+  assert.ok(channels.pairedText?.binding); assert.equal(channels.can.post, false);
 });
 
 test("only a provider-declared user mention can ask the roster for a current name", () => {
@@ -78,4 +78,25 @@ test("expanded replies, reply continuations and later root pages retain their ex
     { ...original, channelIdentity: { teamId: user, channelId: channel } }, { ...original, messageType: "systemEventMessage" },
   ] }), place, "app", { tenantId }, window);
   assert.deepEqual(other, { events: [] });
+});
+
+test("a Teams write needs a supported route, verified issuer, exact authored marker and its private root or reply", () => {
+  const write = channels.pairedText!, binding = write.binding!, bot = "28:" + team, marker = user;
+  assert.ok(channels.fits!("x".repeat(4096))); assert.ok(!channels.fits!("😀".repeat(25_000)));
+  assert.equal(write.post(place, "hello", marker, undefined, "https://example.test/").kind, "unsupported");
+  assert.deepEqual(binding.accepted(response({ id: channel + ";messageid=" + root, activityId: root }), place), { id: root });
+  assert.deepEqual(binding.accepted(response({ id: channel + ";messageid=" + reply, activityId: root }), place), {});
+  assert.deepEqual(binding.accepted(response({ id: reply }), place, root), { id: root + "/" + reply });
+  const posted = { ...message(reply, root), from: { application: { id: team, applicationIdentityType: "bot" } },
+    body: { contentType: "text", content: "A reply\n\n[OWS receipt " + marker + "]" } };
+  assert.ok(binding.verifiesReceipt(response(posted), place, root + "/" + reply, bot, marker));
+  for (const change of [{ replyToId: null }, { body: { contentType: "text", content: "[OWS receipt " + marker + "] more" } },
+    { from: { application: { id: tenantId } } }, { channelIdentity: { teamId: tenantId, channelId: channel } }]) {
+    assert.ok(!binding.verifiesReceipt(response({ ...posted, ...change }), place, root + "/" + reply, bot, marker));
+  }
+  const proof = { ...message(root), body: { contentType: "html", content: '<p><at id="0">Review bot</at> OWS pair ' + user + " " + team + "</p>" },
+    mentions: [{ id: 0, mentioned: { application: { id: team } } }] };
+  assert.deepEqual(api.read(response({ value: [proof] }), place, team, { tenantId }, window), { events: [] });
+  assert.deepEqual(api.currentText!.read(response(proof), place, root, user, { tenantId, appId: team }), {});
+  assert.ok("events" in api.read(response({ value: [proof] }), place, user, { tenantId }, window));
 });

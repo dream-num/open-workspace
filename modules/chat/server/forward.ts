@@ -4,9 +4,9 @@ import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import type { ChatMessage, ForwardFile, ForwardInput, ForwardPreview, ForwardRefusal, ForwardReceipt, ForwardSend } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { documentRoute } from "@open-workspace/core/navigation";
+import { conversationRoute, documentRoute } from "@open-workspace/core/navigation";
 import { peopleCapabilities, type DirectoryEntry } from "@open-workspace/core/people";
-import { targetName, type ChatTarget, type RecipientRef } from "@open-workspace/core/recipient";
+import { targetName, type ChatTarget, type RecipientRef, type RuleField } from "@open-workspace/core/recipient";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ChatForwardFile, ChatForwardReview, ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
 import type { Events } from "@open-workspace/server-core/events";
@@ -161,7 +161,7 @@ export function chatForwarding(deps: ForwardDeps) {
   function textFits(place: Destination, text: string) {
     return place.target ? (deps.targets()?.fits?.(place.target, text) ?? true) : text.length <= MESSAGE_LIMIT;
   }
-  async function plan(context: ExecutionContext, input: ForwardInput, includeContent = false, purpose: "rule" | "forward" = "forward") {
+  async function plan(context: ExecutionContext, input: ForwardInput, includeContent = false, purpose: "rule" | "forward" = "forward", pairedFields?: RuleField[]) {
     const sources = new Map<string, CopySource | undefined>();
     async function prepare(id: string, name: string) {
       if (!sources.has(id)) sources.set(id, await copySource(context, id, name, includeContent));
@@ -189,12 +189,16 @@ export function chatForwarding(deps: ForwardDeps) {
         continue;
       }
       const pins: ForwardCopy[] = [];
-      const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins, prepare);
+      const textOnly = pairedFields !== undefined && !pairedFields.includes("files");
+      const { files, refusal } = place.refusal || textOnly ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins, prepare);
       const originalAuthor = source.forwarded?.authorName ?? source.sender.name;
       const quoted = platform && place.target ? originalAuthor + "\n" + source.text : source.text;
-      const text = refusal ? "" : [input.note, quoted, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
-      const fits = textFits(place, text);
-      const blocked = refusal ?? (fits ? undefined : "textLimit");
+      let text = refusal ? "" : [input.note, quoted, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
+      if (pairedFields && place.target && !refusal && !files.length && deps.origin && !textFits(place, text)) {
+        const original = new URL("/#" + conversationRoute(conversation.id, source.thread, source.id), deps.origin);
+        text = deps.targets()?.shortenPaired?.(place.target, text, original.href) ?? text;
+      }
+      const blocked = refusal ?? (textFits(place, text) ? undefined : "textLimit");
       destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text,
         ...(platform && !place.target && !blocked && { originalAuthor }), ...(blocked ? { refusal: blocked } : {}) } });
     }

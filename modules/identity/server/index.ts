@@ -219,7 +219,8 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
         // Platforms that sign with keys they publish, or do not sign the speaker, are asked outside the transaction.
-        const reach = { transport, member: sender.member, inbox: () => services.find(CHAT_PRIVATE_INBOX) };
+        let captureWrite: ReturnType<typeof chatTargets>["captureWrite"] | undefined;
+        const reach = { transport, member: sender.member, writeProof: (...args: Parameters<NonNullable<typeof captureWrite>>) => captureWrite?.(...args) ?? Promise.resolve(), inbox: () => services.find(CHAT_PRIVATE_INBOX) };
         const refreshPrivatePosts = privateRevisionWorker(chat, tasks, sender, reach.inbox);
         events.subscribe({ name: "identity.privateChannelDelivery", types: [chatPlatformEvents.privateMessage.type], async handle(event) {
           const { installation, delivery } = event.data as { installation: string; delivery: string };
@@ -257,6 +258,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         if (targets) {
           privateConversationWorkers(chat, targets, tasks, sender, reach.inbox);
           const service = chatTargets({ ...chat, rosterKey: () => secretKey(context.config.secretKey, join(context.config.data, "secret.key")), registry: catalog, targets, sender, transport, tasks, memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), forward: () => services.find(CHAT_FORWARD_DISPATCH) });
+          captureWrite = service.captureWrite;
           running.capabilities = [...running.capabilities, ...service.capabilities];
           services.provide(CHAT_TARGETS, service.port);
         } else services.provide(CHAT_TARGETS, noTargets);

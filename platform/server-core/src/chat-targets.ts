@@ -62,7 +62,7 @@ export interface ChatTargetQuery extends ChatTargetUse {
   limit: number;
 }
 
-export interface PrivateChannelAddress { installation: string; conversation: string }
+export interface PrivateChannelAddress { installation: string; conversation: string; writeGrant?: string }
 export interface PrivateChannelRule { rule: string; version: number }
 export interface ChatPrivateInbox {
   /** The current rule and start of consent. Provider reads additionally recheck the named private space. */
@@ -91,6 +91,7 @@ export interface ChatTargets {
   ruleMembers?(context: ExecutionContext, target: string, routingVersion: string, cursor: string | undefined, authorizeSource: () => Promise<void>):
     Promise<{ members: string[]; next?: string } | undefined>;
   fits?(target: ChatTarget, text: string): boolean;
+  shortenPaired?(target: ChatTarget, text: string, source: string): string | undefined;
   /** Current reason a standing rule lost its previously authorized destination. Only the rule itself can ask. */
   ruleRefusal?(context: ExecutionContext, target: string, use: ChatTargetUse): Promise<"targetRemoved" | "connectionOff" | "policy" | undefined>;
   /** The caller's own accounts on platforms that allow a direct message to them, linked by signing in: "Me on Feishu". */

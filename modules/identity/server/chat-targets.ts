@@ -23,6 +23,7 @@ import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
 import english from "./messages.ts";
 import { recordPrivatePair } from "./chat-private-pairs.ts";
+import { channelWriteStatus, chatTargetWrites, findPairedReceipt, validWriteConsent } from "./chat-target-writes.ts";
 import { readTargetMembers } from "./chat-target-members.ts";
 import chinese from "./messages.zh-CN.ts";
 
@@ -110,22 +111,30 @@ export function chatTargets(chat: ChatTargetServices) {
   }
   const displayOf = (row: Pick<StoredTarget, "platform" | "connection" | "workspaceName" | "name">): TargetDisplay =>
     ({ platform: platformName(row), ...(row.workspaceName ? { workspace: row.workspaceName } : {}), conversation: row.name });
+  const writes = chatTargetWrites(chat, privateRoster, row => shownName(displayOf(row)));
+  const separateWrites = (row: StoredTarget) => row.connection === "app" && Boolean(platforms.get(row.platform)?.conversations?.pairedText?.binding);
+  async function effective(row: StoredTarget) {
+    if (!row.write || !row.installation) return row;
+    const app = await repository.installation(row.workspace, row.installation);
+    return validWriteConsent(row.write, app) ? row : { ...row, write: undefined };
+  }
   /** What it can do: what its connector declares now (BRG-003). A webhook only posts. */
   function abilities(row: StoredTarget): TargetAbilities {
     if (row.connection === "webhook") return platforms.webhook(row.platform) ? { ...webhookAbilities } : { ...none };
-    return { ...(platforms.get(row.platform)?.conversations?.can ?? none) };
+    const can = platforms.get(row.platform)?.conversations?.can ?? none;
+    return separateWrites(row) && row.write?.state === "ready" ? { ...can, post: true, threadReply: true, edit: true } : { ...can };
   }
   const pairsPrivately = (platform: string) => {
     const connector = platforms.get(platform)?.conversations;
     return Boolean(connector?.pairedText || connector?.privateEvents);
   };
   const target = (row: StoredTarget): ChatTarget => ({ id: row.id, platform: row.platform, connection: row.connection, kind: row.kind, display: displayOf(row), can: abilities(row),
-    ...(row.connection === "app" && pairsPrivately(row.platform) && { privatePairing: true }) });
+    ...(separateWrites(row) && { pairedWritesOnly: true }), ...(row.connection === "app" && pairsPrivately(row.platform) && { privatePairing: true }) });
   function view(row: StoredTarget): AdministeredTarget {
     const webhook = row.connection === "webhook" ? platforms.webhook(row.platform) : undefined;
     const fields = webhook ? [WEBHOOK_ADDRESS, ...webhook.secrets.map(field => field.id)] : Object.keys(row.secrets);
     const sourceScopes = row.connection === "app" ? platforms.get(row.platform)?.conversations?.privateEvents?.scopes : undefined;
-    return { ...target(row), ...(sourceScopes && { sourceScopes: [...sourceScopes] }), ...(row.installation ? { installation: row.installation } : {}), audience: row.audience,
+    return { ...target(row), ...(separateWrites(row) && { writeStatus: channelWriteStatus(row, now()) }), ...(sourceScopes && { sourceScopes: [...sourceScopes] }), ...(row.installation ? { installation: row.installation } : {}), audience: row.audience,
       ...(row.connection === "webhook" ? { secrets: fields.map(id => ({ id, set: Boolean(row.secrets[id]) })) } : {}),
       ...(row.tested ? { tested: row.tested } : {}), createdAt: row.createdAt, updatedAt: row.updatedAt, createdBy: row.createdBy };
   }
@@ -227,8 +236,8 @@ export function chatTargets(chat: ChatTargetServices) {
   }
 
   /** Sends a text to a target, as its connection allows, and says why it was not sent (BRG-004). */
-  async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>, pair?: { thread?: string; marker: string }): Promise<TargetSent & { retryAfterMs?: number; remote?: string }> {
-    if (row.connection === "app" && platforms.get(row.platform)?.conversations?.can.post === false) return failure("not_allowed");
+  async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>, pair?: { thread?: string; marker: string }): Promise<TargetSent & { retryAfterMs?: number; remote?: string; accepted?: string }> {
+    if (!abilities(row).post || (separateWrites(row) && !pair)) return failure("not_allowed");
     if (row.connection === "webhook") {
       const webhook = platforms.webhook(row.platform);
       const kept = row.secrets[WEBHOOK_ADDRESS];
@@ -268,8 +277,14 @@ export function chatTargets(chat: ChatTargetServices) {
         if ("kind" in mapped || "failed" in mapped || !mapped.thread) return failure("not_allowed");
         thread = mapped.thread;
       }
-      const request = pair && paired ? paired.post(row.conversation, text, pair.marker, thread) : sender.connector(installation).answer({ conversation: row.conversation, text });
+      const bound = paired?.binding && pair && authorize ? await writes.access(row, authorize) : undefined;
+      if (paired?.binding && !bound) return failure("not_allowed");
+      const request = pair && paired ? paired.post(row.conversation, text, pair.marker, thread, bound?.proof.route) : sender.connector(installation).answer({ conversation: row.conversation, text });
       if (request.kind === "unsupported") return failure("unknown");
+      if (bound) {
+        const reply = await sender.ask(installation, request, response => bound.binding.accepted(response, bound.channel, thread), bound.live);
+        return "failed" in reply ? failure(targetFailureOf(reply.failed)) : { ...failure("unknown"), ...("id" in reply && { accepted: reply.id }) };
+      }
       const result = await sender.sendNow(installation.id, request, as, undefined, authorize);
       return "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true, ...(pair && { remote: result.message }) };
     } catch (error) {
@@ -341,7 +356,7 @@ export function chatTargets(chat: ChatTargetServices) {
         return result;
       }
       // A webhook has no way to look up a lost answer. After a worker dies in flight, do not post a second copy.
-      const prior = checkpoint as { delivery?: string; result?: TargetSent; pair?: PairReceipt; marker?: string; firstAttempt?: number } | undefined;
+      const prior = checkpoint as { delivery?: string; result?: TargetSent; pair?: PairReceipt; marker?: string; firstAttempt?: number; accepted?: string; search?: NonNullable<StoredTarget["write"]>["search"] } | undefined;
       const interrupted = Boolean(delivery && prior?.delivery === delivery);
       if (interrupted && (prior?.result || !prior?.marker)) return finish(prior?.result ?? failure("unknown"), prior?.pair);
       const row = await targets.get(context.workspace, id);
@@ -352,6 +367,7 @@ export function chatTargets(chat: ChatTargetServices) {
       let pair: (PrivateChannelAddress & { root?: string }) | undefined;
       let thread: string | undefined;
       let marker: string | undefined;
+      const firstAttempt = prior?.firstAttempt ?? now();
       if (delivery) {
         if (use.flow) {
           if (use.purpose !== "flow" || !await chat.forward?.()?.allowFlow?.(context, id, use, text)) return finish(failure("not_allowed"));
@@ -364,7 +380,7 @@ export function chatTargets(chat: ChatTargetServices) {
           pair = verified.pair;
           if (pair) {
             if (!review.rule || row.connection !== "app" || !platforms.get(row.platform)?.conversations?.pairedText || pair.installation !== row.installation ||
-                pair.conversation !== row.conversation) return finish(failure("not_allowed"));
+                pair.conversation !== row.conversation || separateWrites(row) && (!pair.writeGrant || pair.writeGrant !== row.write?.nonce)) return finish(failure("not_allowed"));
             if (pair.root) {
               thread = await repository.pairByNative(pair.installation, pair.conversation, review.rule.id, pair.root);
               // Native projection can arrive while the parent acceptance is still committing its exact Slack identity.
@@ -377,7 +393,7 @@ export function chatTargets(chat: ChatTargetServices) {
         }
         if (pair && !files?.length) marker = interrupted ? prior?.marker : randomUUID();
         if (interrupted && !marker) return finish(failure("unknown"));
-        if (!interrupted) await saveCheckpoint({ delivery, ...(marker && { marker, firstAttempt: now() }) });
+        if (!interrupted) await saveCheckpoint({ delivery, ...(marker && { marker, firstAttempt }) });
       }
       // A queued decision can change while credentials, upload slots or files are being prepared.
       const authorize = use.flow ? async () => {
@@ -415,31 +431,31 @@ export function chatTargets(chat: ChatTargetServices) {
         await confirm();
         if (now() >= retryUntil!) throw new WorkspaceError("conflict", "The provider's duplicate protection has expired.");
       } : confirm;
-      let result: TargetSent & { retryAfterMs?: number; remote?: string } = interrupted && !retryConfirmed ? failure("unknown") : files?.length && confirm
+      let result: TargetSent & { retryAfterMs?: number; remote?: string; accepted?: string } = interrupted && !retryConfirmed ? failure("unknown") : files?.length && confirm
         ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, authorizeReplay, marker ? { marker, thread } : undefined);
       if (marker && pair && confirm && !result.sent && (result.why === "unknown" || result.why === "unreachable")) {
         const lookup = platforms.get(row.platform)?.conversations?.pairedText;
         const installed = await repository.installation(context.workspace, pair.installation);
         if (!lookup || !installed?.botUserId || installed.state !== "active") return finish(failure("connection_off"));
-        const bot = installed.botUserId;
-        let cursor: string | undefined;
+        const bot = installed.botUserId, accepted = result.accepted ?? prior?.accepted;
+        if (result.accepted && !interrupted) await saveCheckpoint({ delivery, marker, firstAttempt, accepted });
         try {
           const { history, receipt } = lookup;
-          for (let page = 0; history && receipt && page < SEARCH_PAGES; page++) {
-            const answer = await sender.ask(installed, history(pair.conversation, thread, cursor, marker),
-              response => receipt(response, bot, marker!, thread), confirm);
-            if ("kind" in answer) break;
-            if ("failed" in answer) {
-              if (answer.failed === "unavailable" || answer.failed === "rate_limited") break;
-              return finish(failure(targetFailureOf(answer.failed)));
-            }
-            if (answer.message) {
+          if (history && receipt) {
+            const channel = pair.conversation, key = marker;
+            const binding = lookup.binding;
+            const byId = accepted && binding && await sender.ask(installed, binding.get(channel, accepted),
+              response => ({ ok: binding.verifiesReceipt(response, channel, accepted, bot, key) }), confirm, "privateChannel");
+            const found = accepted && byId && "ok" in byId && byId.ok ? { message: accepted } : await findPairedReceipt(prior?.search, cursor => sender.ask(installed, history(channel, thread, cursor, key),
+              response => receipt(response, bot, key, thread, channel), confirm, lookup.binding ? "privateChannel" : undefined), Boolean(lookup.binding));
+            if ("failed" in found) {
+              if (found.failed !== "unavailable" && found.failed !== "rate_limited") return finish(failure(targetFailureOf(found.failed)));
+            } else if (found.message) {
               await confirm();
-              result = { sent: true, remote: answer.message };
-              break;
+              result = { sent: true, remote: found.message };
+            } else if (found.search || prior?.search) {
+              await saveCheckpoint({ delivery, marker, firstAttempt, accepted, search: found.search });
             }
-            if (!answer.next || answer.next === cursor) break;
-            cursor = answer.next;
           }
         } catch (error) {
           if (isWorkspaceError(error) && error.code === "forbidden") return finish(failure("not_allowed"));
@@ -481,8 +497,8 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       return { conversations: found.slice(0, SEARCH_RESULTS) };
     }),
-    admin(ops.list, async (_input, as) => (await targets.list(as.workspace)).map(view)),
-    admin<{ id: string }>(ops.get, async (input, as) => view(await existing(targets, as, input.id))),
+    admin(ops.list, async (_input, as) => Promise.all((await targets.list(as.workspace)).map(async row => view(await effective(row))))),
+    admin<{ id: string }>(ops.get, async (input, as) => view(await effective(await existing(targets, as, input.id)))),
     admin<{ platform: string; connection: "webhook" | "app"; address?: string; secrets?: Record<string, string>; installation?: string; link?: string;
       conversationId?: string; conversation?: string; workspace?: string; audience?: TargetAudience }>(ops.create, async (input, as) => {
       const at = now();
@@ -569,6 +585,29 @@ export function chatTargets(chat: ChatTargetServices) {
       await changed(as, row, "removed");
       return { removed: true };
     })),
+    admin<{ id: string; action: "begin" | "check" | "disable" }>(ops.pairedWrite, async (input, as) => {
+      const row = await existing(targets, as, input.id);
+      const authorize = async () => {
+        if (as.delegation) {
+          const caller = await chat.identity.delegation?.(as.delegation.grant, as.actor, as.delegation.trust);
+          if (caller?.workspace?.id === as.workspace && caller.scopes.includes("write") && caller.via?.administer &&
+              (administers(caller.workspace.role) || caller.scopes.includes("admin"))) return;
+        } else if (as.actor.kind === "person") {
+          const roles = await chat.memberships?.of(as.actor.id);
+          const role = roles?.find(org => org.id === as.workspace)?.role;
+          if (administers(role) || role && as.scopes.includes("admin") && await chat.identity.isDeploymentAdministrator?.(as.actor.id)) return;
+          if (!roles) {
+            const local = await chat.identity.identify();
+            if (local?.user.id === as.actor.id && local.workspace?.id === as.workspace && administers(local.workspace.role)) return;
+          }
+        }
+        throw new WorkspaceError("forbidden", "Managing this Bot route requires current administrative authority in this organization.");
+      };
+      const status = await writes.change(await effective(row), input.action, testText(as, row), authorize);
+      const current = await existing(targets, as, input.id);
+      if (current.updatedAt !== row.updatedAt) await changed(as, current, "updated");
+      return status;
+    }),
     admin<{ id: string }>(ops.sourceCheck, async (input, as) => {
       const target = await existing(targets, as, input.id);
       const app = target.installation && await repository.installation(as.workspace, target.installation);
@@ -615,7 +654,7 @@ export function chatTargets(chat: ChatTargetServices) {
 
   /** Whether a target may be offered now: its connection is registered and on, and a webhook not found removed at its last test. */
   async function usable(row: StoredTarget, source = false, allowIncoming = false) {
-    const can = abilities(row);
+    const can = abilities(await effective(row));
     const incoming = !source && !can.post && allowIncoming && row.connection === "app" && platforms.get(row.platform)?.conversations?.privateEvents;
     if (!(source ? can.mentions : can.post || incoming)) return false;
     if (row.connection === "webhook") {
@@ -636,6 +675,7 @@ export function chatTargets(chat: ChatTargetServices) {
    * narrows anything yet.
    */
   async function mayUse(context: ExecutionContext, row: StoredTarget, use: ChatTargetUse, groups: () => Promise<string[]>) {
+    if (separateWrites(row) && use.purpose !== "rule") return false;
     const standing = use.purpose === "flow" && use.ruleFlowTarget?.target === row.id ? use.ruleFlowTarget : undefined;
     if (row.audience.who === "rules" && use.purpose !== "rule" && !standing) return false;
     let member = groups;
@@ -676,7 +716,7 @@ export function chatTargets(chat: ChatTargetServices) {
         routeOf(target) !== route || !await mayUse({ ...context, role }, target, { purpose: "rule" }, groupsOf(context))) return;
     const connection = await repository.installation(context.workspace, target.installation);
     if (!connection?.privateChannelMessages || expectedRevision !== undefined && connection.updatedAt !== expectedRevision || connection.state !== "active" || connection.platform !== target.platform) return;
-    return { connection, conversation: target.conversation };
+    return { connection, conversation: target.conversation, writeGrant: target.write?.state === "ready" && validWriteConsent(target.write, connection) ? target.write.nonce : undefined };
   }
 
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
@@ -704,8 +744,18 @@ export function chatTargets(chat: ChatTargetServices) {
             await repository.pairByNative(installation.id, channel, revision.rule, revision.native) !== remote)
           throw new WorkspaceError("forbidden", "The private message pairing changed.");
       };
-      const result = await sender.ask(installation, api.revise(channel, remote, revision.text),
-        answer => api.revised(answer, channel, remote, revision.text === undefined), confirm);
+      let bound;
+      if (api.binding) {
+        const row = await targets.get(context.workspace, id);
+        if (!row || !address.writeGrant || row.write?.nonce !== address.writeGrant) throw new WorkspaceError("forbidden", "This rule's Bot send grant was withdrawn.");
+        bound = await writes.access(row, confirm);
+        const own = await sender.ask(installation, api.binding.get(channel, remote),
+          response => ({ state: api.binding!.owned(response, channel, remote, bound!.bot) }), bound.live, "privateChannel");
+        if ("state" in own && own.state === "deleted" && revision.text === undefined) return;
+        if (!("state" in own) || own.state !== "own") throw new WorkspaceError("forbidden", "The channel could not confirm this bot authored the original.");
+      }
+      const result = await sender.ask(installation, api.revise(channel, remote, revision.text, bound?.proof.route),
+        answer => api.revised(answer, channel, remote, revision.text === undefined), bound?.live ?? confirm);
       if ("kind" in result) throw new WorkspaceError("unsupported", "The platform cannot revise paired messages.");
       if ("failed" in result) {
         if (["not_in_conversation", "missing_permission", "revoked"].includes(result.failed)) throw new WorkspaceError("forbidden", "The platform no longer permits this revision.");
@@ -737,7 +787,7 @@ export function chatTargets(chat: ChatTargetServices) {
           (info.privateTenant ? info.privateTenant === connection.tenant : info.workspace !== undefined && inAppWorkspace(connector!, connection, info.workspace));
       }
       if (!await sameChannel()) return;
-      const address = { installation: connection.id, conversation };
+      const address = { installation: connection.id, conversation, ...(chosen.writeGrant && { writeGrant: chosen.writeGrant }) };
       if (post?.speaker === undefined) {
         if (connector.privateEvents?.verifyAllMembers && typeof await privateRoster(connector, connection, conversation, authorize) === "string") return;
         await authorize();
@@ -819,6 +869,9 @@ export function chatTargets(chat: ChatTargetServices) {
       // App connectors that send the complete payload and report a refusal need no truncation-specific preflight.
       return connector?.fits?.(text) ?? (connector !== undefined && target.connection !== "webhook");
     },
+    shortenPaired(target, text, source) {
+      if (target.connection === "app") return platforms.get(target.platform)?.conversations?.pairedText?.shorten?.(text, source);
+    },
     async ruleRefusal(context, id, use) {
       if (use.purpose !== "rule" || !mayQueue(context, use)) return "policy";
       const row = await targets.get(context.workspace, id);
@@ -840,7 +893,7 @@ export function chatTargets(chat: ChatTargetServices) {
         if (found.length >= query.limit) break;
         const display = displayOf(row);
         if (!matches(query.text, display.conversation, display.workspace, display.platform, targetName(display))) continue;
-        if (await mayUse(context, row, query, groups) && await usable(row, false, query.purpose === "rule" && context.actor.kind === "person")) found.push(target(row));
+        if (await mayUse(context, row, query, groups) && await usable(row, false, query.purpose === "rule" && context.actor.kind === "person")) found.push(target(await effective(row)));
       }
       return found;
     },
@@ -871,14 +924,14 @@ export function chatTargets(chat: ChatTargetServices) {
       if (row && await mayUse(context, row, use, groups) && await usable(row, source, use.purpose === "rule" && context.actor.kind === "person")) {
         // Administrators may replace a webhook under the same public name and target id. Bind a preview to its actual route.
         const routingVersion = routeOf(row);
-        found.push({ ...target(row), routingVersion });
+        found.push({ ...target(await effective(row)), routingVersion });
       }
     }
     return found;
   }
 
   capabilities.push(...mentionSourceCapabilities(chat, (as, ids) => allowed(as, ids, { purpose: "flow" }, true)));
-  return { capabilities, port, send };
+  return { capabilities, port, send, captureWrite: writes.capture };
 }
 
 export type ChatTargetService = ReturnType<typeof chatTargets>;

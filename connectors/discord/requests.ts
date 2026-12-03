@@ -15,7 +15,7 @@ export const quiet = { parse: [] as string[], replied_user: false };
 export const literal = (text: string) => text.replace(/\r?\n/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&");
 
 /** At most the limit, cut between characters and ended with an ellipsis. */
-function within(text: string, limit: number) {
+export function within(text: string, limit: number) {
   if (text.length <= limit) return text;
   let cut = "";
   for (const character of text) {

@@ -1,4 +1,4 @@
-import type { TargetAudience, TargetTest } from "@open-workspace/core/chat-platform-targets";
+import type { ChannelWriteProof, TargetAudience, TargetTest } from "@open-workspace/core/chat-platform-targets";
 import type { TargetConnection, TargetKind } from "@open-workspace/core/recipient";
 import { token } from "@open-workspace/server-core/module";
 
@@ -6,7 +6,16 @@ import { token } from "@open-workspace/server-core/module";
  * A chat target as it is kept (BRG-001 to BRG-006). What it can do is not kept: it is what the connector declares
  * now, so a connector that stops supporting something stops offering it at once (BRG-003).
  */
+/** A challenge belongs to one explicit target and the installation's current read-consent period. */
+export interface StoredWriteBinding {
+  nonce: string; bot: string; consent: number; createdAt: number; state: "waiting" | "checking" | "ready";
+  proof?: ChannelWriteProof;
+  marker?: string;
+  accepted?: string;
+  search?: { cursor: string; candidate?: string };
+}
 export interface StoredTarget {
+  write?: StoredWriteBinding;
   id: string;
   workspace: string;
   platform: string;

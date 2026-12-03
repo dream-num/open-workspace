@@ -64,6 +64,8 @@ export interface ChatTarget {
   can: TargetAbilities;
   /** The app offers a private pairing; installation consent and current channel privacy are checked when it is selected. */
   privatePairing?: boolean;
+  /** Outgoing posts require a separate administrator grant and a manager's two-way rule. */
+  pairedWritesOnly?: boolean;
 }
 
 /** The name a target is shown by: its workspace and platform, then the conversation. */
@@ -94,7 +96,7 @@ export const targetAbilitiesSchema = object({
 });
 
 export const chatTargetSchema = object({
-  privatePairing: { type: "boolean" },
+  privatePairing: { type: "boolean" }, pairedWritesOnly: { type: "boolean" },
   id: text("The workspace's own id of the target; never the platform's."),
   platform: text("The connector's platform id, such as slack or feishu."),
   connection: { enum: [...targetConnections], description: "How it is reached: a webhook for one conversation, or an installed app." },

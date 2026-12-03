@@ -178,6 +178,15 @@ async function seeded() {
     audience: { who: "groups", groups: ["sales"] }, tested: { at: now, sent: true }, createdBy: "u-ada", createdAt: now, updatedAt: now }, "feishu · sales");
   await targets.create({ id: "target-channel", workspace: "default", platform: "slack", connection: "app", kind: "conversation", installation: "active",
     conversation: "C0SALES01", workspaceName: "Univer", name: "#sales", secrets: {}, audience: { who: "rules" }, createdBy: "u-ada", createdAt: now, updatedAt: now }, "univer slack · #sales");
+  const teamsApp = "00000000-0000-4000-8000-000000000021", bot = "28:" + teamsApp;
+  await platforms.create({ ...disabled, id: "teams-app", platform: "teams", installation: teamsApp, state: "active", reason: undefined, revokedAt: undefined,
+    privateChannelMessages: true, privateChannelSince: now, botUserId: bot, credentials: { appId: { value: teamsApp }, appSecret: { ref: "secret:" + tokenId } } });
+  const tenant = "00000000-0000-4000-8000-000000000022", team = "00000000-0000-4000-8000-000000000023", channel = "19:private@thread.tacv2";
+  const teamsTarget = "00000000-0000-4000-8000-000000000024", nonce = "00000000-0000-4000-8000-000000000025";
+  await targets.create({ id: teamsTarget, workspace: "default", platform: "teams", connection: "app", kind: "conversation", installation: "teams-app",
+    conversation: [tenant, team, channel].join("/"), name: "Board", secrets: {}, audience: { who: "rules" }, createdBy: "u-ada", createdAt: now, updatedAt: now,
+    write: { nonce, bot, consent: now, createdAt: now, state: "checking", marker: "00000000-0000-4000-8000-000000000026", search: { cursor: "fixture-next-page" },
+      proof: { target: teamsTarget, nonce, channel, team, tenant, message: "1001", user: "00000000-0000-4000-8000-000000000027", at: now, route: "https://smba.trafficmanager.net/emea/" } } }, "microsoft teams · board");
   await sqlitePlatformSchedules(database).add("default", weeklySchedule, "2026-11-01T00:00:00Z");
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
@@ -375,10 +384,10 @@ function expectedTables() {
     { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
-    { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_message_pairs", rows: 1 }, { table: "chat_platform_deliveries", rows: 2 },
+    { table: "chat_platform_installations", rows: 3 }, { table: "chat_platform_message_pairs", rows: 1 }, { table: "chat_platform_deliveries", rows: 2 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_connections", rows: 1 },
     { table: "chat_platform_signatures", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
-    { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 2 },
+    { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 3 },
     { table: "setup_steps", rows: 0 },
   ];
 }
@@ -421,6 +430,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(movedTargets, await sqliteChatTargets(source).list("default"));
   assert.deepEqual(movedTargets.find(row => row.id === "target-hook")?.secrets, { address: { ref: "secret:00000000-0000-4000-8000-000000000004" }, signingSecret: { ref: "secret:00000000-0000-4000-8000-000000000005" } });
   assert.equal(movedTargets.find(row => row.id === "target-hook")?.addressKey, "a".repeat(64));
+  assert.equal(movedTargets.find(row => row.id === "target-channel")?.write, undefined);
+  assert.equal(movedTargets.find(row => row.platform === "teams")?.write?.search?.cursor, "fixture-next-page");
   const hash = "a".repeat(64);
   const address = await sqliteChatPlatforms(source).linkAddress("default", hash, now);
   assert.ok(address);

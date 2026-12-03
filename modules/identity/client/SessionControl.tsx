@@ -52,8 +52,11 @@ export default function SessionControl() {
   async function change(key: string, value: number | boolean) {
     setFailure("");
     setSaved("");
+    const expectedVersion = settings?.[key]?.own?.version ?? 0;
+    // The control shows the choice at once; what stands is read again once it is saved, or refused.
+    setSettings((current) => current?.[key] ? { ...current, [key]: { ...current[key], effective: { ...current[key].effective, value } } } : current);
     try {
-      await callCapability("admin.setting.change", { key, value, expectedVersion: settings?.[key]?.own?.version ?? 0 });
+      await callCapability("admin.setting.change", { key, value, expectedVersion });
       await loadSettings();
       setSaved(t("identity.sessions.saved"));
     } catch (error) {

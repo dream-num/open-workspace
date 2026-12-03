@@ -3,42 +3,14 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ArtifactPermissions, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
-import type { RecordingRecord, RecordingRepository, StoredObject } from "./repository.ts";
+import type { RecordingRecord, RecordingRepository } from "./repository.ts";
+import { prepareHistoricalMicrophone, type HistoricalMicrophone, type HistoricalPreparation } from "./historical-speech.ts";
+import { FILE_LIMIT, JOIN_LIMIT_MS, verifiedWindows } from "./speech-windows.ts";
 import { interrupted } from "./continuity.ts";
 
 const missing = () => new WorkspaceError("not_found", "This recording is not available.");
-// The whole-file transcription endpoint accepts at most 25 MB. Larger inputs require chunking before admission.
-const FILE_LIMIT = 25_000_000;
-
-// The optional installed speech service bounds a decoded request to thirty minutes.
-const JOIN_LIMIT_MS = 30 * 60_000;
-
-function verifiedWindows(objects: StoredObject[], original: StoredObject, track: string, endpoint: string, offset: number, span: number) {
-  const candidates = objects.filter(object => object.track === original.track && object.speech?.original === original.sha256)
-    .sort((a, b) => a.speech!.index - b.speech!.index);
-  const windows: RecordedMicrophone[] = [];
-  const names = new Set<string>();
-  const duration = candidates[0]?.speech?.sourceDurationMs;
-  // A single terminal Opus packet may include codec padding absent from the decoded sample clock.
-  if (duration === undefined || !Number.isSafeInteger(duration) || duration <= 0 ||
-      duration > span || duration > original.durationMs || original.durationMs - duration > 120) return [];
-  let endMs = 0, previousStart = -1;
-  for (const [index, object] of candidates.entries()) {
-    const meta = object.speech!;
-    const end = meta.startMs + object.durationMs;
-    if (meta.index !== index || meta.count !== candidates.length || meta.sourceDurationMs !== duration || names.has(object.name) ||
-        object.name === original.name || object.mediaType !== "audio/flac" || !Number.isSafeInteger(object.size) || object.size <= 0 || object.size > FILE_LIMIT ||
-        !Number.isSafeInteger(object.durationMs) || object.durationMs <= 0 || object.durationMs > JOIN_LIMIT_MS || !Number.isSafeInteger(meta.startMs) ||
-        (index === 0 ? meta.startMs !== 0 : meta.startMs <= previousStart || meta.startMs >= endMs) || end <= endMs || end > duration) return [];
-    names.add(object.name);
-    windows.push({ track, endpoint, object: object.name, window: index, offsetMs: offset + meta.startMs, durationMs: object.durationMs });
-    previousStart = meta.startMs;
-    endMs = end;
-  }
-  return endMs === duration ? windows : [];
-}
-
-function microphoneSources(recording: RecordingRecord) {
+function microphoneSources(recording: RecordingRecord, allowPreparation = false) {
+  const historical: HistoricalMicrophone[] = [];
   const partial = recording.state === "partial";
   if (!partial && recording.state !== "ready") throw new WorkspaceError("conflict", "Finish recording before transcribing its microphone tracks.");
   const microphones: RecordedMicrophone[] = [], joinedMicrophones: RecordedMicrophone[] = [], speechWindows: RecordedMicrophone[] = [];
@@ -99,8 +71,12 @@ function microphoneSources(recording: RecordingRecord) {
       ? { track: track.id, endpoint: track.endpoint, object: object.name, offsetMs: first.startMs, durationMs: object.durationMs } : undefined;
     const completeBindings = names.size === valid && names.size > 0;
     const span = first ? previousEnd - first.startMs : 0;
+    const onlyOriginal = track.state === "ended" && object && [...objects.values()].filter(item => !item.speech).length === 1 &&
+      track.segments.every(segment => !segment.object || segment.object === object.name) &&
+      Number.isSafeInteger(object.size) && object.size > 0 && Number.isSafeInteger(object.durationMs) && object.durationMs > 0 &&
+      /^[0-9a-f]{64}$/.test(object.sha256) && Math.abs(object.durationMs - span) <= 120;
     const windows = !missingObject && safeSpan && object && object.mediaType === "audio/ogg" &&
-        (completeBindings || singleOriginal) && (object.durationMs > JOIN_LIMIT_MS || object.size > FILE_LIMIT) &&
+        (completeBindings || singleOriginal || onlyOriginal) && (object.durationMs > JOIN_LIMIT_MS || object.size > FILE_LIMIT) &&
         Math.abs(object.durationMs - span) <= 120 * track.segments.length
       ? verifiedWindows(recording.objects, object, track.id, track.endpoint, first.startMs, span) : [];
     if (windows.length) {
@@ -111,17 +87,20 @@ function microphoneSources(recording: RecordingRecord) {
       if (joined && parts.length > 1) joinedMicrophones.push(joined);
     } else if (joined) {
       microphones.push(joined);
+    } else if (allowPreparation && onlyOriginal && safeSpan && !missingObject && object.mediaType === "audio/ogg" &&
+        (object.size > FILE_LIMIT || object.durationMs > JOIN_LIMIT_MS) && ![...objects.values()].some(item => item.speech)) {
+      historical.push({ object, endpoint: track.endpoint, offset: first.startMs, span });
     } else if (partial) {
       microphones.push(...parts);
     } else {
       throw new WorkspaceError("unsupported", "The complete microphone is missing verified audio or continuous timestamps.");
     }
   }
-  if (!microphones.length) throw new WorkspaceError("unsupported", "This recording contains no complete microphone audio with usable timestamps.");
-  return { microphones, ...(joinedMicrophones.length ? { joinedMicrophones } : {}), ...(speechWindows.length ? { speechWindows } : {}) };
+  if (!microphones.length && !historical.length) throw new WorkspaceError("unsupported", "This recording contains no complete microphone audio with usable timestamps.");
+  return { historical, microphones, ...(joinedMicrophones.length ? { joinedMicrophones } : {}), ...(speechWindows.length ? { speechWindows } : {}) };
 }
 
-export function recordingSpeechSource(repository: RecordingRepository, permissions: Pick<ArtifactPermissions, "artifact" | "job">, blobs?: Pick<BlobStorage, "read">): RecordingSpeechSource {
+export function recordingSpeechSource(repository: RecordingRepository, permissions: Pick<ArtifactPermissions, "artifact" | "job">, blobs?: Pick<BlobStorage, "read">, preparation?: HistoricalPreparation): RecordingSpeechSource {
   const ref = (workspace: string, id: string) => ({ workspace, type: "recording.recording", id });
   async function load(context: ExecutionContext, id: string) {
     const record = await repository.get(context.workspace, id);
@@ -140,8 +119,16 @@ export function recordingSpeechSource(repository: RecordingRepository, permissio
       await permissions.artifact(context, ref(context.workspace, id), "transcript.create");
       const record = await load(context, id);
       const clock = record.startedAt !== undefined && record.originTimeZone ? { startedAt: record.startedAt, timeZone: record.originTimeZone } : undefined;
-      return { recording: id, call: record.call, revision: record.revision, ...microphoneSources(record), ...(clock && { clock }) };
+      const { historical, ...sources } = microphoneSources(record, !!preparation);
+      return { recording: id, call: record.call, revision: record.revision, ...sources, ...(historical.length > 0 && { needsPreparation: true }), ...(clock && { clock }) };
     },
+    ...(preparation && { async prepare(context: ExecutionContext, id: string, revision: number, signal: AbortSignal, checkTask: () => Promise<void>) {
+      const current = async () => { await checkTask(); return jobRecording(context, id, revision); };
+      const record = await current();
+      for (const mic of microphoneSources(record, true).historical) {
+        await prepareHistoricalMicrophone(context, record, mic, preparation, repository, current, signal);
+      }
+    } }),
     async authorize(context, id, revision) { await jobRecording(context, id, revision); },
     async read(context, id, revision, track, signal, segment) {
       const record = await jobRecording(context, id, revision);
@@ -153,7 +140,9 @@ export function recordingSpeechSource(repository: RecordingRepository, permissio
       const object = microphone && record.objects.find(item => item.track === track && item.name === microphone.object);
       if (!object || !blobs) throw missing();
       signal.throwIfAborted();
-      const source = await blobs.read(object.key);
+      const storage = object.speech?.historical ? preparation?.windows : blobs;
+      if (!storage) throw missing();
+      const source = await storage.read(object.key);
       const cancel = () => { source.destroy(); };
       signal.addEventListener("abort", cancel, { once: true });
       const hash = createHash("sha256");

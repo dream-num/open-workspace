@@ -13,3 +13,7 @@ Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery 
 When an administrator enables **Automatically record meetings** and recording is allowed, the first host or co-host to join Meet with working media starts microphone, camera and screen tracks. Stopping it keeps it stopped across later joins. Other call origins keep their existing recording controls.
 
 Selecting Recording installs Calls. Call participation and permission to access the resulting recording are separate.
+
+### Historical microphone recordings
+
+Request a transcript from the original Meet or Drive recording. A complete older Opus microphone exceeding 25 MB or 30 minutes is prepared by the configured private recorder in the existing speech task. A missing, changed or interrupted original reports the source problem. Playback, sharing and evidence links keep the original file and revision. [Recorder protocol](../../services/recorder/README.md#long-microphone-transcription)

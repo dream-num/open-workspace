@@ -278,6 +278,8 @@ export default {
   "meet.transcript.state.running": "正在转写录音",
   "meet.transcript.state.ready": "转写完成",
   "meet.transcript.state.partial": "仅部分麦克风音轨转写成功。",
+  "meet.transcript.historicalIncomplete": "原始麦克风录音缺失，或音频与录制时间线不符。恢复完整原件后可重新转写。",
+  "meet.transcript.historicalRecorder": "这份历史录音需要私有录制服务分段，请检查部署设置中的录制服务连接。",
   "meet.transcript.state.failed": "转写失败。请检查语音模型和源录音权限。",
   "meet.transcript.state.cancelled": "转写已取消",
   "meet.recordingFile.back": "返回",

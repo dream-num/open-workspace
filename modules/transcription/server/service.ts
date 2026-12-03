@@ -154,15 +154,25 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     if (row.state === "ready") return { transcript: id };
     const { recordingRef, sourceRevision } = row;
     const serviceContext: ExecutionContext = { ...context, actor: { kind: "system", id: "service:speech", name: "Speech" } };
-    async function authorize() {
+    async function checkTask() {
       signal.throwIfAborted();
       const owned = await tasks.ownedTask(task.id, context, "write");
       if (owned?.state !== "running" || owned.kind !== processKind) throw new WorkspaceError("forbidden", "The speech task no longer has access to this recording.");
       if (automatic && await source.automatic?.revision(context, recordingRef.id) !== sourceRevision) throw changed();
+    }
+    async function authorize() {
+      await checkTask();
       await source.authorize(serviceContext, recordingRef.id, sourceRevision);
     }
-    const meeting = await source.describe(context, recordingRef.id);
+    let meeting = await source.describe(context, recordingRef.id);
     if (meeting.revision !== sourceRevision) throw changed();
+    if (meeting.needsPreparation) {
+      await authorize();
+      if (!source.prepare) throw new WorkspaceError("not_configured", "Configure the private recorder to prepare this historical microphone.");
+      await source.prepare(serviceContext, recordingRef.id, sourceRevision, signal, checkTask);
+      meeting = await source.describe(context, recordingRef.id);
+      if (meeting.revision !== sourceRevision || meeting.needsPreparation) throw changed();
+    }
     async function commit(current: TranscriptRecord, next: TranscriptRecord) {
       await authorize();
       return repository.atomically(async store => {

@@ -1,8 +1,13 @@
 import type { RecordingRepository } from "@open-workspace/recording-server/repository";
 import { inProgressSql, recordingColumns, recordingOf, recordingUpdated, recordingValues, type RecordingRow } from "../schema/recording.ts";
-import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
 export function postgresRecordings(database: PostgresDatabase): RecordingRepository {
+  const regular = recordings(database, []), guarded = recordings(database, ["access", "apps", "config", "drive", "identity", "organization", "region", "tasks", "transcription"]);
+  return { ...regular, withSpeechChecks: work => guarded.atomically(store => withTransactionReads(database, () => work(store))) };
+}
+
+function recordings(database: PostgresDatabase, reads: string[]): RecordingRepository {
   const placeholders = recordingColumns.split(", ").map((_, index) => `$${index + 1}`).join(",");
   type On = Queryable;
   const one = async (on: On, sql: string, values: unknown[]) => {
@@ -25,11 +30,12 @@ export function postgresRecordings(database: PostgresDatabase): RecordingReposit
       const values = recordingValues(recording).slice(2);
       const set = recordingUpdated.map((column, index) => `${column}=$${index + 1}`).join(", ");
       const n = values.length;
+      const clearWindows = recording.deletedAt === undefined ? "" : ", speech_windows='[]'";
       // A clash with the call's recording in progress is answered as a stale revision, inside a savepoint so that the
       // surrounding transaction goes on.
       await on.query("SAVEPOINT recording_put");
       try {
-        const result = await on.query(`UPDATE recording_recordings SET ${set} WHERE workspace_id=$${n + 1} AND id=$${n + 2} AND revision=$${n + 3}`,
+        const result = await on.query(`UPDATE recording_recordings SET ${set}${clearWindows} WHERE workspace_id=$${n + 1} AND id=$${n + 2} AND revision=$${n + 3}`,
           [...values, recording.workspace, recording.id, expected]);
         await on.query("RELEASE SAVEPOINT recording_put");
         return (result.rowCount ?? 0) === 1;
@@ -38,6 +44,11 @@ export function postgresRecordings(database: PostgresDatabase): RecordingReposit
         if ((error as { code?: string }).code === "23505") return false;
         throw error;
       }
+    },
+    async publishSpeechWindows(on, workspace, id, revision, expected, next) {
+      const result = await on.query("UPDATE recording_recordings SET speech_windows=$1 WHERE workspace_id=$2 AND id=$3 AND revision=$4 AND deleted_at IS NULL AND speech_windows=$5",
+        [JSON.stringify(next), workspace, id, revision, JSON.stringify(expected)]);
+      return result.rowCount === 1;
     },
     current(on, workspace, call) { return one(on, `SELECT * FROM recording_recordings WHERE workspace_id=$1 AND call_id=$2 AND ${inProgressSql}`, [workspace, call]); },
     async ofCalls(on, workspace, calls, limit) {
@@ -57,5 +68,5 @@ export function postgresRecordings(database: PostgresDatabase): RecordingReposit
     async workspaces(on) {
       return (await on.query<{ workspace_id: string }>("SELECT DISTINCT workspace_id FROM recording_recordings WHERE deleted_at IS NULL")).rows.map((row) => row.workspace_id);
     },
-  }, { lock: "recording", readJoins: ["get"] });
+  }, { lock: "recording", reads, readJoins: ["get"] });
 }

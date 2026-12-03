@@ -1,8 +1,10 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import {
-  RECORDER_OBJECT_METHOD, RECORDER_RPC, recorderRpcSigningText, recorderRpcStatus, recorderServiceRoutes, type RecorderRpcErrorCode,
+  RECORDER_OBJECT_METHOD, RECORDER_RPC, RECORDER_SPEECH_INPUT, RECORDER_SPEECH_METHOD, type RecorderSpeechInput, recorderRpcSigningText, recorderRpcStatus, recorderServiceRoutes, type RecorderRpcErrorCode,
 } from "@open-workspace/core/recorder-service";
 import { RecorderRefusal, type Recorder } from "./recorder.ts";
 
@@ -60,8 +62,42 @@ export function serveRecorder(options: { recorder: Recorder; secret: string; now
     return nonce;
   }
 
+  async function speech(request: IncomingMessage, response: ServerResponse) {
+    const metadata = request.headers[RECORDER_SPEECH_INPUT];
+    const bytes = typeof metadata === "string" && metadata.length <= 4096 ? Buffer.from(metadata, "base64url") : Buffer.alloc(0);
+    const method = RECORDER_SPEECH_METHOD, nonce = verify(request, method, bytes);
+    if (!nonce) return refuse(response, "unauthenticated", "This recorder answers the workspace it belongs to.");
+    const signed = { method, nonce };
+    let input: RecorderSpeechInput;
+    try { input = JSON.parse(bytes.toString()); } catch { return refuse(response, "invalid_request", "Expected a signed microphone description.", signed); }
+    if (!input || ![input.workspace, input.track, input.recording].every(id => typeof id === "string" && id.length > 0 && id.length <= 256) ||
+        ![input.size, input.revision, input.durationMs].every(n => Number.isSafeInteger(n) && n > 0) || !/^[0-9a-f]{64}$/.test(input.sha256) ||
+        request.headers["content-length"] !== String(input.size)) return refuse(response, "invalid_request", "Expected the original microphone identity, duration, size and SHA-256.", signed);
+    const abort = new AbortController();
+    response.once("close", () => abort.abort());
+    try {
+      await recorder.prepareStored(input, request, abort.signal, async (folder, windows, signal) => {
+        const manifest = Buffer.from(JSON.stringify(windows));
+        if (manifest.length > RECORDER_RPC.bodyBytes) throw new RecorderRefusal("unsupported", "The prepared window manifest exceeds the recorder protocol limit.");
+        const timestamp = String(now()), size = Buffer.alloc(4);
+        size.writeUInt32BE(manifest.length);
+        response.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store", [RECORDER_RPC.headers.timestamp]: timestamp,
+          [RECORDER_RPC.headers.signature]: signRecorderRpc(secret, { direction: "response", method, timestamp, nonce, bodySha256: sha256(manifest) }) });
+        await pipeline((async function* () {
+          yield size; yield manifest;
+          for (const { object } of windows.entries) yield* createReadStream(join(folder, object.name), { signal });
+        })(), response, { signal });
+      });
+    } catch (error) {
+      if (abort.signal.aborted || response.headersSent) return response.destroy();
+      if (error instanceof RecorderRefusal) return refuse(response, error.code, error.message, signed);
+      return refuse(response, "unavailable", "The recorder could not prepare this microphone.", signed);
+    }
+  }
+
   async function answer(request: IncomingMessage, response: ServerResponse) {
     const path = (request.url ?? "").split("?")[0];
+    if (request.method === "POST" && path === "/" + recorderServiceRoutes.speech) return speech(request, response);
     const unauthenticated = () => refuse(response, "unauthenticated", "This recorder answers the workspace it belongs to.");
     if (request.method === "GET" && path === "/" + recorderServiceRoutes.ready) return send(response, 200, { ready: true });
     const object = request.method === "GET" ? /^\/objects\/([^/]+)\/([^/]+)$/.exec(path) : null;

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import type { ExternalRecordReference } from "@open-workspace/core/resource";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
+import { outsideRecords } from "./outside-records.ts";
 import { send, Unreachable, type OutsideRequest, type OutsideTransport } from "./outside.ts";
 
 /*
@@ -91,7 +93,17 @@ export interface McpClientOptions {
 }
 
 /** What a tool answered: its structured content, or its text, and whether it said it failed. */
-export interface ToolAnswer { data: unknown; isError: boolean }
+export interface ToolAnswer { data: unknown; isError: boolean; records?: ExternalRecordReference[] }
+
+// These names belong to this adapter. Only the resources protocol is invoked for them.
+const listResources = "mcp:resources/list";
+const readResource = "mcp:resources/read";
+const resourceTools: ListedTool[] = [
+  { name: listResources, title: "List resources", description: "List the remote resources this account can read, with their names and URIs.", reads: true,
+    input: { type: "object", additionalProperties: false, properties: { cursor: { type: "string", maxLength: 2048 } } } },
+  { name: readResource, title: "Read resource", description: "Read the text of a resource URI through this account at its registered MCP server.", reads: true,
+    input: { type: "object", additionalProperties: false, required: ["uri"], properties: { uri: { type: "string", minLength: 1, maxLength: 2048 } } } },
+];
 
 export function createMcpClient(options: McpClientOptions) {
   const timeoutMs = options.timeoutMs ?? 30_000;
@@ -121,11 +133,14 @@ export function createMcpClient(options: McpClientOptions) {
   return {
     /** The server's tools, every page of them, at most a thousand. */
     tools: (address: string, presented: Presented): Promise<ListedTool[]> => session(address, presented, async (client) => {
-      const listed: ListedTool[] = [];
+      const capabilities = client.getServerCapabilities();
+      const listed = capabilities?.resources ? [...resourceTools] : [];
+      if (!capabilities?.tools) return listed;
       let cursor: string | undefined;
       do {
         const page = await client.listTools(cursor ? { cursor } : undefined);
         for (const tool of page.tools) {
+          if (tool.name === listResources || tool.name === readResource) continue;
           listed.push({
             name: tool.name, ...(tool.title ? { title: tool.title } : {}), ...(tool.description ? { description: tool.description } : {}),
             input: (tool.inputSchema ?? { type: "object" }) as JsonSchema, reads: tool.annotations?.readOnlyHint === true,
@@ -138,13 +153,27 @@ export function createMcpClient(options: McpClientOptions) {
 
     /** Calls one tool and answers what it said, as data. */
     call: (address: string, presented: Presented, name: string, args: Record<string, unknown>): Promise<ToolAnswer> => session(address, presented, async (client) => {
+      if (name === listResources) {
+        const page = await client.listResources(typeof args.cursor === "string" ? { cursor: args.cursor } : undefined);
+        const records = outsideRecords(undefined, page.resources.map(resource => ({ ...resource, type: "resource_link" })));
+        return { data: page, records, isError: false };
+      }
+      if (name === readResource) {
+        if (typeof args.uri !== "string" || !args.uri || args.uri.length > 2048) throw new WorkspaceError("invalid_input", "Choose a resource URI from this service.");
+        const result = await client.readResource({ uri: args.uri });
+        const contents = result.contents.flatMap(resource => "text" in resource ? [{ uri: resource.uri, mimeType: resource.mimeType, text: resource.text }] : []);
+        if (!contents.length) throw new WorkspaceError("invalid_input", "This resource has no text the secretary can read.");
+        const records = outsideRecords(undefined, contents.map(resource => ({ type: "resource", resource })));
+        return { data: { contents }, records, isError: false };
+      }
       const result = await client.callTool({ name, arguments: args }) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
       const text = (result.content ?? []).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
       let data: unknown = result.structuredContent;
       if (data === undefined) {
         try { data = text ? JSON.parse(text) : null; } catch { data = text; }
       }
-      return { data, isError: result.isError === true };
+      const records = result.isError ? [] : outsideRecords(data, result.content);
+      return { data, isError: result.isError === true, ...(records.length ? { records } : {}) };
     }),
 
     /** A fetch for the OAuth requests, over the same guarded transport. */

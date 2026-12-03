@@ -238,6 +238,19 @@ export function slideTitle(context?: { moduleId: string; providerId?: string; se
   return { workspace: source.resource.workspace, id: source.resource.id, slideId, revision };
 }
 
+/**
+ * The open presentation at its saved revision, where its editor works on the collaboration service (BP19): what
+ * generated slides are added to. A standalone snapshot or an unsaved presentation offers none.
+ */
+export function openPresentation(context?: { moduleId: string; providerId?: string; viewState?: unknown; contentRefs?: ContentRef[] } | null) {
+  if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;
+  const whole = context.contentRefs?.find(entry => entry.capability === "office.slide.read" && Object.keys(entry.input).length === 1 &&
+    entry.resource.type === "drive.file" && entry.input.id === entry.resource.id);
+  const revision = (context.viewState as { presentation?: { revision?: unknown } } | undefined)?.presentation?.revision;
+  if (!whole || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  return { workspace: whole.resource.workspace, id: whole.resource.id, revision };
+}
+
 /** One selected text box and its saved revision. Its words are fetched only after the author requests them. */
 export function slideTextBox(context?: { moduleId: string; providerId?: string; selection?: unknown; contentRefs?: ContentRef[] } | null) {
   if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;

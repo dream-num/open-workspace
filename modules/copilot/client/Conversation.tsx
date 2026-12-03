@@ -10,9 +10,10 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { describeSurface, insertSurfaceDraft, providerId, surfaceDraftTarget, surfaceGeneration, watchSurface } from "@open-workspace/client-core/surface";
 import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
-import { capability, useAvailability } from "./availability";
+import { capability, useAvailability, useOffered } from "./availability";
+import { PresentationPlan } from "./PresentationPlan";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { type AgentNotice, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { type AgentNotice, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, openPresentation, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro } from "./AgentIntro";
@@ -277,6 +278,10 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   const conversation = useConversation();
   const available = useAvailability();
   const active = useActiveContext(!setupStore && !privateThread);
+  // A presentation from instructions (BP19): offered in an editable presentation open on the collaboration service.
+  const [planning, setPlanning] = useState(false);
+  const deck = !setupStore && !privateThread && active.resolved?.resources[0]?.may.edit ? openPresentation(active.resolved) : undefined;
+  const generation = useOffered(capability("office.presentation.outline"));
   const [sources, setSources] = useState<{ generation: number; ids: string[] }>();
   const documents = sources?.generation === active.generation ? sources.ids : [];
   const editor = active.resolved;
@@ -441,6 +446,7 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     </article> });
     entries.sort((left, right) => left.at - right.at);
   }
+  if (planning && deck) return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}><PresentationPlan deck={deck} onClose={() => setPlanning(false)}/></div>;
   return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>
     {!privateThread && <ContextChip {...active}/>}
     <div className="cp-scroll" onScroll={event => { const view = event.currentTarget; atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40; }}>
@@ -448,6 +454,10 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
         {!setupStore && !privateThread && <AgentIntro {...(onAgent ? { onSettings: onAgent } : {})}/>}
         {!setupStore && <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>}
         <p className="cp-help">{t(setupStore ? "copilot.setup.help.intro" : "copilot.howCanIHelp")}</p>
+        {deck && generation !== null && <div className="cp-suggestions">
+          <button type="button" className="cp-chip" disabled={generation !== true} onClick={() => setPlanning(true)}>{t("copilot.deck.start")}</button>
+          {generation !== true && <p className="cp-plan-note">{generation || t("copilot.deck.unavailable")}</p>}
+        </div>}
         {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
           {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", surfaceAction(key)?.action)}>
             {t(`copilot.suggest.${key}`)}</button>)}

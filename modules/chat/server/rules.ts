@@ -12,7 +12,8 @@ import type { StoredConversation, StoredMember } from "./repository.ts";
 
 export interface GuestRules { allowed: boolean; whoMayAdd: "none" | "managers" | "members"; directMessages: boolean; createSpaces: boolean }
 
-export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls: boolean | Availability = false, voiceMessages = true): ConversationPermissions {
+export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls: boolean | Availability = false, voiceMessages = true,
+  agents: false | Availability = false): ConversationPermissions {
   const guest = role === "guest";
   const manager = member.role === "manager";
   const space = conversation.kind === "space";
@@ -59,7 +60,23 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : own ? refused("self", "There is nobody else to call in your conversation with yourself.")
       : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off."),
     voiceMessage: voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
+    appointAgent: appointPermission(conversation, member, role, agents),
   };
+}
+
+/**
+ * Whether the caller may appoint an agent to the conversation, change its settings or its mode (AGH-200, AGH-002,
+ * HAT-73): a manager of a space. A group or direct conversation has no agent; an encrypted one has none either, since
+ * the server reads nothing there for an agent (CHAT-084); a guest appoints none (CHAT-064). `agents` is whether an
+ * agent can be appointed and run in the organization at all, with the reason when not (AGH-034).
+ */
+export function appointPermission(conversation: Pick<StoredConversation, "kind" | "encrypted">, member: Pick<StoredMember, "role">, role: WorkspaceRole | undefined, agents: false | Availability) {
+  return conversation.kind !== "space" ? refused("notSpace", "Only a space has an agent. Direct messages and group conversations have none.")
+    : conversation.encrypted ? refused("agentEncrypted", "An encrypted space has no agent: the workspace cannot read what is written here for one.")
+    : role === "guest" ? refused("guest", "Guests can't appoint an agent or change what it does.")
+    : member.role !== "manager" ? refused("managers", "Only the space's managers appoint its agent, change what it does or turn managed mode on.")
+    : !agents ? refused("agentsOff", "Agents for spaces are not available in this workspace.")
+    : agents.state !== "ready" ? refused("agentsOff", agents.reason ?? "Agents for spaces are turned off in your organization.") : allowed;
 }
 
 /** Whether a guest may be in this conversation at all (CHAT-062): a guest's conversation with themselves is theirs as anyone's is. */

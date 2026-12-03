@@ -25,6 +25,10 @@ import { chatRecipients } from "./recipients.ts";
 import { chatSearch } from "./search.ts";
 import { createChat } from "./service.ts";
 import { chatSettingsOf } from "./settings.ts";
+import { spaceAgents } from "./space-agent.ts";
+import { standInAccounts, standInDelegations, standInRuns } from "./space-agent.testing.ts";
+import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { peopleCapabilities } from "@open-workspace/core/people";
 
 /*
  * What the module's own tests share: the Matrix stand-in of tests/support started as a program of its own, and Chat put
@@ -131,7 +135,13 @@ export function fakeEvents() {
 }
 
 /** Chat put together around a homeserver at `url`. `values` are the organization's settings. */
-export function chatFor(url: string, values: Record<string, unknown> = {}, options: { now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService; calls?: ChatCalls; targets?: ChatTargets } = {}) {
+export function chatFor(url: string, values: Record<string, unknown> = {}, options: {
+  now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService; calls?: ChatCalls; targets?: ChatTargets;
+  /** People's Workspace Agents, by person (CA1): with them a space can be given an agent, against stand-ins of the keeper and the runner. */
+  agents?: Record<string, { id: string; name: string; paused?: boolean }>;
+  /** The organization's service accounts, and the spaces its administrators gave each. */
+  serviceAccounts?: ServiceAccounts; given?(workspace: string, conversation: string, account: string): Promise<boolean>;
+} = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
   const settings = chatSettingsOf({
@@ -148,10 +158,38 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const { events, published, of } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
   const registry = createRegistry({ checkOutputs: true });
+  const delegations = standInDelegations(options.now ? { now: options.now } : {});
+  const runs = standInRuns();
+  const agentNotices: NotificationRequest[] = [];
+  // The agents of spaces are built on the service that shows them, as in the module's own start.
+  let agents: ReturnType<typeof spaceAgents> | undefined;
   const chat = createChat({
     registry, repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
     ...(options.models ? { models: options.models } : {}), ...(options.now ? { now: options.now } : {}),
+    ...(options.agents ? { spaceAgents: {
+      shown: async (context, conversations) => agents!.shown(context, conversations), availability: async (context) => agents!.availability(context),
+      named: async (workspace, conversation) => agents!.named(workspace, conversation),
+    } } : {}),
   });
+  if (options.agents) {
+    const named = Object.fromEntries(Object.entries(options.agents).map(([person, agent]) => [person, { ...agent, of: people.find((entry) => entry.id === person)?.name ?? person }]));
+    agents = spaceAgents({
+      chat, repository, settings, events, documents: drive.documents, memberships, delegations: () => delegations.port, hostActs: () => delegations.hostActs,
+      accounts: () => standInAccounts(named), runs: () => runs.port, ...(options.serviceAccounts ? { serviceAccounts: options.serviceAccounts } : {}),
+      ...(options.given ? { given: options.given } : {}),
+      notifications: { async notify(_context, request) { agentNotices.push(request); return { told: request.recipients }; } },
+      ...(options.now ? { now: options.now } : {}),
+    });
+    agents.link();
+    // The directory's cards, as the organization module answers them: members' agents by id, for a mention of one that is no longer a space's.
+    registry.register([{
+      definition: peopleCapabilities.get,
+      async run(input) {
+        const ids = (input as { ids: string[] }).ids;
+        return { people: Object.entries(named).filter(([, agent]) => ids.includes(agent.id)).map(([person, agent]) => ({ kind: "agent", id: agent.id, name: agent.name, of: person, ofName: agent.of })) };
+      },
+    }]);
+  }
   drive.follow(async (conversation) => (await repository.members("acme", conversation)).filter((member) => member.state === "active").map((member) => member.user));
   const search = chatSearch(chat, repository, provider);
   const recipients = chatRecipients({ chat, settings, registry, targets: () => options.targets });
@@ -165,8 +203,19 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     },
   });
   const rules = chatForwardRules(chat, forward, events, options.now);
-  registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls }));
+  registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls, ...(agents ? { agents } : {}) }));
+  if (agents) registry.register(agents.capabilities);
+  /** Hands the events published since the last call to the agents' subscribers, as the bus does. */
+  let handed = 0;
+  async function deliver() {
+    while (handed < published.length) {
+      const event = published[handed++]!;
+      if (event.type === "chat.mention.created") await agents?.mentioned(event);
+      if (["chat.member.removed", "chat.member.changed", "chat.conversation.deleted"].includes(event.type)) await agents?.placeChanged(event);
+    }
+  }
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
-  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry };
+  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry,
+    agents, delegations, runs, agentNotices, deliver };
 }

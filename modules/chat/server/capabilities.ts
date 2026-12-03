@@ -13,6 +13,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentFaceSchema } from "@open-workspace/core/agent-face";
+import { spaceAgentModes } from "@open-workspace/core/space-agent";
 import { administers } from "@open-workspace/core/organization";
 import type { Role } from "@open-workspace/core/access";
 import { agentCall } from "@open-workspace/server-core/agents";
@@ -21,6 +22,7 @@ import type { ChatCalls } from "./calls.ts";
 import type { ChatProvider } from "./provider.ts";
 import type { ChatRepository } from "./repository.ts";
 import type { SearchInput } from "./search.ts";
+import type { SpaceAgents } from "./space-agent.ts";
 import type { Chat } from "./service.ts";
 import type { ChatSettings } from "./settings.ts";
 
@@ -54,6 +56,8 @@ const conversation: JsonSchema = {
     description: { type: "string" }, people: { type: "array", items: person, description: "Members, the caller first, up to 50." }, memberCount: { type: "integer" },
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
+    agent: { type: "object", required: ["kind", "id", "name", "mode"], description: "The space's agent while one is appointed: which agent, whose it is and its mode. Read its duties and sources with chat.agent.get.",
+      properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] } } },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
     allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" }, agentMessageAnswers: { type: "boolean" }, knowledgeTopics: { type: "boolean" } } },
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
@@ -93,7 +97,7 @@ const message = {
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it.", properties: { replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
-    notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given.", properties: { kind: { type: "string" } } },
+    notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given, or its agent appointed, its mode changed or its appointment ended.", properties: { kind: { type: "string" } } },
     assistantRelation: { type: "object", required: ["kind", "answered"], properties: { kind: { enum: ["direct", "mention", "thread"] }, answered: { type: "boolean" } } },
     quote: { type: "object", required: ["state"], properties: { state: { enum: ["available", "unavailable"] }, message: { type: "string" }, thread: { type: "string" },
       sender: chatAuthorSchema, text: { type: "string" }, kind: { enum: ["text", "file", "voice", "meeting"] } }, description: "The quoted message as the current reader may see it. Unavailable quotes expose only their state." },
@@ -121,7 +125,7 @@ export function chatAvailability(settings: ChatSettings) {
 }
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
-  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
+  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls; agents?: Pick<SpaceAgents, "posting" | "post"> }): Capability[] {
   const availability = chatAvailability(deps.settings);
   const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires"> & { version?: number }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
@@ -418,11 +422,14 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         expectedUser: string("Refuse if the signed-in person changed since the message was composed."),
       }, ["conversation"]),
       output: message,
-    }, (input, context) => {
+    }, async (input, context) => {
       if ((input.expectedWorkspace !== undefined && input.expectedWorkspace !== context.workspace)
         || (input.expectedUser !== undefined && input.expectedUser !== context.actor.id)) {
         throw new WorkspaceError("precondition_failed", "The account or organization for this message changed.");
       }
+      // Under its appointment to the space, the agent posts a message of its own, labeled as the agent's (CA1; AGH-210).
+      const appointment = await deps.agents?.posting(context, String(input.conversation));
+      if (appointment) return deps.agents!.post(context, input, appointment);
       return chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
     })),
     posting(command({

@@ -72,6 +72,12 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Set a positive byte limit to allow file copies for the organization's selected targets. Zero keeps files as links." }),
   setting({ key: "chat.voiceMessages", type: "boolean", default: true, narrows: true, label: "Voice messages",
     description: "Whether people may send voice messages: a recording kept with its message, with its transcript as the message's text where a speech model is chosen for the use chat.voiceMessage (VOI-033). Apart from the composer's voice input, which is the switch of the use chat.voice in Admin › Apps › AI models. On by default, as in Google Chat." }),
+  setting({ key: "chat.agents.allowed", type: "boolean", default: true, narrows: true, label: "Agents for spaces",
+    description: "Whether a space's managers may appoint an agent to it: their own Workspace Agent, or the organization's where its administrators gave it the space (AGH-200). Turned off, nothing can be appointed; an agent already appointed is stopped by its managers or an administrator." }),
+  setting({ key: "chat.agents.managedMode", type: "boolean", default: true, narrows: true, label: "Managed mode for space agents",
+    description: "Whether a space's managers may turn managed mode on, in which the space's agent also answers and does its duties without being mentioned (AGH-202). Off: an agent acts only when a member mentions it." }),
+  setting({ key: "chat.agents.untilRevoked", type: "boolean", default: false, label: "Appointments until revoked",
+    description: "Whether a space's agent may be appointed until someone stops it. Off, an appointment lasts 90 days at most and its appointer renews it (AGH-003, AGP-032)." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
 ];
@@ -140,6 +146,13 @@ export function chatSettingsOf(reader: SettingsReader) {
       return { directDays: await value<number>(workspace, "chat.retention.directDays"), spaceDays: await value<number>(workspace, "chat.retention.spaceDays") };
     },
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),
+    /** What the organization lets a space's managers do with an agent (AGH-030 gives these the four levels with AX6). */
+    async agents(workspace: string) {
+      return {
+        allowed: await value<boolean>(workspace, "chat.agents.allowed"), managedMode: await value<boolean>(workspace, "chat.agents.managedMode"),
+        untilRevoked: await value<boolean>(workspace, "chat.agents.untilRevoked"),
+      };
+    },
     /**
      * Whether voice messages may be sent, and the longest one. The length is the models module's setting for
      * recordings, read by its name so that one number holds for both; without that module it is Google Chat's.

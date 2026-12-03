@@ -370,6 +370,29 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ok<Connector[]>("automation.admin.connector.list", {}, hedy))[0].operations.find((operation) => operation.name === "delete_opportunity")?.state, "new");
   });
 
+  test(`${engine}: X9 an ordinary use during key replacement keeps the previous key until a retry commits`, async context => {
+    const w = await workspace(context, engine);
+    await w.ok("admin.setting.change", { key: "automation.peopleAddServers", value: true, expectedVersion: 0 }, w.hedy);
+    const { id } = await w.ok<Connector>("automation.connector.add", { name: "Private keys", address: sales.base + "/mcp", signIn: { kind: "key" }, key: "key-ada" }, w.ada);
+    const grant = async () => (await w.ok<{ authorization: string }[]>("automation.connection.operations", { forQuestion: true }, w.ada))[0].authorization;
+    const before = await grant();
+    const flow = await w.flow(w.ada, "use-current-key", [{ mine: read(id, "list_opportunities") }]);
+    await stub("/stub/catalog-gate", { user: "bob" });
+    const replacing = w.capability("automation.connector.connect", { connector: id, key: "key-bob" }, w.ada);
+    try {
+      await until(() => stub<{ waiting: boolean }>("/stub/catalog-gate"), result => result.waiting, "the provider is checking the new key");
+      assert.equal((await w.settledRun(await w.turnOnAndRun(w.ada, flow), w.ada)).state, "done");
+    } finally { await stub("/stub/catalog-gate", {}); }
+    assert.equal((await replacing).status, 409);
+    assert.equal(await grant(), before);
+    assert.equal((await w.ok<{ reads: number }>("automation.connector.check", { connector: id }, w.ada)).reads, 2);
+    await w.ok("automation.connector.connect", { connector: id, key: "key-bob" }, w.ada);
+    assert.notEqual(await grant(), before);
+    const next = await w.ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live" }, w.ada);
+    assert.equal((await w.settledRun(next.run, w.ada)).state, "done");
+    assert.deepEqual((await toolCalls()).map(call => call.user), ["ada", "bob"]);
+  });
+
   test(`${engine}: X9 a private OAuth catalog elects the first read tools once, returns to the original thread and uses only the selected account`, async context => {
     const w = await workspace(context, engine);
     const { ok, capability, hedy, ada, bob } = w;
@@ -406,6 +429,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await stub("/stub/tool", { name: "later_read", readOnly: true, description: "Added after the initial catalog." });
     const checked = await ok<{ reads: number; tools: number }>("automation.connector.check", use, ada);
     assert.deepEqual([checked.reads, checked.tools], [2, 4]);
+    const checkFromApp = () => w.tool<{ reads: number }>("automation_connector_check", use, w.assistant.headers);
+    let appChecked = await checkFromApp();
+    if (appChecked.isError) {
+      const approval = /Request ([0-9a-f-]{36}) waits for a decision/.exec(appChecked.text)?.[1];
+      assert.ok(approval, appChecked.text);
+      await ok("workspace.request.decide", { id: approval, decision: "approve" }, ada);
+      appChecked = await checkFromApp();
+    }
+    assert.equal(appChecked.isError, undefined, appChecked.text);
+    assert.equal(appChecked.value.reads, 2);
     const operations = () => ok<{ connection: string; operation: string; authorization: string }[]>("automation.connection.operations", { forQuestion: true }, ada);
     const entries = await operations();
     assert.equal(entries.every(entry => entry.connection === use.connection), true);

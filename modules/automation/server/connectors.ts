@@ -659,7 +659,7 @@ export function startConnectors(options: ConnectorsOptions) {
       throw error;
     }
     // A person who gives their key when adding their own server is connected with it at once.
-    if (own && input.key && signIn.kind === "key") await connectWith(connector, context, { key: input.key });
+    if (own && input.key && signIn.kind === "key") await connectWith(connector, context, { key: input.key }, listed);
     return connector;
   }
 
@@ -752,7 +752,7 @@ export function startConnectors(options: ConnectorsOptions) {
   }
 
   /** Starts a sign-in, or connects with a key at once. */
-  async function connectWith(connector: Connector, context: ExecutionContext, input: { key?: string; connection?: string; returnTo?: string }) {
+  async function connectWith(connector: Connector, context: ExecutionContext, input: { key?: string; connection?: string; returnTo?: string }, verifiedTools?: ListedTool[]) {
     if (connector.kind === "agent") throw new WorkspaceError("invalid_input", "An agent connector takes no sign-in.");
     if (!connector.enabled) throw new WorkspaceError("not_enabled", "This connector has been turned off.", { hint: ADMIN_HINT });
     if (input.returnTo !== undefined && !workspaceReturn(input.returnTo)) throw new WorkspaceError("invalid_input", "Choose a return page inside this workspace.");
@@ -773,16 +773,32 @@ export function startConnectors(options: ConnectorsOptions) {
     });
     if (connector.signIn.kind !== "oauth") {
       if (connector.signIn.kind === "key" && !input.key?.trim()) throw new WorkspaceError("invalid_input", `${connector.name} is signed in to with a key: give it as key.`);
-      if (connector.signIn.kind === "key" && connector.health?.tools === undefined && !connector.operations.length) {
+      if (connector.signIn.kind === "key" && !verifiedTools) {
         const listed = await firstTools(connector.address, connector.signIn, input.key!.trim());
         if (listed) await keepTools(connector, listed, context);
       }
       const secretRef = connector.signIn.kind === "key" ? await secrets.write(JSON.stringify({ key: input.key!.trim(), resource: connector.address })) : undefined;
       const before = link;
-      const connected: Partial<ConnectorLink> = { state: "connected", ...(secretRef ? { secretRef } : {}), connectedAt: at };
-      const next = before ? await changeLink(before, connected, ["reason", "serviceApproval", "pending", ...(secretRef ? [] : ["secretRef" as const])]) : { ...fresh(), ...connected } as ConnectorLink;
-      if (!before && !await repository.putConnectorLink(next)) throw new WorkspaceError("conflict", "A connection was made meanwhile. Read the connectors again.");
+      const next: ConnectorLink = { ...(before ?? fresh()), state: "connected", connectedAt: at, changedAt: at, version: (before?.version ?? 0) + 1 };
+      delete next.pending;
+      delete next.reason;
+      delete next.serviceApproval;
+      if (secretRef) next.secretRef = secretRef;
+      else delete next.secretRef;
+      try {
+        await repository.atomically(async store => {
+          const service = await store.connector(context.workspace, connector.id);
+          if (!service?.enabled || service.address !== connector.address || !isDeepStrictEqual(service.signIn, connector.signIn) ||
+            !isDeepStrictEqual(service.audience, connector.audience) || !await store.putConnectorLink(next, before?.version)) {
+            throw new WorkspaceError("conflict", "This connection changed. Connect again.");
+          }
+        });
+      } catch (error) {
+        await forget(secretRef);
+        throw error;
+      }
       if (before?.secretRef && before.secretRef !== secretRef) await forget(before.secretRef);
+      if (before?.pending) await forget(before.pending.verifierRef);
       await events.publish(context, connectorEvents.connected.type, { connector: connector.id, connection: next.id, kind: next.kind, ...(next.person ? { person: next.person.id } : {}) }, { subject: connector.id });
       await wakeWaiting(context.workspace, connector.id, next.person?.id);
       return { connection: linkView(next) };
@@ -866,14 +882,15 @@ export function startConnectors(options: ConnectorsOptions) {
       throw Object.assign(new WorkspaceError("not_configured", `${connector.name} did not finish the sign-in.`, { hint: SETTINGS_HINT, detail }), { connection: failed });
     }
     const kept: Kept = { access: tokens.access_token, authority: pending.authority, resource: connector.address, ...(tokens.refresh_token ? { refresh: tokens.refresh_token } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
+    // Membership belongs to the directory. Check it after the provider responds, outside Automation's transaction.
+    if (link.kind === "personal" && !await offeredTo(connector, context.actor.id)) throw new WorkspaceError("forbidden", "This connection is unavailable.", { detail });
     const secretRef = await secrets.write(JSON.stringify(kept));
     const account = accountOf(tokens.id_token);
     const connected = await repository.atomically(async store => {
       const latest = await store.connectorLink(context.workspace, link.id);
       const service = await store.connector(context.workspace, connector.id);
       if (!service?.enabled || !latest?.pending || latest.state === "off" || latest.pending.stateHash !== pending.stateHash || service.address !== connector.address ||
-        !isDeepStrictEqual(service.signIn, connector.signIn) || service.clientSecretRef !== connector.clientSecretRef || !isDeepStrictEqual(service.audience, connector.audience) ||
-        latest.kind === "personal" && !await offeredTo(service, context.actor.id)) {
+        !isDeepStrictEqual(service.signIn, connector.signIn) || service.clientSecretRef !== connector.clientSecretRef || !isDeepStrictEqual(service.audience, connector.audience)) {
         throw new WorkspaceError("conflict", "The connection changed during sign-in.", { detail });
       }
       const { pending: _pending, account: _previousAccount, reason: _reason, serviceApproval: _approval, ...rest } = latest;

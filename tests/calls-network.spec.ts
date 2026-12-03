@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { CallSnapshot } from "../platform/core/src/call";
 import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
+import { made, watchCapture, type Recorded, type Signaled } from "./support/meet-capture";
 
 // Chromium's fake devices for the calls below: launch options apply to the whole file, never to one group.
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] } });
@@ -16,6 +18,15 @@ test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-
  */
 
 const control = (page: Page, name: string) => page.locator(".mc-controls").getByRole("button", { name, exact: true });
+
+interface TestSignal { callSocket: WebSocket; resume(): void; openingHeld: boolean }
+async function completedOpens(page: Page) {
+  return page.evaluate(() => {
+    const { signaled } = window as unknown as { signaled: Signaled };
+    const opens = new Set(signaled.flatMap(entry => entry.sent?.method === "session.open" ? [entry.sent.requestId] : []));
+    return signaled.filter(entry => entry.got?.result && opens.has(entry.got.requestId!)).length;
+  });
+}
 
 test("without a media service the device menus are there and say why they are off (RTC-010)", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
@@ -95,32 +106,34 @@ test.describe("with the media service", () => {
     const pages = await prepareAccounts(browser, "Ada Lovelace");
     const [host, member] = pages;
     try {
-      for (const page of pages) {
-        await page.context().grantPermissions(["microphone", "camera"], { origin: PAGE });
-        // Every track the page captured, so that the test can say what a browser says of one: that it ended.
-        await page.addInitScript(() => {
-          const devices = navigator.mediaDevices;
-          if (!devices) return;
-          const original = devices.getUserMedia.bind(devices);
-          const tracks: MediaStreamTrack[] = [];
-          (window as unknown as { captured: MediaStreamTrack[] }).captured = tracks;
-          devices.getUserMedia = async (constraints?: MediaStreamConstraints) => { const stream = await original(constraints); tracks.push(...stream.getTracks()); return stream; };
-        });
-      }
+      for (const page of pages) await watchCapture(page, PAGE);
+      const currentMicrophone = () => host.evaluate(() => (window as unknown as { recorded: Recorded }).recorded
+        .flatMap(item => item.tracks).filter(track => track.kind === "audio" && track.readyState === "live").at(-1)?.getSettings().deviceId);
       const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
       await visit(host, `#/meet/${meeting.code}`);
       await host.getByRole("button", { name: "Turn on microphone" }).click();
+      await expect.poll(currentMicrophone, { timeout: 15_000 }).toBeTruthy();
       await host.getByRole("button", { name: "Join now" }).click();
       await expect(host.locator(".mc-media-notice")).toHaveCount(0, { timeout: 45_000 });
       await expect(control(host, "Turn off microphone")).toBeEnabled();
 
-      // The settings half lists the microphones and the speakers; choosing one keeps the microphone on.
+      const firstMicrophone = await currentMicrophone();
+      expect(firstMicrophone).toBeTruthy();
+      await expect.poll(() => made(host)).toContainEqual({ source: "microphone", id: expect.any(String) });
+      const initialProducers = await made(host);
+
+      // The other microphone captures a fresh track through the existing producer.
       await control(host, "Audio settings").click();
       const menu = host.getByRole("menu", { name: "Audio settings" });
       await expect(menu.getByRole("group", { name: "Microphone" }).getByRole("menuitemradio").first()).toBeVisible();
       await expect(menu.getByRole("group", { name: "Speakers" })).toBeVisible();
       const microphones = menu.getByRole("group", { name: "Microphone" }).getByRole("menuitemradio");
       await microphones.last().click();
+      await expect.poll(async () => {
+        const selected = await currentMicrophone();
+        return Boolean(selected && selected !== firstMicrophone);
+      }).toBe(true);
+      expect(await made(host)).toEqual(initialProducers);
       await expect(menu).toHaveCount(0);
       await expect(control(host, "Turn off microphone")).toBeEnabled();
       await control(host, "Audio settings").click();
@@ -129,8 +142,10 @@ test.describe("with the media service", () => {
 
       // The microphone is unplugged: its track ends, the control turns off, and the page says why.
       await host.evaluate(() => {
-        const tracks = (window as unknown as { captured: MediaStreamTrack[] }).captured.filter((track) => track.kind === "audio" && track.readyState === "live");
-        tracks.at(-1)!.dispatchEvent(new Event("ended"));
+        const track = (window as unknown as { recorded: Recorded }).recorded.flatMap(item => item.tracks)
+          .filter(item => item.kind === "audio" && item.readyState === "live").at(-1)!;
+        track.stop();
+        track.dispatchEvent(new Event("ended"));
       });
       await expect(host.getByRole("alert")).toContainText("The microphone stopped.");
       await expect(control(host, "Turn on microphone")).toBeVisible();
@@ -139,16 +154,41 @@ test.describe("with the media service", () => {
       await visit(member, `#/meet/${meeting.code}`);
       await member.getByRole("button", { name: "Join now" }).click();
       await expect(host.getByTestId("tile")).toHaveCount(2);
-      await member.context().setOffline(true);
-      await member.evaluate(() => window.dispatchEvent(new Event("offline")));
+      const room = await call<{ meeting: { call: { id: string } } }>(host, "meet.meeting.get", { code: meeting.code });
+      const snapshot = () => call<CallSnapshot>(host, "rtc.call.get", { call: room.meeting.call.id });
+      const peer = async () => (await snapshot()).participants.find(person => person.user.name === "Ada Lovelace");
+      await expect.poll(() => completedOpens(member), { timeout: 45_000 }).toBe(1);
+      await expect.poll(async () => (await peer())?.endpoints.map(endpoint => endpoint.state)).toEqual(["connected"]);
+      const participant = (await peer())!;
+      const endpoint = participant.endpoints[0].id;
       const away = host.locator('[data-testid="tile"][data-participant="Ada Lovelace"]').getByRole("status").filter({ hasText: "Reconnecting…" });
-      // Taking the browser offline does not close an open WebSocket in every browser: where it stays open, nothing dropped.
-      if (await away.waitFor({ state: "visible", timeout: 15_000 }).then(() => true, () => false)) {
-        await member.context().setOffline(false);
-        await expect(away).toHaveCount(0, { timeout: 45_000 });
-      } else {
-        await member.context().setOffline(false);
-      }
+
+      // The reconnect may obtain a grant over HTTP even while the signaling path is interrupted.
+      await member.evaluate(() => {
+        const link = window as unknown as TestSignal;
+        const restored = new Promise<void>(resolve => { link.resume = resolve; });
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function(data) {
+          if (new URL(this.url).pathname === "/workspace-api/rtc/signaling" && typeof data === "string" && JSON.parse(data).method === "session.open") {
+            link.openingHeld = true;
+            void restored.then(() => send.call(this, data));
+          } else send.call(this, data);
+        };
+        if (link.callSocket.readyState !== WebSocket.OPEN) throw new Error("The admitted browser signaling connection is not open.");
+        link.callSocket.close(4000, "Test connection interrupted");
+      });
+      try {
+        await expect(away).toBeVisible({ timeout: 15_000 });
+        await expect.poll(() => member.evaluate(() => (window as unknown as TestSignal).openingHeld)).toBe(true);
+        expect((await peer())?.endpoints).toMatchObject([{ id: endpoint, state: "reconnecting" }]);
+      } finally { await member.evaluate(() => (window as unknown as TestSignal).resume()); }
+      await expect.poll(() => completedOpens(member), { timeout: 45_000 }).toBe(2);
+      await expect.poll(async () => {
+        const current = await peer();
+        return [current?.id, current?.endpoints.map(device => [device.id, device.state])];
+      }, { timeout: 45_000 }).toEqual([participant.id, [[endpoint, "connected"]]]);
+      await expect(away).toHaveCount(0, { timeout: 15_000 });
+      await expect(control(member, "Turn on microphone")).toBeEnabled();
       await expect(host.getByTestId("tile")).toHaveCount(2);
     } finally {
       await closeAccounts(pages);

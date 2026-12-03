@@ -1,5 +1,10 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.ocr.title": "Scan and image recognition",
+  "admin.ocr.test": "Test OCR connection",
+  "admin.ocr.ready": "The Read model is reachable.",
+  "admin.ocr.missing": "Configure the endpoint and credential first.",
+  "admin.ocr.failed": "The Read model could not be reached with these settings.",
   "admin.https.devices": "Private device enrollment",
   "admin.https.deviceHint": "For a phone on the same LAN as an enrolled installation, scan the code, compare its SHA-256 fingerprint, then grant trust on the device. A new code replaces the previous one.",
   "admin.https.format": "Device profile",

@@ -3,6 +3,7 @@ import { ancestry, contentRevision, FILE_RESOURCE_TYPE, fileRef, isContainer, is
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callerOf } from "@open-workspace/server-core/documents";
 import type { CanonicalPassages, IndexedSource, PassageSources } from "@open-workspace/server-core/knowledge";
+import { uploadPassages, uploadType, type UploadReader } from "./upload-knowledge.ts";
 import type { FilesAccess } from "./access.ts";
 import type { FilesRepository } from "./repository.ts";
 
@@ -10,7 +11,7 @@ const current = (ref: ResourceRef, workspace: string) => ref.workspace === works
 const revisionOf = (file: WorkspaceFile, places: WorkspaceFile[], native?: string) => createHash("sha256")
   .update(JSON.stringify([file.kind, file.name, native === undefined ? contentRevision(file) : ["native", native], places.map(({ id }) => id)])).digest("hex");
 
-export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources): IndexedSource {
+export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources, uploads?: UploadReader): IndexedSource {
   return {
     module: "drive",
     indexingPlace: { type: FILE_RESOURCE_TYPE, async ancestors(place) {
@@ -64,9 +65,20 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const provider = !shielded ? sources.canonical?.(file.kind) : undefined;
       const native = provider && (await provider.revisions(resource.workspace, [file.id])).get(file.id);
       const version = revisionOf(file, parents, native);
-      const revision = shielded ? `${version}:protected` : version;
+      const mediaType = !shielded && uploads && uploadType(file);
+      const stamp = mediaType && await uploads!.port.version(resource.workspace);
+      const revision = shielded ? `${version}:protected` : stamp ? version + ":upload:" + stamp : version;
       const passages = provider && native !== undefined ? await provider.read(resource, native) :
         !shielded && content?.kind === "snapshot" && content.body ? sources.project(file.kind, JSON.parse(content.body)) : [];
+      if (mediaType && stamp && uploads) {
+        passages.push(...await uploadPassages(uploads, content, { resource, places, mediaType, version: stamp, revision: version,
+          async current() {
+            const files = await store.catalog(resource.workspace, [file.id]), latest = files.find(f => f.id === file.id);
+            return Boolean(latest && !isTrashed(files, latest) && revisionOf(latest, ancestry(files, latest)) === version &&
+              !await access.isProtected(resource.workspace, file.id));
+          },
+        }));
+      }
       passages.unshift({ key: "name", anchor: { kind: "file" }, language: "und", text: file.name });
       return { resource, places, revision, updatedAt: file.modifiedAt, passages };
     },
@@ -93,11 +105,12 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       for (const [provider, batch] of batches) {
         for (const [id, version] of await provider.revisions(context.workspace, batch)) versions.set(id, version);
       }
+      const stamp = uploads && catalog.some(file => visible.has(file.id) && !shielded.has(file.id) && uploadType(file)) ? await uploads.port.version(context.workspace) : undefined;
       return resources.map(ref => {
         const file = current(ref, context.workspace) && visible.has(ref.id) ? entries.get(ref.id) : undefined;
         if (!file || isTrashed(catalog, file)) return undefined;
         const revision = revisionOf(file, ancestry(catalog, file), versions.get(file.id));
-        return shielded.has(file.id) ? `${revision}:protected` : revision;
+        return shielded.has(file.id) ? `${revision}:protected` : stamp && uploadType(file) ? revision + ":upload:" + stamp : revision;
       });
     },
   };

@@ -121,7 +121,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
         return { passages: accepted, nextCursor: page.nextCursor };
       } catch (error) {
         // An unconfigured or inaccessible personal source contributes no results. A selected source reports its own error.
-        if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled"].includes(error.code)) return { passages: [] };
+        if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "not_configured"].includes(error.code)) return { passages: [] };
         if (!input.type && !input.module && isWorkspaceError(error) && ["unavailable", "rate_limited", "timeout"].includes(error.code)) {
           unavailable.add(provider.module);
           return { passages: [] };
@@ -139,7 +139,26 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
         for (const page of pages) if (page.passages[row]) passages.push(page.passages[row]);
       pages.forEach((page, i) => { if (page.nextCursor) pending.push([group[i][0], page.nextCursor]); });
     }
-    return { passages, ...(unavailable.size ? { unavailableModules: [...unavailable].sort() } : {}), ...(pending.length ? { nextCursor: "sources." + signed(label, pending) } : {}) };
+    // Another product can still be listing its matches when an earlier result is edited or its share ends.
+    const reopened: KnowledgePassage[] = [];
+    for (let i = 0; i < passages.length; i += 4) {
+      const batch = await Promise.all(passages.slice(i, i + 4).map(async hit => {
+        try {
+          const fresh = await get(hit.id, context);
+          return fresh.revision === hit.revision ? fresh : undefined;
+        } catch (error) {
+          if (isWorkspaceError(error) && ["forbidden", "not_found", "not_enabled"].includes(error.code)) return undefined;
+          if (!input.type && !input.module && hit.id.startsWith("source.") && isWorkspaceError(error) && ["unavailable", "rate_limited", "timeout"].includes(error.code)) {
+            const module = queries.get(hit.resource.type)?.module;
+            if (module) unavailable.add(module);
+            return undefined;
+          }
+          throw error;
+        }
+      }));
+      for (const hit of batch) if (hit) reopened.push(hit);
+    }
+    return { passages: reopened, ...(unavailable.size ? { unavailableModules: [...unavailable].sort() } : {}), ...(pending.length ? { nextCursor: "sources." + signed(label, pending) } : {}) };
   }
   return { search, get, evidence };
 }

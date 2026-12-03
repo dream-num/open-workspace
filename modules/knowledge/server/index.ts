@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
-  indexingTargetProperties, knowledgeAnswerUse, knowledgeBackendCapabilities, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities, ontologySuggestionSetting, searchBackendSettings as backendKeys,
+  indexingTargetProperties, knowledgeAnswerUse, knowledgeBackendCapabilities, knowledgeCapabilities, knowledgeOcrSettings as ocrKeys, knowledgeOcrTest, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities, ontologySuggestionSetting, searchBackendSettings as backendKeys,
   type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -16,7 +16,7 @@ import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { INDEXING_CONTROLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS } from "@open-workspace/server-core/knowledge";
+import { INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
@@ -29,6 +29,7 @@ import { indexingControls } from "./controls.ts";
 import { knowledgeGraph } from "./graph.ts";
 import { ontologyOf } from "./ontology.ts";
 import { organizationOntology } from "./organization-ontology.ts";
+import { ocrOrigin, ocrSettings, uploadText } from "./upload-text.ts";
 import { knowledgeService } from "./service.ts";
 import { workspaceSearch } from "./workspace-search.ts";
 import { passageSources } from "./sources.ts";
@@ -41,13 +42,13 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, IDENTITY, REGION_POLICY], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, IDENTITY, REGION_POLICY, PDF_PASSAGES], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
     } }, { type: "knowledge.ontology.changed", version: 1, description: "The organization saved, published or restored a set of knowledge mappings.",
       data: { type: "object", required: ["revision", "published", "action"], properties: { revision: { type: "integer" }, published: { type: "integer" }, action: { enum: ["draft", "publish", "restore"] } } } }],
-    configuration: [{ key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
+    configuration: [...ocrSettings, { key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." },
       { key: "knowledge.extractMeetings", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
         label: "Extract decisions and actions from meeting minutes", description: "Use the configured knowledge extraction model to index cited observations from meeting minutes. Turning this off removes its observations." },
@@ -102,6 +103,15 @@ export const knowledge: ServerModule = {
       new Set((await services.get(CONFIGURATION).value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
     const key = () => secretKey(host.config.secretKey, join(host.config.data, "secret.key"));
     const backend = openSearch(store, services.get(CONFIGURATION), key, workspace => host.isOn(workspace, { fresh: true }), services.find(REGION_POLICY));
+    const uploads = uploadText(services.get(CONFIGURATION), services.find(REGION_POLICY), () => services.find(PDF_PASSAGES)?.read, store,
+      async (workspace, places) => await host.isOn(workspace, { fresh: true }) && await store.enabled(workspace, "drive", places),
+      async (resource, version, pending) => {
+        const runAfter = Date.now() + (pending ? 30_000 : 60_000);
+        // A pending operation has a durable provider receipt. An outage schedules only one extra attempt per source revision.
+        const id = JSON.stringify(["ocr.retry", resource.id, version, pending ? Math.floor(runAfter / 30_000) : "outage"]);
+        await services.get(TASKS).enqueue("knowledge.resource.index", resource, syncContext(resource.workspace, id), { idempotencyKey: id, runAfter });
+      });
+    services.provide(UPLOAD_PASSAGES, uploads.port);
     const index = knowledgeService(store, types, key, services.find(MODELS), (id, context) => graph.require(id, context), backend);
     async function extractionEnabled(workspace: string, type: string) {
       const source = extractionSources.find(entry => entry.type === type);
@@ -234,6 +244,17 @@ export const knowledge: ServerModule = {
     });
     services.get(CONFIGURATION).onChange("knowledge", async (scope, at, changes, reader, context) => {
       if (scope !== "organization" || !at.organization) return;
+      const ocrChanges = changes.filter(change => Object.values(ocrKeys).includes(change.key));
+      if (ocrChanges.length) {
+        if (ocrChanges.some(change => [ocrKeys.credential, ocrKeys.region, ocrKeys.address].includes(change.key)) &&
+          (context?.actor.kind !== "person" || context.actor.agent || context.delegation || !context.scopes.includes("admin")))
+          throw new WorkspaceError("forbidden", "Only a deployment administrator configures an OCR connection.");
+        for (const change of ocrChanges) if (change.key === ocrKeys.address && change.state.value) {
+          ocrOrigin(change.state.value);
+          if ((await reader.resolve(ocrKeys.credential, at)).set) throw new WorkspaceError("conflict", "Clear the old OCR credential before changing the endpoint.");
+        }
+        if (types.has("drive.file")) await backfill(at.organization, "drive.file", "ocr:" + ocrChanges.map(change => change.key + "." + change.state.version).join(","));
+      }
       const expertise = changes.find(change => change.key === "knowledge.expertise");
       if (expertise && types.has("minutes.summary")) await backfill(at.organization, "minutes.summary", "expertise:" + expertise.state.version);
       const endpointChanges = changes.filter(change => Object.values(backendKeys).includes(change.key));
@@ -321,6 +342,14 @@ export const knowledge: ServerModule = {
         }
       },
     });
+    const sourceList: Capability = { definition: knowledgeCapabilities.sources, async run(_input, context) {
+      const disabled = await off(context.workspace);
+      const sources: { module: string; type: string }[] = [];
+      for (const [type, { module }] of [...types, ...queries]) {
+        if (!disabled.has(module) && await store.enabled(context.workspace, module, [])) sources.push({ type, module });
+      }
+      return { sources: sources.sort((a, b) => a.type.localeCompare(b.type)) };
+    } };
     const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: (input, context) => searchSources.search(input, context) };
     const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => searchSources.get(id, context) };
     const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => organization.describe(context) };
@@ -332,6 +361,11 @@ export const knowledge: ServerModule = {
       definition: knowledgeGraphCapabilities.answer, availability: answers.available, run: answers.answer,
     };
     const searchAdministration: Capability[] = [
+      { definition: knowledgeOcrTest, async run(_input, context) {
+        if (context.actor.kind !== "person" || context.actor.agent || context.delegation || !context.scopes.includes("admin"))
+          throw new WorkspaceError("forbidden", "Only a deployment administrator tests the OCR connection.");
+        return uploads.test(context);
+      } },
       { definition: knowledgeBackendCapabilities.status, async run(_input, context) {
         if (!context.scopes.includes("admin") && !administers(context.role)) throw new WorkspaceError("forbidden", "Only organization administrators inspect their index.");
         return backend.state(context.workspace);
@@ -343,6 +377,6 @@ export const knowledge: ServerModule = {
         return result;
       } },
     ];
-    return { capabilities: [search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
+    return { capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
   },
 };

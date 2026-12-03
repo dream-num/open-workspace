@@ -104,3 +104,21 @@ test("control-plane sessions and leased media bindings retain distinct identitie
   assert.equal(ajv.validate(participantSchema, { ...member, permissionRevision: -1 }), false);
   assert.ok(ajv.validate(callInvitationSchema, { call: "c", invitee: member.user, invitedBy: "h", state: "offered", offeredAt: 1, expiresAt: 5, revision: 1 }));
 });
+
+test("a participant may be an agent, marked as one, and a call says when an agent listens (docs/design/agent-host.md, section 2)", async () => {
+  const { Ajv } = await import("ajv");
+  const { listeningStateSchema, participantKinds, participantViewSchema } = await import("./call.ts");
+  const ajv = new Ajv();
+  const participant = ajv.compile(participantViewSchema);
+  const person = { id: "p1", user: { id: "ada", name: "Ada" }, role: "host", admission: "admitted", endpoints: [], stopped: { audio: false, video: false, screen: false } };
+  assert.ok(participant(person), "a view without a kind is a person's, as before");
+  const agent = { ...person, id: "p2", user: { id: "agent-ada", name: "Mochi · Ada's agent" }, role: "participant", kind: "agent", agent: { of: "ada", hosting: true, face: { shape: "cloud", color: "#1a73e8", eyes: "#ffffff" } } };
+  assert.ok(participant(agent), JSON.stringify(participant.errors));
+  assert.ok(participant({ ...agent, agent: { of: "ada", hosting: false } }));
+  assert.equal(participant({ ...agent, kind: "robot" }), false);
+  assert.equal(participant({ ...agent, agent: { hosting: true } }), false, "an agent names its person");
+  assert.deepEqual([...participantKinds], ["person", "agent"]);
+  const listening = ajv.compile(listeningStateSchema);
+  assert.ok(listening({ agent: "p2", by: "ada", since: 1 }));
+  assert.equal(listening({ agent: "p2", since: 1 }), false, "who turned listening on is always said");
+});

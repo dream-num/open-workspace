@@ -13,6 +13,8 @@
  *   kind of media, subscribing, and each act on a recording, a transcript or the minutes.
  */
 
+import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
+
 /** The resource type of a call, as authorization and the live channel know it. */
 export const CALL_RESOURCE = "rtc.call";
 /** A call's waiting room: who asks to be let in, which only those who may admit read. */
@@ -237,10 +239,31 @@ export interface EndpointView {
   state: EndpointState;
 }
 
+/**
+ * What a participant is (docs/design/agent-host.md, section 2): a person, or a Workspace Agent that joined as a
+ * participant of its own. A view without a kind is a person's, as every view was before agents joined.
+ */
+export const participantKinds = ["person", "agent"] as const;
+export type ParticipantKind = (typeof participantKinds)[number];
+/** The agent a participant is: whose it is, whether it hosts by an appointment now, and the face it is shown with. */
+export interface AgentParticipant {
+  /** The person the agent acts for, by user id; its own `user` is its agent account. */
+  of: string;
+  /** Whether a hosting appointment of this call is in force for it. */
+  hosting: boolean;
+  face?: AgentFace;
+}
+/** That an agent listens to the whole room, which everyone in the call is shown: the agent's participant, who turned it on and when. */
+export interface ListeningState { agent: string; by: string; since: number }
+
 /** A participant as the others in the call see them. */
 export interface ParticipantView {
   id: string;
   user: { id: string; name: string; picture?: string };
+  /** Absent for a person. */
+  kind?: ParticipantKind;
+  /** Present when `kind` is `agent`. A client marks the participant as AI and never shows it as a person. */
+  agent?: AgentParticipant;
   role: ParticipantRole;
   admission: AdmissionState;
   endpoints: EndpointView[];
@@ -282,6 +305,8 @@ export interface CallSnapshot {
   invitations: InvitationView[];
   producers: ProducerView[];
   you: { participant: string; endpoint?: string; role: ParticipantRole; actions: CallAction[] };
+  /** Present while an agent listens to the whole room. */
+  listening?: ListeningState;
 }
 
 /** What joining answers: either the way in, or why one waits or may not. */
@@ -384,11 +409,28 @@ export const endpointViewSchema = {
   type: "object", required: ["id", "clientKind", "mode", "state"],
   properties: { id: text, clientKind: { enum: [...clientKinds] }, mode: { enum: [...endpointModes] }, state: { enum: [...endpointStates] } },
 } as const;
+export const agentParticipantSchema = {
+  type: "object", required: ["of", "hosting"], description: "The agent a participant is, when its kind is agent.",
+  properties: {
+    of: { type: "string", minLength: 1, description: "The person the agent acts for, by user id." },
+    hosting: { type: "boolean", description: "Whether a hosting appointment of this call is in force for it." }, face: agentFaceSchema,
+  },
+} as const;
+export const listeningStateSchema = {
+  type: "object", required: ["agent", "by", "since"], description: "Present while an agent listens to the whole room.",
+  properties: {
+    agent: { type: "string", minLength: 1, description: "The listening agent's participant id in the call." },
+    by: { type: "string", minLength: 1, description: "Who turned listening on, by user id." },
+    since: { type: "integer", minimum: 0, description: "When it was turned on, in milliseconds since 1970." },
+  },
+} as const;
 export const participantViewSchema = {
   type: "object", required: ["id", "user", "role", "admission", "endpoints", "stopped"],
   properties: {
     id: { type: "string", description: "The participant's id in the call." },
     user: { type: "object", required: ["id", "name"], properties: { id: text, name: text, picture: text } },
+    kind: { enum: [...participantKinds], description: "person, or agent for a Workspace Agent that joined as a participant. Absent for a person." },
+    agent: agentParticipantSchema,
     role: { enum: [...participantRoles] }, admission: { enum: [...admissionStates] },
     endpoints: { type: "array", items: endpointViewSchema },
     hand: { type: "integer", description: "When the hand was raised, in milliseconds since 1970." },

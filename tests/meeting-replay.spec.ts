@@ -57,6 +57,7 @@ test("the recording and transcript follow each other through video, microphone a
     async function seek(seconds: number) {
       await expect.poll(() => media.evaluate((el: HTMLMediaElement) => el.readyState)).toBeGreaterThan(0);
       await media.evaluate((el: HTMLMediaElement, time) => { el.pause(); el.currentTime = time; }, seconds);
+      await expect.poll(() => media.evaluate((el: HTMLMediaElement) => !el.seeking && el.readyState >= 2)).toBe(true);
       await expect.poll(() => media.evaluate((el: HTMLMediaElement) => Math.round(el.currentTime * 1000))).toBe(Math.round(seconds * 1000));
     }
     await select.selectOption(screen.object);
@@ -64,12 +65,15 @@ test("the recording and transcript follow each other through video, microphone a
     // The native media element dispatches the same seeking/timeupdate events as the playback controls.
     await expect(row(date.text)).toHaveAttribute("data-current", "true");
     await expect(row(reply.text)).toHaveAttribute("data-current", "true");
-    await expect(panel.getByRole("status").filter({ hasText: "2 simultaneous passages" })).toBeVisible();
+    await expect(panel.getByText("2 simultaneous passages")).toBeVisible();
+    await expect(page.getByText("Meeting time 0:12", { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("presentation-and-transcript.png") });
 
     await seek(0);
-    await media.focus();
-    await page.keyboard.press("ArrowRight");
+    await media.hover();
+    const playerBox = (await media.boundingBox())!;
+    // Click the actual Chromium scrubber at five seconds of this eight-second file.
+    await media.click({ position: { x: 16 + (playerBox.width - 32) * 0.625, y: playerBox.height - 22 } });
     await expect(row(date.text)).toHaveAttribute("aria-current", "time");
     await expect(media).toBeFocused();
     await row(date.text).getByRole("button", { name: date.text }).click();

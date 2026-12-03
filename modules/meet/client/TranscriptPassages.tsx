@@ -26,8 +26,15 @@ export function TranscriptPassages({ transcript, clocks, media, play, refresh }:
     }
     if (!media.paused || media.currentTime > 0) update();
     const events = ["play", "timeupdate", "seeking", "seeked", "ended"];
+    const clear = () => setCurrent(undefined);
     for (const event of events) media.addEventListener(event, update);
-    return () => { for (const event of events) media.removeEventListener(event, update); };
+    media.addEventListener("error", clear);
+    media.addEventListener("emptied", clear);
+    return () => {
+      for (const event of events) media.removeEventListener(event, update);
+      media.removeEventListener("error", clear);
+      media.removeEventListener("emptied", clear);
+    };
   }, [clocks, media, selected, transcript.segments]);
   useEffect(() => {
     const panel = list.current, row = panel?.querySelector<HTMLElement>("[data-current='true']");
@@ -60,7 +67,7 @@ export function TranscriptPassages({ transcript, clocks, media, play, refresh }:
     {page && !pending && !problem && !segments.length && <p role="status">{t("meet.transcript.noMatches")}</p>}
     {rows.length > 0 && <>
       <div className="mr-follow"><label><input type="checkbox" checked={follow && !page} disabled={!!page} onChange={event => setFollow(event.target.checked)}/>{t("meet.transcript.follow")}</label>
-        <span role="status">{current?.length === 0 ? t("meet.transcript.noPassage") : current && current.length > 1 ? t("meet.transcript.simultaneous", { count: current.length }) : ""}</span></div>
+        <span aria-live="polite">{current?.length === 0 ? t("meet.transcript.noPassage") : current && current.length > 1 ? t("meet.transcript.simultaneous", { count: current.length }) : ""}</span></div>
       <ol ref={list} className="mr-passages" onWheel={() => setFollow(false)} onTouchMove={() => setFollow(false)}
         onPointerDown={event => { if (event.target === event.currentTarget) setFollow(false); }}
         onKeyDown={event => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) setFollow(false); }}

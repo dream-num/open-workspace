@@ -332,9 +332,13 @@ audio.mr-player { background: transparent; }
 .mr-passages button:disabled { color: #747775; cursor: default; }
 .mr-passages :focus-visible { outline: 2px solid #0b57d0; outline-offset: 1px; }
 .mr-replay-player { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mr-meeting-time { color: #444746; font-size: 14px; font-variant-numeric: tabular-nums; }
 .mr-transcript form[role="search"] { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .mr-transcript form[role="search"] label { display: grid; gap: 4px; min-width: 0; font-size: 14px; }
 .mr-transcript input[type="search"] { max-width: 100%; border: 1px solid #747775; border-radius: 6px; padding: 6px 8px; font: inherit; }
+.mr-passages li > button:not(.mr-passage-words) { margin-inline-end: 8px; padding: 4px 0; border: 0; background: transparent; color: #0b57d0; font: inherit; font-size: 13px; cursor: pointer; }
+.mr-transcript > button, .mr-transcript form[role="search"] button { margin-block: 4px; padding: 5px 12px; border: 1px solid #747775; border-radius: 16px; background: #fff; color: #174ea6; font: inherit; font-size: 13px; }
+.mr-transcript button:disabled { opacity: .62; }
 @media (min-width: 1000px) {
   .mr-file .mr-replay:has(> .mr-replay-player video):has(> .mr-transcript) { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px 24px; align-items: start; }
   .mr-file .mr-replay:has(video) > .mr-transcript { grid-area: 1 / 2; margin: 0; min-width: 0; }

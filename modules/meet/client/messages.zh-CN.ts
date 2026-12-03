@@ -237,6 +237,7 @@ export default {
   "meet.minutes.kind.disagreement": "分歧",
   "meet.minutes.kind.action": "建议的待办事项",
   "meet.transcript.follow": "跟随播放",
+  "meet.recording.meetingTime": "会议时间 {time}",
   "meet.transcript.current": "当前段落",
   "meet.transcript.noPassage": "播放位置没有对应的转录",
   "meet.transcript.simultaneous": "此时有 {count} 段同时发言",

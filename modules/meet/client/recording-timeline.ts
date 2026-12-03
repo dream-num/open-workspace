@@ -5,6 +5,12 @@ export interface TrackClock { track: RecordingTrack; part?: number; spans: Span[
 export type ReplayClocks = Map<string, TrackClock>;
 export interface ReplayTarget { object: string; seconds: number }
 
+export function recordingTimeLabel(locale: string, seconds: number) {
+  const minutes = Math.floor(seconds / 60).toLocaleString(locale);
+  const remainder = Math.floor(seconds % 60).toLocaleString(locale, { minimumIntegerDigits: 2, useGrouping: false });
+  return minutes + ":" + remainder;
+}
+
 function spansOf(track: RecordingTrack, object: RecordingObject): { part?: number; spans: Span[] } {
   const parts = track.segments;
   const named = parts.filter(part => part.object === object.name);
@@ -60,7 +66,7 @@ export function replayClocks(recording: Pick<RecordingView, "tracks" | "objects"
 }
 
 export function meetingTime(clock: TrackClock | undefined, seconds: number) {
-  const ms = Math.round(seconds * 1000);
+  const ms = seconds * 1000;
   const span = clock?.spans.find(span => span.fileStart <= ms && ms < span.fileStart + span.endMs - span.startMs);
   return span && span.startMs + ms - span.fileStart;
 }

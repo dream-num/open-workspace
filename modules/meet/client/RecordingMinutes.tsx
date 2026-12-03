@@ -7,17 +7,15 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { minutesDocumentCommand, proposeMinutesTodos, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import { useRecordingResult } from "./recording-result";
-import { passageTarget, type ReplayClocks, type ReplayTarget } from "./recording-timeline";
+import { passageTarget, recordingTimeLabel, type ReplayClocks, type ReplayTarget } from "./recording-timeline";
 
 export function RecordingTime({ segment, target, play }: {
   segment: TranscriptSegment; target?: ReplayTarget; play(object: string, seconds: number): void;
 }) {
   const locale = useLocale();
-  const at = Math.floor(segment.startMs / 1000);
-  const second = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2, useGrouping: false }).format(at % 60);
   return <button type="button" disabled={!target} onClick={() => {
     if (target) play(target.object, target.seconds);
-  }}>{Math.floor(at / 60).toLocaleString(locale)}:{second}</button>;
+  }}>{recordingTimeLabel(locale, segment.startMs / 1000)}</button>;
 }
 
 function reviewPassages(minutes: MeetingSummary, transcript: Transcript) {

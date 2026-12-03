@@ -235,6 +235,7 @@ export default {
   "meet.minutes.kind.disagreement": "Disagreement",
   "meet.minutes.kind.action": "Proposed action",
   "meet.transcript.follow": "Follow playback",
+  "meet.recording.meetingTime": "Meeting time {time}",
   "meet.transcript.current": "Current passage",
   "meet.transcript.noPassage": "No transcript passage at the playhead",
   "meet.transcript.simultaneous": "{count} simultaneous passages",

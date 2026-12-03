@@ -1,21 +1,23 @@
-import { useCallback, useEffect, useRef } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { RecordingView } from "@open-workspace/core/call-artifacts";
+import { meetingTime, recordingTimeLabel, type ReplayClocks } from "./recording-timeline";
 
 const playback = (id: string, name: string, download = false) =>
   `/workspace-api/recording/recordings/${encodeURIComponent(id)}/objects/${encodeURIComponent(name)}${download ? "?download=1" : ""}`;
 
-export interface RecordingPosition { object: string; seconds?: number; sequence: number }
+export interface RecordingPosition { object: string; seconds?: number }
 
 /** The joined file of each source, or its surviving segments. A passage can also point at one exact original segment. */
-export function RecordingPlayer({ recording, position, onSelect, onMedia, preload = "none" }: {
-  recording: RecordingView;
+export function RecordingPlayer({ recording, clocks, position, onSelect, onMedia, preload = "none" }: {
+  recording: RecordingView; clocks: ReplayClocks;
   position?: RecordingPosition;
   onSelect(object: string): void;
   onMedia?(element: HTMLMediaElement | null): void;
   preload?: "metadata" | "none";
 }) {
-  const t = useT();
+  const t = useT(), locale = useLocale();
+  const [at, setAt] = useState<{ object: string; second: number }>();
   const media = useRef<HTMLMediaElement | null>(null);
   const attach = useCallback((element: HTMLMediaElement | null) => { media.current = element; onMedia?.(element); }, [onMedia]);
   const names = new Set(recording.tracks.flatMap(track => track.object && !track.segments.some(part => part.object === track.object) ? [track.object] : track.segments.flatMap(part => part.object ?? [])));
@@ -44,15 +46,24 @@ export function RecordingPlayer({ recording, position, onSelect, onMedia, preloa
     const part = track.segments.find(segment => segment.object === name);
     return part ? t("meet.recording.segment", { source: title, number: part.index + 1 }) : title;
   }
+  function showClock(event: SyntheticEvent<HTMLMediaElement>) {
+    const name = event.currentTarget.dataset.object;
+    const ms = name && meetingTime(clocks.get(name), event.currentTarget.currentTime);
+    if (!name || typeof ms !== "number") { setAt(undefined); return; }
+    const second = Math.floor(ms / 1000);
+    setAt(current => current?.object === name && current.second === second ? current : { object: name, second });
+  }
   const player = {
     ref: attach, className: "mr-player", controls: true, preload, src: playback(recording.id, object.name), "data-object": object.name,
     "aria-label": t("meet.recording.play"),
+    onTimeUpdate: showClock, onSeeking: showClock, onSeeked: showClock, onLoadedMetadata: showClock, onError: () => setAt(undefined),
   };
   return <>
     {choices.length > 1 && <label className="mr-source">{t("meet.recording.sourceLabel")}
       <select value={object.name} onChange={event => onSelect(event.target.value)}>{choices.map(item =>
         <option key={item.name} value={item.name}>{label(item.name)}</option>)}</select></label>}
     {object.mediaType.startsWith("video/") ? <video key={object.name} {...player}/> : <audio key={object.name} {...player}/>}
+    {at?.object === object.name && <div className="mr-meeting-time">{t("meet.recording.meetingTime", { time: recordingTimeLabel(locale, at.second) })}</div>}
     {recording.you.export && <a className="mr-action" href={playback(recording.id, object.name, true)} download>{t("meet.recordingFile.download")}</a>}
   </>;
 }

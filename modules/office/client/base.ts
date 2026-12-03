@@ -118,6 +118,14 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      async focusPassage({ anchor }) {
+        if (anchor.kind !== "baseRecord" || !base.getTableById(anchor.tableId)?.getRecordById(anchor.recordId)) return false;
+        const ui = api.getBaseUI();
+        await ui.activateTable(anchor.tableId);
+        ui.scrollToRecord(anchor.recordId);
+        ui.openRecordDetail(anchor.recordId);
+        return true;
+      },
       save: () => base.save(),
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],

@@ -334,6 +334,14 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      focusPassage({ anchor }) {
+        if (anchor.kind !== "slide") return false;
+        const slide = deck.getSlideById(anchor.slideId);
+        if (!slide || slide.getData().visible === false || (anchor.elementId && !slide.getElementById(anchor.elementId))) return false;
+        deck.setActiveSlide(slide);
+        drawings.selectDrawings({ unitId: file.id, subUnitId: anchor.slideId }, anchor.elementId ? [anchor.elementId] : []);
+        return true;
+      },
       surface: saved => {
         const active = deck.getActiveSlide();
         const page = active?.getData();

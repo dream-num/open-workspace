@@ -1,0 +1,39 @@
+import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
+import { documentRoute } from "@open-workspace/core/navigation";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { translate, type Locale } from "@open-workspace/client-core/i18n";
+import type { EditorSession } from "./session";
+
+/** Keep the link opaque. Positions and texts come from a fresh, authorized, revision-checked source read. */
+export function watchPassage(container: HTMLElement, session: EditorSession, file: string, locale: Locale) {
+  let ticket = 0;
+  let status: HTMLElement | undefined;
+  async function follow() {
+    const request = ++ticket;
+    status?.remove();
+    const [path, query = ""] = location.hash.slice(1).split("?", 2);
+    const search = new URLSearchParams(query);
+    const id = search.get("passage"), revision = search.get("revision");
+    if (path !== documentRoute(file) || !id || !revision) return;
+    try {
+      const passage = await callCapability<KnowledgePassage>(knowledgeCapabilities.get.id, { id });
+      if (request !== ticket) return;
+      if (passage.id === id && passage.revision === revision && passage.resource.type === "drive.file" && passage.resource.id === file) {
+        const { anchor } = passage;
+        const opened = anchor.kind === "comment"
+          ? await session.commands.openComment?.(file, anchor.subUnitId, anchor.commentId) : await session.focusPassage?.(passage);
+        if (opened || anchor.kind === "file") return;
+      }
+    } catch { /* The source may have changed, been removed, or become unreadable. */ }
+    if (request !== ticket) return;
+    status = document.createElement("div");
+    status.className = "editor-toast";
+    status.setAttribute("role", "status");
+    status.textContent = translate("workspace.fileUnavailable", locale);
+    container.insertAdjacentElement("afterend", status);
+  }
+  const change = () => { void follow(); };
+  window.addEventListener("hashchange", change);
+  change();
+  return () => { ticket++; window.removeEventListener("hashchange", change); status?.remove(); };
+}

@@ -56,6 +56,7 @@ test("the bounds are the requirements', and the leases let a stop and a takeover
   assert.ok(CALL_AGENT_DEFAULTS.leaseSeconds + CALL_AGENT_DEFAULTS.renewSeconds <= CALL_AGENT_BOUNDS.takeoverSeconds, "a lost holder is replaced within the bound");
   // The media service checks leases once a second, and a renewal may be in flight when a stop is made.
   assert.ok(CALL_AGENT_BOUNDS.agentMediaLeaseSeconds + 1 + 1 <= CALL_AGENT_BOUNDS.stopSeconds, "an undelivered stop still lands in time");
+  assert.ok(CALL_AGENT_BOUNDS.agentMediaRenewSeconds * 3 <= CALL_AGENT_BOUNDS.agentMediaLeaseSeconds, "the agent endpoint's own renewal is well within its lease");
   assert.equal(CALL_AGENT_TARGETS.turn.p95, CALL_AGENT_BOUNDS.turnP95Ms);
   assert.equal(CALL_AGENT_TARGETS.barge.p95, CALL_AGENT_BOUNDS.bargeP95Ms);
   assert.ok(CALL_AGENT_TARGETS.endpoint.p95 >= CALL_AGENT_TARGETS.recognize.p95, "a turn is not decided before its final text");
@@ -159,9 +160,13 @@ test("every capability and event is named by the rules, its schemas compile, and
 
 test("captions and the agent's voice are no tools, and what sends speech or text to a model says that it leaves (AGH-026, AGH-045)", () => {
   const { captions, captionList, listen, say } = callAgentCapabilities;
-  for (const definition of [captions, captionList, say]) {
-    assert.deepEqual([...definition.channels], ["http", "cli"], definition.id);
-    assert.ok(definition.leftOut.mcp.length >= 30 && definition.leftOut.automation.length >= 30, definition.id);
+  assert.deepEqual([...say.channels], ["http", "cli"]);
+  assert.ok(say.leftOut.mcp.length >= 30 && say.leftOut.automation.length >= 30);
+  assert.ok(say.acts.some((act) => act.act === "speak") && say.acts.every((act) => act.act !== "participate"), "an app granted to take part in calls does not make the agent speak");
+  assert.equal(CALL_ROLE_ACTS.host.find((act) => act.capability === "meet.agent.say")?.only, true, "speaking is the role's alone");
+  for (const definition of [captions, captionList]) {
+    assert.deepEqual([...definition.channels], ["http"], `${definition.id}: the command line signs in as an app, which is refused`);
+    assert.ok(definition.leftOut.mcp.length >= 30 && definition.leftOut.cli.length >= 30 && definition.leftOut.automation.length >= 30, definition.id);
   }
   for (const definition of [captions, captionList]) {
     assert.ok(definition.acts.every((act) => act.act !== "read" && act.act !== "participate"), `${definition.id} has an act a grant to read or take part in a call does not cover`);

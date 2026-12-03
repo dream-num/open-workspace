@@ -32,11 +32,13 @@ import { resourceRefSchema } from "./resource.ts";
  *   asks. Asked first, and free where the host sets it so (AGH-171): removing a person, ending the call, starting a
  *   recording. A recording the appointment started is stopped without asking; a person's asks (the owner). Never:
  *   naming co-hosts or changing the host, and anything on its own appointment or hearing (AGH-103, AGH-013).
+ *   Speaking is the role's alone (`only`): no agent says anything into a call without an appointment. The other
+ *   capabilities are ones an agent also calls by its ordinary rules outside a hosting run, as its person's own agent.
  * - `attendee`. Nothing: an attending agent hears and notes. Reading its person's update out is MA10's act (AGH-192).
  */
 export const CALL_ROLE_ACTS = {
   host: [
-    { capability: "meet.agent.say", starts: "free", most: "free" },
+    { capability: "meet.agent.say", starts: "free", most: "free", only: true },
     { capability: "rtc.participant.restrict", starts: "free", most: "free" },
     { capability: "rtc.hand.lower", starts: "free", most: "free" },
     { capability: "meet.message.post", starts: "free", most: "free" },
@@ -56,7 +58,7 @@ export const CALL_ROLE_ACTS = {
 
 /** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, widens its lists, lifts its hold or turns hearing on. */
 export const CALL_REFUSES_AGENTS = ["meet.agent.appoint", "meet.agent.update", "meet.agent.resume", "meet.listening.set"] as const;
-/** Capabilities only a person calls for themselves (`personInPerson`): no agent and no app reads the room through captions. */
+/** Capabilities only a person calls for themselves, signed in to the page or an app's own session (`personInPerson`): no agent and no app reads the room through captions. */
 export const CALL_PERSON_ONLY = ["meet.captions.set", "meet.captions.list"] as const;
 
 /**
@@ -97,9 +99,11 @@ export const CALL_AGENT_BOUNDS = {
   /**
    * The longest the media service lets the agent's endpoint go on without a renewal, whatever `rtc.mediaLeaseSeconds`
    * says: with the service's check once a second and a renewal in flight, a stop nobody delivered still lands within
-   * `stopSeconds`.
+   * `stopSeconds`. It has a renewal of its own, every `agentMediaRenewSeconds`, beside the call's, which follows the
+   * setting.
    */
   agentMediaLeaseSeconds: 3,
+  agentMediaRenewSeconds: 1,
   /** Another worker takes the agent's endpoint over as the same participant (AGH-104, AGH-305). */
   takeoverSeconds: 10,
 } as const;
@@ -296,6 +300,7 @@ const only = { type: "object", required: ["call"], additionalProperties: false, 
 const notes = { type: "boolean", description: "True to have the agent take notes: the live transcript is then kept as your transcript of the meeting, and the listening notice says so." } as const;
 const noTool = "Captions are read by a person in the call, for themselves: a tool would let an outside agent read the whole room with nobody told (AGH-026, AGH-113).";
 const noDevice = "A flow is not in a call: it has no device that shows a participant captions.";
+const noTerminal = "The command line signs in as an app, and captions are for a person reading in the call: an app is refused, so a command would only ever be refused.";
 
 export const callAgentCapabilities = {
   appoint: {
@@ -357,16 +362,16 @@ export const callAgentCapabilities = {
     output: { type: "object", required: ["listening"], properties: { listening: { type: "array", items: listeningStateSchema } } },
   },
   captions: {
-    ...all, openWorld: true, channels: ["http", "cli"], id: "meet.captions.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    ...all, openWorld: true, channels: ["http"], id: "meet.captions.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "transcribe", resource: "rtc.call", target: "call", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
-    leftOut: { mcp: noTool, automation: noDevice },
+    leftOut: { mcp: noTool, cli: noTerminal, automation: noDevice },
     description: "Turns live captions on or off for yourself in a call you are admitted to, where the organization turned captions on: the call's unmuted tracks are then sent to its speech recognition model, and your devices are sent who said what as it is said. Nobody else is told. Only a person calls it for themselves: an agent and an app are refused. Answers whether captions are on for you.",
     input: { type: "object", required: ["call", "on"], additionalProperties: false, properties: { call, on: { type: "boolean", description: "True to receive captions, false to stop." } } },
     output: { type: "object", required: ["on"], properties: { on: { type: "boolean" } } },
   },
   captionList: {
-    ...all, channels: ["http", "cli"], id: "meet.captions.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-    acts: [{ act: "transcribe", resource: "rtc.call", target: "call" }], leftOut: { mcp: noTool, automation: noDevice },
+    ...all, channels: ["http"], id: "meet.captions.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "transcribe", resource: "rtc.call", target: "call" }], leftOut: { mcp: noTool, cli: noTerminal, automation: noDevice },
     description: "Lists the final captions of a call you are admitted to and have captions on in, oldest first, after a position: who spoke, by participant, the text and when. Nothing said before you were admitted is given. Only a person calls it for themselves: an agent and an app are refused. Answers the captions and the position to ask after next.",
     input: {
       type: "object", required: ["call"], additionalProperties: false,
@@ -379,7 +384,7 @@ export const callAgentCapabilities = {
   },
   say: {
     ...all, openWorld: true, channels: ["http", "cli"], id: "meet.agent.say", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
-    acts: [{ act: "participate", resource: "rtc.call", target: "call", reaches: ["people", "outside"] }, { act: "spend", resource: "models.use" }],
+    acts: [{ act: "speak", resource: "rtc.call", target: "call", reaches: ["people", "outside"] }, { act: "spend", resource: "models.use" }],
     leftOut: {
       mcp: "No tool makes audio in a call: the capability that carries the agent's own voice is kept from outside agents, as starting a voice session is (VOI-042).",
       automation: "Not a step of flows: a flow has no place in a running call, and an appointed agent speaks by its own run.",

@@ -1,5 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
-import type { PlatformCredentials, PlatformFailure, PlatformPrivateMessage, PlatformRequest, PlatformResponse } from "./chat-platform.ts";
+import type { PlatformDelivery, PlatformCredentials, PlatformFailure, PlatformPrivateMessage, PlatformRequest, PlatformResponse } from "./chat-platform.ts";
 import type { EventDefinition } from "./event.ts";
 import { chatTargetSchema, targetAbilitiesSchema, type ChatTarget, type TargetAbilities } from "./recipient.ts";
 
@@ -168,6 +168,21 @@ export interface PrivateConversationEvents {
   rootOf?(response: PlatformResponse, conversation: string, thread: string): { message?: string } | PlatformFailure;
 }
 
+/** Routing facts extracted only after the provider callback has passed its token and origin checks. */
+export interface ChannelWriteProof {
+  target: string; nonce: string; route: string; tenant: string; channel: string; team?: string;
+  message: string; user: string; at: number;
+}
+
+export interface ChannelWriteBinding {
+  activity(delivery: PlatformDelivery, bot: string): ChannelWriteProof | undefined;
+  matches(conversation: string, proof: ChannelWriteProof): boolean;
+  get(conversation: string, message: string): PlatformRequest;
+  proved(response: PlatformResponse, conversation: string, proof: ChannelWriteProof, bot: string): boolean;
+  /** Validate the identity and location of an accepted original before editing or removing its copy. */
+  owned(response: PlatformResponse, conversation: string, message: string, bot: string): "own" | "deleted" | undefined;
+}
+
 export interface ChatConversations {
   privateEvents?: PrivateConversationEvents;
   /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
@@ -175,15 +190,17 @@ export interface ChatConversations {
   files?: ConversationFiles;
   /** Read back an ambiguous paired post using a marker chosen before the single write. */
   pairedText?: {
+    /** Providers needing a separately verified Bot write route keep all reads on the private-channel credential. */
+    binding?: ChannelWriteBinding;
     acceptsMessage(id: string, conversation?: string): boolean;
-    post(conversation: string, text: string, marker: string, thread?: string): PlatformRequest;
-    revise(conversation: string, message: string, text?: string): PlatformRequest;
+    post(conversation: string, text: string, marker: string, thread?: string, route?: string): PlatformRequest;
+    revise(conversation: string, message: string, text?: string, route?: string): PlatformRequest;
     /** An edit to an already removed copy is final and has no successful delivery receipt. */
     revised(response: PlatformResponse, conversation: string, message: string, removed: boolean): { sent: boolean } | PlatformFailure;
     /** Read the parent's actual thread before creating a paired provider reply. */
     thread?: { get(conversation: string, message: string): PlatformRequest; read(response: PlatformResponse, conversation: string, message: string): { thread?: string } | PlatformFailure };
     history?(conversation: string, thread?: string, cursor?: string, marker?: string): PlatformRequest;
-    receipt?(response: PlatformResponse, bot: string, marker: string, thread?: string): { message?: string; next?: string } | PlatformFailure;
+    receipt?(response: PlatformResponse, bot: string, marker: string, thread?: string, conversation?: string): { message?: string; next?: string } | PlatformFailure;
     /** The provider guarantees that repeating the same operation key within this interval cannot create a second message. */
     deduplicationMs?: number;
     /** An installed app whose provider omits an edit event may re-read one accepted human post by its original ID. */
@@ -244,7 +261,11 @@ export interface TargetAudience { who: TargetAudienceKind; /** With groups: who 
 export interface TargetTest { at: number; sent: boolean; why?: TargetFailure; reason?: string }
 
 /** A target as an administrator sees it. A webhook's address and secrets are said to be set, never shown. */
+export const writeStates = ["off", "waiting", "received", "checking", "ready", "expired"] as const;
+export interface TargetWriteStatus { state: (typeof writeStates)[number]; challenge?: string }
+
 export interface AdministeredTarget extends ChatTarget {
+  writeStatus?: TargetWriteStatus;
   sourceScopes?: string[];
   /** For a target reached through an app: the installation, by the workspace's id. */
   installation?: string;
@@ -277,10 +298,12 @@ export const targetSentSchema: JsonSchema = {
   oneOf: [object({ sent: { const: true } }), object({ sent: { const: false }, why: failure, reason: { type: "string", description: "Why, in English." } })],
 };
 
+const writeStatus = object({ state: { enum: [...writeStates] }, challenge: id }, ["state"]);
+
 export const administeredTargetSchema: JsonSchema = {
   ...chatTargetSchema,
   properties: {
-    ...(chatTargetSchema.properties as Record<string, JsonSchema>),
+    ...(chatTargetSchema.properties as Record<string, JsonSchema>), writeStatus,
     installation: { ...id, description: "For a target reached through an app: the installation, as identity.platform.installation.list gives it." },
     audience: targetAudienceSchema,
     sourceScopes: { type: "array", items: id },
@@ -357,6 +380,12 @@ export const chatTargetCapabilities = {
     acts: [{ act: "delete", resource: "identity.app", target: "id" }],
     description: "Removes a chat target. A webhook's address and secrets are forgotten; nobody can send to it any more.",
     input: object({ id: { ...id, description: "The target's id." } }), output: object({ removed: { type: "boolean" } }),
+  },
+  pairedWrite: {
+    ...command, id: `${prefix}.pairedWrite`,
+    acts: [{ act: "edit", resource: "identity.app", target: "id" }],
+    description: "For a named private-channel target, begin a separate Bot sending challenge, verify its exact channel and one test post or disable sending. Checking an unknown test receipt reads the original and never repeats the post. Existing receiving rules stay inbound.",
+    input: object({ id, action: { enum: ["begin", "check", "disable"] } }), output: writeStatus,
   },
   sourceCheck: {
     ...query, id: `${prefix}.source.check`, openWorld: true,

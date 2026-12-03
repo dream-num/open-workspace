@@ -1,6 +1,6 @@
 import type { RecordingRepository } from "@open-workspace/recording-server/repository";
 import { inProgressSql, recordingColumns, recordingOf, recordingUpdated, recordingValues, type RecordingRow } from "../schema/recording.ts";
-import { repositoryOf, type SqliteDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteRecordings(database: SqliteDatabase): RecordingRepository {
   const placeholders = recordingColumns.split(", ").map(() => "?").join(",");
@@ -9,7 +9,7 @@ export function sqliteRecordings(database: SqliteDatabase): RecordingRepository 
     return row ? recordingOf(row) : undefined;
   };
   const many = (sql: string, ...values: unknown[]) => (database.prepare(sql).all(...values) as unknown as RecordingRow[]).map(recordingOf);
-  return repositoryOf<RecordingRepository>(database, {
+  const regular = repositoryOf<RecordingRepository>(database, {
     get(workspace, id) { return one("SELECT * FROM recording_recordings WHERE workspace_id=? AND id=?", workspace, id); },
     add(recording, oncePerCall) {
       if (oncePerCall) {
@@ -23,8 +23,9 @@ export function sqliteRecordings(database: SqliteDatabase): RecordingRepository 
     },
     put(recording, expected) {
       const values = recordingValues(recording);
+      const clearWindows = recording.deletedAt === undefined ? "" : ", speech_windows='[]'";
       try {
-        const result = database.prepare(`UPDATE recording_recordings SET ${recordingUpdated.map((column) => `${column}=?`).join(", ")} WHERE workspace_id=? AND id=? AND revision=?`)
+        const result = database.prepare(`UPDATE recording_recordings SET ${recordingUpdated.map((column) => `${column}=?`).join(", ")}${clearWindows} WHERE workspace_id=? AND id=? AND revision=?`)
           .run(...values.slice(2) as never[], recording.workspace, recording.id, expected);
         return Number(result.changes) === 1;
       } catch (error) {
@@ -32,6 +33,11 @@ export function sqliteRecordings(database: SqliteDatabase): RecordingRepository 
         if (String((error as Error).message).includes("UNIQUE")) return false;
         throw error;
       }
+    },
+    publishSpeechWindows(workspace, id, revision, expected, next) {
+      const result = database.prepare("UPDATE recording_recordings SET speech_windows=? WHERE workspace_id=? AND id=? AND revision=? AND deleted_at IS NULL AND speech_windows=?")
+        .run(JSON.stringify(next), workspace, id, revision, JSON.stringify(expected));
+      return Number(result.changes) === 1;
     },
     current(workspace, call) { return one(`SELECT * FROM recording_recordings WHERE workspace_id=? AND call_id=? AND ${inProgressSql}`, workspace, call); },
     ofCalls(workspace, calls, limit) {
@@ -52,4 +58,5 @@ export function sqliteRecordings(database: SqliteDatabase): RecordingRepository 
       return (database.prepare("SELECT DISTINCT workspace_id FROM recording_recordings WHERE deleted_at IS NULL").all() as { workspace_id: string }[]).map((row) => row.workspace_id);
     },
   }, { readJoins: ["get"] });
+  return { ...regular, withSpeechChecks: work => regular.atomically(store => withTransactionReads(database, () => work(store))) };
 }

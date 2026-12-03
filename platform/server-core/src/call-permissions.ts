@@ -131,7 +131,7 @@ export interface RecordingSpeechSource {
   /** Revalidates the worker's exact delegation and the revision before any model transfer. */
   authorize(context: ExecutionContext, recording: string, revision: number): Promise<void>;
   /** Prepare any missing historical windows under the running task's exact grant. Keeps the recording revision. */
-  prepare?(context: ExecutionContext, recording: string, revision: number, signal: AbortSignal): Promise<void>;
+  prepare?(context: ExecutionContext, recording: string, revision: number, signal: AbortSignal, checkTask: () => Promise<void>): Promise<void>;
   /** Returns only a recorded, verified microphone's Opus bytes, checked against the same delegation and revision. */
   read(context: ExecutionContext, recording: string, revision: number, track: string, signal: AbortSignal, part?: number | { window: number }): Promise<Uint8Array>;
 }

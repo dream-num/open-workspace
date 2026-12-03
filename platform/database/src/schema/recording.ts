@@ -51,6 +51,8 @@ const filed = "ALTER TABLE recording_recordings ADD COLUMN drive TEXT;";
 export const recordingDriveMigration: Migration = { id: 222, name: "recordings filed in Drive", sqlite: filed, postgres: filed };
 const originZone = "ALTER TABLE recording_recordings ADD COLUMN origin_time_zone TEXT;";
 export const recordingZoneMigration: Migration = { id: 292, name: "business time zone at recording admission", sqlite: originZone, postgres: originZone };
+const speechWindows = "ALTER TABLE recording_recordings ADD COLUMN speech_windows TEXT NOT NULL DEFAULT '[]';";
+export const recordingSpeechMigration: Migration = { id: 320, name: "private historical microphone windows", sqlite: speechWindows, postgres: speechWindows };
 export const recordingTables = ["recording_recordings"] as const;
 
 export interface RecordingRow {
@@ -58,7 +60,7 @@ export interface RecordingRow {
   started_by: string; started_by_name: string; operation_id: string; requested_at: number | string; started_at: number | string | null;
   stopped_at: number | string | null; ended_at: number | string | null; duration_ms: number | string | null; reason: string | null; revision: number | string;
   updated_at: number | string; recorder_boot: string | null; tracks: string; marks: string; objects: string; gaps: string; task_id: string | null;
-  transcription: string | null; deleted_at: number | string | null; drive: string | null; origin_time_zone: string | null;
+  speech_windows: string; transcription: string | null; deleted_at: number | string | null; drive: string | null; origin_time_zone: string | null;
 }
 const optional = <T>(value: T | null, as: (value: T) => unknown) => value === null || value === undefined ? undefined : as(value);
 export function recordingOf(row: RecordingRow): RecordingRecord {
@@ -67,7 +69,7 @@ export function recordingOf(row: RecordingRow): RecordingRecord {
     mode: row.mode, state: row.state, startedBy: { id: row.started_by, name: row.started_by_name }, operationId: row.operation_id,
     requestedAt: Number(row.requested_at), startedAt: optional(row.started_at, Number), stoppedAt: optional(row.stopped_at, Number), endedAt: optional(row.ended_at, Number),
     durationMs: optional(row.duration_ms, Number), reason: optional(row.reason, String), revision: Number(row.revision), updatedAt: Number(row.updated_at),
-    recorderBoot: optional(row.recorder_boot, String), tracks: JSON.parse(row.tracks), marks: JSON.parse(row.marks), objects: JSON.parse(row.objects), gaps: JSON.parse(row.gaps),
+    recorderBoot: optional(row.recorder_boot, String), tracks: JSON.parse(row.tracks), marks: JSON.parse(row.marks), objects: [...JSON.parse(row.objects), ...JSON.parse(row.speech_windows)], gaps: JSON.parse(row.gaps),
     task: optional(row.task_id, String), transcription: optional(row.transcription, String), deletedAt: optional(row.deleted_at, Number),
     originTimeZone: optional(row.origin_time_zone, String), drive: optional(row.drive, (text) => JSON.parse(text)),
   } as Record<string, unknown>;
@@ -77,7 +79,7 @@ export function recordingOf(row: RecordingRow): RecordingRecord {
 export const recordingColumns = "workspace_id, id, call_id, origin_type, origin_id, title, mode, state, started_by, started_by_name, operation_id, requested_at, started_at, stopped_at, ended_at, duration_ms, reason, revision, updated_at, recorder_boot, tracks, marks, objects, gaps, task_id, transcription, deleted_at, drive, origin_time_zone";
 export const recordingValues = (r: RecordingRecord) => [r.workspace, r.id, r.call, r.origin.type, r.origin.id, r.title ?? null, r.mode, r.state, r.startedBy.id, r.startedBy.name,
   r.operationId, r.requestedAt, r.startedAt ?? null, r.stoppedAt ?? null, r.endedAt ?? null, r.durationMs ?? null, r.reason ?? null, r.revision, r.updatedAt,
-  r.recorderBoot ?? null, JSON.stringify(r.tracks), JSON.stringify(r.marks), JSON.stringify(r.objects), JSON.stringify(r.gaps), r.task ?? null, r.transcription ?? null, r.deletedAt ?? null, r.drive ? JSON.stringify(r.drive) : null, r.originTimeZone ?? null];
+  r.recorderBoot ?? null, JSON.stringify(r.tracks), JSON.stringify(r.marks), JSON.stringify(r.objects.filter(o => !o.speech?.historical)), JSON.stringify(r.gaps), r.task ?? null, r.transcription ?? null, r.deletedAt ?? null, r.drive ? JSON.stringify(r.drive) : null, r.originTimeZone ?? null];
 /** The columns a change replaces: every one but the keys. */
 export const recordingUpdated = recordingColumns.split(", ").slice(2);
 export const inProgressSql = "state IN ('requested', 'starting', 'recording')";

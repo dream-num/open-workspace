@@ -30,7 +30,7 @@ export interface TrackRecord extends RecordingTrack {
 export interface StoredObject extends RecordingObject {
   key: string;
   /** Derived private input, timed from the start of the named original object. */
-  speech?: { startMs: number; original: string; index: number; count: number; sourceDurationMs: number };
+  speech?: { historical?: true; startMs: number; original: string; index: number; count: number; sourceDurationMs: number };
 }
 
 export interface RecordingRecord {
@@ -95,6 +95,8 @@ export interface RecordingRepository {
   add(recording: RecordingRecord, oncePerCall?: boolean): Promise<RecordingRecord>;
   /** Replaces a recording read at `expected`. Answers `false`, changing nothing, when it is not at that revision any more. */
   put(recording: RecordingRecord, expected: number): Promise<boolean>;
+  /** Compare and replace the private derived objects independently of regular recording writes and the public revision. */
+  publishSpeechWindows(workspace: string, id: string, revision: number, expected: StoredObject[], next: StoredObject[]): Promise<boolean>;
   /** The call's recording in progress, if it has one. */
   current(workspace: string, call: string): Promise<RecordingRecord | undefined>;
   /** The recordings of these calls that are not deleted, newest first. */
@@ -105,6 +107,8 @@ export interface RecordingRepository {
   endedBefore(workspace: string, before: number, limit: number): Promise<RecordingRecord[]>;
   /** The organizations with recordings that are not deleted, for the retention sweep. */
   workspaces(): Promise<string[]>;
+  /** Revalidate the source and delegation under the same write transaction that binds private windows. */
+  withSpeechChecks?<T>(change: (store: RecordingRepository) => Promise<T>): Promise<T>;
   /** Runs a change in one transaction, which the outbox and the task queue join: the change and its event commit together. */
   atomically<T>(change: (store: RecordingRepository) => Promise<T>): Promise<T>;
 }
@@ -130,7 +134,15 @@ export function memoryRecordings(): RecordingRepository {
       const row = rows.get(key(recording.workspace, recording.id));
       if (!row || row.revision !== expected) return false;
       if (inProgress.includes(recording.state) && all().some((other) => other !== row && other.workspace === recording.workspace && other.call === recording.call && inProgress.includes(other.state))) return false;
-      rows.set(key(recording.workspace, recording.id), structuredClone(recording));
+      const retained = recording.deletedAt === undefined ? row.objects.filter(o => o.speech?.historical) : [];
+      rows.set(key(recording.workspace, recording.id), structuredClone({ ...recording, objects: [...recording.objects.filter(o => !o.speech?.historical), ...retained] }));
+      return true;
+    },
+    async publishSpeechWindows(workspace, id, revision, expected, next) {
+      const row = rows.get(key(workspace, id));
+      if (!row || row.deletedAt !== undefined || row.revision !== revision ||
+          JSON.stringify(row.objects.filter(o => o.speech?.historical)) !== JSON.stringify(expected)) return false;
+      row.objects = [...row.objects.filter(o => !o.speech?.historical), ...structuredClone(next)];
       return true;
     },
     async current(workspace, call) { return copy(all().find((row) => row.workspace === workspace && row.call === call && inProgress.includes(row.state))); },

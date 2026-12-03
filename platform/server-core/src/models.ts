@@ -234,6 +234,8 @@ export interface TranscriptStream {
   partials?: boolean;
 }
 export interface SpeakInput {
+  /** Recheck permission to send this text after waiting for a provider. */
+  authorize?(): Promise<void>;
   /** A use of the kind `speech`, such as `copilot.speech`. */
   use: string;
   /** What to read aloud, as plain text: what the caller's permissions already let the person read. */

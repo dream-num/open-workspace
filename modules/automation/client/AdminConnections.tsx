@@ -192,6 +192,12 @@ function ConnectionForm({ connection, onClose, onDone }: { connection?: Connecti
   const [scope, setScope] = useState(connection?.proof.kind === "oauth" ? connection.proof.scope ?? "" : "");
   const [secret, setSecret] = useState("");
   const [operations, setOperations] = useState(operationLines(connection?.operations ?? []));
+  const [questionReads, setQuestionReads] = useState((connection?.operations ?? []).filter(op => op.secretaryRead).map(op => op.name));
+  const declaredOperations = readOperations(operations).map(op => {
+    const previous = connection?.operations.find(saved => saved.name === op.name && saved.method === op.method && saved.path === op.path);
+    return { ...(previous && { description: previous.description, writes: previous.writes }), ...op };
+  });
+  const availableReads = declaredOperations.filter(op => op.name && op.method === "GET" && !op.writes);
   const [everyone, setEveryone] = useState(connection?.users.everyone ?? false);
   const [people, setPeople] = useState<string[]>(connection?.users.people ?? []);
   const [groups, setGroups] = useState<string[]>(connection?.users.groups ?? []);
@@ -217,7 +223,7 @@ function ConnectionForm({ connection, onClose, onDone }: { connection?: Connecti
       proof: proof === "key" ? { kind: proof, ...(header.trim() ? { header: header.trim() } : {}) }
         : proof === "oauth" ? { kind: proof, tokenUrl: tokenUrl.trim(), clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) } : { kind: proof },
       ...(secret.trim() && proof !== "signed" ? { secret: secret.trim() } : {}),
-      operations: readOperations(operations),
+      operations: declaredOperations.map(op => ({ ...op, ...(op.method === "GET" && !op.writes && questionReads.includes(op.name) ? { secretaryRead: true } : {}) })),
       users: { everyone, people, groups },
       data: { kinds: words(kinds), private: own, region: region.trim() },
       approval: { firstUse, kinds: words(approvalKinds) },
@@ -257,6 +263,13 @@ function ConnectionForm({ connection, onClose, onDone }: { connection?: Connecti
     <label className="fl-conn-field">{t("flows.connections.operations")}
       <textarea rows={3} value={operations} placeholder={t("flows.connections.operationsExample")} onChange={(event) => setOperations(event.target.value)}/></label>
     <p className="fl-conn-hint">{t("flows.connections.operationsHint")}</p>
+    {availableReads.length > 0 && <fieldset className="fl-conn-group">
+      <legend>{t("flows.connections.questionReads")}</legend>
+      <p className="fl-conn-hint">{t("flows.connections.questionReadsHint")}</p>
+      {availableReads.map(op => <label key={op.name} className="fl-conn-check">
+        <input type="checkbox" checked={questionReads.includes(op.name)} onChange={() => setQuestionReads(toggle(questionReads, op.name))}/>{op.name}
+      </label>)}
+    </fieldset>}
 
     <fieldset className="fl-conn-group">
       <legend>{t("flows.connections.who")}</legend>

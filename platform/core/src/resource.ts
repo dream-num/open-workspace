@@ -20,6 +20,24 @@ export interface ExternalRecordReference {
   href?: string;
 }
 
+/** Keep outside record locations safe for display, including links stored in conversation history. */
+export function externalRecordLocator(value: unknown, webOnly = false): string | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value) && !webOnly) return String(value);
+  if (typeof value !== "string") return;
+  const raw = value.trim();
+  if (!raw || raw.length > 2048 || /[\u0000-\u001f\u007f]/.test(raw)) return;
+  const scheme = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+  if (!scheme) return webOnly ? undefined : raw;
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password || ["http:", "javascript:", "data:", "file:", "blob:", "vbscript:"].includes(url.protocol)) return;
+    if (webOnly && url.protocol !== "https:") return;
+    const sensitive = /^(access_token|id_token|refresh_token|token|api[-_]?key|sig(nature)?|x-amz-(credential|signature)|x-goog-(credential|signature))$/i;
+    if ([...url.searchParams.keys(), ...new URLSearchParams(url.hash.slice(1)).keys()].some(key => sensitive.test(key))) return;
+    return url.href.length <= 2048 ? url.href : undefined;
+  } catch { return; }
+}
+
 export const externalRecordSchema: JsonSchema = {
   type: "object", required: ["label"], additionalProperties: false,
   properties: {

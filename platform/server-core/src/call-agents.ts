@@ -42,6 +42,12 @@ export interface CallAgents {
    * waits for no worker. Leaving twice leaves once.
    */
   leave(workspace: string, call: string, delegation: string): Promise<void>;
+  /**
+   * The agent's place in a call by its delegation, or nothing once it left: its participant, what it does now and
+   * whether a host took over. What `meet.agent.get` answers beside the appointment, and what tells Meet that a hold or
+   * a resume changes anything.
+   */
+  get(workspace: string, call: string, delegation: string): Promise<CallAgentPlace | undefined>;
   /** Holds the agent or lets it go on (AGH-175): held, its voice is cleared from the calling process (`voice.clear` with `hold`) and the service plays nothing of it until resumed. */
   hold(workspace: string, call: string, delegation: string, held: boolean): Promise<void>;
   /**
@@ -70,6 +76,9 @@ export interface CallAgents {
    */
   captionsAfter(context: ExecutionContext, call: string, after?: number, limit?: number): Promise<{ captions: Caption[]; position: number }>;
 }
+
+/** An agent in a call, as RTC keeps it for its delegation. `state` is `held` while a host took over, whatever it was doing. */
+export interface CallAgentPlace { participant: ParticipantView; state: AgentState; held: boolean; blocked?: AgentBlock }
 
 /** How an utterance ended: played to its end, or cut by a person's voice, a hold or a stop, with how much was heard. */
 export interface Spoken { utterance: string; playedMs: number; interrupted?: "voice" | "held" | "stopped" | "replaced" }

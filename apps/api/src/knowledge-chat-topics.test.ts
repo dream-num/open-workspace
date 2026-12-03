@@ -109,6 +109,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared Ch
   await script(subject);
   await allow(true);
   await t.waitFor(async () => assert.equal((await search("Project"))[0]?.name, subject), { timeout: 20000 });
+  const next = "Jasperite revised";
+  await script(next);
+  await ok("chat.message.edit", { conversation: space.id, message: original.id, text: "Project Jasperite revised now uses Onyx." }, bob);
+  assert.notEqual((await app.capability("knowledge.entity.get", { id: project.id }, bob)).status, 200);
+  await t.waitFor(async () => assert.equal((await search("Project"))[0]?.name, next), { timeout: 20000 });
+  assert.deepEqual(await search("Topic"), [], "phrases removed by an edit do not survive its revision");
   await ok("chat.message.remove", { conversation: space.id, message: original.id }, bob);
   assert.deepEqual(await search("Topic"), []);
   await setting(false, 1);

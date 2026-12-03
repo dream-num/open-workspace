@@ -13,4 +13,5 @@ registerMessages("flows", { "en-US": () => import("./messages"), "zh-CN": () => 
 export const connectionsSettings: AppManifest = {
   id: "connections", service: "automation", name: "Connections", messages: "flows", color: "#1a73e8", icon: Link, account: () => true,
   Page: lazy(() => import("./Connections")),
+  connectionManager: lazy(() => import("./Connections").then(module => ({ default: module.ConnectionManager }))),
 };

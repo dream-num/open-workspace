@@ -4,7 +4,8 @@ import { chatMessageStarter } from "./chat-starter.ts";
 import { randomUUID } from "node:crypto";
 import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowCallFilter, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
-import { connectorEvents, PEOPLE_ADD_SERVERS, SIGNED_IN_ROUTE, CONNECTIONS_PAGE } from "@open-workspace/automation-contracts/connectors";
+import { connectorEvents, PEOPLE_ADD_SERVERS, SIGNED_IN_ROUTE } from "@open-workspace/automation-contracts/connectors";
+import { connectorLanding } from "./connector-return.ts";
 import { durableEvents } from "@open-workspace/automation-contracts/durable";
 import { tableEvents } from "@open-workspace/automation-contracts/tables";
 import { judgmentEvents } from "@open-workspace/automation-contracts/judgment";
@@ -378,7 +379,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         preHandler: context.allow("write"),
         schema: {
           summary: "Come back from signing in to an outside service", tags: ["automation"],
-          description: "Where an outside MCP server's sign-in sends its person back with a code, or an error, and the state the workspace gave. Finishes the connection as automation.connector.finish does and goes on to Settings › Connections.",
+          description: "Finishes automation.connector.finish for the signed-in person and returns to the originating workspace page.",
           querystring: { type: "object", properties: { state: { type: "string", maxLength: 200 }, code: { type: "string", maxLength: 4000 }, error: { type: "string", maxLength: 200 }, error_description: { type: "string", maxLength: 1000 } } },
         },
       }, async (request, reply) => {
@@ -390,10 +391,14 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
           const finished = await registry.execute("automation.connector.finish", { state: state ?? "", ...(code ? { code } : {}), ...(error ? { error } : {}), ...(errorDescription ? { errorDescription } : {}) }, asked) as { connection: { state: string }; returnTo?: string };
           if (finished.returnTo) returnTo = finished.returnTo;
           outcome = finished.connection.state;
-        } catch {
+        } catch (error) {
+          if (error instanceof WorkspaceError) {
+            const detail = error.toBody().detail;
+            if (detail && typeof detail === "object" && typeof detail.returnTo === "string") returnTo = detail.returnTo;
+          }
           outcome = "failed";
         }
-        return reply.redirect(`${returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/"}#${CONNECTIONS_PAGE}?signIn=${encodeURIComponent(outcome)}`, 303);
+        return reply.redirect(connectorLanding(returnTo, outcome), 303);
       });
       // A person who leaves a group or the organization stops being offered what was offered through it (AGF-024).
       events.subscribe({

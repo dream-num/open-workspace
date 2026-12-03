@@ -74,6 +74,8 @@ A run keeps, since migration 206, `run_time` on `copilot_runs` (G8): the frame i
 
 ## How it works
 
+For a source-selected turn, `selected-sources.ts` narrows the catalog and checks the current account authorization. It stores receipts for the actual reads, with their arguments and fingerprints, in the private run context. The serving path checks all receipts before exposing provider-derived content, including speech and session history. Source-limited turns are excluded from ordinary cross-turn context.
+
 - **Context.** The page sends an envelope with a prompt; the server takes who asks from the session, refuses an envelope of another organization, keeps each resource the person may read now with its name and the revision Drive has, drops the others with the reason, and keeps content references only to capabilities offered to the person's assistant. What Copilot sees is `content` (a provider described the selection), `file` (only which file) or `page` (only which app), said to the model and shown in the panel (SAT-04).
 - **A run.** One turn of a conversation, in this process. Its target is the first resource of the envelope, with the revision read; it stays while the person moves on (SAT-02). The instructions are the policy, the rules, the profile as preferences, then what is open as data. The provider gets the conversation's last 20 turns as text.
 - **The provider `pi`.** One pi `Agent` per run, made and dropped with it. Its `streamFn` calls `ModelService.generate` with `copilot.chat`, the transcript pi replays and the tools, streams the text back as pi's events and hands over the tool calls; no pi provider is registered. Calls run one after another; a run stops after `copilot.maxTurns` model calls and says so.

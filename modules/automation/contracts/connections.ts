@@ -28,6 +28,8 @@ export interface ConnectionOperation {
   writes: boolean;
   /** Explicit permission to offer this read-only GET for selected private secretary questions. */
   secretaryRead?: boolean;
+  /** Query fields required for a private question on this GET. */
+  queryParameters?: string[];
 }
 
 export type ConnectionProof =
@@ -144,6 +146,7 @@ const operation = shape({
   method: { enum: [...operationMethods] },
   path: { type: "string", pattern: "^/[^\\s?#]*$", maxLength: 512, description: "Under the connection's address, such as /orders." },
   description: { type: "string", maxLength: 500 },
+  queryParameters: { type: "array", maxItems: 24, uniqueItems: true, items: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" }, description: "Required query field names for an offered GET. When specified the secretary can send only these fields." },
   secretaryRead: { type: "boolean", description: "Offer this read-only GET as a source for a private secretary question, if connection rules allow it. Off by default." },
   writes: { type: "boolean", description: "Whether it changes something at the service. Left out: every method but GET does." },
 }, ["name", "method", "path"]);

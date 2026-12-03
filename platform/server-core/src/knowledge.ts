@@ -64,7 +64,7 @@ export interface PassageSources {
 }
 
 /** Selectable page text extracted locally by the installed PDF exchange provider. */
-export const PDF_PASSAGES = token<{ read(bytes: Uint8Array): Promise<{ passages: SourcePassage[]; pageCount: number }> }>("knowledge.pdf-passages", "read selectable passages from PDF bytes", "on-use");
+export const PDF_PASSAGES = token<{ read(bytes: Uint8Array): Promise<{ passages: SourcePassage[]; pageCount: number; ocrPages: number[]; redacted?: boolean }> }>("knowledge.pdf-passages", "read selectable passages from PDF bytes", "on-use");
 
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
 

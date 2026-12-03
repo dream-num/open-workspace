@@ -79,7 +79,7 @@ export interface StoredMessage {
   thread: string;
   /** A person's id, or the connector's id when the app posted this message. */
   sender: string;
-  app?: { name: string; organizationAgent?: true; personalFace?: AgentFace; platform?: "slack"; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
+  app?: { name: string; organizationAgent?: true; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
   /** Highest task state sequence projected from the provider. */
   stateSequence?: number;
   sentAt: number;
@@ -110,7 +110,7 @@ export interface UnreadCounts { conversation: string; unread: number; mentions: 
 export interface ThreadUnread { root: string; unread: number; mentions: number }
 
 /** Minimal receipt retained for a forwarded message. The message body stays at its provider. */
-export interface ForwardOrigin { platform?: "slack"; conversation: string; message: string; conversationName: string; authorName: string; sentAt: number }
+export interface ForwardOrigin { platform?: string; conversation: string; message: string; conversationName: string; authorName: string; sentAt: number }
 export interface ForwardDelivery {
   address: string; message?: string; task?: string; origin: ForwardOrigin;
 }

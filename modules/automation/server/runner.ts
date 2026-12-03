@@ -501,7 +501,7 @@ export function startRunner(options: RunnerOptions) {
             if (!await currentDeadline(registry, runContext(run), offset, { ...data, at: Date.parse(data.at) }))
               throw new Stop("failed", fail("forbidden", "The meeting was moved, cancelled or is no longer available to this flow."));
           }
-          if (trigger && (trigger.type === ownMentionReceived || chatStarter(definition)?.slackPair) &&
+          if (trigger && (trigger.type === ownMentionReceived || chatStarter(definition)?.channelPair) &&
               !await options.acceptsChat?.(runContext(run), definition, trigger))
             throw new Stop("failed", fail("forbidden", "This linked chat source is no longer available to the flow."));
           const [name, task] = entryOf(list[index]);

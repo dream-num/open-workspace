@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 import { SERVER } from "./support/workspace";
 
 /*
@@ -64,4 +65,25 @@ test("with calls turned off, Meet plans meetings and offers nothing that holds o
   await expect(page.getByRole("status").filter({ hasText: reason })).toHaveCount(0);
   await page.getByRole("button", { name: "New meeting" }).click();
   await expect(page.getByRole("menuitem", { name: "Start an instant meeting" })).toBeEnabled();
+});
+
+test("the deployment operator changes the call relay in Admin and restores the host settings", async ({ page }) => {
+  const server = await freshServer(CORE + ",rtc");
+  try {
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await page.getByRole("button", { name: "Open the workspace" }).click();
+    await expect.poll(async () => (await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.workspace?.id).toBe("default");
+    await page.goto(server.origin + "/#/admin/p/rtc.settings");
+    const form = page.getByRole("region", { name: "Call relays" });
+    const urls = form.getByLabel("STUN and TURN URLs, one per line");
+    await urls.fill("stun:127.0.0.1:9");
+    await form.getByLabel("Credential lifetime in seconds").fill("300");
+    await form.getByRole("button", { name: "Save and check relays" }).click();
+    await expect(form.getByRole("status")).toContainText("Relay settings saved");
+    await page.reload();
+    await expect(urls).toHaveValue("stun:127.0.0.1:9");
+    await form.getByRole("button", { name: "Use host settings" }).click();
+    await expect(form.getByText("This installation inherits its host settings.")).toBeVisible();
+  } finally { await server.stop(); }
 });

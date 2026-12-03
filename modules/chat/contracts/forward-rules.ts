@@ -51,7 +51,7 @@ export const forwardingRules = {
     output: object({ members: { type: "array", items: id }, next: id }, []) },
   list: { id: "chat.forwardrule.list", input: object({ conversation: id, rule: { ...id, description: "Return only this rule if it belongs to the conversation." }, incomingOnly: { type: "boolean", description: "Return active private-channel pairings only." }, ...pagination }, ["conversation"]), output: page },
   adminList: { id: "chat.forwardrule.supervise", input: object(pagination, []), output: page },
-  create: { id: "chat.forwardrule.create", input: object({ conversation: id, recipient, receivePrivateText: { type: "boolean", description: "Opt a named private Slack channel into incoming original text for this space." }, operation: { type: "string", minLength: 8, maxLength: 64,
+  create: { id: "chat.forwardrule.create", input: object({ conversation: id, recipient, receivePrivateText: { type: "boolean", description: "Opt a named private external conversation into incoming original text for this space." }, operation: { type: "string", minLength: 8, maxLength: 64,
     description: "Caller-generated operation ID. Retrying the same selection returns the original rule, including after a pause." } }, ["conversation", "recipient", "operation"]), output: view },
   customize: { id: "chat.forwardrule.customize", input: change, output: object({ flow: id, needsActivation: { type: "boolean", description: "The original rule stays in charge until its manager activates the staged Flow in their session." } }, ["flow"]) },
   pause: { id: "chat.forwardrule.pause", input: change, output: view },

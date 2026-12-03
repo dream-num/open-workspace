@@ -61,12 +61,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
   const occupied = "Keep this synthetic writer slot busy.";
   const withdrawn = "This queued goal must never reach the provider.";
   const inFlight = "Lodestar deadline while the file is shared?";
+  let messageWait = "";
   let reading = false;
   let finishReading!: () => void;
   let heldAnswer = Promise.resolve();
   const model = await startModelStub({ async onChat(prompt: string) {
     if (prompt.includes(occupied)) { occupyingSlot = true; await hold; }
-    if (prompt.includes(inFlight)) { reading = true; await heldAnswer; }
+    if (prompt.includes(inFlight) || messageWait && prompt.includes(messageWait)) { reading = true; await heldAnswer; }
   } });
   t.after(() => model.close());
   await site.database.accounts.addAdministrator("ada@example.com", Date.now());
@@ -206,6 +207,85 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
         assert.ok(!(await phrases()).includes(queuedQuestion), "the queued question was refused before sending passages");
       } else await ok("drive.access.grant", { id: shared, subject, role: "viewer" });
     }
+  });
+  await t.test("the space manager can share cited messages within the current audience's common history", async () => {
+    const word = "Micaquartz";
+    const question = { conversation: room.id, address: agent.id, question: word };
+    const member = await site.person("eli", "member");
+    const started = await ok("chat.message.send", { conversation: room.id, text: "Review milestones" });
+    const message = await ok("chat.message.send", { conversation: room.id, thread: started.id, text: word + " ships Tuesday." });
+    const dm = await ok("chat.conversation.create", { kind: "direct", people: ["carol"] });
+    const secret = await ok("chat.message.send", { conversation: dm.id, text: word + " private DM is crimson." });
+    await ok("chat.message.send", { conversation: other.id, text: word + " other team is amber." });
+    const waitForText = async (id: string, text: string) => {
+      const end = Date.now() + 10_000;
+      while (!(await ok("knowledge.search", { query: word, module: "chat" }, colleague)).passages.some((p: KnowledgeAnswer["sources"][number]) => p.resource.id === id && p.text === text)) {
+        assert.ok(Date.now() < end, "the worker should index the current message revision"); await wait(40);
+      }
+    };
+    await waitForText(message.id, message.text);
+    await waitForText(secret.id, secret.text);
+    const opt = (agentMessageAnswers: boolean) => ({ conversation: room.id, settings: { agentMessageAnswers } });
+    const empty = { found: false, sources: [] };
+    const ask = (who = colleague) => ok("chat.agent.ask", question, who);
+    assert.deepEqual(await ask(), empty);
+    assert.equal((await site.capability("chat.conversation.update", opt(true), colleague)).status, 403);
+    await ok("chat.conversation.update", opt(true));
+    async function reply() {
+      const request = await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ found: true, answer: "The cited message.", used: [1] }) }] }) });
+      assert.equal(request.status, 200);
+    }
+    await reply();
+    const tool = (await site.mcp("tools/call", { name: "chat_agent_ask", arguments: question }, colleague)).body.result;
+    assert.notEqual(tool.isError, true);
+    const cited: KnowledgeAnswer = JSON.parse(tool.content[0].text);
+    assert.deepEqual(cited.sources.map(p => [p.resource.id, p.anchor, p.text]), [[message.id, { kind: "message", conversation: room.id, thread: started.id }, message.text]]);
+    assert.equal((await ok("chat.message.get", { conversation: room.id, message: message.id }, colleague)).text, cited.sources[0].text);
+    const prompts = JSON.stringify(await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json());
+    for (const hidden of [secret.text, word + " other team is amber."]) assert.ok(!prompts.includes(hidden), hidden);
+    assert.notEqual((await site.capability("chat.message.list", { conversation: room.id }, service)).status, 200);
+    assert.notEqual((await site.capability("chat.agent.ask", { ...question, conversation: dm.id }, colleague)).status, 200);
+    assert.notEqual((await site.capability("chat.agent.ask", question, member)).status, 200);
+
+    const whileAnswering = async (change: () => Promise<unknown>) => {
+      reading = false;
+      await reply();
+      messageWait = word + " during update";
+      heldAnswer = new Promise(resolve => { finishReading = resolve; });
+      const pending = site.capability("chat.agent.ask", { ...question, question: messageWait }, colleague);
+      try {
+        const end = Date.now() + 10_000;
+        while (!reading && Date.now() < end) await wait(20);
+        assert.ok(reading, "the selected message should have reached the provider");
+        await change();
+      } finally { finishReading(); messageWait = ""; }
+      assert.notEqual((await pending).status, 200, "a stale reply must not reach the employee");
+    };
+    await whileAnswering(() => ok("chat.member.add", { conversation: room.id, people: ["eli"], history: { mode: "none" } }));
+    assert.deepEqual(await ask(), empty, "a new member cannot expose earlier history through someone else's question");
+    assert.deepEqual(await ask(member), empty);
+    await ok("chat.member.remove", { conversation: room.id, user: "eli" });
+    await whileAnswering(() => ok("chat.conversation.update", opt(false)));
+    assert.deepEqual(await ask(), empty);
+    await ok("chat.conversation.update", opt(true));
+    const updated = word + " ships Wednesday.";
+    await whileAnswering(() => ok("chat.message.edit", { conversation: room.id, message: message.id, text: updated }));
+    await waitForText(message.id, updated);
+    await reply();
+    const latest: KnowledgeAnswer = await ask();
+    assert.equal(latest.sources[0].text, updated);
+    assert.notEqual(latest.sources[0].revision, cited.sources[0].revision);
+    await whileAnswering(() => ok("chat.message.remove", { conversation: room.id, message: message.id }));
+    assert.deepEqual(await ask(), empty);
+    assert.notEqual((await site.capability("knowledge.passage.get", { id: cited.sources[0].id }, colleague)).status, 200);
+    // A personal assistant uses the employee's own authorized Knowledge capability. Only participants get this DM.
+    const personal = { question: "crimson", module: "chat" };
+    await reply();
+    const privateAnswer: KnowledgeAnswer = await ok("knowledge.answer", personal, colleague);
+    assert.deepEqual(privateAnswer.sources.map(p => [p.resource.id, p.anchor]), [[secret.id, { kind: "message", conversation: dm.id }]]);
+    assert.deepEqual(await ok("knowledge.answer", personal, reviewer), empty);
+    await ok("chat.conversation.update", opt(false));
   });
   const goal = "Please summarize the private project brief in Drive.";
   const draft = "I can only read your addressed message. Please paste the information you want summarized.";

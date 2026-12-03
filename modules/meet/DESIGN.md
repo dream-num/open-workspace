@@ -53,6 +53,9 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Interface
 
+The recording reader maps each delivered object's local clock onto verified meeting intervals. A joined recording counts only the media that filled it. A retained original segment starts at its own meeting offset. Unknown and excluded intervals have no transcript cursor. Video can cover multiple simultaneous microphones. Each microphone follows its own source track and capture epoch. A minutes timestamp resolves its exact revision and microphone independently of the currently selected video.
+
+
 Follows Google Meet: the lobby before joining, the grid of people, the bar of controls at the bottom, the side panel for people and chat.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).

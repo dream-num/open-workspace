@@ -6,8 +6,8 @@ import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { TranscriptSegment } from "@open-workspace/core/call-artifacts";
 
-export function TranscriptPassage({ transcript, revision, segment, writable, refresh }: {
-  transcript: string; revision: number; segment: TranscriptSegment; writable: boolean; refresh(): void;
+export function TranscriptPassage({ transcript, revision, segment, writable, refresh, seek }: {
+  transcript: string; revision: number; segment: TranscriptSegment; writable: boolean; refresh(): void; seek?: () => void;
 }) {
   const t = useT(), [editing, edit] = useState(false);
   const [text, setText] = useState(segment.text), [speaker, setSpeaker] = useState(segment.speaker.confirmedUserId);
@@ -31,7 +31,8 @@ export function TranscriptPassage({ transcript, revision, segment, writable, ref
     <button type="button" disabled={pending} onClick={() => edit(false)}>{t("meet.minutes.cancel")}</button>
   </div>;
   return <>
-    {segment.text && <p lang={segment.language}>{segment.text}</p>}
+    {segment.text && (seek ? <button type="button" className="mr-passage-words" lang={segment.language} onClick={seek}>{segment.text}</button>
+      : <p lang={segment.language}>{segment.text}</p>)}
     {segment.evidence && <div>
       {segment.evidence.marks?.map(mark => <p key={mark}>{t(`meet.transcript.mark.${mark}`)}</p>)}
       {segment.evidence.whisper ? <details>

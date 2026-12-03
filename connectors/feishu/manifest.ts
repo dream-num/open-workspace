@@ -10,7 +10,7 @@ export const feishuEvents = ["im.message.receive_v1"] as const;
  * Feishu's developer console takes no file for a whole app, so this is what an administrator enters there, in the
  * console's own order, and under which name the console shows each credential the installation asks for (AGP-091).
  */
-export function feishuManifest(platform: FeishuPlatform, { appName, requestUrl }: PlatformManifestOptions) {
+export function feishuManifest(platform: FeishuPlatform, { appName, requestUrl, privateChannelMessages }: PlatformManifestOptions) {
   // The address is known once the App ID is entered. Until then the rest of the configuration still applies.
   const url = requestUrl === undefined ? undefined : URL.parse(requestUrl);
   if (requestUrl !== undefined && (!url || url.protocol !== "https:" || url.username || url.password || url.hash)) {
@@ -23,9 +23,9 @@ export function feishuManifest(platform: FeishuPlatform, { appName, requestUrl }
       delivery: "request_url", ...(requestUrl === undefined ? {} : { request_url: requestUrl }),
       // Without an Encrypt Key Feishu signs nothing, and an unsigned delivery is refused.
       encrypt_key: "required",
-      subscribe: feishuEvents.map(event => ({ event, as: "tenant" })),
+      subscribe: [...feishuEvents, ...(privateChannelMessages ? ["im.message.recalled_v1"] : [])].map(event => ({ event, as: "tenant" })),
     },
-    scopes: { tenant: [...feishuScopes] },
+    scopes: { tenant: [...feishuScopes, ...(privateChannelMessages ? ["im:message.group_msg", "im:message:readonly"] : [])] },
     release: "required",
     credentials: { appId: "App ID", appSecret: "App Secret", verificationToken: "Verification Token", encryptKey: "Encrypt Key" },
   };

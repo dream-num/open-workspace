@@ -86,6 +86,11 @@ export interface AuditRecord {
     refusal?: { resolution?: string; request?: string };
     /** For an act that ran once a request let it: the confirmation, or the plan of an administrator's own agent, that approved it. */
     confirmedBy?: string;
+    /**
+     * For an act of an agent appointed to a place (AX1): the delegation the call was ruled by, in the run its place
+     * started. It is the grant id of such an act (AGP-044): My agents and the audit name the same appointment.
+     */
+    appointment?: string;
     /** For a call answered with a task to follow: that task. */
     queued?: string;
     /** For an undo: the operation it undid. */
@@ -200,7 +205,7 @@ export function memoryAudit(): AuditRepository {
         && (!kind || record.capability.startsWith(kind)) && (!resource || record.operation?.resource?.id === resource)
         && (from === undefined || record.at >= from) && (to === undefined || record.at < to)
         && (!task || (record.task ?? activityTaskOf(record)) === task) && (!operation || record.operationId === operation)
-        && (!grant || record.delegation?.grant === grant)
+        && (!grant || (record.delegation?.grant ?? record.operation?.appointment) === grant)
         && (agent === undefined || (agent === true ? auditAgentOf(record) !== undefined : auditAgentOf(record) === agent)));
       const end = before === undefined ? mine.length : mine.findIndex((record) => record.id === before);
       return mine.slice(0, end < 0 ? mine.length : end).reverse().slice(0, limit).map((record) => structuredClone(record));

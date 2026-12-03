@@ -469,8 +469,21 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         const privateBytes = message(marker, sender);
         const workerDirectory = join(directory, "native-worker-" + engine), token = randomUUID();
         const native = restartWorker ? await startImportProcess({ directory: workerDirectory, token, binary, port: await unusedPort() }) : undefined;
+        const importTokens = new Map<string, string>();
         async function embeddedWorker() {
-          const worker = await createImportWorker({ directory: workerDirectory, token, binary });
+          const worker = await createImportWorker({ directory: workerDirectory, token, binary, copy: async options => {
+            if (!["imap.gmail.com", "outlook.office365.com"].includes(options.source.server.host)) return copyMailbox(options);
+            // Only an explicitly enrolled fixture address may exercise a slow cloud transfer. No provider hostname is opened.
+            assert.ok(options.source.user.endsWith("@renewal.example.test") && options.source.token);
+            const previous = importTokens.get(options.source.user);
+            if (!previous) {
+              importTokens.set(options.source.user, options.source.token);
+              await once(options.signal!, "abort");
+            } else {
+              assert.notEqual(options.source.token, previous, "the resumed native attempt received a fresh scoped access token");
+            }
+            return { read: {}, written: {} };
+          } });
           worker.server.listen(0, "127.0.0.1");
           await once(worker.server, "listening");
           sub.after(() => worker.close());

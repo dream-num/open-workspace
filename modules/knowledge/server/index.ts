@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
-  indexingTargetProperties, knowledgeAnswerUse, knowledgeBackendCapabilities, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities, searchBackendSettings as backendKeys,
+  indexingTargetProperties, knowledgeAnswerUse, knowledgeBackendCapabilities, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities, ontologySuggestionSetting, searchBackendSettings as backendKeys,
   type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -60,6 +60,8 @@ export const knowledge: ServerModule = {
         description: "Optional user for HTTP Basic authentication. Leave empty to use a bearer credential or the connection's network identity." },
       { key: backendKeys.password, version: 1, type: "secret", retainResetVersion: true, scopes: ["organization"], effect: "live", label: "OpenSearch credential",
         description: "An optional secret set by the deployment administrator for this cluster. Clear it before changing the URL." },
+      { key: ontologySuggestionSetting, version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
+        label: "Suggest recurring topics as types", description: "Offer editable ontology drafts for topics found in at least three distinct shared messages the reviewing administrator can read." },
       { key: "knowledge.expertise", version: 1, type: "boolean", retainResetVersion: true, default: false, scopes: ["organization"], effect: "live",
         label: "Find colleagues by their contributions", description: "Suggest colleagues using cited sources the person asking may read. Employees can hide or restore their own contributions." },
       { key: "knowledge.extractChatTopics", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
@@ -120,7 +122,8 @@ export const knowledge: ServerModule = {
       return workspace === context.workspace && ids.includes(context.actor.id) && await ownProfile(context) ? new Map([[context.actor.id, { owner: context.actor.id, parents: [] }]]) : new Map();
     } });
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
-    const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES));
+    const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
+      await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true);
     const answers = knowledgeAnswers(index, services.find(MODELS));
     services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal, persona) {
       const available = await answers.available(service);

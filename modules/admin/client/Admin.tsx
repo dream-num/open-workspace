@@ -16,7 +16,7 @@ import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/ico
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
 import { SetupList } from "./setup-list";
 import OntologyMappings from "./ontology-mappings";
-import { searchBackendSettings } from "@open-workspace/core/knowledge";
+import { ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
 import Indexing from "./indexing";
 import Ontology from "./ontology";
 import SearchBackend from "./search-backend";
@@ -377,7 +377,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
       {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <div key={principal.workspace.id}>
         <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/><Ontology revision={ontologyRevision}/>
-        <OntologyMappings workspace={principal.workspace.id} onPublished={setOntologyRevision}/>
+        <OntologyMappings workspace={principal.workspace.id} onPublished={setOntologyRevision} suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}/>
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}

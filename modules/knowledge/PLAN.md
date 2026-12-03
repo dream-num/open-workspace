@@ -12,6 +12,8 @@ KG1 is done by its scenarios. Three sources offer passages through the port in t
 | KAT-09 | `apps/api/src/knowledge.test.ts` for documents and the same test for messages: Chinese and Japanese are found by their own words |
 | KAT-10 | `apps/api/src/knowledge-embeddings.test.ts`: synthetic private and external connections for indexing, query vectors, retries, fallback and live policy changes, through the real provider registry and the W14 queues |
 
+`apps/api/src/knowledge-topic-suggestions.test.ts` and `tests/knowledge-chat-topics.spec.ts` cover KNO-012. Three distinct readable Chat messages make a recurring topic eligible for an editable type draft. Tests exercise restricted sources, withdrawal, explicit publication and the published type’s exact topic filter.
+
 Admin covers whole sources, Drive folders and shared drives, and Chat's spaces. Disabling a scope atomically deletes its passages and vectors. Enabling it again queues an authorized backfill.
 
 Chat keeps no message text in the workspace database; the index does, for the messages it holds, where this module is installed and Chat's indexing is on. A message that is removed, by its author, a manager, an administrator or retention, leaves the index with the event that says so, and a deleted space takes its messages with it.

@@ -43,6 +43,7 @@ const serviceAccounts = new Map(); // client email -> public key (PEM)
 const delegates = new Map([["boss@gmail.test", new Map([["ada@gmail.test", "accepted"]])], ["ceo@gmail.test", new Map([["ada@gmail.test", "pending"]])]]);
 const codes = new Map(); // code -> { provider, address, challenge, redirect }
 const tokens = new Map(); // access token -> { provider, address }
+let importLifetime = 3600;
 const refreshes = new Map(); // refresh token -> { provider, address }
 const revoked = new Set(); // "provider address"
 
@@ -167,18 +168,20 @@ const readBody = (request) => new Promise((resolve) => { const chunks = []; requ
 function caller(request, provider) {
   const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1];
   const found = token && tokens.get(token);
-  return found && found.provider === provider && !revoked.has(`${provider} ${found.address}`) ? found.address : undefined;
+  return found && !found.importScope && found.provider === provider && !revoked.has(`${provider} ${found.address}`) ? found.address : undefined;
 }
 /** Whether a bearer token is a service account's, for Gmail's delegates. */
 const byService = (request) => Boolean(tokens.get(/^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1])?.service);
 /** Whether a token is valid for an IMAP or SMTP user. */
-const imapToken = (token, user) => { const found = tokens.get(token); return Boolean(found && found.provider === "imap" && found.address === user.toLowerCase() && !revoked.has(`imap ${found.address}`)); };
+const imapToken = (token, user) => { const found = tokens.get(token); return Boolean(found && (found.provider === "imap" || found.importScope) && found.address === user.toLowerCase() && !revoked.has(`${found.provider} ${found.address}`)); };
 function authorize(provider, url, response) {
   if (url.searchParams.get("client_id") !== CLIENT_ID) return json(response, 400, { error: "invalid_client" });
   const code = randomBytes(16).toString("hex");
-  const address = next[provider];
+  const scope = url.searchParams.get("scope") ?? "";
+  const importScope = ["https://mail.google.com/", "offline_access https://outlook.office.com/IMAP.AccessAsUser.All"].includes(scope) ? scope : undefined;
+  const address = (importScope && url.searchParams.get("login_hint")) || next[provider];
   revoked.delete(`${provider} ${address}`);
-  codes.set(code, { provider, address, challenge: url.searchParams.get("code_challenge"), redirect: url.searchParams.get("redirect_uri") });
+  codes.set(code, { provider, address, importScope, challenge: url.searchParams.get("code_challenge"), redirect: url.searchParams.get("redirect_uri") });
   const back = new URL(url.searchParams.get("redirect_uri"));
   back.searchParams.set("code", code);
   back.searchParams.set("state", url.searchParams.get("state") ?? "");
@@ -206,23 +209,24 @@ async function token(provider, request, response) {
   const form = new URLSearchParams(await readBody(request));
   if (provider === "gmail" && form.get("grant_type") === "urn:ietf:params:oauth:grant-type:jwt-bearer") return serviceGrant(form, response);
   if (form.get("client_id") !== CLIENT_ID || form.get("client_secret") !== CLIENT_SECRET) return json(response, 401, { error: "invalid_client" });
-  let address;
+  let address, importScope;
   if (form.get("grant_type") === "authorization_code") {
     const code = codes.get(form.get("code"));
     codes.delete(form.get("code"));
     const verified = code && createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") === code.challenge && code.redirect === form.get("redirect_uri");
     if (!verified || code.provider !== provider) return json(response, 400, { error: "invalid_grant" });
-    address = code.address;
+    address = code.address; importScope = code.importScope;
   } else if (form.get("grant_type") === "refresh_token") {
     const found = refreshes.get(form.get("refresh_token"));
     if (!found || found.provider !== provider || revoked.has(`${provider} ${found.address}`)) return json(response, 400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
-    address = found.address;
+    address = found.address; importScope = found.importScope;
   } else return json(response, 400, { error: "unsupported_grant_type" });
+  if (importScope && provider === "microsoft" && form.get("scope") !== importScope) return json(response, 400, { error: "invalid_scope" });
   const access = randomBytes(16).toString("hex");
   const refresh = randomBytes(16).toString("hex");
-  tokens.set(access, { provider, address });
-  refreshes.set(refresh, { provider, address });
-  json(response, 200, { access_token: access, refresh_token: refresh, expires_in: 3600, token_type: "Bearer" });
+  tokens.set(access, { provider, address, importScope });
+  refreshes.set(refresh, { provider, address, importScope });
+  json(response, 200, { access_token: access, refresh_token: refresh, expires_in: importScope ? importLifetime : 3600, token_type: "Bearer", ...(importScope && { scope: importScope }) });
 }
 
 async function gmailApi(request, response, path, url, user) {
@@ -466,6 +470,7 @@ const http = createServer(async (request, response) => {
     if (path.startsWith("/v1.0/")) return await graphApi(request, response, path, url);
     if (path === "/control/imap-idle" && request.method === "POST") { const body = JSON.parse(await readBody(request)); idleEnabled = body.enabled; return json(response, 200, { listening: idleClients.size }); }
     if (path === "/control/next" && request.method === "POST") { const body = JSON.parse(await readBody(request)); next[body.provider] = body.address; return json(response, 200, next); }
+    if (path === "/control/import-lifetime" && request.method === "POST") { importLifetime = Number(JSON.parse(await readBody(request)).seconds); return json(response, 200, { seconds: importLifetime }); }
     if (path === "/control/revoke" && request.method === "POST") { const body = JSON.parse(await readBody(request)); revoked.add(`${body.provider} ${body.address}`); return json(response, 200, { revoked: true }); }
     if (path === "/control/deliver" && request.method === "POST") {
       const body = JSON.parse(await readBody(request));

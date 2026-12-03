@@ -183,10 +183,9 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         }
         if (input.state === "off") row.state = "off";
         else if (input.state === "on" || row.state !== "off") row.state = enabledState(row, connector);
-        const at = now();
+        row.updatedAt = Math.max(now(), row.updatedAt + 1, (row.privateChannelSince ?? 0) + 1);
         if (!row.privateChannelMessages) row.privateChannelSince = undefined;
-        else if (row.privateChannelSince === undefined || row.state !== priorState || sending) row.privateChannelSince = at;
-        row.updatedAt = Math.max(at, row.updatedAt + 1);
+        else if (row.privateChannelSince === undefined || row.state !== priorState || sending) row.privateChannelSince = row.updatedAt;
         await store.update(row);
         await changed(as, row, "updated");
         if (retry && sendable(connector, row)) await sender.retryIdentification(as, { id: row.id, sending: sendingMark(connector, row) }, retry);

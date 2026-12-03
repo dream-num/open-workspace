@@ -1,6 +1,7 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { PlatformDelivery, PlatformFailure, PlatformMention, PlatformRequest } from "@open-workspace/core/chat-platform";
+import type { ChannelWriteProof } from "@open-workspace/core/chat-platform-targets";
 import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -51,6 +52,7 @@ export interface ReceiverReach {
   transport?: GuardedOutsideTransport;
   member?: MemberCheck;
   inbox?(): ChatPrivateInbox | undefined;
+  writeProof?(row: StoredInstallation, proof: ChannelWriteProof): Promise<void>;
 }
 
 /**
@@ -67,7 +69,7 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
   const { platforms, repository, events, secrets, now } = chat;
   // A platform that signs with keys it publishes (Teams) is checked against those keys, read outside any transaction.
   const published = reach.transport && publishedKeys(reach.transport, now);
-  type Taken = Receipt & { refused?: true; check?: PlatformMention };
+  type Taken = Receipt & { refused?: true; check?: PlatformMention; writeProof?: ChannelWriteProof };
 
   const taken = (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
     alongside: ((store: ChatPlatformRepository) => Promise<void>) | undefined, keys: string | undefined, membership?: boolean): Promise<Taken> =>
@@ -115,13 +117,16 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       if (pinned && row.verifiedAt !== undefined) await store.update(row);
       const context = { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: via.channel, requestId: via.requestId };
       if (row.verifiedAt === undefined) {
-        row.verifiedAt = row.updatedAt = at;
+        row.verifiedAt = at;
+        row.updatedAt = Math.max(at, row.updatedAt + 1);
         await store.update(row);
         await events.publish(context, chatPlatformEvents.changed.type, { id: row.id, platform, installation, change: "updated" }, { subject: row.id });
       }
       if (event.kind === "challenge") return { status: 200, body: { challenge: event.challenge } };
       if (row.state === "pending") return { status: 200 };
       if (!deliveryId) return { status: 400 };
+      const proof = row.privateChannelMessages && row.botUserId && registered.conversations?.pairedText?.binding?.activity(delivery, row.botUserId);
+      if (proof) return { status: 200, row, writeProof: proof };
       if (await store.delivery(row.id, deliveryId)) {
         await alongside?.(store);
         return { status: 200 };
@@ -205,6 +210,10 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
     if (signed && keys !== undefined && received && result.refused && (!signer.keyKnown || !signer.keyKnown(received, keys))) {
       const fresher = await published?.refreshed(signer);
       if (fresher !== undefined && fresher !== keys) result = await take(platform, installation, received, via, alongside, keys = fresher);
+    }
+    if (result.writeProof && result.row) {
+      await reach.writeProof?.(result.row, result.writeProof);
+      return { status: 200 };
     }
     if (result.check && result.row) {
       let answer: boolean | PlatformFailure;

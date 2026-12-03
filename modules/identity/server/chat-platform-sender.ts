@@ -186,7 +186,8 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     const as = system(from);
     row.state = "off";
     row.reason = "revoked";
-    row.revokedAt = row.updatedAt = now();
+    row.revokedAt = now();
+    row.updatedAt = Math.max(row.revokedAt, row.updatedAt + 1);
     await store.update(row);
     await changed(row, as);
     await audit.add({ id: randomUUID(), workspace: row.workspace, at: row.updatedAt, actor: as.actor, channel: as.channel,
@@ -265,7 +266,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
         if (!("botUserId" in result)) throw new WorkspaceError("invalid_input", "The platform could not identify a bot for this token.");
         current.botUserId = result.botUserId;
         if (current.state !== "off") current.state = enabledState(current, connector(current));
-        current.updatedAt = now();
+        current.updatedAt = Math.max(now(), current.updatedAt + 1);
         await store.update(current);
         await changed(current, context);
       });

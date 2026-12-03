@@ -53,6 +53,8 @@ The administrator makes the webhook on the platform, signed in as someone who ma
 - **Discord**: the channel's **Edit Channel › Integrations › Webhooks › New Webhook › Copy Webhook URL**.
 - **Feishu or Lark**: the group's **Settings › Bots › Add Bot › Custom Bot**; copy the webhook address, and under security tick **Signature verification** and copy its secret.
 
+For a configured private Teams target, manage Bot sending separately with `capability:identity.platform.target.paired.write`. Begin the challenge, mention the installed bot in a new top-level post in that channel and include the displayed command. Checking verifies the live original and sends one neutral test. An ambiguous test offers a receipt check. Disable the route to withdraw sending. Each OWS space manager separately authorizes outgoing text when creating their pairing.
+
 Where a target shows **Private space event source**, use the read-only **Check read access** (`capability:identity.platform.target.source.check`). The administrator approves the permissions shown on that target. Only a separately paired space receives events.
 
 ## Verify

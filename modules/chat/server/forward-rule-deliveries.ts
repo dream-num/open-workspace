@@ -123,7 +123,7 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       if (!await verified(context, target, review) || !(await admission(row)).actor)
         throw new WorkspaceError("forbidden", "The paired channel no longer permits delivery.");
     });
-    if (address?.installation !== row.incoming.installation || address.conversation !== row.incoming.conversation ||
+    if (address?.installation !== row.incoming.installation || address.conversation !== row.incoming.conversation || (row.incoming.writeGrant && row.incoming.writeGrant !== address.writeGrant) ||
         !await allowsThreadParent(row, message)) return;
     return { text: entry.shown.text, pair: { ...row.incoming, ...(message.thread && { root: message.thread }) } };
   }

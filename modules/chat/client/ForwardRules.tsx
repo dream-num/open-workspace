@@ -89,7 +89,7 @@ function RuleRows({ rows, manager, admin, reload }: { rows: ForwardRuleView[]; m
     finally { setBusy(false); reload(); }
   }
   return <>{rows.length > 0 && <ul className="ch-members">{rows.map(entry => <li key={entry.rule.id}>
-    <div><strong>{t(entry.rule.direction === "incoming" ? "chat.rules.incomingDirection" : "chat.rules.direction", { source: entry.sourceName, target: entry.destinations.map(dest => dest.name).join(", ") })}</strong>
+    <div><strong>{t(entry.rule.direction === "incoming" ? "chat.rules.incomingDirection" : entry.rule.direction === "two-way" ? "chat.rules.pairedDirection" : "chat.rules.direction", { source: entry.sourceName, target: entry.destinations.map(dest => dest.name).join(", ") })}</strong>
       <p>{t(`chat.rules.state.${entry.rule.state}`)}{entry.rule.stopped && ` · ${t(`chat.rules.why.${entry.rule.stopped.why}`)}`}</p>
       {entry.rule.direction !== "incoming" && entry.destinations.map(dest => !admin && dest.recipient.kind === "target"
         ? <PlatformMembers key={entry.version + ":" + dest.recipient.id} entry={entry} target={dest.recipient.id} name={dest.name}/>
@@ -114,17 +114,19 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
   const [people, setPeople] = useState<string[]>();
   const [selection, choose] = useState<{ person: Recipient; operation: string }>();
   const [incoming, setIncoming] = useState(false);
+  const [sendBoth, setSendBoth] = useState(false);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [examples, setExamples] = useState<ChatMessage[]>([]);
   const [message, selectMessage] = useState("");
   const [example, setExample] = useState(() => t("chat.rules.exampleText"));
   const [review, setReview] = useState<{ key: string; value: ForwardPreview }>();
-  const reviewKey = JSON.stringify([room.id, selection?.operation, message, example]);
+  const reviewKey = JSON.stringify([room.id, selection?.operation, message, example, sendBoth]);
   const shown = review?.key === reviewKey ? review.value.destinations[0] : undefined;
   const running = useRef(false);
   const manager = room.role === "manager";
-  const incomingOnly = selection?.person.target?.can.post === false;
+  const pairedTarget = selection?.person.target?.pairedWritesOnly;
+  const incomingOnly = selection?.person.target?.can.post === false || Boolean(pairedTarget && !sendBoth);
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -154,7 +156,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
     const person = selection?.person;
     if (running.current || !selection || !person?.id || person.kind === "me" || (incomingOnly ? !incoming : !shown || shown.refusal)) return;
     running.current = true; setBusy(true); setProblem("");
-    try { await callCapability(forwardingRules.create.id, { conversation: room.id, recipient: { kind: person.kind, id: person.id }, operation: selection.operation, ...(incoming && { receivePrivateText: true }) }); choose(undefined); reload(); }
+    try { await callCapability(forwardingRules.create.id, { conversation: room.id, recipient: { kind: person.kind, id: person.id }, operation: selection.operation, ...(incoming && { receivePrivateText: true }), ...(pairedTarget && sendBoth && { sendPairedText: true }) }); choose(undefined); reload(); }
     catch (failure) { setProblem(errorText(failure)); }
     finally { running.current = false; setBusy(false); }
   }
@@ -169,10 +171,11 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
       <p>{t("chat.rules.sourceMembers", { source: room.name, people: people?.join(", ") || t("chat.rules.unknown") })}</p>
       <RuleRows rows={rows} manager={manager} reload={reload}/>
       {manager && <><RecipientPicker label={t("chat.rules.target")} placeholder={t("chat.rules.target")} purpose="rule" from={room.id} disabled={busy} chosen={selection ? [selection.person] : []}
-        onPick={person => { setIncoming(false); choose({ person, operation: messageId() }); }} onRemove={() => { setIncoming(false); choose(undefined); }}/>
+        onPick={person => { setSendBoth(false); setIncoming(false); choose({ person, operation: messageId() }); }} onRemove={() => { setIncoming(false); choose(undefined); }}/>
         {selection?.person.target?.privatePairing && selection.person.target.connection === "app" &&
-          <label className="ch-label"><input type="checkbox" disabled={busy} checked={incoming} onChange={event => setIncoming(event.currentTarget.checked)}/>
-            {t(incomingOnly ? "chat.rules.receiveOnly" : "chat.rules.receivePrivateText", { platform: selection.person.target.display.platform })}</label>}
+          <label className="ch-label"><input type="checkbox" disabled={busy} checked={incoming} onChange={event => { setIncoming(event.currentTarget.checked); if (!event.currentTarget.checked) setSendBoth(false); }}/>
+            {t(incomingOnly || pairedTarget ? "chat.rules.receiveOnly" : "chat.rules.receivePrivateText", { platform: selection.person.target.display.platform })}</label>}
+        {pairedTarget && selection?.person.target?.can.post && incoming && <label className="ch-label"><input type="checkbox" disabled={busy} checked={sendBoth} onChange={event => setSendBoth(event.currentTarget.checked)}/>{t("chat.rules.sendPaired")}</label>}
         {selection && !incomingOnly && <section aria-label={t("chat.rules.preview")}>
           <label className="ch-label">{t("chat.rules.exampleMessage")}<select value={message} onChange={event => selectMessage(event.target.value)}>
             <option value="">{t("chat.rules.writeExample")}</option>

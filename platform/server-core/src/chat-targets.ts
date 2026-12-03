@@ -62,7 +62,7 @@ export interface ChatTargetQuery extends ChatTargetUse {
   limit: number;
 }
 
-export interface PrivateChannelAddress { installation: string; conversation: string }
+export interface PrivateChannelAddress { installation: string; conversation: string; writeGrant?: string }
 export interface PrivateChannelRule { rule: string; version: number }
 export interface ChatPrivateInbox {
   /** The current rule and start of consent. Provider reads additionally recheck the named private space. */

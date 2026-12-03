@@ -93,21 +93,24 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     return { preview: createHash("sha256").update(JSON.stringify([conversation, destination.key, example])).digest("hex"),
       destinations: [{ recipient, name: destination.name, text: fits ? example : "", files: [], ...(!fits && { refusal: "textLimit" as const }) }] };
   }
-  async function create(context: ExecutionContext, conversation: string, recipient: RuleRecipient, operation: string, receivePrivateText = false) {
+  async function create(context: ExecutionContext, conversation: string, recipient: RuleRecipient, operation: string, receivePrivateText = false, sendPairedText = false) {
     const original = await manager(repo, context, conversation);
     const id = createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, operation])).digest("hex");
     const existing = (row: StoredForwardRule) => {
       const destination = row.rule.recipients[0];
-      if (row.removed || Boolean(row.incoming) !== receivePrivateText || row.rule.source.conversation !== conversation || destination.kind !== recipient.kind || destination.id !== recipient.id) throw stale();
+      if (row.removed || Boolean(row.incoming) !== receivePrivateText || Boolean(row.incoming?.writeGrant) !== sendPairedText || row.rule.source.conversation !== conversation || destination.kind !== recipient.kind || destination.id !== recipient.id) throw stale();
       return row;
     };
     const known = await repo.forwardingRule(context.workspace, id);
     if (known) return publicView(existing(known));
     const dest = await place(context, conversation, recipient, Boolean(original.encrypted));
-    const receiveOnly = dest.target?.can.post === false;
+    if (sendPairedText && (!receivePrivateText || !dest.target?.pairedWritesOnly || !dest.target.can.post)) throw new WorkspaceError("forbidden", "A verified private-channel route and explicit two-way consent are required.");
+    const receiveOnly = dest.target?.can.post === false || Boolean(dest.target?.pairedWritesOnly && !sendPairedText);
     if (receiveOnly && !receivePrivateText) throw new WorkspaceError("invalid_input", "Choose to receive text from this read-only source.");
     const incoming = receivePrivateText && recipient.kind === "target" && dest.routingVersion
       ? await forward.targets()?.privateChannel?.(context, recipient.id, dest.routingVersion, async () => { await manager(repo, context, conversation); }) : undefined;
+    if (sendPairedText && !incoming?.writeGrant) throw new WorkspaceError("forbidden", "The Bot sending route has not been verified.");
+    if (incoming && !sendPairedText) delete incoming.writeGrant;
     if (receivePrivateText && !incoming) throw new WorkspaceError("forbidden", "Only an opted-in private channel can bring text into this space.");
     const row = await repo.atomically(context.workspace, async store => {
       const source = await manager(store, context, conversation);
@@ -118,7 +121,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       const at = now();
       const made: StoredForwardRule = { ...(incoming && { incoming }), workspace: context.workspace, sourceName: source.name, version: 1,
         position: await store.nextPosition(context.workspace), activeSince: at, ...(dest.routingVersion && { routingVersion: dest.routingVersion }),
-        rule: { id, source: { conversation }, recipients: [recipient], direction: receiveOnly ? "incoming" : "one-way", state: "active", fields: receiveOnly ? ["text"] : ["text", "files"],
+        rule: { id, source: { conversation }, recipients: [recipient], direction: receiveOnly ? "incoming" : sendPairedText ? "two-way" : "one-way", state: "active", fields: receiveOnly || sendPairedText ? ["text"] : ["text", "files"],
           createdBy: context.actor.id, createdAt: at, changedAt: at }, destinations: [{ recipient, name: dest.name }] };
       await store.putForwardingRule(made);
       await changed(context, made);

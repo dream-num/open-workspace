@@ -1,6 +1,7 @@
 import type { ChatConversations } from "@open-workspace/core/chat-platform-targets";
 import { channelLink, collectionGet, continuation, graphBody, graphChannel, graphFailure, guid, unsupported } from "./channel-graph.ts";
 import { personReferences } from "./channel-text.ts";
+import { fitsTeamsPost, teamsPairedText } from "./channel-writes.ts";
 import { teamsPrivateEvents } from "./channel-events.ts";
 import { id, record } from "./json.ts";
 
@@ -8,8 +9,9 @@ import { id, record } from "./json.ts";
 export const teamsChannels: ChatConversations = {
   name: "Microsoft Teams",
   can: { post: false, threadReply: false, edit: false, mentions: false, ordinaryMessages: false, directMessages: false, files: false },
-  privateEvents: teamsPrivateEvents,
+  privateEvents: teamsPrivateEvents, pairedText: teamsPairedText,
   privateRosterNames: true,
+  fits: fitsTeamsPost,
   link: channelLink,
   accepts: conversation => Boolean(graphChannel(conversation)),
   describe(conversation) {

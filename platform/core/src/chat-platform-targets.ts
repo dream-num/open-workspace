@@ -33,7 +33,7 @@ export const targetFailureReasons: Readonly<Record<TargetFailure, string>> = {
   connection_off: "The app's installation is off or not ready.",
   unreachable: "The platform could not be reached.",
   not_allowed: "Whoever sent it may no longer send to this target.",
-  unknown: "The platform did not accept the message.",
+  unknown: "Delivery could not be confirmed. Check the original conversation before taking further action.",
 };
 
 /** What a send answers: sent, or why not. */
@@ -178,6 +178,9 @@ export interface ChannelWriteBinding {
   activity(delivery: PlatformDelivery, bot: string): ChannelWriteProof | undefined;
   matches(conversation: string, proof: ChannelWriteProof): boolean;
   get(conversation: string, message: string): PlatformRequest;
+  /** A successful write may return the exact activity to check with the independent read credential. */
+  accepted(response: PlatformResponse, conversation: string, thread?: string): { id?: string } | PlatformFailure;
+  verifiesReceipt(response: PlatformResponse, conversation: string, id: string, bot: string, marker: string): boolean;
   proved(response: PlatformResponse, conversation: string, proof: ChannelWriteProof, bot: string): boolean;
   /** Validate the identity and location of an accepted original before editing or removing its copy. */
   owned(response: PlatformResponse, conversation: string, message: string, bot: string): "own" | "deleted" | undefined;
@@ -382,7 +385,7 @@ export const chatTargetCapabilities = {
     input: object({ id: { ...id, description: "The target's id." } }), output: object({ removed: { type: "boolean" } }),
   },
   pairedWrite: {
-    ...command, id: `${prefix}.pairedWrite`,
+    ...command, id: `${prefix}.paired.write`,
     acts: [{ act: "edit", resource: "identity.app", target: "id" }],
     description: "For a named private-channel target, begin a separate Bot sending challenge, verify its exact channel and one test post or disable sending. Checking an unknown test receipt reads the original and never repeats the post. Existing receiving rules stay inbound.",
     input: object({ id, action: { enum: ["begin", "check", "disable"] } }), output: writeStatus,

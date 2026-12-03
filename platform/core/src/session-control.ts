@@ -17,12 +17,20 @@ export const SESSION_RESOURCE = "identity.session";
 export const sessionSettingKeys = {
   web: "identity.sessionMaxHours",
   apps: "identity.appSessionMaxHours",
+  appScope: "identity.appSessionScope",
   trustedExempt: "identity.appSessionTrustedExempt",
 } as const;
 
 /** The lengths the page offers, in hours, as Google's console offers them; a value set elsewhere is shown as it is. */
 export const webSessionChoices: readonly number[] = [1, 4, 8, 12, 16, 24, 168, 336, 720];
 export const appSessionChoices: readonly number[] = [1, 4, 8, 12, 16, 24, 168, 336, 720];
+
+/**
+ * Which connected apps `identity.appSessionMaxHours` holds for: those that hold administration, as Google's control
+ * holds for its cloud console and tools, or all of them. An app it does not hold for follows the web session's length.
+ */
+export const appSessionScopes = ["administration", "all"] as const;
+export type AppSessionScope = typeof appSessionScopes[number];
 
 /** A session of a member, as an administrator of their organization sees it. */
 export interface MemberSession {
@@ -73,7 +81,7 @@ export const sessionCapabilities = {
   end: {
     ...common, id: "identity.session.end", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "revoke", resource: SESSION_RESOURCE }],
-    description: "Signs a member of the caller's organization out, for the organization's administrators. With session, ends that one browser session: the browser is asked to sign in again at its next call. With all: true, ends every session of the member and the tokens their apps hold in this organization, so that nothing of theirs goes on; what they allowed each app stands, and an app works again once the member signs it in. Give exactly one of session and all. The member is not removed and may sign in again at once: suspend or remove them with organization.member.update or organization.member.remove to keep them out. Answers how many sessions and apps were ended.",
+    description: "Signs a member of the caller's organization out, for the organization's administrators. With session, ends that one browser session: the browser is asked to sign in again at its next call. With all: true, ends every session of the member, in whichever of their organizations it works since a session may switch among them, and the tokens their apps hold in this organization, so that nothing of theirs goes on; what they allowed each app stands, and an app works again once the member signs it in. Give exactly one of session and all. The member is not removed and may sign in again at once: suspend or remove them with organization.member.update or organization.member.remove to keep them out. Answers how many sessions and apps were ended.",
     input: {
       type: "object", required: ["user"], additionalProperties: false,
       properties: {

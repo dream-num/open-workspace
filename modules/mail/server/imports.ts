@@ -266,11 +266,18 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       if (!oauth || context.delegation || context.actor.agent || context.actor.kind !== "person") throw missing();
       const pending = await oauth.returned(context, state);
       const item = await signInRecord(context, pending.id, pending.personal);
-      if (!code || pending.provider !== item.imapProvider || pending.revision !== item.revision) throw conflict();
+      if (pending.provider !== item.imapProvider || pending.revision !== item.revision) throw conflict();
+      const destination = { personal: pending.personal, target: item.target };
+      if (!code) return { ...destination, status: "denied" as const };
       await worker.check(item, context);
-      const { access, ...grant } = await pending.exchange(code);
-      await privateLogin(context, { id: pending.id, revision: pending.revision, login: item.source, authentication: "oauth", credential: access }, pending.personal, grant);
-      return { personal: pending.personal, target: item.target };
+      try {
+        const { access, ...grant } = await pending.exchange(code);
+        await privateLogin(context, { id: pending.id, revision: pending.revision, login: item.source, authentication: "oauth", credential: access }, pending.personal, grant);
+        return { ...destination, status: "ready" as const };
+      } catch (failure) {
+        if (failure instanceof WorkspaceError && ["invalid_input", "precondition_failed", "not_configured", "unavailable"].includes(failure.code)) return { ...destination, status: "failed" as const };
+        throw failure;
+      }
     },
     async get(context: ExecutionContext, id: string) { authorize(context, false); return publicView(await record(context.workspace, id)); },
     async list(context: ExecutionContext) { authorize(context, false); return Promise.all((await repository.imports(context.workspace)).map(item => publicView(item))); },

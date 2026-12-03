@@ -405,7 +405,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const remembered = typeof localStorage === "undefined" ? undefined : localStorage.getItem(`${LAST_MAILBOX}.${me}`) ?? undefined;
   const address = place.mailbox || (mailboxes?.some((mailbox) => mailbox.address === remembered) ? remembered : mailboxes?.[0]?.address);
   const current = mailboxes?.find((mailbox) => mailbox.address === address);
-  const returnedImport = new URLSearchParams(route.split("?")[1] ?? "").get("import") === "ready";
+  const returnedImport = ["ready", "denied", "failed"].includes(new URLSearchParams(route.split("?")[1] ?? "").get("import") ?? "");
   useEffect(() => {
     if (returnedImport && current?.address) setSettingsDialog({ type: "import", mailbox: current.address });
   }, [returnedImport, current?.address]);

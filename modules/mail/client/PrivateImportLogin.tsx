@@ -17,7 +17,7 @@ export function PrivateImportLogin({ item, personal, onReady }: { personal?: boo
       location.assign(result.authorizationUrl);
     } catch (failure) { setError(errorText(failure)); setBusy(false); }
   }
-  return <form className="ad-form" onSubmit={async event => {
+  const manual = <form className="ad-form" onSubmit={async event => {
     event.preventDefault();
     const form = event.currentTarget, fields = new FormData(form);
     setBusy(true); setError("");
@@ -31,15 +31,20 @@ export function PrivateImportLogin({ item, personal, onReady }: { personal?: boo
       onReady(result);
     } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
   }}>
-    {provider && <button type="button" className="ad-button" disabled={busy} onClick={() => void authorize()}>{t("mail.import.authorize", { service: t(item.imapProvider === "gmail" ? "mail.add.gmail" : "mail.add.microsoft") })}</button>}
     <label className="ad-field">{t("mail.import.login")}<input required name="login" autoComplete="off" defaultValue={item.source}/></label>
-    {provider ? <p className="ad-hint">{t("mail.import.providerToken", { host: provider.host, scope: provider.scope })}{" "}
-      <a href={provider.guide} target="_blank" rel="noreferrer">{t("mail.import.imapGuide")}</a></p> :
-    <label className="ad-field">{t("mail.import.authentication")}<select name="authentication">
+    {!provider && <label className="ad-field">{t("mail.import.authentication")}<select name="authentication">
       <option value="password">{t("mail.import.password")}</option><option value="oauth">{t("mail.import.oauth")}</option>
     </select></label>}
     <label className="ad-field">{t(provider ? "mail.import.oauth" : "mail.import.credential")}<input required type="password" name="credential" autoComplete="new-password"/></label>
     <button className="ad-button" disabled={busy}>{t("mail.import.test")}</button>
-    {error && <p role="alert" className="ad-error">{error}</p>}
   </form>;
+  return <>
+    {provider ? <>
+      <p className="ad-hint">{t("mail.import.providerToken", { host: provider.host, scope: provider.scope })}{" "}
+        <a href={provider.guide} target="_blank" rel="noreferrer">{t("mail.import.imapGuide")}</a></p>
+      <button type="button" className="ad-button" disabled={busy} onClick={() => void authorize()}>{t("mail.import.authorize", { service: t(item.imapProvider === "gmail" ? "mail.add.gmail" : "mail.add.microsoft") })}</button>
+      <details className="mail-import-cutover"><summary>{t("mail.import.manualToken")}</summary>{manual}</details>
+    </> : manual}
+    {error && <p role="alert" className="ad-error">{error}</p>}
+  </>;
 }

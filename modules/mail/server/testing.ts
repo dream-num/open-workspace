@@ -125,7 +125,9 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     const signIn = (id: string, expiresAt: number) => ({ workspace: "default", id, user: "ada", provider: "gmail" as const, verifier: `secret:${id}`, redirectUri: "http://127.0.0.1:4382/workspace-api/mail/oauth/callback", createdAt: 100, expiresAt });
     await store.addSignIn(signIn("h1", 700));
     await store.addSignIn(signIn("h2", 300));
-    assert.deepEqual(await store.takeSignIn("h1"), signIn("h1", 700));
+    assert.equal(await store.takeSignIn("h1", "other", "ada"), undefined);
+    assert.equal(await store.takeSignIn("h1", "default", "grace"), undefined);
+    assert.deepEqual(await store.takeSignIn("h1", "default", "ada"), signIn("h1", 700));
     assert.equal(await store.takeSignIn("h1"), undefined);
     assert.deepEqual((await store.expiredSignIns(500)).map((entry) => entry.id), ["h2"]);
     assert.equal(await store.takeSignIn("h2"), undefined);

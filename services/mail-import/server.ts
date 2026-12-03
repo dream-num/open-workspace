@@ -243,7 +243,7 @@ export async function createImportWorker(options: { directory: string; token: st
       catch { return [409, { error: "source_unavailable" }]; }
     }
     if (!source?.server?.host || !source.user || !(source.password || source.token) || !body.target?.account || !body.target.password) return [400, { error: "pair_required" }];
-    start(id, body.revision, { source: { server: source.server, user: source.user, password: source.password, token: source.token }, target: body.target, retryOnly: body.retryOnly === true });
+    start(id, body.revision, { source: { server: source.server, user: source.user, ...(source.token ? { token: source.token } : { password: source.password! }) }, target: body.target, retryOnly: body.retryOnly === true });
     return [202, read(id)];
   }
   // Starts run in the background. Serialize short control operations including a stop's wait for the actual child.

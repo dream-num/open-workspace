@@ -189,7 +189,9 @@ export const mail = {
       try {
         if (state?.startsWith(importStatePrefix)) {
           const imported = await imports.finishOAuth(asked, state, error ? undefined : code);
-          return reply.redirect(imported.personal ? `/#/mail/${encodeURIComponent(imported.target)}/inbox?import=ready` : "/#/admin/p/mail.settings", 303);
+          const destination = imported.personal ? `/#/mail/${encodeURIComponent(imported.target)}/inbox?import=${imported.status}`
+            : "/#/admin/p/mail.settings" + (imported.status === "ready" ? "" : "/import-" + imported.status);
+          return reply.redirect(destination, 303);
         }
         const finished = (registry ? await registry.execute("mail.account.finish", input, asked) : await accounts.finish(asked, input)) as { account: { address: string } };
         return reply.redirect(`/#/mail/${encodeURIComponent(finished.account.address)}/inbox`, 303);

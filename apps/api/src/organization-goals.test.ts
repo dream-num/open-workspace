@@ -12,7 +12,7 @@ import type { AuditRecord } from "@open-workspace/server-core/audit";
 import { DOCUMENTS, type Documents } from "@open-workspace/server-core/documents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, bearer, turnOnWithDefaults } from "./testing.ts";
+import { accountsServer, bearer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employee addresses one signed message to the organization agent for review", async t => {
   const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
@@ -35,7 +35,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, observer]).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await site.person("ada", "owner"), reviewer = await site.person("bob", "member"), colleague = await site.person("carol", "member");
-  const ok = async (id: string, input: object, who = admin) => {
+  const ok = async (id: string, input: object, who: Headers = admin) => {
     const out = await site.capability(id, input, who);
     assert.equal(out.status, 200, id + ": " + JSON.stringify(out.body));
     return out.body;

@@ -287,6 +287,32 @@ export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recog
 }
 
 /*
+ * What the host chose for the agent beside its lists, which an appointment answers with (MA1). `series`: every
+ * occurrence of a recurring meeting gets an appointment of its own (AGH-003). `notes`, `voice`, `language` and `quiet`
+ * are followed by the agent's hearing and voice once those exist (MA2, MA3).
+ */
+export interface CallAgentSettings { series?: boolean; notes?: boolean; voice?: string; language?: string; quiet?: boolean }
+export const callAgentSettingsSchema = {
+  type: "object", description: "What the host chose for the agent beside its lists.",
+  properties: {
+    series: { type: "boolean", description: "Every occurrence of the meeting gets an appointment of its own." }, notes: { type: "boolean" },
+    voice: { type: "string" }, language: { type: "string" }, quiet: { type: "boolean", description: "It speaks only when named." },
+  },
+} as const satisfies JsonSchema;
+/**
+ * Why the caller cannot appoint an agent to a call now, as a code a client has a message for (AGH-105): they do not
+ * host the meeting, the call is no meeting's, the organization does not let agents host, the deployment has no media
+ * service, they have no agent or paused it, another agent hosts the call, or the caller is itself an agent.
+ */
+export const appointRefusals = ["not_host", "not_meeting", "organization", "no_media", "no_agent", "agent_paused", "another_agent", "agent"] as const;
+export type AppointRefusal = (typeof appointRefusals)[number];
+export interface MayAppoint { allowed: boolean; reason?: AppointRefusal; message?: string }
+const mayAppointSchema = {
+  type: "object", required: ["allowed"], description: "Whether you can appoint your agent to this call now, and why not.",
+  properties: { allowed: { type: "boolean" }, reason: { enum: [...appointRefusals] }, message: { type: "string", description: "The reason in words, in English." } },
+} as const satisfies JsonSchema;
+
+/*
  * Capabilities (AGH-045). Meet registers them with its implementation: MA1 appoint, get, update, hold, resume and
  * stop; MA2 listening and captions; MA3 say. The ids are the requirements' proposals, with `meet.agent.say` and
  * `meet.captions.list` added.
@@ -294,7 +320,13 @@ export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recog
 
 const all = { channels: ["http", "mcp", "cli", "automation"], openWorld: false, module: "meet", version: 1, execution: "inline" } as const;
 const call = { type: "string", minLength: 1, maxLength: 64, description: "The call's id, from meet.session.join, rtc.call.list or an rtc event." } as const;
-const appointment = { type: "object", required: ["delegation"], properties: { delegation: agentDelegationSchema } } as const;
+const meeting = { type: "string", minLength: 1, maxLength: 64, description: "The meeting's id, for an appointment that waits for the meeting's next call." } as const;
+// An appointment made for a meeting waits for its next call and has no delegation until that call starts: `waiting` says so.
+const appointment = {
+  type: "object",
+  properties: { delegation: agentDelegationSchema, settings: callAgentSettingsSchema, waiting: { type: "boolean", description: "True while the appointment waits for the meeting's next call: it has no delegation yet." } },
+} as const;
+const either = { type: "object", additionalProperties: false, anyOf: [{ required: ["call"] }, { required: ["meeting"] }], properties: { call, meeting } } as const;
 const hosts: CapabilityAct[] = [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"] }];
 const only = { type: "object", required: ["call"], additionalProperties: false, properties: { call } } as const;
 const notes = { type: "boolean", description: "True to have the agent take notes: the live transcript is then kept as your transcript of the meeting, and the listening notice says so." } as const;
@@ -310,7 +342,7 @@ export const callAgentCapabilities = {
     input: {
       type: "object", additionalProperties: false, anyOf: [{ required: ["call"] }, { required: ["meeting"] }],
       properties: {
-        call, meeting: { type: "string", minLength: 1, maxLength: 64, description: "The meeting's id, to appoint before its call starts." },
+        call, meeting: { ...meeting, description: "The meeting's id, to appoint before its call starts." },
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },
         hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
         lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
@@ -321,9 +353,15 @@ export const callAgentCapabilities = {
   get: {
     ...all, id: "meet.agent.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "rtc.call", target: "call" }],
-    description: "Answers the agent appointed to host a call you take part in or are invited to: the appointment with its lists and its end, the agent's participant, its state and who hears the room. Answers nothing under delegation when no agent is appointed.",
-    input: only,
-    output: { type: "object", properties: { delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: { type: "array", items: listeningStateSchema } } },
+    description: "Answers the agent appointed to host a call you take part in or are invited to: the appointment with its lists and its end, the agent's participant, its state and who hears the room. Answers nothing under delegation when no agent is appointed. Name a meeting instead of a call to read an appointment that waits for the meeting's next call. Says whether you can appoint your own agent now, and why not.",
+    input: either,
+    output: {
+      type: "object",
+      properties: {
+        delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: { type: "array", items: listeningStateSchema },
+        settings: callAgentSettingsSchema, waiting: appointment.properties.waiting, appoint: mayAppointSchema,
+      },
+    },
   },
   update: {
     ...all, id: "meet.agent.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
@@ -351,8 +389,8 @@ export const callAgentCapabilities = {
   },
   stop: {
     ...all, id: "meet.agent.stop", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Stops the agent appointed to a call, as the one who appointed it, a host of the call or an administrator: its appointment ends, its next act is refused, and within five seconds it stops speaking and presenting and leaves the call. Answers the ended appointment.",
-    input: only, output: appointment,
+    description: "Stops the agent appointed to a call, as the one who appointed it, a host of the call or an administrator: its appointment ends, its next act is refused, and within five seconds it stops speaking and presenting and leaves the call. Name a meeting instead of a call to take back an appointment that waits for the meeting's next call. Answers the ended appointment.",
+    input: either, output: appointment,
   },
   listen: {
     ...all, openWorld: true, id: "meet.listening.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },

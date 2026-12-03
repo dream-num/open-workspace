@@ -298,7 +298,7 @@ export const knowledge: ServerModule = {
         await scheduleSearch(workspace);
         for (const [type, source] of types) {
           if ((await source.existing(workspace, undefined, 1)).resources.length)
-            await backfill(workspace, type, source.projectionVersion ? "install:" + source.projectionVersion : "install");
+            await backfill(workspace, type, source.projectionVersion ? "install:322:" + source.projectionVersion : "install:322");
         }
       }
     });

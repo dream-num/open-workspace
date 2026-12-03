@@ -46,28 +46,11 @@ export async function lexicalRank(query: IndexQuery, sql: IndexSql): Promise<Ind
   }
 }
 
-/** Read source keys from the covering index. The source still authorizes and revision-checks each actual hit. */
+/** Unknown or very large source vocabularies are included. Every hit still passes the original live source check. */
 export async function lexicalResourceKeys(query: IndexQuery, sql: IndexSql) {
-  // With a few sequences, seek over all occurrences in a resource. With many, streaming the
-  // covering index avoids individual seeks for the same resource under hundreds of signatures.
-  const rows = await sql.rows(`WITH RECURSIVE matches AS MATERIALIZED (
-    SELECT signature FROM knowledge_lexical_groups g WHERE g.workspace_id=$1 AND g.terms @@ ${words}
-  ), selective AS MATERIALIZED (
-    SELECT NOT EXISTS(SELECT 1 FROM matches OFFSET 16 LIMIT 1) AS few
-  ), sources(signature,resource_key) AS (
-    SELECT g.signature,(SELECT p.resource_key FROM knowledge_passages p
-      WHERE p.workspace_id=$1 AND p.word_signature=g.signature ORDER BY p.resource_key LIMIT 1)
-    FROM matches g WHERE (SELECT few FROM selective)
-    UNION ALL
-    SELECT s.signature,(SELECT p.resource_key FROM knowledge_passages p
-      WHERE p.workspace_id=$1 AND p.word_signature=s.signature AND p.resource_key>s.resource_key ORDER BY p.resource_key LIMIT 1)
-    FROM sources s WHERE s.resource_key IS NOT NULL
-  ), eligible AS (
-    SELECT resource_key FROM sources WHERE resource_key IS NOT NULL
-    UNION SELECT member.resource_key FROM matches g CROSS JOIN LATERAL (
-      SELECT p.resource_key FROM knowledge_passages p WHERE p.workspace_id=$1 AND p.word_signature=g.signature OFFSET 0
-    ) member WHERE NOT (SELECT few FROM selective)
-  ) SELECT eligible.resource_key,m.passage_revision FROM eligible JOIN knowledge_resources m
-      ON m.workspace_id=$1 AND m.resource_key=eligible.resource_key`, [query.workspace, JSON.stringify(query.words)]);
+  const values: Argument[] = [query.workspace, JSON.stringify(query.words)];
+  const module = query.module ? " AND m.module=$" + values.push(query.module) : "";
+  const rows = await sql.rows(`SELECT m.resource_key,m.passage_revision FROM knowledge_resources m
+    WHERE m.workspace_id=$1 AND m.module IS NOT NULL${module} AND (m.term_counts IS NULL OR m.lexical_terms @@ ${words})`, values);
   return rows.map(row => resourceRevision(query.workspace, row));
 }

@@ -82,12 +82,12 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const saved = await metadata(resource);
       if (!saved) return;
       const { file, places, shielded, provider, native, version, mediaType, stamp, revision } = saved;
-      const scope = JSON.stringify([projectionVersion, file.kind, file.name, file.owner, places.map(place => place.id)]);
+      const scope = createHash("sha256").update(JSON.stringify([projectionVersion, file.kind, file.name, file.owner, places.map(place => place.id)])).digest("hex");
       const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
-      if (provider?.changes && native !== undefined && previousCheckpoint && checkpoint) {
+      if (provider && native !== undefined && previousCheckpoint && checkpoint) {
         const from = previousRevision(previousCheckpoint, scope);
         if (from !== undefined) {
-          const delta = from === native ? { keys: [], passages: [] } : await provider.changes(resource, from, native);
+          const delta = from === native ? { keys: [], passages: [] } : await provider.changes?.(resource, from, native);
           if (delta) return { resource, places, revision, updatedAt: file.modifiedAt, passages: delta.passages, checkpoint, changedKeys: delta.keys };
         }
       }

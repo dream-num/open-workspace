@@ -55,6 +55,7 @@ test("Drive requests only the main-revision delta and never opens a mirrored blo
   assert.equal((await source.metadata?.(ref))?.revision, first.revision);
   assert.equal((await source.metadata?.(ref))?.revision, first.revision);
   assert.equal(full.mock.callCount(), 1, "checking a source twice does not project its contents again");
+  assert.doesNotMatch(first.checkpoint, /Budget|ada/);
   assert.deepEqual(first.passages.map(p => p.key), ["name", "a", "b"]);
   version = "2";
   const second = await source.read(ref, first.checkpoint);
@@ -74,4 +75,10 @@ test("Drive requests only the main-revision delta and never opens a mirrored blo
   assert.equal(full.mock.callCount(), 4);
   assert.equal(delta.mock.callCount(), 2);
   assert.equal(content.mock.callCount(), 0);
+  const fullOnly = drivePassages(store, filesAccess(store, undefined), { register() {}, registerQuery() {}, registerProjection() {}, project: () => [],
+    canonical: () => ({ ...native, changes: undefined }) });
+  const complete = await fullOnly.read(ref);
+  assert.equal(full.mock.callCount(), 5);
+  assert.deepEqual((await fullOnly.read(ref, complete?.checkpoint))?.changedKeys, []);
+  assert.equal(full.mock.callCount(), 5);
 });

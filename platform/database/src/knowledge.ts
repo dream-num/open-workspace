@@ -3,6 +3,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector } from "@open-workspace/knowledge-server/repository";
 import { addFacts, dropFactsIn, dropFactsOf, entityFilters, forgetExtractions, graphRepository, type Engine } from "./knowledge-graph.ts";
 import { currentPassage, resourceJoin } from "./knowledge-passage.ts";
+import { sourceTermCounts } from "./knowledge-terms.ts";
 export { currentPassage, resourceJoin } from "./knowledge-passage.ts";
 
 export type Argument = string | number | null;
@@ -161,13 +162,16 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
       // Publication must also advance the epoch: a search can run between begin() and replace().
       const published = await tick(tx, resource.workspace);
-      const [owner] = await tx.rows("SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+      const [owner] = await tx.rows(`SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint,term_counts
+        FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
+      const removedWords: string[] = [];
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
       if (index?.delta) {
         if (owner.source_checkpoint !== index.delta.previous) return false;
         for (let i = 0; i < index.delta.ids.length; i += 200) {
           const ids = index.delta.ids.slice(i, i + 200);
-          await tx.write(`DELETE FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2 AND id IN (${ids.map((_, j) => "$" + (j + 3)).join(",")})`, [...coordinates, ...ids]);
+          const removed = await tx.rows(`DELETE FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2 AND id IN (${ids.map((_, j) => "$" + (j + 3)).join(",")}) RETURNING words`, [...coordinates, ...ids]);
+          for (const row of removed) removedWords.push(String(row.words));
         }
       } else {
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2", coordinates);
@@ -181,10 +185,11 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, "model");
       if (index?.citedFacts) await dropFactsOf(tx, resource, "citedModule");
       await tx.write(`UPDATE knowledge_resources SET module=$3, extraction_revision=$4, extraction_generation=$5,
-        extracted_revision=$6, search_version=$7, passage_revision=$8, passage_updated_at=$9, source_checkpoint=$10
+        extracted_revision=$6, search_version=$7, projection_version=$7, passage_revision=$8, passage_updated_at=$9, source_checkpoint=$10, term_counts=$11
         WHERE workspace_id=$1 AND resource_key=$2`, [...coordinates, index?.module ?? null, revision, revision === null ? null : reservation,
         sameRevision && owner.extracted_revision != null ? revision : null, published, index?.revision ?? index?.passages[0]?.passage.revision ?? null,
-        index?.updatedAt ?? index?.passages[0]?.passage.updatedAt ?? null, index?.checkpoint ?? null]);
+        index?.updatedAt ?? index?.passages[0]?.passage.updatedAt ?? null, index?.checkpoint ?? null,
+        index ? sourceTermCounts(index.passages.map(entry => entry.words), index.delta ? owner.term_counts as string | null : undefined, removedWords) : null]);
       if (!index) return true;
       for (const place of new Set((index.delta ? [] : index.places).map(place => validPlace(resource.workspace, place)))) {
         await tx.write("INSERT INTO knowledge_places(workspace_id,resource_key,place) VALUES($1,$2,$3)", [...coordinates, place]);
@@ -257,7 +262,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
         await dropFactsIn(tx, workspace, module, place);
         const scopeArgs = place ? args : args.slice(0, 2);
-        await tx.write(`UPDATE knowledge_resources SET source_checkpoint=NULL,passage_revision=NULL,passage_updated_at=NULL,extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
+        await tx.write(`UPDATE knowledge_resources SET term_counts=NULL,source_checkpoint=NULL,passage_revision=NULL,passage_updated_at=NULL,extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
       }
       await options?.onChanged(generation);
     }),
@@ -283,8 +288,14 @@ export function passageFilters(query: IndexQuery, bind: (value: Argument) => str
   filters.push(query.field ? `p.field=${bind(query.field)}` : "p.field<>'formula'");
   if (query.person) filters.push(`EXISTS (SELECT 1 FROM knowledge_passage_people person WHERE person.workspace_id=p.workspace_id AND person.passage_id=p.id AND person.person=${bind(personKey(query.person))})`);
   if (query.from !== undefined || query.to !== undefined) {
-    const dates = [query.from !== undefined ? `m.passage_updated_at>=${bind(query.from)}` : "", query.to !== undefined ? `m.passage_updated_at<${bind(query.to)}` : ""].filter(Boolean);
-    filters.push(`p.resource_key IN (SELECT m.resource_key FROM knowledge_resources m WHERE m.workspace_id=${workspace} AND ${dates.join(" AND ")})`);
+    const from = query.from !== undefined ? bind(query.from) : undefined, to = query.to !== undefined ? bind(query.to) : undefined;
+    const between = (date: string) => [from && `${date}>=${from}`, to && `${date}<${to}`].filter(Boolean).join(" AND ");
+    const oldDate = engine === "sqlite" ? "json_extract(p.passage,'$.updatedAt')" : "(p.passage::jsonb->>'updatedAt')::bigint";
+    // An older worker publishes its complete rows and advances search_version without setting projection_version.
+    filters.push(`(p.resource_key IN (SELECT m.resource_key FROM knowledge_resources m WHERE m.workspace_id=${workspace}
+      AND m.projection_version=m.search_version AND ${between("m.passage_updated_at")})
+      OR (EXISTS(SELECT 1 FROM knowledge_resources m WHERE m.workspace_id=p.workspace_id AND m.resource_key=p.resource_key
+        AND m.projection_version<>m.search_version) AND ${between(oldDate)}))`);
   }
   return filters;
 }
@@ -307,7 +318,7 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
     // Construct the OR from individually parsed lexemes; punctuation from a caller is never tsquery syntax.
     const tsquery = `(SELECT string_agg(NULLIF(plainto_tsquery('simple',word)::text,''),' | ')::tsquery
        FROM jsonb_array_elements_text(${bind(JSON.stringify(words))}::jsonb) AS terms(word))`;
-    const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key,p.field," : "";
+    const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key,p.field,p.passage," : "";
     candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * ts_rank_cd(to_tsvector('simple',p.words),q.words,32) AS score
       FROM knowledge_passages p CROSS JOIN (SELECT ${tsquery} AS words) q
       WHERE p.workspace_id=${workspace} AND to_tsvector('simple',p.words) @@ q.words`);

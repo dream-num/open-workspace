@@ -30,6 +30,8 @@ export interface AdminPage {
   order: number;
   /** For the deployment's administrators alone: the console does not offer it to an organization's. */
   deployment?: boolean;
+  /** Setting keys this page draws itself, omitted from its automatically generated module form. */
+  managedSettings?: readonly string[];
   /** For routes with their own task bar. The title is a message id; backRoute is relative to this Admin page. */
   fullPage?: (route: string) => { title: string; backRoute: string } | undefined;
   Page: ComponentType<AdminPageProps>;

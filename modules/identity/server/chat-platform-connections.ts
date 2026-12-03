@@ -31,7 +31,7 @@ export function keptKey(row: StoredInstallation, connector: Pick<ChatPlatformCon
     const kept = row.credentials[field.id];
     return kept && "value" in kept ? kept.value : null;
   });
-  return row.id + "." + createHash("sha256").update(JSON.stringify([sendingMark(connector, row), open])).digest("base64url").slice(0, 16);
+  return row.id + "." + createHash("sha256").update(JSON.stringify([sendingMark(connector, row), open, ...(row.privateChannelMessages ? [true] : [])])).digest("base64url").slice(0, 16);
 }
 
 /** What the connection left to resume from, kept with the key it was opened under. */
@@ -133,7 +133,7 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
       if (!stored) return { reason: "starting", stale: true };
       const credentials = await readCredentials(secrets, connector, row);
       const end: KeptChatEnd = await entry.keep.hold({
-        installation, credentials, resume: keptResume(stored, key), signal, socket, now,
+        installation, credentials, privateChannelMessages: row.privateChannelMessages, resume: keptResume(stored, key), signal, socket, now,
         send: request => sender.fetchFor(row, credentials, request),
         async connected(resume, notes) {
           await state(row, fence, { state: "connected" }, { resume, key, notes: notesOf(notes) });

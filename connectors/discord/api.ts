@@ -13,6 +13,7 @@ export const userAgent = "DiscordBot (https://github.com/dream-num/open-workspac
  * mentions the bot and a direct message carry their content without MESSAGE_CONTENT (1 << 15). */
 export const intents = { GUILDS: 1 << 0, GUILD_MESSAGES: 1 << 9, DIRECT_MESSAGES: 1 << 12 } as const;
 export const intentValue = Object.values(intents).reduce((sum, bit) => sum | bit, 0);
+export const messageContentIntent = 1 << 15;
 
 /** VIEW_CHANNEL (1 << 10), SEND_MESSAGES (1 << 11), READ_MESSAGE_HISTORY (1 << 16), which a reply needs, and
  * SEND_MESSAGES_IN_THREADS (1 << 38). Permissions are strings since API v8, being wider than 32 bits. */

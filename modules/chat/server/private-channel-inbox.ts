@@ -77,10 +77,14 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
       async function parent() {
         if (!message.thread) return;
         const found = await chat.repository.message(workspace, nativeRoot ?? messageId(message.thread));
-        if (!found || found.conversation !== room.id || found.removedAt || found.thread || found.notice) return;
+        if (!found || found.conversation !== room.id || found.removedAt || found.notice) return;
         // An older incoming root may predate the pair table. Only this rule's original bridge projection can supply it.
         if (!nativeRoot && (found.sender !== "rule:" + row.rule.id || found.app?.platform !== platform)) return;
-        return found.eventId;
+        if (!found.thread) return found.eventId;
+        // A platform may reply to another reply. Only an exact mapped parent can select its native thread.
+        if (!nativeRoot) return;
+        const root = await chat.repository.message(workspace, found.thread);
+        if (root?.conversation === room.id && !root.removedAt && !root.notice && !root.thread) return root.eventId;
       }
       const root = message.change ? undefined : await parent();
       if (!message.change && message.thread && !root) return;

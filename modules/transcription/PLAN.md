@@ -7,6 +7,8 @@
 
 RAT-37 through RAT-39 cover provider switching, service recovery, fair admission, pending limits, cancellation and restarting a standalone worker on both database engines. The [queue qualification](README.md#recording-queue-recovery) records the conditions.
 
+The [multilingual model qualification](README.md#choosing-a-multilingual-model) compares Tiny and Base on a shared reference and verifies four actual recording parts through the queue on a 32-minute meeting.
+
 RAT-36 covers installation with and without this feature. See the [requirements and acceptance scenarios](../../docs/requirements-rtc-meet.md).
 
 

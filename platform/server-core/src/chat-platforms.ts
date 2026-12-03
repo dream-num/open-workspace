@@ -13,6 +13,8 @@ export interface KeptChatSession {
   /** The platform's id of the installation. */
   installation: string;
   credentials: PlatformCredentials;
+  /** Current installation consent for ordinary messages. A change requires a new provider session. */
+  privateChannelMessages?: boolean;
   /** What the connection left when it last connected, handed a delivery over or ended, on this machine or another. */
   resume?: string;
   signal: AbortSignal;

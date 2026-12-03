@@ -7,7 +7,7 @@ import { UniverType } from "@univerjs/protocol";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import { commitNotices, hasCommitEvent } from "./commit-events.ts";
+import { commitNotices } from "./commit-events.ts";
 import { officeEvents } from "./tools/events.ts";
 
 interface Intent {
@@ -54,7 +54,7 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
         return await dataOf(UniverType.UNIVER_SHEET, source) as IWorkbookData;
       }
       const notices = draft ? [{ type: officeEvents.draftUpdated.type, key: [draft], data: { id: draft, file, revision } }]
-        : await commitNotices(file, revision, parseProtocolChangeset(record).mutations, workbook);
+        : [{ type: officeEvents.committed.type, key: [], data: { id: file, revision } }, ...await commitNotices(file, revision, parseProtocolChangeset(record).mutations, workbook)];
       for (const notice of notices) {
         const id = digest([actor.workspace, file, revision, notice.type, ...notice.key ?? []]);
         await events.publish({ ...actor, scopes: [] }, notice.type, notice.data, { subject: file, id });
@@ -63,9 +63,8 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
   });
 
   async function prepare(ctx: Pick<CommitChangesetMiddlewareContext, "customData" | "unit" | "changeset" | "request">, draft?: string) {
-    if (!draft && !hasCommitEvent(ctx.changeset.mutations)) return;
     const caller = ctx.customData.context as ExecutionContext | undefined;
-    if (!caller || !events.definitions().some((event) => event.type === officeEvents.rangeEdited.type)) return;
+    if (!caller || !events.definitions().some((event) => event.type === officeEvents.committed.type)) return;
     const { workspace, actor, channel, requestId, causationId, correlationId } = caller;
     const { unitID: file, revision } = ctx.changeset;
     // A worktree unit's SDK metadata belongs to its branch; its workspace comes from the Drive-backed trunk.

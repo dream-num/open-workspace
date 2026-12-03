@@ -1,6 +1,8 @@
 import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { passageAnchorSchema, passageFields, type PassageField } from "@open-workspace/core/knowledge";
+import { officePassages } from "../knowledge.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { officeReviewCapabilities as ids, worktreeStates, type DocumentReviewUpdate } from "@open-workspace/core/office-review";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -129,6 +131,34 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
       description: "Reads one worktree of a document by the document's id and the worktree's: its state, the task it was made in, the main document's revision it was branched from, who wrote, submitted, reviewed, merged or discarded it and through which agent or app, and what you may do to it now. It answers the worktree's state to whoever may read the document; what it holds is read on its own routes, by those `canRead` names.",
       input: one, output: worktreeSchema,
     }, (input, context) => of(input, reviews.read(context, input.worktree)), offeredTo),
+
+    defined<{ id: string; worktree: string; query: string; field?: PassageField; limit?: number; cursor?: string }>({
+      ...query, id: ids.search, acts: [{ act: "read", resource: "drive.file", target: "id" }],
+      description: "Searches the current content of the selected private worktree using native Office passage locations. Formula text requires field=formula. Only a current reader of that draft can search it. Nothing is added to organization search.",
+      input: { type: "object", required: ["id", "worktree", "query"], properties: { id: fileId, worktree: worktreeId,
+        query: { type: "string", minLength: 1, maxLength: 2000 }, field: { enum: passageFields },
+        limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string", maxLength: 80 } } },
+      output: { type: "object", required: ["revision", "passages"], properties: { revision: { type: "integer" },
+        passages: { type: "array", items: { type: "object", required: ["anchor", "text", "field"], properties: {
+          anchor: passageAnchorSchema, text: { type: "string" }, field: { enum: passageFields } } } }, nextCursor: { type: "string" } } },
+    }, async ({ id, worktree, query, field, limit = 20, cursor }, context) => {
+      const terms = query.normalize("NFKC").toLowerCase().trim().split(/\s+/u);
+      if (!terms[0]) throw new WorkspaceError("invalid_input", "Enter a search term.");
+      const { kind, snapshot, revision } = await reviews.readDraft(context, id, worktree);
+      const offset = cursor?.match(/^(\d+):(\d+)$/u);
+      if (cursor && (!offset || Number(offset[1]) !== revision || !Number.isSafeInteger(Number(offset[2])))) {
+        throw new WorkspaceError("precondition_failed", "This draft search position has expired. Search again.");
+      }
+      const start = offset ? Number(offset[2]) : 0;
+      const hits = officePassages(kind, snapshot).filter(passage => {
+        const actual = passage.field ?? "body";
+        if (field ? field !== actual : actual === "formula") return false;
+        const text = passage.text.normalize("NFKC").toLowerCase();
+        return terms.every(term => text.includes(term));
+      });
+      return { revision, passages: hits.slice(start, start + limit).map(p => ({ anchor: p.anchor, text: p.text, field: p.field ?? "body" })),
+        ...(start + limit < hits.length ? { nextCursor: revision + ":" + (start + limit) } : {}) };
+    }, working),
 
     defined<{ id: string }>({
       ...command, id: ids.open, idempotent: true, acts: [{ act: "write_worktree", resource: "drive.file", target: "id" }],

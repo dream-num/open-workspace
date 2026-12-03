@@ -1,7 +1,8 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef } from "@open-workspace/core/files";
 import { confirmedSpeechType, expertiseSetting, speakerRelation } from "@open-workspace/core/knowledge";
-import { callerOf, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { minutesDocumentCommand, proposeMinutesTodos, recordingNotesCommand, summarySchema, type MinutesDocumentRequest, type RecordingNotesRequest } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { PeopleSearchResult } from "@open-workspace/core/people";
@@ -13,6 +14,7 @@ import { recordingNotes } from "./recording-notes.ts";
 import { automaticMinutes, requestKind } from "./automatic.ts";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { minutesPassages } from "./knowledge.ts";
+import { meetingActionEvidence } from "./knowledge-actions.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -30,7 +32,7 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [PASSAGE_SOURCES, CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS, MEETING_TODOS], provides: [MEETING_MINUTES_SOURCE],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, CONFIGURATION, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [PASSAGE_SOURCES, CALLS, RECORDING_SPEECH_SOURCE, REGION_POLICY, MINUTES_DOCUMENTS, MEMBERSHIPS, NOTIFICATIONS, MEETING_TODOS, DOCUMENTS, AUTHORIZATION], provides: [MEETING_MINUTES_SOURCE],
     configuration: [{ key: "minutes.automatic", type: "boolean", version: 1, effect: "live", scopes: ["organization"], default: false,
       label: "Automatically take meeting notes", description: "When an organizer's automatic meeting transcript finishes, generate cited minutes and save them as a private Smart Doc when Office is installed. Requires automatic transcription and a configured minutes model." }],
     knowledge: { types: [{ id: confirmedSpeechType, description: "A statement cited in meeting minutes with a human-confirmed transcript speaker." }],
@@ -47,8 +49,8 @@ export const minutes: ServerModule = {
     const reader = services.get(MEETING_TRANSCRIPT_SOURCE);
     const members = services.find(MEMBERSHIPS);
     if (members) services.find(PASSAGE_SOURCES)?.register("minutes.summary", minutesPassages(services.get(MEETING_SUMMARIES), reader, permissions, members, tasks,
-      workspace => server.isOn(workspace, { fresh: true }), async (context, summary) => !(await registry.check("minutes.summary.get", { summary }, context)).refusal,
-      workspace => services.get(CONFIGURATION).value<boolean>(expertiseSetting, { organization: workspace })));
+      workspace => server.isOn(workspace, { fresh: true }), registry, workspace => services.get(CONFIGURATION).value<boolean>(expertiseSetting, { organization: workspace }),
+      meetingActionEvidence(registry, services.find(DOCUMENTS), services.find(AUTHORIZATION))));
     const eligible = automaticMinutes(reader, services.get(CONFIGURATION), tasks, services.get(EVENTS), registry);
     const liveNotes = recordingNotes(registry, tasks, services.get(EVENTS), services.find(CALLS), services.find(RECORDING_SPEECH_SOURCE));
     const requestNotes: Capability<Pick<RecordingNotesRequest, "call" | "recording">> = {

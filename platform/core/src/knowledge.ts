@@ -155,6 +155,17 @@ export const knowledgeCapabilities = {
  * caller may read and two ends the caller may see, and an entity only through such a source.
  */
 
+/** User-confirmed work connected to the original statement and readable at the time of the query. */
+export interface KnowledgeFollowThrough {
+  /** An action itself, or an action in the same human-attributed passage as a decision. */
+  basis: "action" | "sharedSpeech";
+  speech: Extract<PassageAnchor, { kind: "minutes" }>;
+  owner: { id: string; name: string };
+  todo: { resource: ResourceRef; title: string; version: number; state: "open" | "done"; href: string };
+  /** The current file must still match the UTF-8 document digest the employee reviewed. */
+  delivered?: { resource: ResourceRef; digest: string; href: string };
+}
+
 /** A module declaration or a model observation with a quoted passage of the source revision. */
 export interface KnowledgeSource {
   resource: ResourceRef;
@@ -162,6 +173,8 @@ export interface KnowledgeSource {
   confidence?: number;
   /** The passage that is the source as a whole, its name or its text, to read with `knowledge.passage.get`. */
   passage?: { id: string; anchor: PassageAnchor; revision?: string };
+  /** Read live by the module on an entity or neighbourhood lookup. */
+  followThrough?: KnowledgeFollowThrough[];
 }
 
 export interface KnowledgeEntity {
@@ -265,6 +278,11 @@ export interface KnowledgeAnswer {
 const sourceSchema = object({
   resource, origin: { type: "string", enum: ["module", "model"] }, confidence: { type: "number", minimum: 0, maximum: 1 },
   passage: object({ id: nonempty, anchor: passageAnchorSchema, revision: nonempty }, ["id", "anchor"]),
+  followThrough: { type: "array", items: object({
+    basis: { enum: ["action", "sharedSpeech"] }, speech: passageAnchorSchema, owner: object({ id: nonempty, name: nonempty }),
+    todo: object({ resource, title: nonempty, version: offset, state: { enum: ["open", "done"] }, href: { type: "string", pattern: "^#/calendar/tasks/item/" } }),
+    delivered: object({ resource, digest: { type: "string", pattern: "^[a-f0-9]{64}$" }, href: { type: "string", pattern: "^/d/" } }),
+  }, ["basis", "speech", "owner", "todo"]) },
 }, ["resource", "origin"]);
 export const knowledgeEntitySchema = object({
   id: nonempty, type: nonempty, name: { type: "string" }, resource, principal: nonempty, sources: { type: "array", items: sourceSchema },

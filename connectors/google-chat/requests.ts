@@ -1,6 +1,6 @@
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
-import { assertionLife, chatApi, chatBotScope, tokenUrl } from "./hosts.ts";
+import { assertionLife, chatApi, chatBotScope, privateSpaceScopes, tokenUrl } from "./hosts.ts";
 import { entered, id, parsed, record, serviceAccount, spaceName, userName, within } from "./json.ts";
 import { googleChatPlatform } from "./receive.ts";
 
@@ -92,15 +92,15 @@ export function googleChatRequests(now: () => number = Date.now) {
 
     /**
      * The service account's bearer for the Chat API, by the JWT bearer grant: an assertion of the account's address,
-     * the scope `chat.bot`, the token endpoint as its audience and an hour of life, signed with RS256 by its private
+     * the normal app scope or the explicitly enabled event scopes, the token endpoint as its audience and an hour of life, signed with RS256 by its private
      * key, sent to Google's token endpoint. The key itself is never sent.
      */
-    authorize(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure {
+    authorize(credentials: PlatformCredentials, profile?: "privateChannel"): PlatformCredentialRequest | PlatformFailure {
       const signer = signingKey(credentials);
       if (!signer) return { failed: "unknown" };
       const issued = Math.floor(now() / 1000);
       const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
-      const unsigned = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({ iss: signer.email, scope: chatBotScope, aud: tokenUrl, iat: issued, exp: issued + assertionLife });
+      const unsigned = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({ iss: signer.email, scope: profile ? privateSpaceScopes.join(" ") : chatBotScope, aud: tokenUrl, iat: issued, exp: issued + assertionLife });
       let assertion: string;
       try {
         assertion = unsigned + "." + createSign("RSA-SHA256").update(unsigned).sign(signer.key).toString("base64url");

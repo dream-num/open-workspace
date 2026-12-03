@@ -39,6 +39,9 @@ export const targetFailureReasons: Readonly<Record<TargetFailure, string>> = {
 /** What a send answers: sent, or why not. */
 export type TargetSent = { sent: true } | { sent: false; why: TargetFailure; reason: string };
 
+const sourceIssues = ["connection_off", "not_allowed", "not_in_conversation", "credentials_refused", "missing_permission", "unknown", "unreachable", "rate_limited"] as const;
+export type SourceAccess = { ready: true } | { ready: false; why: (typeof sourceIssues)[number] };
+
 /** The failure a connector's request names, in the words of a target: a platform that cannot answer now is unreachable. */
 export function targetFailureOf(failure: PlatformFailure["failed"]): TargetFailure {
   return failure === "revoked" ? "credentials_refused" : failure === "unavailable" ? "unreachable" : failure;
@@ -172,7 +175,7 @@ export interface ChatConversations {
   files?: ConversationFiles;
   /** Read back an ambiguous paired post using a marker chosen before the single write. */
   pairedText?: {
-    acceptsMessage(id: string): boolean;
+    acceptsMessage(id: string, conversation?: string): boolean;
     post(conversation: string, text: string, marker: string, thread?: string): PlatformRequest;
     revise(conversation: string, message: string, text?: string): PlatformRequest;
     /** An edit to an already removed copy is final and has no successful delivery receipt. */
@@ -197,6 +200,8 @@ export interface ChatConversations {
   members?: {
     /** A provider that accepts the ordinary app grant for its roster can keep the event grant restricted to its own endpoints. */
     usesAppBearer?: true;
+    /** Person tokens in the current message that can be labelled directly from this roster. */
+    personReferences?(text: string): { user: string; start: number; end: number }[];
     list(conversation: string, cursor?: string): PlatformRequest;
     read(response: PlatformResponse, settings?: PlatformCredentials): { members: string[]; next?: string; people?: { id: string; name: string }[] } | PlatformFailure;
   };
@@ -357,7 +362,7 @@ export const chatTargetCapabilities = {
     ...query, id: `${prefix}.source.check`, openWorld: true,
     acts: [{ act: "read", resource: "identity.app", target: "id" }],
     description: "Check current administrator consent, private space ownership, membership visibility and permission to read ordinary chat events at this installed target. Reads provider metadata without returning its content.",
-    input: object({ id }), output: object({ ready: { type: "boolean" }, why: { enum: ["connection_off", "not_allowed", "missing_permission", "unreachable", "rate_limited"] } }, ["ready"]),
+    input: object({ id }), output: object({ ready: { type: "boolean" }, why: { enum: sourceIssues } }, ["ready"]),
   },
   test: {
     ...command, effect: "external", openWorld: true, id: `${prefix}.test`,

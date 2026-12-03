@@ -10,6 +10,8 @@ The Knowledge search connection uses the same two-column setting row and actions
 
 In Apps › Knowledge, the ontology uses the console's existing cards, labeled selects and search fields. Source events and sample queries are specific to the workspace knowledge graph. Samples use the active administrator's ordinary resource access.
 
+The **Recurring topics** card uses the existing Admin card, labeled buttons and native links. It shows the current reader’s message count and up to three cited messages beside **Create type draft**. The suggested type opens in the same mapping editor.
+
 The Knowledge page uses labeled Admin fields for organization terms, source types, field mappings and version selection. Preview shows the changed terms, the accessible flows to review on upgrade and an optional example before publication or rollback.
 
 | Part | Google Admin console | Here |

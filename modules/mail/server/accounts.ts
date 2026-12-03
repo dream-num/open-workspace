@@ -170,19 +170,19 @@ export function createAccounts(deps: AccountsDeps) {
   }
 
   /** The token endpoint, as each provider names it. */
-  async function tokenAt(workspace: string, app: MailApplication) {
-    if (app.provider === "imap") return app.tokenEndpoint!;
-    const endpoints = await settings.endpoints(workspace);
-    return app.provider === "gmail" ? endpoints.googleToken : `${endpoints.microsoftLogin}/${encodeURIComponent(app.tenant ?? "organizations")}/oauth2/v2.0/token`;
+  function tokenAt(app: MailApplication, endpoints: Awaited<ReturnType<MailSettings["endpoints"]>>) {
+    if (app.provider === "imap") return { url: app.tokenEndpoint! };
+    return app.provider === "gmail" ? { url: endpoints.googleToken }
+      : { url: `${endpoints.microsoftLogin}/${encodeURIComponent(app.tenant ?? "organizations")}/oauth2/v2.0/token`, scope: graphScopes(endpoints.graph) };
   }
-  async function tokens(workspace: string, app: MailApplication, form: Record<string, string>, scope?: string) {
-    const endpoints = await settings.endpoints(workspace);
+  async function tokens(workspace: string, app: MailApplication, form: Record<string, string>, selected?: { url: string; scope?: string }) {
+    const target = selected ?? tokenAt(app, await settings.endpoints(workspace));
     const body = new URLSearchParams({
-      ...form, client_id: app.clientId, ...(app.clientSecret ? { client_secret: app.clientSecret } : {}), ...(app.provider === "microsoft" ? { scope: scope ?? graphScopes(endpoints.graph) } : {}),
+      ...form, client_id: app.clientId, ...(app.clientSecret ? { client_secret: app.clientSecret } : {}), ...(app.provider === "microsoft" && target.scope ? { scope: target.scope } : {}),
     });
     let response: Response;
     try {
-      response = await fetcher(await tokenAt(workspace, app), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body, signal: AbortSignal.timeout(15_000) });
+      response = await fetcher(target.url, { method: "POST", redirect: "error", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body, signal: AbortSignal.timeout(15_000) });
     } catch (error) {
       throw new WorkspaceError("unavailable", `${who(app.provider)} does not answer: ${(error as Error).message}`, { retryable: true });
     }
@@ -397,14 +397,15 @@ export function createAccounts(deps: AccountsDeps) {
 
   const imapScopes = (provider: ImportImapProvider) => (provider === "microsoft" ? "offline_access " : "") + importImapProviders[provider].scope;
   async function importApp(workspace: string, provider: ImportImapProvider) {
-    const app = await application(workspace, provider);
-    const authority = await tokenAt(workspace, app);
-    return { app, identity: sha256(JSON.stringify([provider, app.clientId, authority])) };
+    const [app, endpoints] = await Promise.all([application(workspace, provider), settings.endpoints(workspace)]);
+    const url = tokenAt(app, endpoints).url, scope = imapScopes(provider);
+    const authorize = provider === "gmail" ? endpoints.googleAuthorize : endpoints.microsoftLogin + "/" + encodeURIComponent(app.tenant ?? "organizations") + "/oauth2/v2.0/authorize";
+    return { app, authorize, token: { url, scope }, identity: sha256(JSON.stringify([provider, app.clientId, authorize, url, scope])) };
   }
   async function importToken(workspace: string, provider: ImportImapProvider, priorApp: string, form: Record<string, string>, oldRefresh?: string): Promise<ImportGrant> {
-    const { app, identity } = await importApp(workspace, provider);
+    const { app, identity, token } = await importApp(workspace, provider);
     if (identity !== priorApp) throw new WorkspaceError("precondition_failed", "The organization changed the source application. Authorize the import again.");
-    const { ok, status, answer } = await tokens(workspace, app, form, imapScopes(provider));
+    const { ok, status, answer } = await tokens(workspace, app, form, token);
     if (!ok && (status === 429 || status >= 500)) throw new WorkspaceError("unavailable", "The mail service cannot renew authorization now.", { retryable: true });
     const scope = importImapProviders[provider].scope;
     const granted = answer.scope?.split(/\s+/);
@@ -418,14 +419,12 @@ export function createAccounts(deps: AccountsDeps) {
   }
   const importOAuth = {
     async begin(context: ExecutionContext, provider: ImportImapProvider, intent: ImportIntent, login: string) {
-      const { app, identity } = await importApp(context.workspace, provider);
-      const endpoints = await settings.endpoints(context.workspace);
+      const { app, identity, authorize, token } = await importApp(context.workspace, provider);
       const { state, challenge, uri } = await startSignIn(context, provider, verifier => JSON.stringify({ verifier, intent, application: identity }), importStatePrefix);
       const query = new URLSearchParams({ client_id: app.clientId, redirect_uri: uri, response_type: "code", state, login_hint: login,
-        code_challenge: challenge, code_challenge_method: "S256", scope: imapScopes(provider),
+        code_challenge: challenge, code_challenge_method: "S256", scope: token.scope,
         ...(provider === "gmail" ? { access_type: "offline", prompt: "consent" } : { response_mode: "query" }) });
-      const url = provider === "gmail" ? endpoints.googleAuthorize : endpoints.microsoftLogin + "/" + encodeURIComponent(app.tenant ?? "organizations") + "/oauth2/v2.0/authorize";
-      return { authorizationUrl: url + "?" + query };
+      return { authorizationUrl: authorize + "?" + query };
     },
     async returned(context: ExecutionContext, state: string) {
       if (!state.startsWith(importStatePrefix)) throw new WorkspaceError("not_found", "Unknown import sign-in.");

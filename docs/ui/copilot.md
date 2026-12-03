@@ -196,6 +196,14 @@ Google Docs offers Sources → Add from Drive and allows several files in a ques
 Desktop Chrome qualification used the production build at 1440 × 900 CSS pixels on SQLite and PostgreSQL. Both native editors selected a file of the other document kind, showed two completed Office reads and displayed the resulting answer.
 
 
+## Sources for a private secretary question
+
+The employee can type `@` or open **Sources** beside the private Chat composer. The picker groups workspace sources and connected accounts. Each account has its own checkbox and a second line identifying the account or team. Closing the picker returns focus to the question. A removable chip represents each selection. **Manage connections** opens in the same conversation and restores the draft after account sign-in.
+
+At the 1440 × 747 px viewport used for the [Google Drive comparison](#ask-gemini-in-drive), the private composer measured 646 × 56 px and its Sources button measured 100 × 32 px. Gemini's dedicated sources column measured 320 px wide. The private Chat picker measured 440 × 626 px with four workspace sources and four connected accounts. Its search field measured 392 × 42 px and a single-line choice measured 392 × 32 px. At 800 × 480 px the choices scroll while the search and action buttons stay in place.
+
+The cited answer identifies the connection and record. For a connection that returns a record URL, the employee can open it from **Sources used**. The Chromium scenario attaches the picker, restored chips, and both forms of citation for SQLite and PostgreSQL. [Private secretary browser scenario](../../tests/private-secretary-sources.spec.ts)
+
 ## Chat and its attached documents
 
 In the open conversation or thread, **Summarize with attached Docs** appears among the existing Chat suggestions. At a 1440 × 900 px viewport the desktop panel measured 360 × 900 px and the suggestion measured 234.5 × 38 px. The desktop test captures the suggestion and its answer. [Desktop Chat scenario](../../tests/chat-assistant.spec.ts)

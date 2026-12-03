@@ -97,6 +97,9 @@ test("a page that lost its connection resumes after the last event it received, 
   await page.goto("/#/files");
   await expect(entry(page, "Notes")).toBeVisible();
   await subscribed(request, hook, before);
+  // Lazy header components register their topics after the initial Drive subscription.
+  const topics = ["admin.brand.*", "copilot.agent.changed", "copilot.agent.conversation.changed", "files.file.*", "localization.catalog.published", "notifications.notification.created", "notifications.notification.read"];
+  await expect.poll(() => fromPage[0].flatMap(message => message.types).sort()).toEqual(topics);
   await mark(page);
   const rename = async (name: string) => expect((await request.patch(`${SERVER}/workspace-api/files/${id}`, { data: { name } })).ok()).toBe(true);
   const about = (index: number) => (toPage[index] ?? []).filter((message) => message.event?.subject === id);
@@ -104,7 +107,6 @@ test("a page that lost its connection resumes after the last event it received, 
   await expect(entry(page, "Notes 1")).toBeVisible({ timeout: 1_000 });
   await expect.poll(() => about(0).length).toBe(1);
   const last = about(0)[0].event!.id;
-
   // The connection drops, and a change is made before the page reconnects, a second or so later.
   await cuts[0]();
   await rename("Notes 2");
@@ -112,11 +114,8 @@ test("a page that lost its connection resumes after the last event it received, 
   await expect.poll(() => about(1).length, { timeout: 10_000 }).toBe(1);
   await expect(entry(page, "Notes 2")).toBeVisible();
   // It asked for what came after the last event it had, and was sent that change once, not the one it had.
-  // Lazy header components can subscribe before or after the initial connection opens.
-  const topics = ["admin.brand.*", "copilot.agent.changed", "copilot.agent.conversation.changed", "files.file.*", "localization.catalog.published", "notifications.notification.created", "notifications.notification.read"];
   expect(fromPage).toHaveLength(2);
   expect(fromPage[0].every((message) => message.type === "subscribe" && message.after === undefined)).toBe(true);
-  expect(fromPage[0].flatMap((message) => message.types).sort()).toEqual(topics);
   expect(fromPage[1].map((message) => ({ ...message, types: [...message.types].sort() }))).toEqual([{ type: "subscribe", types: topics, after: last }]);
   expect(about(1)[0].event!.id).not.toBe(last);
   expect(await marked(page)).toBe(true);

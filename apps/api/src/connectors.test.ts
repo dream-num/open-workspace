@@ -304,6 +304,41 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await w.offeredTo(bob)).connectors[0].organization, [], "a flow named on it is not a person");
   });
 
+  test(`${engine}: only explicitly offered organization GET operations serve selected private questions`, async context => {
+    const { ok, done, capability, ada, bob, hedy } = await workspace(context, engine);
+    const config = {
+      name: "Sales API", address: sales.base + "/api", proof: { kind: "key" }, secret: "key-ada",
+      users: { people: ["ada"] }, data: { kinds: ["workspace"] }, approval: { firstUse: false },
+    };
+    const get = { name: "opportunities", method: "GET", path: "/opportunities" };
+    const forbidden = await capability("automation.admin.connection.create", { ...config, operations: [{ ...get, method: "POST", secretaryRead: true }] }, hedy);
+    assert.equal(forbidden.status, 400);
+    const made = await ok<{ id: string; version: number }>("automation.admin.connection.create", { ...config,
+      operations: [{ ...get, secretaryRead: true }, { ...get, name: "reports" }] }, hedy);
+    const list = (who: Headers) => done<{ connector: string; connection: string; operation: string; authorization: string }[]>("automation_connection_operations", { forQuestion: true }, who);
+    assert.deepEqual(await ok("automation.connection.operations", {}, ada), []);
+    assert.deepEqual(await list(bob), []);
+    const [account] = await list(ada);
+    assert.deepEqual([account.connector, account.connection, account.operation], ["api:" + made.id, made.id, "opportunities"]);
+    assert.ok(account.authorization);
+    const selection = { kind: "connection", connector: account.connector, connection: made.id, authorization: account.authorization };
+    const prompt = "Find opportunity op-1 in this account.";
+    await script([{ toolCalls: [{ name: "sales_api__opportunities", arguments: { id: "op-1" } }] }, { text: "Acme renewal." }]);
+    const started = await ok<{ id: string }>("copilot.run.start", { prompt, sourceSelection: [selection] }, ada);
+    const read = async () => (await ok<{ run: RunView & { sourceCitations?: { recordId?: string; href?: string }[] } }>("copilot.run.read", { id: started.id }, ada)).run;
+    const answer = await until(read, row => ["done", "failed"].includes(row.state), "selected GET");
+    assert.equal(answer.answer, "Acme renewal.", JSON.stringify(answer));
+    assert.deepEqual(answer.sourceCitations?.map(row => [row.recordId, row.href]), [["op-1", "https://sales.example/opportunities/op-1"]]);
+    const requests = await modelRequests();
+    assert.match(JSON.stringify(requests[1].messages.filter(row => row.role === "tool")), /Acme renewal/);
+    assert.doesNotMatch(JSON.stringify(requests), /Globex pilot|Initech expansion|key-ada/);
+    const changed = await ok<{ version: number }>("automation.admin.connection.update", { id: made.id, expectedVersion: made.version, secret: "key-bob" }, hedy);
+    assert.notEqual((await list(ada))[0].authorization, account.authorization);
+    assert.doesNotMatch(JSON.stringify(await read()), /Acme renewal|opportunities\/op-1/);
+    await ok("automation.admin.connection.update", { id: made.id, expectedVersion: changed.version, approval: { firstUse: true } }, hedy);
+    assert.deepEqual(await list(ada), []);
+  });
+
   test(`${engine}: AGT-20 a tool the server adds and one whose description changed are off and wait in Admin; the run that needs the changed one waits, and goes on once it is allowed, over HTTP and MCP`, async (context) => {
     const w = await workspace(context, engine);
     const { ok, done, hedy, ada, console } = w;

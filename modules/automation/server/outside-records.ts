@@ -31,9 +31,12 @@ export function outsideRecords(data: unknown, content: readonly unknown[] = []):
       if (resource) add(resource, true);
     }
   }
-  const envelope = object(data);
-  const page = Array.isArray(data) ? data : envelope?.records ?? envelope?.results ?? envelope?.items;
-  const rows = Array.isArray(page) ? page : [data];
+  const outer = object(data);
+  const envelope = object(outer?.data) ?? outer;
+  const named = envelope?.records ?? envelope?.results ?? envelope?.items;
+  const collections = Object.values(envelope ?? {}).filter(Array.isArray);
+  const page = Array.isArray(data) ? data : Array.isArray(outer?.data) ? outer.data : named ?? (collections.length === 1 ? collections[0] : undefined);
+  const rows = Array.isArray(page) ? page : [envelope];
   for (const item of rows) {
     if (records.size >= CONTEXT_MAX_RESOURCES) break;
     const row = object(item);

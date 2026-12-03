@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { publicOriginForStartup } from "@open-workspace/server-core/tls/public";
+import { sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { readConfig } from "@open-workspace/server-core/config";
 import { ModuleError } from "@open-workspace/server-core/host";
 import { CapabilityRuleError } from "@open-workspace/server-core/capabilities";
@@ -54,6 +57,7 @@ if (await enablePending(config, { version, features: installed.filter((module) =
     stop(error);
   }
 }
+config = await publicOriginForStartup(config, sealer(() => secretKey(config.secretKey, join(config.data, "secret.key"))));
 const installation = process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION;
 const server = await compose(config, undefined, installation ? { loginLink: installation === "login" } : undefined, { log }).catch((error: unknown) => {
   if (error instanceof SettingError || error instanceof ModuleError || error instanceof CapabilityRuleError) stop(error);

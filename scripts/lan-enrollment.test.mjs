@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { initializeLanHttps } from "../platform/server-core/src/tls/lan.ts";
-import { exportLanRoot } from "../apps/server/bin/lan-enrollment.mjs";
+import { exportLanRoot, isEnrollmentHost, openLanEnrollment } from "../platform/server-core/src/tls/enrollment.ts";
 
 test("NIT-02: device enrollment exports only the checked public root and preserves existing files", async t => {
   const data = await mkdtemp(join(tmpdir(), "workspace-enrollment-"));
@@ -33,7 +33,6 @@ test("NIT-02: device enrollment exports only the checked public root and preserv
 });
 
 test("an enrollment URL accepts the enrolled literal host with the default HTTP port omitted", async () => {
-  const { isEnrollmentHost } = await import("../apps/server/bin/lan-code.mjs");
   const ip = "192.168.1.2";
   assert.equal(isEnrollmentHost(new URL("http://" + ip + ":80/file").host, ip, 80), true);
   assert.equal(isEnrollmentHost(ip + ":80", ip, 80), true);
@@ -52,12 +51,12 @@ test("NIT-02: QR enrollment serves one public file at the enrolled private addre
   t.after(() => rm(data, { recursive: true, force: true }));
   const { fingerprint } = await initializeLanHttps(data, ip);
   const out = join(data, "enroll.svg");
-  const transfer = await shareLanEnrollment(data, ip, { out });
+  const transfer = await shareLanEnrollment(data, ip, { out }, openLanEnrollment);
   t.after(() => transfer.server.close());
   assert.equal(transfer.fingerprint, fingerprint);
   assert.match(await readFile(out, "utf8"), /<svg/);
   assert.equal(new URL(transfer.url).hostname, ip);
-  await assert.rejects(shareLanEnrollment(data, ip, { out }), { code: "EEXIST" });
+  await assert.rejects(shareLanEnrollment(data, ip, { out }, openLanEnrollment), { code: "EEXIST" });
   const base = new URL(transfer.url).origin;
   assert.equal((await fetch(base + "/root.key")).status, 404);
   assert.equal((await fetch(transfer.url, { method: "POST" })).status, 404);

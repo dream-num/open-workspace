@@ -44,7 +44,7 @@ The index queue reserves one of its two concurrent slots per organization. Live 
 
 ## What a caller sees
 
-For an app or a personal agent, the indexed product admits its own resource-bound read before releasing a projection. Each outer capability call can reuse that exact read's receipt while rechecking current access. A later call needs a current grant. Chat also checks whether its service is enabled when it reads indexed revisions.
+For an app, personal agent or service account, the indexed product admits its own resource-bound read before releasing a projection. This includes organization Flow steps. Each outer capability call can reuse that exact read's receipt while rechecking current access. A later call needs a current grant. Shared Chat questions use a dedicated reader that checks the named service, the shared source and the room's current audience. Chat also checks whether its service is enabled when it reads indexed revisions.
 
 Nothing in the store decides access. `graph.ts` cuts every answer at the time of the query, by asking the module that owns each source the question the passages are checked with (`readableRevisions`):
 

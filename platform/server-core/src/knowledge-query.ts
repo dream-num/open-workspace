@@ -3,13 +3,24 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgeSearchInput } from "@open-workspace/core/knowledge";
 import { decodeCursor, encodeCursor, sortContext } from "@open-workspace/intl/paging";
 import { contentLanguage, searchQuery, searchRules, type SearchQuery } from "@open-workspace/intl/search";
+import { agentCall } from "./agents.ts";
 import type { CapabilityRegistry } from "./capabilities.ts";
 import type { AccountAddresses, Memberships } from "./memberships.ts";
 import type { NativeKnowledgeHit } from "./knowledge.ts";
 
-/** An external credential or a personal agent needs the product's own read grant. Shared answers supply their own service and audience. */
+const sharedReaders = new WeakSet<ExecutionContext>();
+
+/** The shared-room port supplies this exact synthetic reader and checks its named service, cards and current audience. */
+export function sharedSpaceReader(context: ExecutionContext) {
+  if (context.actor.kind !== "service" || context.delegation) throw new Error("Shared source reading requires the space's service account.");
+  const reader = { ...context };
+  sharedReaders.add(reader);
+  return reader;
+}
+
+/** Public service calls and organization Flow steps need the product grant even when they carry no OAuth delegation. */
 export function needsProductGrant(context: ExecutionContext) {
-  return Boolean(context.delegation || context.actor.agent || context.actor.kind === "agent");
+  return agentCall(context) && !sharedReaders.has(context);
 }
 
 /** Use the product's normal capability, including the caller's program grant, scope and current resource access. */

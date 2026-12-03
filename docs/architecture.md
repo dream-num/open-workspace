@@ -599,7 +599,7 @@ Detail: [requirements-rtc-meet.md](requirements-rtc-meet.md), [decision 0015](de
 
 Meet and Drive play individual participant microphones, cameras and presentations. A recorder on another private host uses the media node’s sending key in the signed exit response. After a recorder restart, verified capture segments can be recovered on their original timeline. The original finalizer’s current permission governs delivery.
 
-Optional [Compose profiles](guides/installation.md#meet-media-and-recording) run a media worker and a recorder on one host. The recorder receives RTP over shared loopback. The [meeting-records qualification](../tests/perf/meet-media-room.md#recording-and-concurrent-model-requests) checks continued delivery during native capture and processing through a controlled model endpoint on either database.
+Optional [Compose profiles](guides/installation.md#meet-media-and-recording) run a media worker and a recorder on one host. The recorder receives RTP over shared loopback. The [meeting-records qualification](../tests/perf/meet-media-room.md#recording-and-concurrent-model-requests) checks continued delivery during native capture and controlled model requests on both databases, with a separate four-person sample during local Whisper CPU decoding.
 
 ## 26. Several machines
 

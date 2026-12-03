@@ -7,19 +7,16 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { minutesDocumentCommand, proposeMinutesTodos, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import { useRecordingResult } from "./recording-result";
+import { passageTarget, type ReplayClocks, type ReplayTarget } from "./recording-timeline";
 
-export function RecordingTime({ segment, recording, play }: {
-  segment: TranscriptSegment; recording: RecordingView; play(object: string, seconds: number): void;
+export function RecordingTime({ segment, target, play }: {
+  segment: TranscriptSegment; target?: ReplayTarget; play(object: string, seconds: number): void;
 }) {
-  const locale = useLocale(), track = recording.tracks.find(entry => entry.id === segment.sourceTrack);
-  const part = track?.segments.find(entry => entry.index === segment.sourceSegment && entry.state === "valid" &&
-    entry.startMs <= segment.startMs && entry.endMs >= segment.endMs);
-  const object = segment.sourceSegment === undefined ? track?.object : part?.object;
-  const start = segment.sourceSegment === undefined ? track?.segments[0]?.startMs : part?.startMs;
+  const locale = useLocale();
   const at = Math.floor(segment.startMs / 1000);
   const second = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2, useGrouping: false }).format(at % 60);
-  return <button type="button" disabled={!object || start === undefined} onClick={() => {
-    if (object && start !== undefined) play(object, (segment.startMs - start) / 1000);
+  return <button type="button" disabled={!target} onClick={() => {
+    if (target) play(target.object, target.seconds);
   }}>{Math.floor(at / 60).toLocaleString(locale)}:{second}</button>;
 }
 
@@ -56,8 +53,8 @@ function EvidenceAccess({ minutes }: { minutes: MeetingSummary }) {
   </details>;
 }
 
-export function RecordingMinutes({ transcript, recording, play, target }: {
-  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void; target?: { summary: string; item: number; revision?: number; segment?: string };
+export function RecordingMinutes({ transcript, recording, clocks, play, target }: {
+  transcript: Transcript; recording: RecordingView; clocks: ReplayClocks; play(object: string, seconds: number): void; target?: { summary: string; item: number; revision?: number; segment?: string };
 }) {
   const t = useT(), mounted = useRef(false);
   const [available, setAvailable] = useState(!!target), [id, setId] = useState(target?.summary);
@@ -167,13 +164,13 @@ export function RecordingMinutes({ transcript, recording, play, target }: {
             {t(item.kind === "action" && !item.assigneeId && !item.suggestedOwner?.user ? "meet.minutes.chooseOwner" : "meet.minutes.edit")}</button>)}
           {passages?.cited[index].map(segment =>
             <span key={segment.segmentId} ref={target?.item === index && target.segment === segment.segmentId ? linkedSegment : undefined}
-              tabIndex={target?.item === index && target.segment === segment.segmentId ? -1 : undefined}><RecordingTime segment={segment} recording={recording} play={play}/>
+              tabIndex={target?.item === index && target.segment === segment.segmentId ? -1 : undefined}><RecordingTime segment={segment} target={passageTarget(clocks, segment)} play={play}/>
               {target?.item === index && <q lang={segment.language}>{segment.text}</q>}</span>)}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
       {!!passages?.uncited.length && <details onToggle={event => setShowUncited(event.currentTarget.open)}>
         <summary>{t("meet.minutes.uncited", { count: passages.uncited.length })}</summary>
         {showUncited && <ol>{passages.uncited.map(segment => <li key={segment.segmentId}>
-          <RecordingTime segment={segment} recording={recording} play={play}/>{" "}
+          <RecordingTime segment={segment} target={passageTarget(clocks, segment)} play={play}/>{" "}
           <span>{t("meet.transcript.endpoint", { endpoint: segment.speaker.endpointId ?? segment.sourceTrack })}</span>
           <p lang={segment.language}>{segment.text}</p>
           {segment.speaker.confirmedUserId && <p>{t("meet.transcript.confirmedSpeaker")} <PersonName id={segment.speaker.confirmedUserId}/></p>}

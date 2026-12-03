@@ -366,12 +366,15 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
       output: { type: "array", items: sessionSummary },
     }, ({ limit }, call) => runs.sessions(call, limit ?? 30)),
 
-    define<{ id: string }>({
+    define<{ id: string; deferSourceAnswers?: boolean }>({
       ...query, id: "copilot.session.read", acts: [{ act: "read", resource: "copilot.session" }],
       description: "Reads one of the caller's conversations with Copilot: its title and each turn in order, with the prompt, the answer, what Copilot saw, the calls it made and how the turn ended.",
-      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", description: "The conversation's id." } } },
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: {
+        id: { type: "string", description: "The conversation's id." },
+        deferSourceAnswers: { type: "boolean", description: "Return just the prompt and status for turns with selected sources. Read a visible turn with copilot.run.read for its current answer and citations." },
+      } },
       output: { ...sessionSummary, required: [...(sessionSummary.required as string[]), "turns"], properties: { ...(sessionSummary.properties as object), turns: { type: "array", items: run } } },
-    }, ({ id: session }, call) => runs.session(session, call)),
+    }, ({ id: session, deferSourceAnswers }, call) => runs.session(session, call, deferSourceAnswers)),
 
     define<{ id: string }>({
       ...command, id: "copilot.session.remove", idempotent: true, effect: "destructive",

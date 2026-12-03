@@ -535,6 +535,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(JSON.stringify(requests.at(-1)?.messages.filter(message => message.role === "tool")), /Acme renewal/);
     assert.match(JSON.stringify(requests.at(-1)?.messages.filter(message => message.role === "tool")), /staffing forecast/i);
     assert.ok((await toolCalls()).every(call => call.user === "ada" && ["list_opportunities", "get_opportunity"].includes(call.tool)));
+    const readsBeforeHistory = (await toolCalls()).length;
+    const [turn] = (await w.done<SessionView>("copilot_session_read", { id: run.session, deferSourceAnswers: true }, ada)).turns;
+    assert.deepEqual([turn.id, turn.sourceSelection, turn.answer, turn.sourceCitations, turn.steps], [run.id, [personal, minutes], "", undefined, []]);
+    assert.equal((await toolCalls()).length, readsBeforeHistory, "opening just the history never contacts the CRM");
     assert.equal((await w.done<{ run: PersonalRun }>("copilot_run_read", { id: run.id }, ada)).run.answer, reply);
     assert.equal((await w.tool("copilot_run_read", { id: run.id }, w.assistant.headers)).isError, true);
     assert.equal((await w.capability("copilot.run.read", { id: run.id }, bob)).status, 404);

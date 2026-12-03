@@ -83,6 +83,15 @@ export async function outsideTools(registry: CapabilityRegistry, catalog: Catalo
     // A person's own connection comes first; an organization's is named when the same operation is offered twice.
     let name = toolNameOf(operation.connectorName, operation.operation);
     if (named.has(name)) name = toolNameOf(`${operation.connectorName}_${operation.connection.slice(-6)}`, operation.operation);
+    if (selected && named.has(name)) {
+      // Long connector names can truncate their account suffix. Keep both explicitly chosen accounts addressable.
+      const base = name;
+      let index = 2;
+      do {
+        const suffix = `_${index++}`;
+        name = base.slice(0, 64 - suffix.length) + suffix;
+      } while (named.has(name));
+    }
     if (named.has(name)) continue;
     named.add(name);
     const said = operation.description?.trim() ? ` The service describes it as: "${operation.description.trim().slice(0, 600)}"` : "";

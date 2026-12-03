@@ -284,7 +284,7 @@ function forgetTaskReads(record: StoredRun) {
 export function createRuns(options: RunsOptions): CopilotRuns & {
   start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, source?: SentRecording | MeetingTurn): Promise<RunView & { resumeAfter?: number }>;
   sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]>;
-  session(id: string, context: ExecutionContext): Promise<SessionView>;
+  session(id: string, context: ExecutionContext, deferSourceAnswers?: boolean): Promise<SessionView>;
   removeSession(id: string, context: ExecutionContext): Promise<boolean>;
   /** Reconcile an unfinished task run only when its own queue task proves that it failed or was cancelled. */
   recover(): Promise<number>;
@@ -495,7 +495,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
     // after every other tool, what the person named first: it is asked about first in any case, and must not push
     // their apps out.
-    const outside = live.setup || live.bounded || live.flowProposal ? [] : await outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection"));
+    let outside = live.setup || live.bounded || live.flowProposal ? [] : await outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection"));
+    if (sources && outside.length > MAX_TOOLS - offered.length) {
+      // Keep the workspace reader and offer each selected account one operation before its next one.
+      const counts = new Map<OutsideTool["selected"], number>();
+      outside = outside.map(tool => {
+        const turn = counts.get(tool.selected) ?? 0;
+        counts.set(tool.selected, turn + 1);
+        return { tool, turn };
+      }).sort((a, b) => a.turn - b.turn).slice(0, MAX_TOOLS - offered.length).map(item => item.tool);
+    }
     const room = Math.max(0, MAX_TOOLS - outside.length);
     const crowded = offered.length > room;
     const first = (entry: CatalogEntry) => {
@@ -1483,7 +1492,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
     },
 
-    async session(id: string, context: ExecutionContext): Promise<SessionView> {
+    async session(id: string, context: ExecutionContext, deferSourceAnswers = false): Promise<SessionView> {
       const privateChat = id.startsWith(privateChatPrefix);
       if (privateChat) requirePrivateChat(context, id);
       const session = await repository.session(context.workspace, id);
@@ -1501,8 +1510,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
       const turns: RunView[] = [];
       for (const run of stored) {
-        if (selectedSources(run) && !mayChooseSources(context)) continue;
+        const sources = selectedSources(run);
+        if (sources && !mayChooseSources(context)) continue;
         const live = lives.get(runKey(run.workspace, run.id));
+        if (sources && deferSourceAnswers) {
+          const { id, session, prompt, state, profileVersion, provider, use, startedAt, endedAt, input, voiceBlob } = live?.record ?? run;
+          turns.push({ id, session, prompt, state, profileVersion, provider, use, startedAt, endedAt, ...spoken(input),
+            ...(voiceBlob && { voiceMessage: true as const }), sourceSelection: structuredClone(sources.sourceSelection), answer: "", steps: [] });
+          continue;
+        }
         // Completed selected turns can reopen an external account. Do not fan out a long session to its service.
         turns.push(await readView(live?.record ?? run, live, context));
       }

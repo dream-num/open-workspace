@@ -72,12 +72,12 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const native = provider && (await provider.revisions(resource.workspace, [file.id])).get(file.id);
       const version = revisionOf(file, parents, native);
       const revision = shielded ? `${version}:protected` : version;
-      const scope = JSON.stringify([file.kind, file.name, file.owner, places.map(place => place.id)]);
+      const scope = createHash("sha256").update(JSON.stringify([file.kind, file.name, file.owner, places.map(place => place.id)])).digest("hex");
       const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
-      if (provider?.changes && native !== undefined && previousCheckpoint && checkpoint) {
+      if (provider && native !== undefined && previousCheckpoint && checkpoint) {
         const from = previousRevision(previousCheckpoint, scope);
         if (from !== undefined) {
-          const delta = from === native ? { keys: [], passages: [] } : await provider.changes(resource, from, native);
+          const delta = from === native ? { keys: [], passages: [] } : await provider.changes?.(resource, from, native);
           if (delta) return { resource, places, revision, updatedAt: file.modifiedAt, passages: delta.passages, checkpoint, changedKeys: delta.keys };
         }
       }

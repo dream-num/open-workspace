@@ -8,6 +8,7 @@ import pg from "pg";
 import { accountsServer, PAGE } from "../apps/api/src/testing.ts";
 import { fileRef } from "../platform/core/src/files.ts";
 import { resourceKey } from "../platform/database/src/knowledge.ts";
+import { sourceTermCounts } from "../platform/database/src/knowledge-terms.ts";
 import { startTestPostgres } from "../platform/database/src/testing/postgres.ts";
 import { filesAccess } from "../modules/drive/server/access.ts";
 import { drivePassages } from "../modules/drive/server/knowledge.ts";
@@ -114,8 +115,9 @@ async function seed(database, client) {
     await client.query(`INSERT INTO load_documents SELECT * FROM jsonb_to_recordset($1::jsonb) AS
       d(seq integer,group_id integer,id text,resource_key text,ref jsonb,revision text)`, [JSON.stringify(rows)]);
   }
-  await client.query(`INSERT INTO knowledge_resources(workspace_id,resource_key,generation,module,passage_revision,passage_updated_at)
-    SELECT $1,resource_key,1,'drive',revision,1 FROM load_documents`, [workspace]);
+  const sourceTerms = templates.map(template => sourceTermCounts(template.lines.map(line => line.words.split(" "))));
+  await client.query(`INSERT INTO knowledge_resources(workspace_id,resource_key,generation,module,passage_revision,passage_updated_at,term_counts)
+    SELECT $1,resource_key,1,'drive',revision,1,$2::jsonb->>group_id FROM load_documents`, [workspace, JSON.stringify(sourceTerms)]);
   // Use the installed schema and its normal GIN index. The bulk insert avoids timing projections,
   // queue throughput and millions of client round trips as if they were part of a search request.
   for (let start = 0; start < documents; start += 100) {
@@ -134,6 +136,7 @@ async function seed(database, client) {
   await checkpoint("vacuum and analyze");
   await client.query("VACUUM (ANALYZE) knowledge_passages");
   await client.query("ANALYZE knowledge_lexical_groups");
+  await client.query("ANALYZE knowledge_resources");
   return templates;
 }
 
@@ -195,9 +198,12 @@ test("KNO-050 PostgreSQL full-text search through the signed-in HTTP capability"
     pg_database_size(current_database())::bigint AS database_bytes,pg_total_relation_size('knowledge_passages')::bigint AS passage_table_and_indexes_bytes,
     pg_indexes_size('knowledge_passages')::bigint AS passage_indexes_bytes,
     (SELECT count(*)::int FROM knowledge_lexical_groups) AS distinct_term_sequences,
+    (SELECT count(*)::int FROM knowledge_resources WHERE term_counts IS NOT NULL) AS indexed_source_vocabularies,
+    pg_total_relation_size('knowledge_resources')::bigint AS resource_table_and_indexes_bytes,
     pg_total_relation_size('knowledge_lexical_groups')::bigint AS lexical_groups_and_indexes_bytes`);
   assert.equal(db.passages, documents * passagesPerDocument);
-  const { rows: indexes } = await client.query("SELECT indexname,indexdef FROM pg_indexes WHERE tablename IN ('knowledge_passages','knowledge_lexical_groups') ORDER BY indexname");
+  assert.equal(db.indexed_source_vocabularies, documents);
+  const { rows: indexes } = await client.query("SELECT indexname,indexdef FROM pg_indexes WHERE tablename IN ('knowledge_passages','knowledge_lexical_groups','knowledge_resources') ORDER BY indexname");
   assert.ok(indexes.some(i => i.indexname === "knowledge_text_search" && /USING gin/i.test(i.indexdef)));
   const base = await server.app.listen({ port: 0, host: "127.0.0.1" });
   const headers = new Map();

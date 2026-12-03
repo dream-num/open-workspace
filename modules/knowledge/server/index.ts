@@ -259,7 +259,7 @@ export const knowledge: ServerModule = {
       for (const workspace of await store.workspaceIds()) {
         await scheduleSearch(workspace);
         for (const [type, source] of types) {
-          if ((await source.existing(workspace, undefined, 1)).resources.length) await backfill(workspace, type, "install");
+          if ((await source.existing(workspace, undefined, 1)).resources.length) await backfill(workspace, type, "install:322");
         }
       }
     });

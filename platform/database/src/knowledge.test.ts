@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { GraphEntity, GraphFact, KnowledgeRepository, ResourceIndex } from "@open-workspace/knowledge-server/repository";
 import { workspaceMigrations } from "./schema/index.ts";
+import { sourceTermCounts } from "./knowledge-terms.ts";
 import { openPostgres } from "./postgres/database.ts";
 import { postgresKnowledge } from "./postgres/knowledge.ts";
 import { openDatabase } from "./sqlite/database.ts";
@@ -15,12 +16,21 @@ import { startTestPostgres } from "./testing/postgres.ts";
 
 const file: ResourceRef = { workspace: "default", type: "drive.file", id: "f" };
 const folder = { ...file, id: "folder" };
+test("source vocabularies preserve duplicate terms through deletion and leave oversized or unknown content eligible", () => {
+  const first = sourceTermCounts([["ledger", "ledger", "__proto__"], ["ledger", "surname"]]);
+  assert.ok(first);
+  const next = sourceTermCounts([["budget"]], first, ["ledger ledger __proto__"]);
+  assert.deepEqual(JSON.parse(next!), { ledger: 1, surname: 1, budget: 1 });
+  assert.equal(sourceTermCounts([["incoming"]], null, ["unrepresented"]), null);
+  assert.equal(sourceTermCounts([Array.from({ length: 3500 }, (_, index) => "x".repeat(30) + index)]), null);
+});
 const vector = (values: number[]) => ({ connection: "provider", model: "model-a", values });
 const index = (resource: ResourceRef, id: string, text: string, values: number[] = [1, 0], places: ResourceRef[] = [folder]): ResourceIndex => ({
   resource, module: "drive", places, passages: [{ passage: { id, resource, anchor: { kind: "file" }, revision: id, updatedAt: 1, language: "en", text }, words: text.split(" "), vector: vector(values) }],
 });
 
-async function store(context: TestContext, kind: "sqlite" | "postgres") {
+type LegacyWrite = (sql: string, args: string[]) => Promise<void>;
+async function store(context: TestContext, kind: "sqlite" | "postgres", observeWrites?: (write: LegacyWrite) => void) {
   const organization = "INSERT INTO workspaces(id,name,join_policy,created_at,created_by) VALUES('other','Other','anyone',1,'system')";
   if (kind === "sqlite") {
     const dir = mkdtempSync(join(tmpdir(), "knowledge-index-"));
@@ -31,6 +41,7 @@ async function store(context: TestContext, kind: "sqlite" | "postgres") {
       } finally { db.close(); removeTestDirectory(dir); }
     });
     db.exec(organization);
+    observeWrites?.(async (sql, args) => { db.prepare(sql.replace(/\$\d+/g, "?")).run(...args); });
     return sqliteKnowledge(db);
   }
   const server = await startTestPostgres();
@@ -41,6 +52,7 @@ async function store(context: TestContext, kind: "sqlite" | "postgres") {
     assert.equal((await db.pool.query("SELECT '[1,0]'::vector <=> '[1,0]'::vector AS distance")).rows[0].distance, 0);
   }
   await db.pool.query(organization);
+  observeWrites?.(async (sql, args) => { await db.pool.query(sql, args); });
   if (process.env.WORKSPACE_TEST_REQUIRE_PGVECTOR === "1") {
     // Observe the real pool without replacing its implementation. A passing extension probe alone
     // would not catch a repository that silently fell back to comparing JSON values in SQL.
@@ -213,6 +225,8 @@ for (const kind of ["sqlite", "postgres"] as const) {
     await publish(repository, delta);
     assert.equal(await repository.checkpoint(file), "sheet:2");
     assert.equal(await repository.passage("default", "formula"), undefined);
+    assert.deepEqual(await repository.lexicalResources!({ workspace: file.workspace, words: ["removed"], limit: 1 }), []);
+    assert.deepEqual(await repository.lexicalResources!({ workspace: file.workspace, words: ["budget"], limit: 1 }), [{ resource: file, revision: "r2" }]);
     assert.deepEqual(await repository.searchPassages(file.workspace, ids, scope), []);
     const [retained] = await repository.search({ ...query, ...scope, from: 20, to: 21, words: [], vector: vector([1, 0]) });
     assert.deepEqual([retained.passage.id, retained.passage.revision, retained.passage.updatedAt], ["chart", "r2", 20]);
@@ -222,6 +236,29 @@ for (const kind of ["sqlite", "postgres"] as const) {
     await repository.setEnabled({ workspace: file.workspace, module: "drive", place: folder }, false);
     assert.equal(await repository.checkpoint(file), undefined);
     assert.deepEqual(await repository.searchPassages(file.workspace, ids), []);
+  });
+  test(kind + ": a pre-upgrade worker's full publication supersedes a newer worker's checkpoint and dates", async t => {
+    let oldWrite!: LegacyWrite;
+    const repository = await store(t, kind, write => { oldWrite = write; });
+    const entry = index(file, "a", "before");
+    await publish(repository, { ...entry, revision: "main:1", updatedAt: 20, checkpoint: "sparse:1" });
+    assert.equal((await repository.search({ workspace: file.workspace, words: ["before"], limit: 1 }))[0].passage.revision, "main:1");
+    await oldWrite("UPDATE knowledge_epochs SET generation=generation+1 WHERE workspace_id=$1", [file.workspace]);
+    await oldWrite("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND id=$2", [file.workspace, "a"]);
+    await oldWrite("UPDATE knowledge_resources SET search_version=search_version+1 WHERE workspace_id=$1", [file.workspace]);
+    const legacy = { ...entry.passages[0].passage, revision: "main:2", updatedAt: 30, text: "after" };
+    await oldWrite(`INSERT INTO knowledge_passages(workspace_id,resource_key,id,module,resource_type,passage,words)
+      SELECT workspace_id,resource_key,'a',module,'drive.file',$1,$2 FROM knowledge_resources WHERE workspace_id=$3`, [JSON.stringify(legacy), "after", file.workspace]);
+    assert.equal(await repository.checkpoint(file), undefined);
+    assert.deepEqual(await repository.passage(file.workspace, "a"), legacy);
+    assert.deepEqual(await repository.search({ workspace: file.workspace, words: ["before"], limit: 1 }), []);
+    assert.deepEqual((await repository.search({ workspace: file.workspace, words: ["after"], from: 30, to: 31, limit: 1 }))[0].passage, legacy);
+    assert.deepEqual(await repository.searchPassages(file.workspace, ["a"], { to: 30 }), []);
+    assert.equal((await repository.searchPassages(file.workspace, ["a"], { from: 30, to: 31 }))[0].passage.revision, "main:2");
+    assert.equal(await repository.replace(file, await repository.begin(file), { ...entry, delta: { previous: "sparse:1", ids: ["a"] } }), false);
+    await publish(repository, { ...entry, revision: "main:3", updatedAt: 40, checkpoint: "sparse:3" });
+    assert.equal(await repository.checkpoint(file), "sparse:3");
+    assert.deepEqual((await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 1 })).map(hit => hit.passage.id), ["a"]);
   });
   test(kind + ": reservations and place/module switches prevent stale repopulation and remove text and vectors", async context => {
     const repository = await store(context, kind);

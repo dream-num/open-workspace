@@ -52,6 +52,7 @@ test("Drive requests only the main-revision delta and never opens a mirrored blo
     canonical: () => native, projectionEvents: () => native.events, project() { assert.fail("native content went through the Drive mirror"); } });
   const first = await source.read(ref);
   assert.ok(first?.checkpoint);
+  assert.doesNotMatch(first.checkpoint, /Budget|ada/);
   assert.deepEqual(first.passages.map(p => p.key), ["name", "a", "b"]);
   version = "2";
   const second = await source.read(ref, first.checkpoint);
@@ -71,4 +72,10 @@ test("Drive requests only the main-revision delta and never opens a mirrored blo
   assert.equal(full.mock.callCount(), 4);
   assert.equal(delta.mock.callCount(), 2);
   assert.equal(content.mock.callCount(), 0);
+  const fullOnly = drivePassages(store, filesAccess(store, undefined), { register() {}, registerQuery() {}, registerProjection() {}, project: () => [],
+    canonical: () => ({ ...native, changes: undefined }) });
+  const complete = await fullOnly.read(ref);
+  assert.equal(full.mock.callCount(), 5);
+  assert.deepEqual((await fullOnly.read(ref, complete?.checkpoint))?.changedKeys, []);
+  assert.equal(full.mock.callCount(), 5);
 });

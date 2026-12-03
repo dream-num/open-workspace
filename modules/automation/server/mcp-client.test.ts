@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { createMcpClient } from "./mcp-client.ts";
 import { outsideRecords } from "./outside-records.ts";
 
@@ -36,6 +37,37 @@ test("a resources-only MCP server lists its pages and reads authorized text thro
   assert.equal((read.data as { contents: { text: string }[] }).contents[0].text, "Renewal in January");
   await assert.rejects(client.call(endpoint, presented, tools[1].name, { uri: "crm://logo" }), /no text/);
   assert.equal(methods.includes("tools/list"), false);
+});
+
+test("a grant withdrawn during the post-handshake address check sends no tool arguments, cursor or resource URI", async () => {
+  const sent: string[] = [];
+  let initialized = false, granted = true;
+  const client = createMcpClient({
+    rules: async () => {
+      if (initialized) granted = false;
+      return { privateNetworks: false, loopback: false };
+    },
+    transport: async request => {
+      const rpc = JSON.parse(request.body!) as { id?: number; method: string; params?: { protocolVersion: string } };
+      sent.push(rpc.method);
+      if (rpc.method === "notifications/initialized") {
+        initialized = true;
+        return { status: 202, text: "", headers: {}, truncated: false };
+      }
+      assert.equal(rpc.method, "initialize");
+      const result = { protocolVersion: rpc.params!.protocolVersion, serverInfo: { name: "Library", version: "1" }, capabilities: { tools: {}, resources: {} } };
+      return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }), headers: { "content-type": "application/json" }, truncated: false };
+    },
+  });
+  const authorize = async () => { if (!granted) throw new WorkspaceError("forbidden", "Access was withdrawn."); };
+  for (const [name, args] of [["lookup", { id: "41" }], ["mcp:resources/list", { cursor: "next" }], ["mcp:resources/read", { uri: "crm://deals/41" }]] as const) {
+    initialized = false;
+    granted = true;
+    sent.length = 0;
+    await assert.rejects(client.call("https://sources.example/mcp", undefined, name, args, authorize),
+      (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden");
+    assert.deepEqual(sent, ["initialize", "notifications/initialized"]);
+  }
 });
 
 test("record citations use stable external ids and public navigation links", () => {

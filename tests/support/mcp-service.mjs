@@ -112,8 +112,10 @@ export function createMcpService() {
     try { body = raw ? JSON.parse(raw) : undefined; } catch { return json(response, 400, { error: "not JSON" }); }
     const user = userOf(request);
     const messages = Array.isArray(body) ? body : [body];
-    if (user && user === state.holdCatalog && messages.some(message => message?.method === "tools/list")) {
-      await new Promise(resolve => { state.resumeCatalog = resolve; });
+    const gate = state.catalogGate;
+    if (gate && user === gate.user && messages.some(message => message?.method === gate.method)) {
+      if (gate.skip > 0) gate.skip--;
+      else await new Promise(resolve => { state.resumeCatalog = resolve; });
     }
     // Some services also protect the very first catalog read.
     if (!user && messages.some((message) => message?.method === "tools/call" || state.privateCatalog && message?.method === "tools/list")) {
@@ -211,8 +213,8 @@ export function createMcpService() {
     }
     if (path === "/stub/catalog-gate") {
       if (request.method === "POST") {
-        const { user } = JSON.parse(await readText(request));
-        state.holdCatalog = user;
+        const { user, method = "tools/list", skip = 0 } = JSON.parse(await readText(request));
+        state.catalogGate = user ? { user, method, skip } : undefined;
         state.resumeCatalog?.();
         delete state.resumeCatalog;
       }

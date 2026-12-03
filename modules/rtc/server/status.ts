@@ -1,7 +1,8 @@
+import { currentRelays } from "./relay-settings.ts";
+import { CALL_DEFAULTS } from "@open-workspace/core/call";
 import { administrationLeftOut } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { CALL_DEFAULTS } from "@open-workspace/core/call";
 import { MEDIA_RPC, type MediaNode } from "@open-workspace/core/media-service";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -49,10 +50,8 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
     const url = await configuration.value<string>("rtc.mediaUrl");
     const secret = await configuration.secret("rtc.mediaSecret");
     const grantKey = await configuration.secret("rtc.grantKey");
-    const turn = await configuration.value<string[]>("rtc.turnUrls") ?? [];
-    const turnSecret = await configuration.secret("rtc.turnSecret");
+    const { urls: turn, secret: turnSecret, lifetime: credentialSeconds } = await currentRelays(configuration);
     const timeoutMs = ((await configuration.value<number>("rtc.mediaTimeoutSeconds")) ?? 5) * 1000;
-    const credentialSeconds = (await configuration.value<number>("rtc.turnCredentialSeconds")) ?? CALL_DEFAULTS.turnCredentialSeconds;
     return {
       url, secret, timeoutMs, turn, turnSecret: Boolean(turnSecret), turnKey: turnSecret, credentialSeconds,
       secretOk: Boolean(secret && Buffer.byteLength(secret) >= SECRET_BYTES),

@@ -64,6 +64,7 @@
     "./host": "./src/host.ts",
     "./idempotency": "./src/idempotency.ts",
     "./identity": "./src/identity.ts",
+    "./knowledge-query": "./src/knowledge-query.ts",
     "./knowledge": "./src/knowledge.ts",
     "./localization": "./src/localization.ts",
     "./manifest": "./src/manifest.ts",

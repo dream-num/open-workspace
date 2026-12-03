@@ -10,13 +10,15 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { DIRECTORY } from "@open-workspace/server-core/directory";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
-import { todoEvents } from "./definitions.ts";
+import { TODO, todoEvents } from "./definitions.ts";
+import { todoKnowledge } from "./knowledge.ts";
 import { personalTaskRules, taskRuleSettings } from "./task-rules.ts";
 import { todoAgentWork } from "./agent-work.ts";
 import { TODO_REPOSITORY } from "./repository.ts";
@@ -63,7 +65,7 @@ const texts = {
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS, PERSONAL_TASK_RULES], optional: [TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
+    provides: [MEETING_TODOS, PERSONAL_TASK_RULES], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
   },
   start(server, services) {
@@ -75,6 +77,7 @@ export const todos: ServerModule = {
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("todos", texts);
     const registry = services.find(CAPABILITIES), memberships = services.find(MEMBERSHIPS);
+    if (registry) services.find(PASSAGE_SOURCES)?.registerQuery(TODO, todoKnowledge(registry));
     const agentWork = todoAgentWork({ repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), agent: () => services.find(PERSONAL_TODO_AGENT),
       enabled: workspace => server.isOn(workspace, { fresh: true }), now: () => epochMilliseconds(time.now()),
       ...(registry && { registry }), ...(memberships && { memberships }), ...(notifications && { notifications }), ...(tasks && { tasks }) });

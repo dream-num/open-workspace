@@ -1,0 +1,63 @@
+import { createHash } from "node:crypto";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { decodeCursor, encodeCursor } from "@open-workspace/intl/paging";
+import type { Mailbox, MailMessage, MailPage } from "@open-workspace/mail-contracts";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { NativeKnowledgeHit, NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
+import { peopleAtAddresses, productMatches, productPassages, productRead, searchCursor } from "@open-workspace/server-core/knowledge-query";
+import type { AccountAddresses, Memberships } from "@open-workspace/server-core/memberships";
+
+const type = "mail.message";
+export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAddresses, members?: Memberships): NativeKnowledgeSource {
+  async function current(context: ExecutionContext, mailbox: string, message: string) {
+    const thread = await productRead<{ messages: MailMessage[] }>(registry, context, "mail.thread.get", { mailbox, message });
+    const row = thread?.messages.find(item => item.id === message);
+    if (!row || row.folders.some(folder => ["trash", "spam", "junk"].includes(folder))) return [];
+    const addresses = [...new Set([row.from, ...row.to, ...row.cc, ...row.bcc].map(input => (/<([^<>]+)>/.exec(input)?.[1] ?? input).trim().toLowerCase()))];
+    const people = await peopleAtAddresses(context.workspace, addresses, verified, members);
+    const revision = createHash("sha256").update(JSON.stringify([row.subject, row.text, row.from, row.to, row.cc, row.bcc, row.receivedAt])).digest("hex");
+    return productPassages({ context, type, id: JSON.stringify([mailbox, message]), revision, at: row.receivedAt,
+      places: [{ type: "mail.mailbox", id: mailbox }], href: `#/mail/${encodeURIComponent(mailbox)}/all/${encodeURIComponent(message)}`, people,
+      fields: [["subject", row.subject], ["sender", row.from], ["recipients", [...row.to, ...row.cc].join(", ")], ["body", row.text]] });
+  }
+  return {
+    module: "mail", placeTypes: ["mail.mailbox"],
+    async search(context, input) {
+      if ((input.field && input.field !== "body") || (input.place && (input.place.workspace !== context.workspace || input.place.type !== "mail.mailbox"))) return { hits: [] };
+      if (input.from !== undefined && input.to !== undefined && input.from >= input.to) return { hits: [] };
+      const mail = await productRead<{ mailboxes: Mailbox[] }>(registry, context, "mail.mailbox.list", {});
+      const boxes = (mail?.mailboxes ?? []).filter(box => box.rights.read && (!input.place || box.address === input.place.id)).map(box => box.address).sort();
+      const order = searchCursor(context, type, input), limit = input.limit ?? 20;
+      const [box, position, fragment] = input.cursor ? decodeCursor(order, input.cursor) : ["", 0, 0];
+      if (typeof box !== "string" || typeof position !== "number" || typeof fragment !== "number" || !Number.isSafeInteger(position) || !Number.isSafeInteger(fragment) || position < 0 || fragment < 0)
+        throw new WorkspaceError("invalid_input", "Use the next cursor returned by this mail search.");
+      const hits: NativeKnowledgeHit[] = [];
+      for (const mailbox of boxes.filter(address => address >= box)) {
+        let at = mailbox === box ? position : 0, skip = mailbox === box ? fragment : 0;
+        for (;;) {
+          const page = await productRead<MailPage>(registry, context, "mail.message.search", { mailbox, folder: "all", text: input.query.slice(0, 1000),
+            ...(input.from !== undefined && { after: input.from }), ...(input.to !== undefined && { before: input.to }), limit: 20, position: at });
+          if (!page?.messages.length) break;
+          for (const message of page.messages) {
+            const parts = (await current(context, mailbox, message.id)).filter(hit => productMatches(input, hit));
+            for (let i = skip; i < parts.length; i++) {
+              if (hits.length === limit) return { hits, nextCursor: encodeCursor(order, [mailbox, at, i]) };
+              hits.push(parts[i]);
+            }
+            skip = 0; at++;
+          }
+          if (at >= page.total) break;
+        }
+      }
+      return { hits };
+    },
+    async get(context, resource, key) {
+      if (resource.workspace !== context.workspace || resource.type !== type) return;
+      let ref: unknown;
+      try { ref = JSON.parse(resource.id); } catch { return; }
+      if (!Array.isArray(ref) || ref.length !== 2 || !ref.every(v => typeof v === "string")) return;
+      return (await current(context, ref[0], ref[1])).find(hit => hit.key === key);
+    },
+  };
+}

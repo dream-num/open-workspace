@@ -1,10 +1,10 @@
 # Content index acceptance
 
-KG1 is done by its scenarios. Three sources offer passages through the port in the core: Drive, Office and Chat. Query-time authorization, resource revision checks, two-database indexing and the W7/W14 update path qualify together. Search results carry typed anchors for file names, document positions, cells, slide elements and messages.
+KG1 is done by its scenarios. Drive, Office and Chat contribute indexed passages. Mail, Calendar, Tasks, Contacts, Sites and meeting transcripts register live query providers through the same service. Query-time authorization, resource revision checks, two-database indexing and the W7/W14 update path qualify together. Search results carry typed anchors for file names, document positions, cells, slide elements and messages.
 
 | Scenario | Held by |
 | --- | --- |
-| KAT-01, KAT-02 | `apps/api/src/knowledge-chat.test.ts`: a document and a reply in a space's thread come back from one search, each at its place, to whoever may read each. The mail of the scenario waits for Mail (E2) |
+| KAT-01, KAT-02 | `apps/api/src/knowledge-chat.test.ts`: a document and a reply in a space’s thread retain their source locations and permissions. `apps/api/src/knowledge-products.test.ts` finds both alongside a message in the employee’s own mailbox and checks Bob’s narrower access |
 | KAT-03 | The same test: a direct message is found by its two people, and not by an owner of the organization, over HTTP and MCP |
 | KAT-04 | The same test: a removed message is not returned at the next query and leaves the index; a removed member finds nothing of the space; someone added without history does not find what was written before |
 | KAT-05 | The same test through `admin.indexing.change`, and `tests/knowledge-indexing.spec.ts` through Admin › Apps › Knowledge: a space's switch removes its passages, and turning it on again indexes what the space holds then |
@@ -20,9 +20,9 @@ Chat keeps no message text in the workspace database; the index does, for the me
 
 What KG1 leaves, and to whom:
 
-- **The other sources.** Mail joins with E2, which also completes KAT-01 and KAT-02; calendar events and to-dos with their packages; meetings' transcripts and minutes with R6 and R7; Sites has no source yet. Each registers through `PASSAGE_SOURCES` as Chat does (`modules/chat/server/knowledge.ts`).
+- **Product sources.** Mail queries the current mailbox provider. Calendar, Tasks, Contacts, published Sites and full meeting transcripts check native permissions on each search and citation read. Meeting minutes remain incrementally indexed. The full transcript cites individual speech segments and a speaker filter matches human-confirmed identities.
 - **Filters.** Search filters by module, type and place, and by entity since KG2. By people and by time are not built.
-- **Opening a result in the client.** A passage carries its resource and anchor; no page of the client lists results yet, so nothing navigates to one.
+- **Opening a result in the client.** The search panel opens the cited source. Product links identify the original message, event occurrence, to-do, contact, published page or transcript passage.
 - **KNO-050**, the figure at ten million passages: the second phase, by [decision 0064](../../docs/decisions/0064-load-figures-wait-for-the-second-phase.md). The measurements follow.
 - The graph and the ontology are KG2, below; knowledge drawn by a model is KG3.
 

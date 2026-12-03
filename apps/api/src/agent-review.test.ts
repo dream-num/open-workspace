@@ -820,6 +820,13 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.doesNotMatch(await content(), /Lamp/);
       await ok(...write(file, "Chair 70"), ada);
       const [mine] = await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[];
+      if (fileKind === "base" || fileKind === "board") {
+        const branch = await tool("office.worktree.search", { id: file, worktree: mine.id, query: "Lamp" }, assistant.headers);
+        assert.equal(branch.refused, false, JSON.stringify(branch.output));
+        assert.deepEqual(branch.output.passages.map((p: KnowledgePassage) => p.anchor.kind), [fileKind === "base" ? "baseRecord" : "boardElement"]);
+        const main = await ok("knowledge.search", { query: "Lamp" }, ada) as KnowledgeSearchPage;
+        assert.ok(!main.passages.some(p => p.resource.id === file));
+      }
       assert.deepEqual([mine.state, mine.written.by.app?.name], ["written", "Ada's assistant"]);
       assert.equal((await tool("office.worktree.submit", { id: file, worktree: mine.id }, assistant.headers)).output.state, "submitted");
       assert.equal((await tool("office.worktree.merge", { id: file, worktree: mine.id }, assistant.headers)).refused, true, "an agent does not merge its own");
@@ -842,6 +849,16 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.equal((await ok("office.worktree.merge", { id: file, worktree: mine.id, expectedRevision: looked.revision }, ada) as DocumentWorktree).state, "merged");
       const after = await content();
       for (const text of ["Desk 100", "Lamp 40", "Chair 70"]) assert.match(after, new RegExp(text), `${text} after the merge`);
+      if (fileKind === "base" || fileKind === "board") {
+        const end = Date.now() + 15_000;
+        for (;;) {
+          const { passages } = (await ok("knowledge.search", { query: "Lamp" }, ada)) as KnowledgeSearchPage;
+          const hits = passages.filter(p => p.resource.id === file);
+          if (hits.length) { assert.deepEqual(hits.map(p => p.anchor.kind), [fileKind === "base" ? "baseRecord" : "boardElement"]); break; }
+          assert.ok(Date.now() < end, "Merged text should be searchable in the main " + fileKind);
+          await new Promise(resolve => setTimeout(resolve, 80));
+        }
+      }
 
       // A service account over HTTP, merged by a person over MCP.
       await ok(...write(file, "Rug 80"), pricing.headers);

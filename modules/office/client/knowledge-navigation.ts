@@ -29,7 +29,7 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     status = document.createElement("div");
     status.className = "editor-toast";
     status.setAttribute("role", "status");
-    status.textContent = translate("workspace.fileUnavailable", locale);
+    status.textContent = translate("office.sourceLocationUnavailable", locale);
     container.insertAdjacentElement("afterend", status);
   }
   const change = () => { void follow(); };

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
-import { knowledgePdf } from "../../../tests/support/knowledge-pdf.ts";
+import { knowledgePdf } from "./knowledge-pdf.testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configured OCR service recognizes an upload only within its current indexing and access rules", async t => {
   let address = "", submitted = 0, polls = 0, online = true;

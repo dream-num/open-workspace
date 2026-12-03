@@ -97,7 +97,7 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
     return row;
   }
   async function plan(row: StoredForwardRule, actor: ExecutionContext, message: string) {
-    return forward.plan(actor, { conversation: row.rule.source.conversation, message, recipients: [{ recipient: row.rule.recipients[0] }] }, false, "rule");
+    return forward.plan(actor, { conversation: row.rule.source.conversation, message, recipients: [{ recipient: row.rule.recipients[0] }] }, false, "rule", row.incoming ? row.rule.fields : undefined);
   }
   async function allowsThreadParent(row: StoredForwardRule, message: StoredMessage) {
     if (!row.incoming || !message.thread) return true;
@@ -123,7 +123,7 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       if (!await verified(context, target, review) || !(await admission(row)).actor)
         throw new WorkspaceError("forbidden", "The paired channel no longer permits delivery.");
     });
-    if (address?.installation !== row.incoming.installation || address.conversation !== row.incoming.conversation ||
+    if (address?.installation !== row.incoming.installation || address.conversation !== row.incoming.conversation || (row.incoming.writeGrant && row.incoming.writeGrant !== address.writeGrant) ||
         !await allowsThreadParent(row, message)) return;
     return { text: entry.shown.text, pair: { ...row.incoming, ...(message.thread && { root: message.thread }) } };
   }
@@ -189,6 +189,7 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
     const checked = await plan(row, actor, message.id);
     const entry = checked.destinations[0];
     if (entry.shown.refusal) { await stop(row, "policy"); return; }
+    if (row.incoming && !row.rule.fields.includes("files") && !entry.shown.text.trim()) { await progress(row, message.position); return; }
     const marker = createHash("sha256").update(JSON.stringify([row.workspace, row.rule.id, row.version, message.position])).digest("hex");
     const place = entry.place, ref = row.rule.recipients[0], source = row.rule.source.conversation;
     const claim = await repo.atomically(row.workspace, async store => {

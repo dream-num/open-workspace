@@ -35,7 +35,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 The token on an activity does not cover its body, so it does not prove who wrote the message (`speakerSigned` is false). By the owner's answers of 2026-11-28 (requirements-agent-permissions, section 11, items 27 and 28), a mention in Teams may be read and answered, but every change the person's agent would make for it, and every read that sends their data out, waits for that person's own yes in the workspace; an answer that used their data goes to them alone, the thread saying only that it was answered privately, until they post it; and a speaker Teams does not place in the conversation makes nothing.
 
-A Teams Workflows webhook, which posts to one conversation without an app, is a send-only target of BR2's target model; it is not part of this connector yet.
+The [Workflows webhook](../chat-webhooks/README.md) posts to its configured conversation through BR2. Private-channel pairing uses an installed Teams bot.
 
 ## Setting it up
 
@@ -65,7 +65,9 @@ An administrator's agent sets it up by the runbook [`admin-teams`](skills/admin-
 
 An administrator enables private channel messages in **Admin → Connections → Chat platforms**, installs the generated Teams package in the intended team, adds the app to the named private channel, and registers its Teams channel link. **Check read access** verifies channel metadata, company membership and message read access. A manager of the receiving OWS space selects that channel under **Automatic forwarding** and chooses **Start receiving**. Members of that space can use the Chat message starter in a personal Flow. The manager can pause the rule and the administrator can revoke the installation's access.
 
-Graph supplies the current roots, replies, edits and explicit deletion timestamps. After each poll, OWS verifies the company roster and reads the specific message again before displaying it with its author. A Graph permission denial or an ambiguous missing message keeps the local copy. Intermediate edits between polls may be absent. The source has no sending permission. Outgoing Workflows webhooks and Bot Framework interactions use their own existing authorization.
+Graph supplies the current roots, replies, edits and explicit deletion timestamps. After each poll, OWS verifies the company roster and reads the specific message again before displaying it with its author. A Graph permission denial or an ambiguous missing message keeps the local copy. Intermediate edits between polls may be absent. The Graph credential is read-only. To also send, open the target and choose **Set up Bot sending**. Post the displayed command as a new root mention of this installed bot in the private channel. **Send test and enable** checks the signed Bot service address, the original message and current company roster, then sends one visible test. **Check receipt** recovers its result. If the app registration, credentials or read consent change, repeat the pairing.
+
+In the OWS space, a manager selects the destination, checks **Bring new text** and **Also send new text and replies**, then enables forwarding. Existing rules retain their receiving direction. Files and attachment links stay out of this text-only rule. Native text and replies carry a receipt marker. Edits and removals address only messages verified as this bot's in the same channel and thread. A rule stops and tells its manager when Microsoft cannot confirm a delivery. Resuming forwards new messages. The team owner must test a root, a reply and an edit in the actual deployment. [Administrator and manager browser scenario](../../tests/verification/chat/teams-private-writes.mts)
 
 ## Rules here
 

@@ -34,5 +34,6 @@ const tables = (time: string) => `
 
 export const chatTargetsMigrations: Migration[] = [
   { id: 276, name: "identity: chat platform targets", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  { id: 321, name: "identity: per-target Bot write consent", sqlite: "ALTER TABLE chat_targets ADD COLUMN paired_write TEXT", postgres: "ALTER TABLE chat_targets ADD COLUMN paired_write TEXT" },
 ];
 export const chatTargetsTables = ["chat_targets"];

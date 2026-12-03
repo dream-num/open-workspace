@@ -259,6 +259,14 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
     catch (cause) { setError(refusalText(cause, "identity.platformTarget.error.update")); }
     finally { setBusy(false); }
   }
+  async function write(action?: "begin" | "check" | "disable") {
+    setBusy(true); setError("");
+    try {
+      if (action) await callCapability(ops.pairedWrite.id, { id: target.id, action });
+      onChange(await callCapability<AdministeredTarget>(ops.get.id, { id: target.id }));
+    } catch { setError("identity.platformTarget.writeError"); }
+    finally { setBusy(false); }
+  }
   async function test() {
     setBusy(true);
     setError("");
@@ -293,6 +301,14 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
   }
   return <>
     <h1>{name}</h1>
+    {target.writeStatus && <section className="ad-card"><h2>{t("identity.platformTarget.writeTitle")}</h2>
+      <p role="status">{t(`identity.platformTarget.write.${target.writeStatus.state}`, { platform: target.display.platform })}</p>
+      {target.writeStatus.challenge && <p><code>{target.writeStatus.challenge}</code></p>}
+      {["off", "expired"].includes(target.writeStatus.state) ? <button className="ad-button" disabled={busy} onClick={() => void write("begin")}>{t("identity.platformTarget.writeBegin")}</button> :
+        <div className="id-actions">{target.writeStatus.state !== "ready" && <button key={target.writeStatus.state} className="ad-button" disabled={busy}
+          onClick={() => void write(target.writeStatus?.state === "waiting" ? undefined : "check")}>{t(target.writeStatus.state === "waiting" ?
+            "identity.platformTarget.writeUpdate" : target.writeStatus.state === "checking" ? "identity.platformTarget.writeRefresh" : "identity.platformTarget.writeCheck")}</button>}
+          <button className="ad-button" disabled={busy} onClick={() => void write("disable")}>{t("identity.platformTarget.writeDisable")}</button></div>}</section>}
     {target.sourceScopes && <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.sourceTitle")}</h2>
       <button className="ad-button" disabled={busy} onClick={() => void checkSource()}>{t("identity.platformTarget.sourceCheck")}</button></div>
       <p>{t("identity.platformTarget.sourceScopes")}</p><ul>{target.sourceScopes.map(scope => <li key={scope}><code>{scope}</code></li>)}</ul>
@@ -300,7 +316,7 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
       {source && <p role="status">{source.ready ? t("identity.platformTarget.sourceReady") :
         t(source.why === "not_allowed" || source.why === "unknown" ? `identity.platformTarget.sourceWhy.${source.why}` : `identity.platformTarget.why.${source.why}`)}</p>}
     </section>}
-    {target.can.post && <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.test")}</h2>
+    {target.can.post && !target.writeStatus && <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.test")}</h2>
       <button className="ad-button primary" onClick={() => void test()} disabled={busy}><Send size={16}/>{t("identity.platformTarget.sendTest")}</button></div>
       <p>{t("identity.platformTarget.testNote")}</p>
       <div role="status" className="id-test-result">{result ? (result.sent ? t("identity.platformTarget.sent") : <span className="ad-error">

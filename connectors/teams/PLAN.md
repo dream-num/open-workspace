@@ -15,6 +15,7 @@ The [work package](https://github.com/dream-num/open-workspace/issues/503) bring
 - [x] The review and the owner's answer of 2026-11-28: `speakerSigned` false, so changes wait for the person's own yes; the speaker's membership asked before a hand-over; the private reply in two steps, with a neutral notice in the thread where the app is not installed for the person; `unavailable` for what Teams asks to retry; the bearer's `origins` and the exchange's origin; a delivery named by its conversation and id; the activity's time within the token's life; `crit` refused; 403 for a key that does not endorse Teams; keys read again only for an unknown key; the app's version and its Chinese texts.
 - [x] A Teams Workflows webhook as a send-only target, in BR2's target model.
 - [x] Offer individually paired private channel reads through Graph application RSC, with local SQLite/PostgreSQL qualification of source authorization, thread projection, visible edits and deletion, and native Flow wake-up. The live private-channel trial belongs to the tenant administrator.
+- [x] Bind optional Bot writes to the signed service address and current Graph original of one company-only channel. A space manager opts into a separate two-way grant. Exercise ordered roots, replies, revisions, limits, lost receipts and revocation through both databases and the production client.
 - [ ] Run against a real tenant, and settle each point under [Open](DESIGN.md#open).
 - [ ] Send files in an answer.
 - [ ] Serve GCC High and DoD, which have sign-in, keys and service addresses of their own.

@@ -19,7 +19,8 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import { taskCredentialLifetime } from "@open-workspace/server-core/config";
 import type { AuthenticateTaskBearer, ReadMentionTask } from "@open-workspace/server-core/task-credentials";
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
-import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, TerminalTrust } from "./apps-repository.ts";
+import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, TerminalTrust, TokenHolder } from "./apps-repository.ts";
+import { sessionLifetimes } from "./session-control.ts";
 import type { AccountsRepository, SessionHolder } from "./repository.ts";
 import { approvedItems, grantOffers, grantRevoked, recordGrants, revokeAppGrant } from "./grants.ts";
 import { basicCredentials, CredentialsError, serviceAccounts } from "./service-accounts.ts";
@@ -266,6 +267,8 @@ export function appsServer(options: AppsOptions) {
     if (!held || held.kind !== "access" || held.revokedAt || held.expiresAt <= now) return null;
     // A sign-in app's token reaches the user's details alone, never the API or MCP (K8).
     if (held.signIn) return null;
+    // The sign-in it descends from has outlived its organization's longest, or that cannot be told: nobody (ADP-002).
+    if (await signInOutlived(held, now)) return null;
     // A service account's token is its own: it stands for the account, never for a person.
     const principal = held.service ? await services.standing(held.grant, held.client, held.user, held.service) : await standing(held.grant, held.client, held.user, held.trust);
     if (principal) await repository.touchGrant(held.grant.id, now);
@@ -309,16 +312,23 @@ export function appsServer(options: AppsOptions) {
     return standing(grant, client, user, trustId ? await repository.trust(trustId) : undefined);
   }
 
+  const lifetimes = sessionLifetimes(configuration);
+  /** Whether the sign-in a person's token descends from has outlived its organization's longest, or cannot be told (ADP-002). */
+  const signInOutlived = (held: TokenHolder, now: number) =>
+    lifetimes.app(held, async () => await repository.policy(held.grant.workspace, held.client.id) === "trusted", now);
+
   /**
    * Tokens for a grant: the access token and the refresh token that replaces itself (OAuth 2.1, section 4.3.1). `trust`
-   * is the terminal trust of the device sign-in they are issued for, or that the refreshed token carried.
+   * is the terminal trust of the device sign-in they are issued for, or that the refreshed token carried. `signedInAt`
+   * is when the person approved the sign-in: now for a code, and the refreshed token's own for a refresh, so that
+   * refreshing never makes a sign-in younger (ADP-002).
    */
-  async function tokensFor(grant: AppGrant, now: number, trust?: TerminalTrust) {
+  async function tokensFor(grant: AppGrant, now: number, trust?: TerminalTrust, signedInAt = now) {
     const access = secret();
     const refresh = secret();
     const carried = trust && trust.grant === grant.id && trust.endedAt === undefined ? trust.id : undefined;
-    await repository.putToken(hash(access), grant.id, "access", now, now + ACCESS_LIFE, undefined, carried);
-    await repository.putToken(hash(refresh), grant.id, "refresh", now, now + REFRESH_LIFE, undefined, carried);
+    await repository.putToken(hash(access), grant.id, "access", now, now + ACCESS_LIFE, undefined, carried, signedInAt);
+    await repository.putToken(hash(refresh), grant.id, "refresh", now, now + REFRESH_LIFE, undefined, carried, signedInAt);
     // The connection says which organization it is for, so that a client connected twice can show which is which (AGF-030).
     const organization = (await memberships.of(grant.userId)).find((entry) => entry.id === grant.workspace);
     return {
@@ -494,8 +504,12 @@ export function appsServer(options: AppsOptions) {
     }
     if (held.expiresAt <= now || held.grant.revokedAt) throw new OAuthError("invalid_grant", "The grant has ended. Sign in again.");
     if (!(await admitted(held.grant.workspace, held.client.id)).ok) throw new OAuthError("invalid_grant", "The organization no longer allows this app.");
+    // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
+    const outlived = await signInOutlived(held, now);
+    if (outlived === "unknown") throw new OAuthError("invalid_grant", "The organization's sign-in policy could not be read now. Try again, or sign in again.");
+    if (outlived) throw new OAuthError("invalid_grant", `The organization asks connected apps to be signed in again every ${await lifetimes.appHours(held.grant.workspace)} hours. Sign in again.`);
     await repository.revokeToken(hash(body.refresh_token!), now);
-    return tokensFor(held.grant, now, held.trust);
+    return tokensFor(held.grant, now, held.trust, held.signedInAt);
   }
 
   async function exchangeDevice(body: Record<string, string | undefined>, now: number) {

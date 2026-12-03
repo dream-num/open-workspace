@@ -20,6 +20,7 @@ import { createCallMedia, type CallMedia } from "./media.ts";
 import { createRtcPermissions } from "./permissions.ts";
 import { RTC_REPOSITORY } from "./repository.ts";
 import { mediaResidency } from "./residency.ts";
+import { relayCapabilities } from "./relay-settings.ts";
 import { rtcSettings } from "./settings.ts";
 import { serveSignaling } from "./signaling.ts";
 import { rtcStatus, statusCapabilities } from "./status.ts";
@@ -146,7 +147,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       }, 1000);
       timer.unref();
       return {
-        capabilities: [...rtcCapabilities(calls), ...statusCapabilities(rtcStatus({ configuration, residency }))],
+        capabilities: [...rtcCapabilities(calls), ...relayCapabilities(configuration), ...statusCapabilities(rtcStatus({ configuration, residency }))],
         async close() {
           clearInterval(timer); clearInterval(mediaTimer);
           stopped = true; clearTimeout(leasing);

@@ -1,6 +1,6 @@
 import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { discordManifest } from "./manifest.ts";
-import { discordDeliveryId, readDiscord, verifyDiscord } from "./receive.ts";
+import { discordDeliveryId, discordPrivateMessage, readDiscord, verifyDiscord } from "./receive.ts";
 import { discordIdentified, discordNext, discordRequests, discordSent } from "./requests.ts";
 
 export { discordGateway } from "./gateway.ts";
@@ -32,6 +32,7 @@ export function discordConnector(botUserId?: string): ChatPlatformConnector {
     verify: verifyDiscord,
     deliveryId: discordDeliveryId,
     read: delivery => readDiscord(delivery, botUserId),
+    privateMessage: delivery => discordPrivateMessage(delivery, botUserId),
     ...discordRequests,
     identified: discordIdentified,
     sent: discordSent,

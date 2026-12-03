@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { conversationRoute } from "@open-workspace/core/navigation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -41,8 +42,12 @@ function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
       const ends = [related.entity, ...related.entities];
       const name = (id: string) => { const item = ends.find(each => each.id === id); return item?.name || item?.type || id; };
       return <li key={relation.id}>{name(relation.from)} → {relation.type} → {name(relation.to)}
-        {relation.sources.map(source => source.passage?.anchor?.kind === "minutes" && source.passage.anchor.href.startsWith("#/meet/minutes/") &&
-          <span key={source.passage.id}> · <a href={source.passage.anchor.href}>{t("admin.ontology.openMinutes")}</a></span>)}</li>;
+        {relation.sources.map(source => {
+          const anchor = source.passage?.anchor;
+          if (anchor?.kind === "message") return <span key={source.passage!.id}> · <a href={"#" + conversationRoute(anchor.conversation, anchor.thread, source.resource.id)}>{t("admin.ontology.openMessage")}</a></span>;
+          if (anchor?.kind === "minutes" && anchor.href.startsWith("#/meet/minutes/")) return <span key={source.passage!.id}> · <a href={anchor.href}>{t("admin.ontology.openMinutes")}</a></span>;
+          return null;
+        })}</li>;
     })}</ul> : <p role="status">{t("admin.ontology.noRelations")}</p>)}
   </>;
 }

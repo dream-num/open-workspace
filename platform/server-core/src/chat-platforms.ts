@@ -13,6 +13,8 @@ export interface KeptChatSession {
   /** The platform's id of the installation. */
   installation: string;
   credentials: PlatformCredentials;
+  /** Current installation consent for ordinary messages. A change requires a new provider session. */
+  privateChannelMessages?: boolean;
   /** What the connection left when it last connected, handed a delivery over or ended, on this machine or another. */
   resume?: string;
   signal: AbortSignal;
@@ -78,9 +80,9 @@ export function chatPlatforms() {
     get: (platform: string) => entries.get(platform),
     /** What an administrator chooses from: each platform, what it supports and the credentials its connector declares. */
     list: () => Array.from(entries.values(), ({ platform, supports, connect, keep }) => {
-      const { credentials, installationFrom } = connect();
+      const { credentials, installationFrom, privateMessage } = connect();
       return { platform, supports, credentials: credentials.map(({ id, secret }) => ({ id, secret })), ...(installationFrom === undefined ? {} : { installationFrom }),
-        ...(keep ? { keptConnection: true } : {}) };
+        ...(privateMessage ? { privatePairing: true } : {}), ...(keep ? { keptConnection: true } : {}) };
     }),
   };
 }

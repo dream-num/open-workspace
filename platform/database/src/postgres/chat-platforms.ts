@@ -76,6 +76,9 @@ export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformR
     async privateReplies(on, id, parent, after) {
       return (await on.query<{ delivery_id: string }>(pairs.replies, [id, parent, after])).rows.map(row => row.delivery_id);
     },
+    async retainedPrivatePosts(on, id, after, limit) {
+      return (await on.query<{ delivery_id: string }>(pairs.retained, [id, after, limit])).rows.map(row => row.delivery_id);
+    },
     async claim(on, row) {
       return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state, private_message, private_parent) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;
     },

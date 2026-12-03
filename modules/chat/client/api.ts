@@ -26,7 +26,7 @@ export interface Draft { quote?: string; text: string; mentions?: Mention[]; eve
 const capability = (id: string) => id;
 
 export const chatApi = {
-  askAboutFiles: (conversation: string, address: string, question: string) =>
+  askInSpace: (conversation: string, address: string, question: string) =>
     callCapability<KnowledgeAnswer>("chat.agent.ask", { conversation, address, question }),
   previewForward: (input: ForwardInput) => callCapability<ForwardPreview>("chat.forward.preview", input),
   forward: (input: ForwardSend) => callCapability<ForwardReceipt>("chat.message.forward", input),

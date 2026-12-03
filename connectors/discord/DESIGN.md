@@ -110,7 +110,7 @@ The portal takes no file, so [`manifest`](manifest.ts) is what an administrator 
 
 - A channel webhook as a send-only target: it waits for BR2's targets, which are not built yet.
 - Files in an answer.
-- Ordinary messages for sync (BR9), which need the privileged MESSAGE_CONTENT intent.
+- Ordinary text in a named private channel is available when the administrator enables BR9's privileged MESSAGE_CONTENT intent. The platform-specific admission, edit, delete and retry behavior is described in the [connector README](README.md#paired-private-channels).
 - Sharding: one connection serves an installation, which Discord requires to shard past 2,500 servers (close code 4011 ends it as `rejected`).
 
 ## Named personal mentions in Flows

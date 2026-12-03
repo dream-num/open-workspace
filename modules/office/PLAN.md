@@ -98,7 +98,7 @@ Needs: N3, N5, W8.
 1. The SDK's pub/sub and session tickets on the bus (`server/cluster.ts`), and `Bus.once` in `platform/server-core` for the tickets (done)
 2. Without a license for several nodes: the endpoint without the pub/sub, `exchange.collaboration.get`, Admin › Apps › Office import and export and the start notes (done)
 3. Sessions named by unit; the bus's 503 for a new session while it is down; sessions ended on stop (done)
-4. Changes heard across machines as they happen: with the owner's license for several nodes
+4. The Admin upload and SDK preflight, host precedence, encrypted pair and per-machine reports are implemented. The owner can qualify the live broadcast with an issued multi-node license and the commands in the installation guide.
 
 Proves: CL-01 and CL-06 in `apps/api/src/collaboration-nodes.test.ts`, `server/cluster.test.ts`, `tests/collaboration-nodes.spec.ts`.
 

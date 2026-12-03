@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { JoinAnswer } from "@open-workspace/core/call";
 import { exportAs, flowDslVersion, type FlowDocument, type FlowFunction, type FlowView } from "@open-workspace/automation-server/flows";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { turnStandIn } from "@open-workspace/rtc-server/testing/turn";
 import { mediaStandIn } from "./rtc-media.testing.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -303,4 +304,40 @@ test("sqlite: flows start on calls' events and call their capabilities as steps,
   const made = await http<FlowView>("automation.flow.create", { definition: flow }, ada);
   const checked = await http<{ findings: { severity: string; code: string; message: string }[] }>("automation.flow.verify", { id: made.id, revision: made.draftRevision }, ada);
   assert.deepEqual(checked.findings.filter((finding) => finding.severity === "error"), []);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a deployment administrator configures and verifies the relays used by a new call (RAT-16)`, async t => {
+  const secret = randomBytes(32).toString("hex"), turn = await turnStandIn({ secret, tcp: true });
+  t.after(() => turn.close());
+  const media = await mediaStandIn(t, secret);
+  const { app, http, refusal } = await start(t, engine, { WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet",
+    WORKSPACE_RTC_GRANT_KEY: GRANT, WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_TURN_URLS: "stun:localhost:3478" });
+  const owner = await app.person("ada", "owner"), member = await app.person("bob", "member"), operator = await adminOf(app);
+  const get = () => http("rtc.relay.get", {}, operator);
+  const initial = await get(), url = "turn:127.0.0.1:" + turn.tcpPort + "?transport=tcp";
+  const fields = { versions: initial.versions, urls: [url], lifetime: 600 };
+  assert.equal(initial.managed, false);
+  for (const person of [member, owner]) {
+    assert.equal((await refusal("rtc.relay.get", {}, person)).code, "forbidden");
+    assert.equal((await refusal("rtc.relay.update", { ...fields, secret }, person)).code, "forbidden");
+  }
+  assert.equal((await refusal("rtc.relay.update", fields, operator)).code, "invalid_input");
+  const saved = await http("rtc.relay.update", { ...fields, secret }, operator);
+  assert.equal(saved.managed && saved.secretSet, true);
+  assert.ok(!JSON.stringify(saved).includes(secret));
+  assert.deepEqual(saved.urls, [url]);
+  assert.equal((await refusal("rtc.relay.update", { ...fields, secret }, operator)).code, "conflict");
+  const checked = await http("rtc.deployment.check", {}, operator);
+  assert.equal(checked.checks.find((row: { id: string }) => row.id === "relay").state, "ok");
+  assert.ok(turn.allocations.length && turn.released.length);
+  const { meeting } = await http("meet.session.create", {}, member);
+  const { join } = await http<{ join: JoinAnswer }>("meet.session.join", { code: meeting.code, clientKind: "page" }, member);
+  const server = join.iceServers?.find(server => server.urls.includes(url));
+  assert.ok(server?.username && server.credential);
+  const expires = Number(server.username.split(":")[0]) * 1000;
+  assert.ok(expires > Date.now() + 580_000 && expires <= Date.now() + 601_000);
+  const restored = await http("rtc.relay.update", { versions: saved.versions, inherit: true }, operator);
+  assert.equal(restored.managed || restored.secretSet, false);
+  assert.deepEqual(restored.urls, initial.urls);
+  assert.equal((await refusal("rtc.relay.update", { ...fields, secret }, operator)).code, "conflict");
 });

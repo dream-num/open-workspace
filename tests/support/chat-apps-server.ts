@@ -9,6 +9,7 @@ import { AUTOMATION_REPOSITORY } from "../../modules/automation/server/repositor
 import { sendOutside } from "../../modules/automation/server/testing.ts";
 import { ACCOUNTS_REPOSITORY } from "../../modules/identity/server/repository.ts";
 import { ORGANIZATION_REPOSITORY } from "../../modules/organization/server/repository.ts";
+import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { readConfig } from "../../platform/server-core/src/config.ts";
 import { PLATFORM_API, type ServerModule } from "../../platform/server-core/src/module.ts";
 import { TASKS, type Tasks } from "../../platform/server-core/src/tasks/queue.ts";
@@ -91,8 +92,9 @@ await once(probe, "listening");
 const port = (probe.address() as AddressInfo).port;
 await new Promise<void>(done => probe.close(() => done()));
 const origin = "http://127.0.0.1:" + port;
+const postgres = process.env.WORKSPACE_DATABASE === "postgres" ? await startTestPostgres(process.env.WORKSPACE_TEST_DATABASE_URL ?? process.env.WORKSPACE_DATABASE_URL) : undefined;
 const config = readConfig({
-  WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_SITES_ORIGIN: "http://localhost:" + port, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: "sqlite",
+  WORKSPACE_AUTH: "accounts", WORKSPACE_URL: origin, WORKSPACE_SITES_ORIGIN: "http://localhost:" + port, WORKSPACE_DATA: process.argv[2], WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: postgres ? "postgres" : "sqlite", WORKSPACE_DATABASE_URL: await postgres?.database(),
   WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_WEB_ROOT: "dist", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
   WORKSPACE_MODULES: "files,drive,office,exchange,knowledge,organization,authorization,admin,chat,rtc,meet,automation,models,copilot,sites,mentionfixture",
   WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
@@ -132,6 +134,7 @@ process.on("message", async (command: { externalActions: "allowed" | "forbidden"
     if (command === "stop") {
       releaseQueue.resolve();
       await server.close();
+      await postgres?.stop();
       await Promise.all([matrix.close(), sales.close(), model.close()]);
       process.disconnect();
     } else if (command === "enableTool") {

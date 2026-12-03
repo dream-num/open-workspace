@@ -10,6 +10,7 @@ import type { RecordingView, Transcript } from "@open-workspace/core/call-artifa
 import { RecordingMinutes } from "./RecordingMinutes";
 import { TranscriptPassages } from "./TranscriptPassages";
 import { useRecordingResult } from "./recording-result";
+import type { ReplayClocks } from "./recording-timeline";
 
 function PendingTranscriptStatus({ id, state }: { id: string; state: "queued" | "running" }) {
   const t = useT();
@@ -42,8 +43,11 @@ function PendingTranscriptStatus({ id, state }: { id: string; state: "queued" | 
   return t(`meet.transcript.state.${task?.state === "running" ? "running" : state}`);
 }
 
-export function RecordingTranscript({ recording, play }: { recording: RecordingView; play(object: string, seconds: number): void }) {
+export function RecordingTranscript({ recording, clocks, media, play, compact }: {
+  recording: RecordingView; clocks: ReplayClocks; media: HTMLMediaElement | null; compact?: boolean; play(object: string, seconds: number): void;
+}) {
   const t = useT();
+  const [expanded, setExpanded] = useState(!compact);
   const [installed, setInstalled] = useState(false), [loaded, setLoaded] = useState(false);
   const [id, setId] = useState<string>();
   const [revision, setRevision] = useState<number>();
@@ -78,7 +82,9 @@ export function RecordingTranscript({ recording, play }: { recording: RecordingV
     finally { if (mounted.current) setPending(false); }
   }
   if (!installed || !loaded || (!id && !["owner", "manager", "editor"].includes(recording.you.role ?? ""))) return null;
-  return <><section aria-label={t("meet.transcript.title")} className="mr-transcript">
+  const trigger = compact && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{t("meet.transcript.title")}</button>;
+  if (!expanded) return trigger;
+  return <>{trigger}<section aria-label={t("meet.transcript.title")} className="mr-transcript">
     <h2>{t("meet.transcript.title")}</h2>
     {!id && <>
       {recording.transcription === "queue_full" && recording.you.role === "owner" && <p role="status">{t("meet.transcript.queueFull")}</p>}
@@ -97,11 +103,11 @@ export function RecordingTranscript({ recording, play }: { recording: RecordingV
         {result.revision > result.originalRevision && <button type="button" disabled={pending} onClick={() => setRevision(result.revision - 1)}>{t("meet.transcript.previous")}</button>}
         {result.revision < result.latestRevision && <button type="button" disabled={pending} onClick={() => setRevision(result.revision + 1 === result.latestRevision ? undefined : result.revision + 1)}>{t("meet.transcript.next")}</button>}
       </>}
-      {result.segments.length > 0 && <TranscriptPassages key={result.id + ":" + result.revision} transcript={result} recording={recording} play={play} refresh={refresh}/>}
+      {result.segments.length > 0 && <TranscriptPassages key={result.id + ":" + result.revision} transcript={result} clocks={clocks} media={media} play={play} refresh={refresh}/>}
       {result.you?.export && <button type="button" disabled={pending} onClick={() => void exportSubtitles()}>{t("meet.transcript.download")}</button>}
       {result.state === "ready" && !result.segments.length && <p>{t("meet.transcript.silence")}</p>}
     </>}
   </section>
-    {result?.state === "ready" && <RecordingMinutes key={result.id + ":" + result.revision} transcript={result} recording={recording} play={play}/>}
+    {result?.state === "ready" && <RecordingMinutes key={result.id + ":" + result.revision} transcript={result} recording={recording} clocks={clocks} play={play}/>}
   </>;
 }

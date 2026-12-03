@@ -4,6 +4,8 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 The packages are the roadmap's R1 to R10 ([requirements](../../docs/requirements-rtc-meet.md#11-work-packages-and-phases)); this plan lists Meet's part of them.
 
+R5/R6 playback links the authorized recording and transcript in both directions in Meet and Drive. The [browser scenario](../../tests/meeting-replay.spec.ts) exercises presentation cuts, camera and microphone playback, overlapping speech and manual transcript browsing.
+
 ## R2: Meetings
 
 Needs: R1 (the contracts and the actions of `modules/rtc`), W4, W5; with R3 for the media.

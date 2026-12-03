@@ -31,6 +31,12 @@ Open Workspace {{version}}. Use this when an administrator wants the workspace's
 2. **Where index text may go.** `setting:knowledge.privateEmbeddings` (on by default) sends index text and search queries only to model connections marked private, running on the company's own machines. Turned off, they may go to any connection the organization allows: say so, and ask first.
 3. **Search by meaning and answers.** Each is an AI feature of the models module: turn it on with its model as the skill `admin-models` says, with `capability:models.feature.enable` and `knowledge.index` or `knowledge.answers`. Without them, search still finds words; with private embeddings on and no private connection, search by meaning has no model.
 
+## Optional OpenSearch ranking
+
+1. The deployment administrator sets `setting:knowledge.openSearchUrl`, `setting:knowledge.openSearchRegion` and any required `setting:knowledge.openSearchUser` and `setting:knowledge.openSearchCredential`. Use HTTPS outside loopback when sending credentials. Clear the previous credential before changing the endpoint. The username selects Basic authentication. A credential without a username uses Bearer authentication.
+2. Run `capability:knowledge.searchbackend.test`. Report whether the cluster identified itself and accepted a synthetic write, search and cleanup. Never enter a real customer name or a secret in the test.
+3. The organization can enable `setting:knowledge.openSearchEnabled`. Read `capability:knowledge.searchbackend.status` to check catch-up. If the cluster is offline, the database can still answer. A tenant verifies its own credentials and network placement.
+
 ## Outside the workspace
 
 Nothing, unless a private model connection is to be added for embeddings: that is the skill `admin-models`, and its machine is the deployment's.
@@ -52,7 +58,7 @@ Nothing, unless a private model connection is to be added for embeddings: that i
 ## Cited meeting decisions and actions
 
 1. In Admin › Apps › AI models, test a chat connection, select a model for `knowledge.extract` and turn on **Decisions and commitments from meetings**.
-2. Read `setting:knowledge.privateExtraction`. Its default requires a private connection. If the organization chooses an external provider, explain that each request contains the selected minutes passages and apply the organization's decision about where those passages may go.
+2. Enable `setting:knowledge.expertise` if colleagues should be suggested from readable evidence. An employee can review and withdraw their own evidence through `capability:knowledge.expertise.mine` and `capability:knowledge.expertise.correct`; `capability:knowledge.expertise.search` answers at the requester's access. Read `setting:knowledge.extractChatTopics` before enabling model topic extraction. It also requires the space manager to enable topics in an internal Chat space. Read `setting:knowledge.privateExtraction`. Its default requires a private connection. If the organization chooses an external provider, explain that each request contains the selected minutes passages and apply the organization's decision about where those passages may go.
 3. Enable `setting:knowledge.extractMeetings` in Admin › Apps › Knowledge or use `capability:admin.setting.change` with the current version. The worker indexes existing and edited minutes. Search for a decision in the ontology examples and open its cited point. Check it with an employee who already has access.
 4. Turn `setting:knowledge.extractMeetings` off to withdraw observations. The separate indexing control for Minutes also removes its searchable passages.
 

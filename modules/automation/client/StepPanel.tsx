@@ -733,9 +733,9 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
   const sender = (filter?.data as { sender?: string } | undefined)?.sender ?? "";
   const selected = room.value?.id === conversation ? room.value : undefined;
   const pairs = useLoaded(() => selected?.kind === "space" && !selected.encrypted
-    ? api.pairedSlackChannels(conversation) : Promise.resolve(undefined), [conversation, selected?.kind, selected?.encrypted]);
+    ? api.pairedChannels(conversation) : Promise.resolve(undefined), [conversation, selected?.kind, selected?.encrypted]);
   const channels = pairs.value?.conversation === conversation ? pairs.value.channels : [];
-  const mentionable = source?.slackPair ? [] : selected?.mentionableConnectors ?? [];
+  const mentionable = source?.channelPair ? [] : selected?.mentionableConnectors ?? [];
   function change(nextRoom: string, nextSender: string, contains: string, mention: string) {
     const { chatMessage: _previous, ...metadata } = definition.document.metadata ?? {};
     if (contains || mention) metadata.chatMessage = { ...(contains && { contains }), ...(mention && { mention }) };
@@ -758,8 +758,8 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
       }}>
         <option value="">{t("flows.panel.any")}</option>
         {sender && !selected?.people.some(p => p.id === sender) && !channels.some(channel => channel.id === sender) &&
-          <option value={sender}>{source?.slackPair ? t("flows.chat.unavailableChannel") : sender}</option>}
-        {channels.length > 0 && <optgroup label={t("flows.chat.pairedSlack")}>{channels.map(channel =>
+          <option value={sender}>{source?.channelPair ? t("flows.chat.unavailableChannel") : sender}</option>}
+        {channels.length > 0 && <optgroup label={t("flows.chat.pairedChannels")}>{channels.map(channel =>
           <option key={channel.id} value={channel.id}>{channel.name}</option>)}</optgroup>}
         {selected?.people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></div>
@@ -767,13 +767,13 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
       <input id={id + "-words"} disabled={!conversation} value={settings.contains ?? ""}
         onChange={e => change(conversation, sender, e.target.value, settings.mention ?? "")}/></div>
     <div className="fl-field"><label htmlFor={id + "-mention"}>{t("flows.chat.mention")}</label>
-      <select id={id + "-mention"} disabled={!conversation || Boolean(source?.slackPair && !settings.mention)}
-        aria-describedby={source?.slackPair ? id + "-mention-help" : undefined} value={settings.mention ?? ""} onChange={e => change(conversation, sender, settings.contains ?? "", e.target.value)}>
+      <select id={id + "-mention"} disabled={!conversation || Boolean(source?.channelPair && !settings.mention)}
+        aria-describedby={source?.channelPair ? id + "-mention-help" : undefined} value={settings.mention ?? ""} onChange={e => change(conversation, sender, settings.contains ?? "", e.target.value)}>
         <option value="">{t("flows.panel.any")}</option>
         {settings.mention && !mentionable.some(app => app.id === settings.mention) && <option value={settings.mention}>{settings.mention}</option>}
         {mentionable.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
       </select>
-      {source?.slackPair && <p className="fl-field-hint" id={id + "-mention-help"}>{t("flows.chat.slackMentionHint")}</p>}
+      {source?.channelPair && <p className="fl-field-hint" id={id + "-mention-help"}>{t("flows.chat.pairedMentionHint")}</p>}
     </div>
   </>;
 }

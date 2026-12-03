@@ -22,9 +22,10 @@ if (!directory) throw new Error("Set WORKSPACE_SPEECH_MODEL_DIRECTORY to the ins
 const variant = await installedWhisper(directory);
 const chinese = process.env.WORKSPACE_SPEECH_CHINESE_SAMPLE;
 const conversation = process.env.WORKSPACE_SPEECH_CONVERSATION;
-if (variant === "tiny" && !conversation && !chinese) throw new Error("Set WORKSPACE_SPEECH_CHINESE_SAMPLE to the upstream Mandarin reference recording.");
+const longMeeting = process.env.WORKSPACE_SPEECH_LONG_MEETING;
+if (variant !== "tiny.en" && !conversation && !longMeeting && !chinese) throw new Error("Set WORKSPACE_SPEECH_CHINESE_SAMPLE to the upstream Mandarin reference recording.");
 const model = "sherpa-whisper-" + variant;
-const bilingual = variant === "tiny";
+const bilingual = variant !== "tiny.en";
 
 async function verifyRecording(t: TestContext, engine: "sqlite" | "postgres", secondAt: number) {
   const scratch = await mkdtemp(join(tmpdir(), "meet-native-speech-"));
@@ -71,7 +72,8 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     WORKSPACE_MODULES: "organization,authorization,admin,files,drive,rtc,recording,models,transcription",
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }).finally(() => { if (pg) t.after(() => pg.stop()); });
-  const owner = await app.person("ada", "owner"), other = await app.person("bob", "member");
+  const sessionMs = longMeeting ? 25 * 60_000 : undefined;
+  const owner = await app.person("ada", "owner", "default", sessionMs), other = await app.person("bob", "member", "default", sessionMs);
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
   const { id: recording } = await finishedRecording(app.database, app.data, "ada", "default", { audio, durationMs }, parts);
@@ -79,14 +81,19 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
   const connection = await configureSpeech(call, { url: "http://127.0.0.1:" + address.port + "/v1", key, model, private: true });
   const descriptors = await call("models.connection.list", {});
   assert.equal(descriptors.status, 200);
-  assert.equal(descriptors.body.find((item: { id: string }) => item.id === connection)?.private, true);
+  const selected = descriptors.body.find((item: { id: string }) => item.id === connection);
+  assert.equal(selected?.private, true);
+  if (longMeeting) {
+    const saved = await call("models.connection.update", { id: connection, expectedVersion: selected.version, limits: { concurrency: 1, timeoutMs: 600_000 } });
+    assert.equal(saved.status, 200);
+  }
   const create = "transcription.transcript.create", get = "transcription.transcript.get";
   assert.notEqual((await app.capability(create, { recording }, other)).status, 200);
   assert.equal(received.length, 0);
   const created = await call(create, { recording });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const { transcript } = created.body;
-  const deadline = Date.now() + 60_000;
+  const deadline = Date.now() + (longMeeting ? 20 * 60_000 : 60_000);
   let ready;
   do {
     const result = await call(get, { transcript });
@@ -121,7 +128,7 @@ async function fromQueue(t: TestContext, engine: "sqlite" | "postgres", audio: B
 }
 
 if (conversation) test("ASCEND: two reference speakers in one bilingual conversation (RAT-23, RAT-24)", { timeout: 120_000 }, async t => {
-  assert.equal(variant, "tiny", "The conversation drill requires the multilingual model and both speaker models.");
+  assert.ok(bilingual, "The conversation drill requires a multilingual model and both speaker models.");
   const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";
   const wav = join(conversation, "sample.wav");
   assert.equal(createHash("sha256").update(await readFile(wav)).digest("hex"), "c5aa9a6b6b79c8763f69f6748dfa2f39f1a6390396d7ce30f96786006d5b1cb0");
@@ -131,15 +138,21 @@ if (conversation) test("ASCEND: two reference speakers in one bilingual conversa
   const { stdout: audio } = await run(ffmpeg, ["-v", "error", "-i", wav, "-c:a", "libopus", "-f", "ogg", "pipe:1"], { encoding: "buffer", maxBuffer: 4 * 1024 * 1024 });
   const recognize = await whisper(directory, ffmpeg, variant, new URL("../../../services/speech/main.ts", import.meta.url));
   const database = process.env.WORKSPACE_DATABASE === "postgres" ? "postgres" : "sqlite";
-  const { expected } = await fromQueue(t, database, audio, 39_340, recognize);
+  let recognitionMs = 0;
+  const { expected } = await fromQueue(t, database, audio, 39_340, async (...args) => {
+    const start = performance.now();
+    const result = await recognize(...args);
+    recognitionMs += performance.now() - start;
+    return result;
+  });
   assert.ok(expected.length && expected.every(p => p.speaker.endpointId === "room-mic"));
   assert.ok(expected.every(p => !p.evidence?.marks.includes("uncertainSpeaker") || !p.speaker.label));
   // The recording factory places this microphone one second into the meeting.
   const passages = expected.map(p => ({ ...p, startMs: p.startMs - 1000, endMs: p.endMs - 1000, label: p.speaker.label, marks: p.evidence?.marks }));
-  t.diagnostic(JSON.stringify(scoreConversation(reference, passages)));
+  t.diagnostic(JSON.stringify({ model, recognitionMs: Math.round(recognitionMs), ...scoreConversation(reference, passages) }));
 });
 
-if (!conversation) for (const engine of ["sqlite", "postgres"] as const) {
+if (!conversation && !longMeeting) for (const engine of ["sqlite", "postgres"] as const) {
   if (!bilingual) test(engine + ": a continuous recorder cut keeps a word on one source interval (RTC-045)", { timeout: 90_000 }, async t => {
     const scratch = await mkdtemp(join(tmpdir(), "meet-speech-boundary-"));
     t.after(() => rm(scratch, { recursive: true, force: true }));
@@ -185,13 +198,19 @@ if (!conversation) for (const engine of ["sqlite", "postgres"] as const) {
   }
 }
 
-if (!conversation) for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a recording beyond 30 minutes transcribes its original ten-minute Ogg parts (RAT-23)", { timeout: 180_000 }, async t => {
+const longEngines = longMeeting ? [process.env.WORKSPACE_DATABASE === "postgres" ? "postgres" : "sqlite"] as const : ["sqlite", "postgres"] as const;
+if (!conversation) for (const engine of longEngines) test(engine + ": a recording beyond 30 minutes transcribes its original ten-minute Ogg parts (RAT-23)", { timeout: longMeeting ? 22 * 60_000 : 180_000 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "meet-long-segments-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";
   const whole = join(scratch, "microphone.ogg");
-  await run(ffmpeg, ["-v", "error", "-i", join(directory, "test_wavs", "0.wav"), "-i", bilingual ? chinese! : join(directory, "test_wavs", "1.wav"),
-    "-filter_complex", "[1:a]adelay=1810000:all=1[late];[0:a][late]amix=inputs=2:normalize=0", "-c:a", "libopus", whole]);
+  if (longMeeting) {
+    assert.equal(createHash("sha256").update(await readFile(longMeeting)).digest("hex"), "470440114ee2ed076cfc77c53136ad5d3af500d8a5a6ca36755e83534f5ca4ea");
+    await run(ffmpeg, ["-v", "error", "-i", longMeeting, "-map", "0:a:0", "-c:a", "libopus", whole]);
+  } else {
+    await run(ffmpeg, ["-v", "error", "-i", join(directory, "test_wavs", "0.wav"), "-i", bilingual ? chinese! : join(directory, "test_wavs", "1.wav"),
+      "-filter_complex", "[1:a]adelay=1810000:all=1[late];[0:a][late]amix=inputs=2:normalize=0", "-c:a", "libopus", whole]);
+  }
   await run(ffmpeg, ["-v", "error", "-i", whole, "-map", "0:a", "-c", "copy", "-f", "segment", "-segment_time", "600", "-reset_timestamps", "1", join(scratch, "slice-%03d.ogg")]);
   const parts: SpeechFixturePart[] = [];
   let at = 1000;
@@ -206,7 +225,16 @@ if (!conversation) for (const engine of ["sqlite", "postgres"] as const) test(en
   assert.equal(parts.length, 4);
   assert.ok(at > 1_811_000);
   const recognize = await whisper(directory, ffmpeg, variant);
+  const started = performance.now();
   const { expected } = await fromQueue(t, engine, await readFile(whole), at - 1000, recognize, parts);
+  if (longMeeting) {
+    const counts = parts.map((_, index) => expected.filter(p => p.sourceSegment === index && p.text.trim()).length);
+    assert.ok(counts.every(n => n > 0), "speech in every recorded part");
+    const last = expected.at(-1)!;
+    assert.ok(last.startMs > 30 * 60_000 && last.endMs <= at);
+    t.diagnostic(JSON.stringify({ model, durationMs: at - 1000, elapsedMs: Math.round(performance.now() - started), passagesPerPart: counts, lastMs: last.endMs }));
+    return;
+  }
   assert.match(expected[0].text, /early nightfall/i);
   const last = expected.find(passage => passage.sourceSegment === 3 && (bilingual ? passage.language === "zh" : /as a direct consequence/i.test(passage.text)));
   assert.ok(last && last.startMs >= 1_811_000 && last.endMs <= at);

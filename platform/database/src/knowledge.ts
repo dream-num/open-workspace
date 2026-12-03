@@ -46,6 +46,48 @@ async function allowed(sql: IndexSql, workspace: string, module: string, places:
 export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine: Engine): KnowledgeRepository {
   return {
     ...graphRepository(sql, engine),
+    async searchCheckpoint(workspace, target) {
+      const [row] = await sql.rows("SELECT version,resource_key FROM knowledge_search_checkpoints WHERE workspace_id=$1 AND target=$2", [workspace, target]);
+      return row ? { version: Number(row.version), key: String(row.resource_key) } : { version: 0, key: "" };
+    },
+    async searchChanges(workspace, after, limit) {
+      return (await sql.rows(`SELECT resource_key,search_version FROM knowledge_resources WHERE workspace_id=$1 AND search_version>0
+        AND (search_version>$2 OR (search_version=$2 AND resource_key>$3)) ORDER BY search_version,resource_key LIMIT $4`, [workspace, after.version, after.key, limit]))
+        .map(row => ({ key: String(row.resource_key), version: Number(row.search_version) }));
+    },
+    async searchExport(workspace, key, after, limit) {
+      return (await sql.rows(`SELECT id,module,resource_type,passage,words FROM knowledge_passages
+        WHERE workspace_id=$1 AND resource_key=$2 AND id>$3 ORDER BY id LIMIT $4`, [workspace, key, after, limit])).map(row => ({
+        id: String(row.id), module: String(row.module), type: String(row.resource_type), words: String(row.words), revision: (JSON.parse(String(row.passage)) as KnowledgePassage).revision,
+      }));
+    },
+    saveSearchCheckpoint: (workspace, target, previous, next) => sql.atomically(async tx => {
+      const [current] = await tx.rows("SELECT target,version,resource_key FROM knowledge_search_checkpoints WHERE workspace_id=$1", [workspace]);
+      if (current && current.target === target && (Number(current.version) !== previous.version || String(current.resource_key) !== previous.key)) return;
+      await tx.write(`INSERT INTO knowledge_search_checkpoints(workspace_id,target,version,resource_key) VALUES($1,$2,$3,$4)
+        ON CONFLICT(workspace_id) DO UPDATE SET target=excluded.target,version=excluded.version,resource_key=excluded.resource_key`, [workspace, target, next.version, next.key]);
+    }),
+    async searchPassages(workspace, ids) {
+      if (!ids.length) return [];
+      const marks = ids.map((_, i) => "$" + (i + 2)).join(",");
+      return (await sql.rows(`SELECT passage,words,module FROM knowledge_passages WHERE workspace_id=$1 AND id IN (${marks})`, [workspace, ...ids]))
+        .map(row => ({ passage: JSON.parse(String(row.passage)) as KnowledgePassage, words: String(row.words), module: String(row.module) }));
+    },
+    async hiddenContributions(workspace, relations) {
+      if (!relations.length) return [];
+      const marks = relations.map((_, index) => "$" + (index + 2)).join(",");
+      return (await sql.rows(`SELECT relation_id FROM knowledge_expertise_exclusions WHERE workspace_id=$1 AND relation_id IN (${marks})`, [workspace, ...relations])).map(row => String(row.relation_id));
+    },
+    setContribution: (workspace, person, personEntity, relation, hidden, onChange) => sql.atomically(async tx => {
+      const own = await tx.rows(`SELECT id FROM knowledge_relations WHERE workspace_id=$1 AND id=$2 AND
+        ((type IN ('authorOf','owns','memberOf','minutes.speakerOf') AND from_id=$3) OR (type='assignedTo' AND to_id=$3))`, [workspace, relation, personEntity]);
+      if (!own.length) throw new WorkspaceError("not_found", "This contribution is unavailable.");
+      const values = [workspace, person, relation];
+      const changed = await tx.rows(hidden
+        ? "INSERT INTO knowledge_expertise_exclusions(workspace_id,person,relation_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING relation_id"
+        : "DELETE FROM knowledge_expertise_exclusions WHERE workspace_id=$1 AND person=$2 AND relation_id=$3 RETURNING relation_id", values);
+      if (changed.length) await onChange();
+    }),
     async mappingState(workspace) {
       const [latest] = await sql.rows("SELECT revision,published,document FROM knowledge_ontology_versions WHERE workspace_id=$1 ORDER BY revision DESC LIMIT 1", [workspace]);
       if (!latest) return { revision: 0, published: 0, mappings: [], versions: [] };
@@ -82,7 +124,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       if (index && (index.resource.workspace !== resource.workspace || resourceKey(index.resource) !== coordinates[1])) throw new Error("Mismatched index resource.");
       // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
       // Publication must also advance the epoch: a search can run between begin() and replace().
-      await tx.write("UPDATE knowledge_epochs SET generation=generation+1 WHERE workspace_id=$1", [resource.workspace]);
+      const published = await tick(tx, resource.workspace);
       const [owner] = await tx.rows("SELECT generation,extraction_revision,extraction_generation,extracted_revision FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2", coordinates);
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
       for (const table of ["knowledge_passages", "knowledge_places"]) await tx.write(`DELETE FROM ${table} WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
@@ -91,10 +133,11 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       const revision = index?.extractionRevision ?? null;
       const sameRevision = revision !== null && owner.extraction_revision === revision;
       const reservation = sameRevision ? Number(owner.extraction_generation) : generation;
-      if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, true);
+      if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, "model");
+      if (index?.citedFacts) await dropFactsOf(tx, resource, "citedModule");
       await tx.write(`UPDATE knowledge_resources SET module=$3, extraction_revision=$4, extraction_generation=$5,
-        extracted_revision=$6 WHERE workspace_id=$1 AND resource_key=$2`, [...coordinates, index?.module ?? null, revision,
-        revision === null ? null : reservation, sameRevision && owner.extracted_revision != null ? revision : null]);
+        extracted_revision=$6, search_version=$7 WHERE workspace_id=$1 AND resource_key=$2`, [...coordinates, index?.module ?? null, revision,
+        revision === null ? null : reservation, sameRevision && owner.extracted_revision != null ? revision : null, published]);
       if (!index) return true;
       for (const place of new Set(index.places.map(place => validPlace(resource.workspace, place)))) {
         await tx.write("INSERT INTO knowledge_places(workspace_id,resource_key,place) VALUES($1,$2,$3)", [...coordinates, place]);
@@ -108,6 +151,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
           words.join(" "), embedding?.connection ?? null, embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null]);
       }
       if (index.facts?.length) await addFacts(tx, resource, index.facts);
+      if (index.citedFacts?.length) await addFacts(tx, resource, index.citedFacts);
       return true;
     }),
     forgetExtractions: (workspace, module) => sql.atomically(async tx => {
@@ -126,7 +170,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         AND extraction_generation=$3 AND extraction_revision=$4 AND extracted_revision IS NULL
         AND EXISTS (SELECT 1 FROM knowledge_passages p WHERE p.workspace_id=$1 AND p.resource_key=$2) RETURNING module`, coordinates);
       if (!claimed.length) return;
-      await dropFactsOf(tx, resource, true);
+      await dropFactsOf(tx, resource, "model");
       await addFacts(tx, resource, facts);
     }),
     async passage(workspace, id) {
@@ -154,7 +198,8 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
         await dropFactsIn(tx, workspace, module, place);
-        await tx.write("UPDATE knowledge_resources SET extraction_revision=NULL, extracted_revision=NULL WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
+        const scopeArgs = place ? args : args.slice(0, 2);
+        await tx.write(`UPDATE knowledge_resources SET extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
       }
       await options?.onChanged(generation);
     }),
@@ -204,7 +249,12 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   if (query.resources) {
     const keys = bind(JSON.stringify(query.resources.map(resourceKey)));
     const rows = engine === "sqlite" ? `SELECT value FROM json_each(${keys})` : `SELECT jsonb_array_elements_text(${keys}::jsonb)`;
-    filters.push(`p.resource_key IN (${rows})`);
+    const shared = `p.resource_key IN (${rows})`;
+    const additional = query.includePlace;
+    if (additional && additional.place.workspace === query.workspace) {
+      filters.push(`(${shared} OR (p.resource_type=${bind(additional.type)} AND EXISTS (SELECT 1 FROM knowledge_places l
+        WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(additional.place))})))`);
+    } else filters.push(shared);
   }
   if (query.place) filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(query.place))})`);
   filters.push(...entityFilters(query, bind));

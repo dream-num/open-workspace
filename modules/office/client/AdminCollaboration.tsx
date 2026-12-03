@@ -1,30 +1,51 @@
-import { useEffect, useState } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useEffect, useState, type FormEvent } from "react";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 
-/*
- * Admin › Apps › Office import and export (N4; docs/design/cluster.md, section 6): one row of the console's settings
- * that says how the editors' collaboration runs from the machine that answers, through `exchange.collaboration.get`,
- * the capability a program reads it with. With machines that share a bus and a Univer license for one node, the SDK
- * refuses its pub/sub and the free tier's limits apply: the row says so and how to set a license for several nodes.
- * Nothing here changes the license, which stays on the machines (`open-workspace license set`).
- */
-
 interface Nodes { mode: "one" | "several" | "refused"; nodesLimit: number | null; nodesStatus: string }
-
+interface Machine { id: string; name: string; reachable: boolean; heartbeatAt?: string; partialRoles?: string[]; running?: Nodes & { licenseStatus: "valid" | "expired" | "not_configured"; source: "host" | "admin" | "development" | "rejected"; revision: number } }
+interface LicenseStatus { revision: number; machines: Machine[] }
 export default function AdminCollaboration() {
   const t = useT();
-  const [nodes, setNodes] = useState<Nodes>();
-  const [error, setError] = useState("");
-  useEffect(() => { void callCapability<Nodes>("exchange.collaboration.get").then(setNodes, (failure) => setError(errorText(failure))); }, []);
-  const state = !nodes ? "" : t(`office.admin.collaboration.${nodes.mode}`);
+  const [license, setLicense] = useState<LicenseStatus>();
+  const [licenseError, setLicenseError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const nodes = license?.machines[0]?.running;
+  async function refresh() {
+    const current = await callCapability<LicenseStatus>("exchange.license.status");
+    setLicense(current);
+  }
+  useEffect(() => { void refresh().catch(failure => setLicenseError(errorText(failure))); }, []);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const file = (form.elements.namedItem("license") as HTMLInputElement).files?.[0];
+    if (!file || !license) return;
+    setBusy(true); setSaved(false); setLicenseError("");
+    try {
+      if (file.size > 256 * 1024) throw new Error(t("office.admin.license.fileError"));
+      let pair;
+      try { pair = JSON.parse(await file.text()); } catch { throw new Error(t("office.admin.license.fileError")); }
+      if (typeof pair?.license !== "string" || !pair.license.trim() || typeof pair?.licenseKey !== "string" || !pair.licenseKey.trim()) throw new Error(t("office.admin.license.fileError"));
+      await callCapability("exchange.license.configure", { license: pair.license, licenseKey: pair.licenseKey, expectedVersion: license.revision });
+      setSaved(true);
+      await refresh();
+    } catch (failure) {
+      if (failure instanceof CapabilityRefusal && failure.code === "invalid_input") setLicenseError(t("office.admin.license.invalid"));
+      else if (failure instanceof CapabilityRefusal && failure.code === "precondition_failed") setLicenseError(t("office.admin.license.single"));
+      else setLicenseError(errorText(failure));
+    }
+    finally { form.reset(); setBusy(false); }
+  }
+  const modeLabel = (node: Nodes) => node.mode === "refused" && node.nodesLimit !== 1 ? t("office.admin.license.sdkRefused") : t(`office.admin.collaboration.${node.mode}`);
+  const state = nodes && modeLabel(nodes);
   const limit = !nodes ? "" : nodes.nodesLimit === null ? t("office.admin.collaboration.noLimit") : t("office.admin.collaboration.limit", { count: nodes.nodesLimit });
   return <>
     <h1>{t("office.admin.title")}</h1>
     <p className="ad-lead">{t("office.admin.lead")}</p>
-    {error && <p className="ad-error" role="alert">{error}</p>}
-    {!nodes && !error && <p role="status">{t("office.admin.loading")}</p>}
+    {!license && !licenseError && <p role="status">{t("office.admin.loading")}</p>}
     {nodes && <section className="ad-setting" aria-labelledby="office-admin-collaboration">
       <div className="ad-setting-head">
         <h3 id="office-admin-collaboration">{t("office.admin.collaboration.title")}</h3>
@@ -32,10 +53,39 @@ export default function AdminCollaboration() {
       </div>
       <div className="ad-setting-body">
         <div className="ad-value"><span className={`ad-status${nodes.mode === "refused" ? " refused" : nodes.mode === "one" ? " not_loaded" : ""}`}>{state}</span></div>
-        <p className="ad-hint">{t(`office.admin.collaboration.${nodes.mode}Hint`)}</p>
+        <p className="ad-hint">{nodes.mode === "refused" && nodes.nodesLimit !== 1 ? t("office.admin.license.sdkHint") : t(`office.admin.collaboration.${nodes.mode}Hint`)}</p>
         <p className="ad-hint">{limit}</p>
         {nodes.mode === "several" && nodes.nodesStatus !== "normal" && <p className="ad-error" role="alert">{t("office.admin.collaboration.beyond", { status: nodes.nodesStatus })}</p>}
       </div>
     </section>}
+    <section className="ad-setting" aria-labelledby="office-license">
+      <div className="ad-setting-head"><h3 id="office-license">{t("office.admin.license.title")}</h3><p>{t("office.admin.license.hint")}</p></div>
+      <div className="ad-setting-body">
+        {licenseError && <p className="ad-error" role="alert">{licenseError}</p>}
+        {saved && <p role="status">{t("office.admin.license.saved")}</p>}
+        {license && <>
+          <form className="ad-setting-body" onSubmit={submit}>
+            <label>{t("office.admin.license.file")} <input type="file" name="license" accept="application/json,.json" required disabled={busy}/></label>
+            <div><button type="submit" className="ad-button primary" disabled={busy}>{t("office.admin.license.save")}</button></div>
+          </form>
+          <h4>{t("office.admin.license.machines")}</h4>
+          <p className="ad-hint">{t("office.admin.license.reports")}</p>
+          <div className="cl-scroll"><table className="ad-table" aria-label={t("office.admin.license.machines")}><thead><tr><th>{t("office.admin.license.machine")}</th><th>{t("office.admin.license.standing")}</th></tr></thead><tbody>{license.machines.map(machine => {
+            const current = machine.running;
+            return <tr key={machine.id}><td>{machine.name}</td><td>
+              {current ? <>
+                <div>{modeLabel(current)} · {t(`office.admin.license.${current.source}`)}</div>
+                <div>{current.nodesLimit === null ? t("office.admin.collaboration.noLimit") : t("office.admin.collaboration.limit", { count: current.nodesLimit })}</div>
+                {machine.partialRoles && <p className="ad-hint">{t(machine.partialRoles.length ? "office.admin.license.splitRoles" : "office.admin.license.splitUnknown", { roles: machine.partialRoles.join(", ") })}</p>}
+                {current.licenseStatus !== "valid" && <p className="ad-error">{t(`office.admin.license.${current.licenseStatus}`)}</p>}
+                {current.nodesStatus !== "normal" && <p className="ad-error">{t("office.admin.collaboration.beyond", { status: current.nodesStatus })}</p>}
+                {current.source !== "host" && license.revision > current.revision && <p>{t("office.admin.license.restart")}</p>}
+              </> : <div>{t(machine.reachable ? "office.admin.license.unknown" : "office.admin.license.offline")}</div>}
+            </td></tr>;
+          })}</tbody></table></div>
+        </>}
+        <div><button type="button" className="ad-button" disabled={busy} onClick={() => { setLicenseError(""); void refresh().catch(failure => setLicenseError(errorText(failure))); }}>{t("office.admin.license.refresh")}</button></div>
+      </div>
+    </section>
   </>;
 }

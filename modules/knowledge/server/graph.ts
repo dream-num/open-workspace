@@ -1,3 +1,4 @@
+import { speakerRelation } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
@@ -49,14 +50,15 @@ export interface GraphOptions {
   people?: Pick<Memberships, "people">;
   /** The modules the caller's organization turned off. */
   off(workspace: string): Promise<ReadonlySet<string>>;
-  extractionEnabled(workspace: string): Promise<boolean>;
+  expertise?(workspace: string): Promise<boolean>;
+  extractionTypes(workspace: string): Promise<ReadonlySet<string>>;
 }
 
-export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off, extractionEnabled }: GraphOptions) {
+export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off, extractionTypes, expertise }: GraphOptions) {
   /** One call's view: what the caller may read is asked once per resource and never kept beyond the call. */
   async function viewOf(context: ExecutionContext) {
     const workspace = context.workspace;
-    const [turnedOff, modelFacts] = await Promise.all([off(workspace), extractionEnabled(workspace)]);
+    const [turnedOff, modelFacts, showSpeakers] = await Promise.all([off(workspace), extractionTypes(workspace), expertise?.(workspace)]);
     const readable = new Map<string, string | undefined>();
     const entities = new Map<string, GraphEntity | undefined>();
 
@@ -80,12 +82,13 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
     }
     const reads = (ref: ResourceRef) => readable.get(keyOf(ref)) !== undefined;
     const readsSource = (source: GraphSource) => source.origin === "model"
-      ? modelFacts && readable.get(keyOf(source.resource)) === source.evidence.passage.revision : reads(source.resource);
+      ? modelFacts.has(source.resource.type) && readable.get(keyOf(source.resource)) === source.evidence.passage.revision
+      : source.evidence ? readable.get(keyOf(source.resource)) === source.evidence.passage.revision : reads(source.resource);
     /** Whether an entity's own resource lets it be seen. `ask` must have covered it. */
     const own = (entity: GraphEntity) => !entity.resource
       || (entity.resource.workspace === workspace && (!sources.has(entity.resource.type) || reads(entity.resource)));
     const owned = (entity: GraphEntity) => entity.resource && sources.has(entity.resource.type) ? [entity.resource] : [];
-    const counted = (relation: GraphRelation) => relation.sources.filter(source => !turnedOff.has(source.module));
+    const counted = (relation: GraphRelation) => relation.type === speakerRelation && !showSpeakers ? [] : relation.sources.filter(source => !turnedOff.has(source.module));
 
     async function load(ids: readonly string[]) {
       const unknown = [...new Set(ids)].filter(id => !entities.has(id));
@@ -138,7 +141,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       const principals = [...new Set(items.flatMap(({ entity }) => entity.principal ? [entity.principal] : []))];
       const members = new Map((principals.length && people ? await people.people(workspace, principals) : []).map(person => [person.id, person.name]));
       const source = (stated: GraphSource): KnowledgeSource => {
-        if (stated.origin === "model") return { resource: stated.resource, origin: stated.origin, ...stated.evidence };
+        if (stated.evidence) return { resource: stated.resource, origin: stated.origin, ...stated.evidence };
         const passage = title.get(keyOf(stated.resource));
         return { resource: stated.resource, origin: stated.origin, ...(passage ? { passage: { id: passage.id, anchor: passage.anchor } } : {}) };
       };

@@ -5,12 +5,15 @@ import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, Pa
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
-export interface ExtractionPoint { kind: "Decision" | "ActionItem"; assignee?: { id: string; anchor?: PassageAnchor } }
+export interface ExtractionPoint { kind: "Decision" | "ActionItem" | "Topic"; assignee?: { id: string; anchor?: PassageAnchor } }
 
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
-  read(resource: ResourceRef): Promise<(PassageSnapshot & { extraction?: {
+  read(resource: ResourceRef): Promise<(PassageSnapshot & {
+    /** Speech quoted by a passage and attributed by a person in the source transcript. */
+    confirmedSpeech?: { passageKey: string; segmentId: string; speaker: string; text: string; anchor: PassageAnchor }[];
+    extraction?: {
     subject: { type: string; resource: ResourceRef };
     points: ReadonlyMap<string, ExtractionPoint>;
   } }) | undefined>;
@@ -36,6 +39,8 @@ export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the w
 export interface SharedFileAccess {
   files: ReadonlySet<string>;
   readable(id: string): Promise<boolean>;
+  /** An additional source explicitly shared by its owner, checked with the requesting member's live access. */
+  passages?: { type: string; place: ResourceRef; reader: ExecutionContext; readable(id: string): Promise<boolean> };
 }
 
 /** Knowledge requests fresh access before sending passages to a model and before returning its answer. */

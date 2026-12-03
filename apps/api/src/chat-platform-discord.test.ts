@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { discordConnector } from "@open-workspace/connector-discord";
+import { homeserver, MATRIX_KEY } from "./chat-matrix.testing.ts";
 import { applicationId, botToken, botUserId, channelId, dmChannelId, gatewayStandIn, guildId, otherGuildId, speakerId } from "@open-workspace/connector-discord/testing";
 import { chatTargetCapabilities } from "@open-workspace/core/chat-platform-targets";
 import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testing";
@@ -51,7 +52,8 @@ interface Sent { method: string; path: string; body: Record<string, unknown> }
 /** Discord's REST API for one bot: who it is, where the Gateway is, a conversation with a person, and messages. */
 function restStandIn() {
   const sent: Sent[] = [];
-  let message = 0, canRead = true;
+  let message = 0, canRead = true, privateGroup = false, loseNext = false;
+  const nonces = new Map<string, string>(), current = new Map<string, object>();
   let limited = 0;
   let duringRead: (() => Promise<void>) | undefined;
   const flowPosts: string[] = [];
@@ -64,7 +66,11 @@ function restStandIn() {
     assert.ok(request.url.startsWith(api + "/"), "Discord's connector talks to discord.com's API");
     const path = request.url.slice(api.length);
     if (request.headers.authorization !== `Bot ${botToken}`) return { status: 401, body: JSON.stringify({ message: "401: Unauthorized", code: 0 }) };
-    if (path === "/channels/" + channelId) return { status: 200, body: JSON.stringify({ id: channelId, guild_id: guildId, type: 0, name: "sales" }) };
+    if (path === "/channels/" + channelId) return { status: 200, body: JSON.stringify({ id: channelId, guild_id: guildId, type: 0, name: "sales",
+      ...(privateGroup && { permission_overwrites: [{ type: 0, id: guildId, deny: "1024", allow: "0" }] }) }) };
+    if (path === "/users/" + speakerId) return { status: 200, body: JSON.stringify({ id: speakerId, global_name: "May" }) };
+    const byId = path.match(/^\/channels\/(\d+)\/messages\/(\d+)$/);
+    if (byId && request.method === "GET") return current.has(byId[2]) ? { status: 200, body: JSON.stringify(current.get(byId[2])) } : { status: 404, body: '{"code":10008}' };
     if (path === `/channels/${channelId}/permissions/member/${speakerId}`) {
       if (limited > 0) { limited--; return { status: 429, retryAfterMs: 30, body: "{}" }; }
       if (duringRead) { const work = duringRead; duringRead = undefined; await work(); }
@@ -80,11 +86,20 @@ function restStandIn() {
       session_start_limit: { total: 1000, remaining: 999, reset_after: 0, max_concurrency: 1 } }) };
     const body = request.body ? JSON.parse(request.body) as Record<string, unknown> : {};
     sent.push({ method: request.method, path, body });
+    if (request.method === "POST" && body.enforce_nonce === true) {
+      const nonce = String(body.nonce);
+      let id = nonces.get(nonce);
+      if (!id) { id = String(1500000000000000000n + BigInt(++message)); nonces.set(nonce, id); }
+      if (loseNext) { loseNext = false; throw new Error("The stand-in accepted the message before the connection closed."); }
+      return { status: 200, body: JSON.stringify({ id, channel_id: channelId }) };
+    }
+    if (byId && request.method === "DELETE") return { status: 204, body: "" };
     if (path === "/users/@me/channels") return { status: 200, body: JSON.stringify({ id: dmChannelId, type: 1, recipients: [{ id: body.recipient_id }] }) };
     const edited = /\/messages\/(\d+)$/.exec(path)?.[1];
     return { status: 200, body: JSON.stringify({ id: edited ?? String(1500000000000000000n + BigInt(++message)), channel_id: channelId }) };
   };
-  return { transport, sent, flowPosts, rateLimitNext: () => { limited++; }, view: (value: boolean) => { canRead = value; },
+  return { transport, sent, flowPosts, nonces, current, privateGroup: (value: boolean) => { privateGroup = value; }, loseNext: () => { loseNext = true; },
+    rateLimitNext: () => { limited++; }, view: (value: boolean) => { canRead = value; },
     whileCheckingMember: (work: () => Promise<void>) => { duringRead = work; } };
 }
 
@@ -115,7 +130,7 @@ async function setUp(ws: Workspace, admin: Headers) {
   const platforms = (await call(ops.platforms.id, {})).body as { platform: string; supports: object; credentials: object[]; installationFrom?: string; keptConnection?: boolean }[];
   const entry = platforms.find(listed => listed.platform === "discord");
   assert.deepEqual(entry, { platform: "discord", supports: discordConnector().supports, credentials: [{ id: "applicationId", secret: false }, { id: "botToken", secret: true }, { id: "guildIds", secret: false }],
-    installationFrom: "applicationId", keptConnection: true });
+    installationFrom: "applicationId", keptConnection: true, privatePairing: true });
   // Slack needs a public HTTPS address to deliver to; Discord needs none.
   assert.equal((await call(ops.create.id, { platform: "slack", installation: "T1", appName: "Workspace" })).status, 503);
   const created = await call(ops.create.id, { platform: "discord", appName: "Workspace" });
@@ -157,6 +172,89 @@ async function link(ws: Workspace, admin: Headers, gateway: Awaited<ReturnType<t
 }
 
 for (const engine of engines) {
+  test(`${engine}: BAT-10 Discord pairs scoped Gateway posts, replies, updates and deletion without repeated delivery`, async t => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    if (pg) t.after(() => pg.stop());
+    const gateway = await gatewayStandIn({ heartbeatMs: 500 }), rest = restStandIn();
+    t.after(() => gateway.close());
+    const matrix = await homeserver(t);
+    const ws = await workspace(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,automation,chat,slack,discord,discordfixture",
+      WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY, WORKSPACE_WORKER: "off",
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, gateway, rest.transport);
+    const manager = await ws.person("bridge-manager", "owner"), reader = await ws.person("native-member", "member"), outsider = await ws.person("elsewhere", "member");
+    const { id } = await setUp(ws, manager);
+    const cap = async (op: string, args: object, as = manager) => {
+      const result = await ws.capability(op, args, as);
+      assert.equal(result.status, 200, op + " " + JSON.stringify(result.body)); return result.body;
+    };
+    const config = await cap(ops.update.id, { id, privateChannelMessages: true });
+    assert.equal(config.manifest.bot.privilegedIntents.messageContent, true);
+    await ws.keeper().round();
+    await until(() => Boolean(gateway.counts.identified && (gateway.identifiedIntents.at(-1)! & (1 << 15))), "the opted-in Message Content intent");
+    const target = await cap(chatTargetCapabilities.create.id, { platform: "discord", connection: "app", installation: id, conversationId: channelId });
+    const room = await cap("chat.conversation.create", { kind: "space", name: "Private board", people: ["native-member"] });
+    const pair = { conversation: room.id, receivePrivateText: true, recipient: { kind: "target", id: target.id }, operation: "pair-the-guild-channel" };
+    assert.equal((await ws.capability("chat.forwardrule.create", pair, manager)).status, 403, "public channels cannot be paired");
+    rest.privateGroup(true);
+    const made = await cap("chat.forwardrule.create", pair), rule = made.rule;
+    const personal = await cap("chat.conversation.self", {}, reader);
+    const flow = await cap("automation.flow.create", { definition: {
+      document: { dsl: "1.0.0", namespace: "default", name: "discord-board", version: "1.0.0", metadata: { chatMessage: { contains: "Board review" } } },
+      schedule: { on: { one: { with: { type: "chat.message.created", data: { conversation: room.id, sender: "rule:" + rule.id } } } } },
+      do: [{ note: { call: "chat.message.send:2@default", with: { conversation: personal.id, text: "Private board notice" } } }],
+    } }, reader);
+    await cap("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, reader);
+    const flush = async () => { for (let i = 0; i < 3; i++) { await ws.events().dispatch(); await ws.tasks().tick(); await ws.tasks().idle(); } };
+    const read = async (thread?: string) => (await cap("chat.message.list", { conversation: room.id, ...(thread && { thread }) }, reader)).messages;
+    const root = "1700000000000000101", reply = "1700000000000000102", nested = "1700000000000000103";
+    const item = (mid: string, content: string, parent?: string) => ({ id: mid, channel_id: channelId, guild_id: guildId, author: { id: speakerId, username: "fixture" },
+      timestamp: new Date().toISOString(), type: parent ? 19 : 0, mentions: [], attachments: [], content, ...(parent && { message_reference: { message_id: parent, channel_id: channelId } }) });
+    gateway.event("MESSAGE_CREATE", item(reply, "An early reply", root));
+    const original = item(root, "Board review @everyone");
+    // A partial edit may omit its author. The exact previously paired ID is eligible for an authorized readback.
+    rest.current.set(root, { ...original, edited_timestamp: new Date(Date.now() + 20).toISOString(), content: "Board review, edited outside" });
+    gateway.event("MESSAGE_CREATE", original); gateway.event("MESSAGE_CREATE", original);
+    const native = await until(async () => { await flush(); return (await read()).find((m: { text: string }) => m.text === "Board review, edited outside"); }, "one paired Discord post");
+    assert.deepEqual(native.sender, { id: "rule:" + rule.id, kind: "app", name: "May (Discord)", platform: "discord" });
+    assert.equal((await ws.capability("chat.message.get", { conversation: room.id, message: native.id }, outsider)).status, 404);
+    gateway.event("MESSAGE_CREATE", item(nested, "Reply to the reply", reply));
+    await until(async () => { await flush(); return (await read(native.id)).length === 2; }, "the nested reply in its paired thread");
+    const notes = (await cap("chat.message.list", { conversation: personal.id }, reader)).messages.filter((m: { text: string }) => m.text === "Private board notice");
+    assert.equal(notes.length, 1); assert.equal(rest.nonces.size, 0);
+    rest.loseNext();
+    const local = await cap("chat.message.send", { conversation: room.id, thread: native.id, text: "Local reply @everyone" }, reader);
+    await until(async () => { await flush(); return rest.sent.filter(r => r.body.enforce_nonce === true).length === 2; }, "retrying the original nonce");
+    const repeated = rest.sent.filter(r => r.body.enforce_nonce === true);
+    assert.equal(rest.nonces.size, 1); assert.equal(repeated[0].body.nonce, repeated[1].body.nonce);
+    assert.deepEqual(repeated[0].body.allowed_mentions, { parse: [], replied_user: false });
+    assert.deepEqual(repeated[0].body.message_reference, { channel_id: channelId, message_id: root, fail_if_not_exists: true });
+    const outside = [...rest.nonces.values()][0];
+    await cap("chat.message.edit", { conversation: room.id, message: local.id, text: "Edited in OWS" }, reader); await flush();
+    assert.ok(rest.sent.some(r => r.method === "PATCH" && r.path.endsWith("/messages/" + outside)));
+    await cap("chat.message.remove", { conversation: room.id, message: local.id }, reader); await flush();
+    assert.ok(rest.sent.some(r => r.method === "DELETE" && r.path.endsWith("/messages/" + outside)));
+    gateway.event("MESSAGE_UPDATE", { ...original, content: "Gateway edit", edited_timestamp: new Date(Date.now() + 1000).toISOString() });
+    await until(async () => { await flush(); return (await read()).some((m: { text: string }) => m.text === "Gateway edit"); }, "direct edit");
+    rest.view(false);
+    gateway.event("MESSAGE_CREATE", item("1700000000000000104", "Lost channel access"));
+    await until(async () => Boolean(await ws.database.chatPlatforms.delivery(id, "1700000000000000104")), "signed delivery checked");
+    await flush();
+    assert.ok(!(await read()).some((m: { text: string }) => m.text === "Lost channel access"));
+    rest.view(true);
+    gateway.event("MESSAGE_DELETE_BULK", { guild_id: guildId, channel_id: channelId, ids: [nested, root] });
+    await until(async () => { await flush(); return !(await read()).some((m: { text: string }) => m.text === "Gateway edit"); }, "scoped bulk recall");
+    const paused = await cap("chat.forwardrule.pause", { rule: rule.id, expectedVersion: made.version });
+    gateway.event("MESSAGE_CREATE", item("1700000000000000105", "During the pause"));
+    await until(async () => Boolean(await ws.database.chatPlatforms.delivery(id, "1700000000000000105")), "paused delivery");
+    await cap("chat.forwardrule.resume", { rule: rule.id, expectedVersion: paused.version });
+    gateway.event("MESSAGE_CREATE", item("1700000000000000106", "After resume"));
+    await until(async () => { await flush(); return (await read()).some((m: { text: string }) => m.text === "After resume"); }, "the resumed pair");
+    assert.ok(!(await read()).some((m: { text: string }) => m.text === "During the pause"));
+    const off = await cap(ops.update.id, { id, privateChannelMessages: false });
+    assert.equal(off.manifest.bot.privilegedIntents.messageContent, false);
+    await until(async () => { await ws.keeper().round(); return gateway.identifiedIntents.length > 1 && !(gateway.identifiedIntents.at(-1)! & (1 << 15)); }, "a new unprivileged Gateway session");
+    await ws.keeper().stop();
+  });
   test(`${engine}: a named Discord source starts a personal Flow only for a visible company channel and the linked person's own mention`, async t => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     if (pg) t.after(() => pg.stop());
@@ -175,9 +273,10 @@ for (const engine of engines) {
     const foreign = await ws.capability(chatTargetCapabilities.create.id, { ...create, link: `https://discord.com/channels/${otherGuildId}/${channelId}` }, owner);
     assert.equal(foreign.status, 400);
     const source = await verify(chatTargetCapabilities.create.id, { ...create, link: `https://discord.com/channels/${guildId}/${channelId}` });
-    assert.equal(source.display.conversation, "#sales"); assert.equal(source.can.post, false);
+    assert.equal(source.display.conversation, "#sales"); assert.equal(source.can.post, true);
     assert.deepEqual(await verify(ownMentionCapabilities.list.id, {}), []);
-    assert.equal((await verify(chatTargetCapabilities.test.id, { id: source.id })).sent, false);
+    assert.equal((await verify(chatTargetCapabilities.test.id, { id: source.id })).sent, true);
+    assert.deepEqual(rest.sent.at(-1)?.body.allowed_mentions, { parse: [], replied_user: false });
     const destination = await verify(chatTargetCapabilities.create.id, { platform: "teams", connection: "webhook", conversation: "Dispatch", address: webhookAddresses.teams });
     await ws.keeper().round();
     await until(async () => (await listed(ws, owner, id)).connection?.state === "connected", "Gateway connected");

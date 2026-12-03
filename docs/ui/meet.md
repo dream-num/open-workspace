@@ -111,6 +111,9 @@ A call with several cameras on, screen sharing by someone else, a breakout room 
 
 ## Recordings
 
+The Drive reader places video next to its transcript on a desktop at least 1000 px wide. The compact Meet details panel and narrower readers stack the two. Spoken passages have a visible label and a 4 px blue edge. The transcript scrolls within its own 440 px maximum height while following playback. Searching, scrolling or switching off **Follow playback** lets the reader browse. Selecting the sentence or time keeps a camera or presentation that covers the passage. **Listen to original microphone** opens the cited audio. Simultaneous voices appear together on video, and the selected microphone highlights its own voice. Google Drive also highlights spoken text and supports jumping from transcript to video. [Google Drive video transcripts](https://workspaceupdates.googleblog.com/2025/02/google-drive-video-transcripts.html)
+
+
 R5 adds a checkbox for cameras and shared screens to the start confirmation. For a multi-track recording, the player labels each source with its participant and selects its matching audio or video and download. The existing Meet panel and dialog dimensions apply. Google documents a single recording of the active speaker and presented material. OWS also offers a participant source selector. [Google Meet recording help](https://support.google.com/meet/answer/9308681)
 
 R5, 2026-11-25. Not measured: no Google account was opened for this package, so what is built takes the values already recorded above for Recording (the "Record your video call" panel, the 560×220 dialog on `#e9eef6` with a 28px radius, the 48px "Start recording" button on `#a8c7fa`, the "Make sure everyone is ready" and "Stop recording?" dialogs, and the "Recording" pill at the top). What follows are this build's own values, to be compared with Google Meet at 1440×900 and 390×844 before the package is done.

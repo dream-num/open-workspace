@@ -48,6 +48,24 @@ Run `python tests/verification/meet/prepare-ascend.py /path/outside/checkout` wi
 
 The scorer lowercases NFKC text, drops punctuation and the unknown-token marker, and counts one unit per Han character or Latin word/number. The per-language scores compare the corresponding units across the whole mixed conversation. The mixed score retains their original order. The reference uses annotation order for simultaneous speech. Every 10 ms of the reference is scored at its midpoint. The best one-to-one mapping between anonymous labels and the two human voices is used only for evaluation. Any missing, ambiguous or multiply labelled interval is counted as unlabelled. The service reports uncertainty and overlap for whole output passages. The high error counts and coarse overlap coverage on this short sample warrant checking important wording and the speaker against the original recording. The sample establishes neither a workplace accuracy target nor a real person's identity.
 
+### Choosing a multilingual model
+
+In **Admin › Apps › AI models**, add the local speech service or a compatible API connection, test it, select an advertised model for meeting transcription and save the feature setting. Transcribe a recording you own in Meet to exercise audio submission, passage timestamps and source access. The connection test lists models. A transcription tests the audio endpoint. The private adapter accepts 25 MiB per request. The recorder and queue can send eligible parts of a larger meeting independently and resume an interrupted job. The [speech service installation](../../services/speech/README.md) lists offline assets and per-request limits.
+
+On 2026-12-03 the same 39.340-second annotated ASCEND recording, two CPU threads, private speaker models and queue above produced these results on both database engines. Decode times include speaker processing and are not deployment guarantees.
+
+| Measure | Multilingual Tiny | Multilingual Base |
+| --- | ---: | ---: |
+| English word errors / 38 | 33 | 24 |
+| Han character errors / 66 | 41 | 47 |
+| Mixed errors / 104 | 74 | 70 |
+| Correctly attributed single-speaker time / 29.48 s | 8.29 s | 9.96 s |
+| Recognition on SQLite / PostgreSQL | 9.524 s / 10.805 s | 11.366 s / 13.009 s |
+
+A separate synthetic business check sent four short WAVs using the same authenticated transcription API with automatic language selection. Both models recovered Bob, the weekly report, Friday, USD 15,000 and a request to prepare minutes with no named assignee. Base recovered noon in Mandarin. Tiny's time was incorrect. These isolated, clean voices cannot quantify performance on a full bilingual meeting.
+
+For continuous speech, the [four-person AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/) recording IS1009d was tested with the same queue. Use the [pinned mixed-headset WAV](https://huggingface.co/datasets/FluidInference/ami-corpus-mirror/resolve/722d8891643e1e4dc62cfd0d198fa05a1646c3cc/sdm/IS1009d.Mix-Headset.wav) under the [AMI license](https://groups.inf.ed.ac.uk/ami/corpus/license.shtml). Set `WORKSPACE_SPEECH_LONG_MEETING` to the downloaded file and leave `WORKSPACE_SPEECH_CONVERSATION` unset. Run the native test command above. It verifies the SHA-256 and four independently playable Opus parts. The 32 min 24.534 s source yielded 107, 174, 177 and 38 passages with Tiny on SQLite, and 92, 165, 163 and 42 with Base on PostgreSQL. The end-to-end queue and readback took 93.357 s and 168.835 s respectively. Both located the final passage beyond minute 32. This test checks continuity, access and timing. The AMI run did not score words or speakers.
+
 ### Speech across request boundaries
 
 A continuous recording that exceeds one request can be submitted as overlapping private microphone windows. Each window retains its position on the original recording’s playback clock. The worker commits each completed window. After an interruption it resumes with the first unfinished window. The [recorder tests](../../services/recorder/recorder.test.ts) cover byte limits, cleanup and preservation of the original. The [queue tests](../../apps/api/src/transcription-queue.test.ts) exercise deliberate retry, current source permissions and partial progress on SQLite and PostgreSQL with a controlled provider.

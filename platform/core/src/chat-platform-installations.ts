@@ -97,7 +97,7 @@ export const chatPlatformCapabilities = {
     ...query, id: `${prefix}.list`,
     acts: [{ act: "read", resource: "workspace.catalog" }],
     description: "Lists the chat platforms registered on this server, the operations each supports and the credentials an installation of each needs, by id and whether it is a secret. keptConnection is true for a platform that delivers over a connection the workspace's workers keep open, which needs no public address.",
-    output: { type: "array", items: object({ platform: id, supports: platformSupportSchema, credentials: { type: "array", items: platformCredentialFieldSchema }, installationFrom: id, keptConnection: flag },
+    output: { type: "array", items: object({ platform: id, supports: platformSupportSchema, credentials: { type: "array", items: platformCredentialFieldSchema }, installationFrom: id, keptConnection: flag, privatePairing: flag },
       ["platform", "supports", "credentials"]) },
   },
   create: {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
+import { checkCloudImport } from "./mail-import-browser.ts";
 
 /** Use a member's signed-in Web Mail and the same private native worker as the API qualification. */
 export async function personalMigrationPage(options: {
@@ -35,6 +36,7 @@ export async function personalMigrationPage(options: {
     assert.ok(desktop && desktop.width < 1440);
     if (options.screenshots) await page.screenshot({ path: options.screenshots + "/personal-import-" + options.engine + "-desktop.png" });
     await page.setViewportSize({ width: 390, height: 844 });
+    await checkCloudImport(dialog, true, options.target);
     await dialog.getByLabel("Old email address").fill(options.source);
     await dialog.getByLabel("IMAP host").fill("127.0.0.1");
     await dialog.getByLabel("Connection security").selectOption("none");

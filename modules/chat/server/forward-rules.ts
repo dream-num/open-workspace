@@ -106,7 +106,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     const dest = await place(context, conversation, recipient, Boolean(original.encrypted));
     const incoming = receivePrivateText && recipient.kind === "target" && dest.routingVersion
       ? await forward.targets()?.privateChannel?.(context, recipient.id, dest.routingVersion, async () => { await manager(repo, context, conversation); }) : undefined;
-    if (receivePrivateText && !incoming) throw new WorkspaceError("forbidden", "Only an opted-in private Slack channel can bring text into this space.");
+    if (receivePrivateText && !incoming) throw new WorkspaceError("forbidden", "Only an opted-in private channel can bring text into this space.");
     const row = await repo.atomically(context.workspace, async store => {
       const source = await manager(store, context, conversation);
       if (source.encrypted && outside(recipient)) throw new WorkspaceError("forbidden", forwardStopReasons.encrypted);

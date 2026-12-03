@@ -69,12 +69,14 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
     await call("admin.setting.change", { key: "knowledge.expertise", value: true, expectedVersion: 0 });
     await expect.poll(async () => (await call("knowledge.expertise.search", { query: "budget" })).entries.length).toBe(1);
     await page.goto(server.origin + "/#/copilot");
-    await page.getByRole("tab", { name: "Your agent" }).click();
+    await page.getByRole("tab", { name: "Your agent", exact: true }).click();
     const profile = page.getByRole("region", { name: "My knowledge contributions" });
     const statement = profile.getByRole("listitem").filter({ has: page.getByRole("link", { name: decision, exact: true }) });
     await statement.getByRole("button", { name: "Hide from suggestions" }).click();
     await expect(statement.getByRole("button", { name: "Include in suggestions" })).toBeVisible();
     await statement.getByRole("button", { name: "Include in suggestions" }).click();
+    await expect(statement.getByRole("button", { name: "Hide from suggestions" })).toBeVisible();
+    await test.info().attach("confirmed-meeting-speaker", { body: await statement.screenshot(), contentType: "image/png" });
     await statement.getByRole("link", { name: decision, exact: true }).click();
     await expect(target).toBeFocused();
     await page.goto(server.origin + "/" + href + "/1");

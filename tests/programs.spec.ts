@@ -80,7 +80,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
-    "automation_connector_add", "automation_connector_change", "automation_connector_connect", "automation_connector_delete",
+    "automation_connector_add", "automation_connector_change", "automation_connector_check", "automation_connector_connect", "automation_connector_delete",
     "automation_connector_disconnect", "automation_connector_finish", "automation_connector_list",
     // The task of a mention in Chat, read and answered by its author in the conversation's view (AP6).
     "automation_mentiontask_get", "automation_mentiontask_answer",

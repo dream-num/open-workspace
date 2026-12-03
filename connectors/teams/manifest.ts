@@ -5,7 +5,8 @@ export const teamsManifestVersion = "1.31";
 const schema = `https://developer.microsoft.com/json-schemas/teams/v${teamsManifestVersion}/MicrosoftTeams.schema.json`;
 const localizationSchema = `https://developer.microsoft.com/json-schemas/teams/v${teamsManifestVersion}/MicrosoftTeams.Localization.schema.json`;
 /** Raised whenever what this file writes changes, so that the app's version rises with it. */
-const templateRevision = 2;
+const templateRevision = 3;
+export const privateChannelScopes = ["ChannelSettings.Read.Group", "ChannelMember.Read.Group", "ChannelMessage.Read.Group"] as const;
 
 const description = {
   short: "Your own Workspace Agent, in Teams",
@@ -23,7 +24,7 @@ const chinese = {
  * names. In Teams: the app, whose `manifest.json` this writes once the App ID is known, since it is the bot's id; the
  * administrator puts it in a zip with the two icons it names and uploads it.
  */
-export function teamsManifest({ appName, installation, revision, requestUrl }: PlatformManifestOptions) {
+export function teamsManifest({ appName, installation, revision, requestUrl, privateChannelMessages }: PlatformManifestOptions) {
   const url = requestUrl === undefined ? undefined : URL.parse(requestUrl);
   if (requestUrl !== undefined && (!url || url.protocol !== "https:" || url.username || url.password || url.hash)) {
     throw new Error("The Teams messaging endpoint must be HTTPS and contain no credentials or fragment.");
@@ -39,6 +40,9 @@ export function teamsManifest({ appName, installation, revision, requestUrl }: P
     icons: { color: "color.png", outline: "outline.png" },
     accentColor: "#1A73E8",
     bots: [{ botId: installation, scopes: ["personal", "team", "groupChat"], supportsFiles: false, isNotificationOnly: false }],
+    ...(privateChannelMessages ? { supportsChannelFeatures: "tier1", authorization: { permissions: {
+      resourceSpecific: privateChannelScopes.map(name => ({ name, type: "Application" })),
+    } } } : {}),
     validDomains: [url.hostname],
   };
   return {

@@ -1,10 +1,11 @@
 import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
+import { teamsChannels } from "./channel.ts";
 import { teamsSigningKeys } from "./keys.ts";
 import { teamsManifest } from "./manifest.ts";
 import { readTeams, teamsDeliveryId } from "./receive.ts";
 import { teamsAuthorized, teamsBot, teamsNext, teamsIdentified, teamsMember, teamsRequests, teamsSent } from "./requests.ts";
 import { teamsKeyKnown, validTeamsDelivery } from "./token.ts";
-import { entraLogin, teamsServiceHosts } from "./hosts.ts";
+import { entraLogin, graphOrigin, teamsServiceHosts } from "./hosts.ts";
 
 export { conversationAt, teamsConversation } from "./conversation.ts";
 export { globalServiceUrl, teamsServiceHosts } from "./hosts.ts";
@@ -28,6 +29,8 @@ export function teamsConnector(botUserId?: string): ChatPlatformConnector {
     // naming someone else, so changes wait for the person's own yes, and the speaker must be in the conversation.
     speakerSigned: false,
     origins: teamsServiceHosts.map(host => "https://" + host),
+    privateOrigins: [graphOrigin],
+    conversations: teamsChannels,
     exchangeOrigin: entraLogin,
     signingKeys: teamsSigningKeys,
     keyKnown: teamsKeyKnown,

@@ -13,7 +13,10 @@ interface Page { installation: string; revision: number; after: string }
 
 /** Some providers report recalls but publish no human edit event. Read only previously paired and still authorized IDs. */
 export function privateRevisionWorker(chat: ChatPlatformServices, tasks: Tasks, sender: ChatPlatformSender, inbox: () => ChatPrivateInbox | undefined) {
-  const readApi = (row: StoredInstallation) => chat.platforms.get(row.platform)?.conversations?.pairedText?.current;
+  const readApi = (row: StoredInstallation) => {
+    const connector = chat.platforms.get(row.platform)?.conversations;
+    return connector?.privateEvents?.current ?? connector?.pairedText?.current;
+  };
   const schedule = (as: ExecutionContext, page: Page, key: string, at: number) =>
     tasks.enqueue(kind, page, { workspace: as.workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: [], requestId: as.requestId },
       { idempotencyKey: [kind, page.installation, page.revision, key].join("/"), priority: "batch", runAfter: at });
@@ -27,17 +30,20 @@ export function privateRevisionWorker(chat: ChatPlatformServices, tasks: Tasks, 
       let after = page.after, delay = ids.length === pageSize ? 30_000 : 300_000;
       for (const id of ids) {
         const delivery = await chat.repository.delivery(row.id, id), original = delivery?.privateMessage;
-        if (original && !original.message.change && original.message.message === id && original.installationRevision === row.updatedAt &&
+        if (original && !original.message.change && original.installationRevision === row.updatedAt &&
             original.message.speaker.platform === row.platform && original.message.installation === row.installation) {
           const address = { installation: row.id, conversation: original.message.conversation };
-          const native = await chat.repository.pairByOutside(row.id, address.conversation, original.rule, id);
+          const outside = original.message.message;
+          const native = await chat.repository.pairByOutside(row.id, address.conversation, original.rule, outside);
           if (native) {
             const authorize = async () => {
               if (!await receiver.mayRefresh!(context.workspace, address, original, original.message, native))
                 throw new WorkspaceError("forbidden", "The original private message can no longer be refreshed.");
             };
             try {
-              const result = await sender.ask(row, api.get(id, address.conversation), answer => api.read(answer, original.message), authorize);
+              const source = chat.platforms.get(row.platform)?.conversations?.privateEvents?.current;
+              const result = await sender.ask(row, api.get(outside, address.conversation), answer => api.read(answer, original.message), authorize,
+                source ? "privateChannel" : undefined);
               if ("failed" in result && result.failed === "rate_limited") { delay = Math.max(delay, 60_000); break; }
               if (!("failed" in result || "kind" in result) && result.change) {
                 const connector = chat.platforms.get(row.platform)!.conversations!;

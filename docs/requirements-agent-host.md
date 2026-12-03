@@ -540,7 +540,7 @@ Each platform is offered once its scenarios pass against a stand-in of that plat
 
 ## 8. Settings and defaults
 
-Each is a setting administrators change, and a host or a manager within what they allow. Where Google publishes a figure it is taken; the others are reasoned and say so.
+Each is a setting administrators change, and a host or a manager within what they allow, unless its row says otherwise. Where Google publishes a figure it is taken; the others are reasoned and say so.
 
 | Setting | Default | From |
 | --- | --- | --- |
@@ -575,8 +575,8 @@ The [roadmap](roadmap.md#the-agent-as-host-and-manager) keeps their order, needs
 
 | Package | Delivers | Requirements | Must pass |
 | --- | --- | --- | --- |
-| MA1 The agent joins | A participant of the kind agent with its face and "AI" mark, appointed by the host, co-host for one call, held on the server | AGH-100 to AGH-105 | HAT-25 to HAT-28 |
-| MA2 Hearing the room | Streamed transcription by track, the listening state for everyone, live captions | AGH-110 to AGH-115 | HAT-29 to HAT-32 |
+| MA1 The agent joins | A participant of the kind agent with its face and "AI" mark, appointed by the host, co-host for one call, held on the server | AGH-100 to AGH-105, AGH-305 | HAT-25 to HAT-28 |
+| MA2 Hearing the room | Streamed transcription by track, the listening state for everyone, live captions | AGH-110 to AGH-115, AGH-303, AGH-304 | HAT-29 to HAT-32 |
 | MA3 Speaking | Synthesized speech into the call, barge-in and turns, voice and language, the latency test | AGH-120 to AGH-125, AGH-300, AGH-301 | HAT-33 to HAT-37 |
 | MA4 Sharing and explaining a file | Presenting, pages and pointer, narration, in-call controls for a deck | AGH-130 to AGH-135 | HAT-38 to HAT-41 |
 | MA5 Hosting by the agenda | Opening, items, time, hands, parking, decisions said aloud, closing | AGH-140 to AGH-147 | HAT-42 to HAT-46 |
@@ -587,10 +587,10 @@ The [roadmap](roadmap.md#the-agent-as-host-and-manager) keeps their order, needs
 | MA10 Attend for me | An absent invitee's agent listens, notes and reads their update | AGH-190 to AGH-193 | HAT-65 to HAT-67 |
 | MA11 Live translation | Translated captions; spoken interpretation as P1 | AGH-195 to AGH-197, AGH-303 | HAT-68 to HAT-70 |
 | CA1 A space's agent | The appointment, persona, duties, sources, the two modes, shown to members | AGH-200 to AGH-204 | HAT-71 to HAT-74 |
-| CA2 Public answers | Answers in the thread with citations, handing over, frequent questions | AGH-210 to AGH-215, AGH-307 | HAT-75 to HAT-78 |
+| CA2 Public answers | Answers in the thread with citations, handing over, frequent questions | AGH-210 to AGH-215, AGH-306, AGH-307 | HAT-75 to HAT-78 |
 | CA3 Managing the group | Welcome, join requests, routing, duplicates, pins, violations, inactive members, the rules of managed mode | AGH-220 to AGH-227 | HAT-79 to HAT-83 |
 | CA4 To-dos | Commitments as proposals, the space's board, reminders, the weekly list, done from Chat | AGH-230 to AGH-234 | HAT-84 to HAT-87 |
-| CA5 Summaries | Catch-up, digests, a thread's conclusion, the decision log | AGH-240 to AGH-243 | HAT-88 to HAT-91 |
+| CA5 Summaries | Catch-up, digests, a thread's conclusion, the decision log | AGH-240 to AGH-243, AGH-306 | HAT-88 to HAT-91 |
 | CA6 Arranging meetings | A time for several, the event with link and agenda, reminders, the call's card, minutes back | AGH-250 to AGH-253 | HAT-92 to HAT-95 |
 | CA7 Asynchronous work | Polls in Chat, surveys, the stand-up | AGH-260 to AGH-262 | HAT-96 to HAT-98 |
 | CA8 On outside platforms | The same through the chat bridges, against stand-ins | AGH-270 to AGH-272 | HAT-99 to HAT-101 |

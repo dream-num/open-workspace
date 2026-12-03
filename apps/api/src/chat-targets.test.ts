@@ -325,7 +325,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(original.sender, { id: "rule:" + rule.id, kind: "app", platform, name: "Lin (" + (platform === "feishu" ? "Feishu" : "Lark") + ")" });
       assert.deepEqual((await read(original.id)).map((m: { text: string }) => m.text), ["Early reply"]);
       assert.equal((await ws.capability("chat.message.get", { conversation: room.id, message: original.id }, outsider)).status, 404);
-      assert.equal((await call("chat.message.list", { conversation: inbox }, reader)).messages.filter((m: { text: string }) => m.text === "Review requested").length, 1);
+      const notices = async () => (await call("chat.message.list", { conversation: inbox }, reader)).messages.filter((m: { text: string }) => m.text === "Review requested");
+      const deliveredBy = Date.now() + 8_000;
+      while (!(await notices()).length && Date.now() < deliveredBy) {
+        await flush();
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.equal((await notices()).length, 1);
       assert.equal(writes.length, 0);
       const sent = await call("chat.message.send", { conversation: room.id, thread: original.id, text: '<at user_id="all"></at> Local reply' }, reader);
       const timeout = Date.now() + 12_000;

@@ -26,11 +26,12 @@ export function privateRevisionWorker(chat: ChatPlatformServices, tasks: Tasks, 
       const row = await chat.repository.installation(context.workspace, page.installation);
       const api = row && readApi(row), receiver = inbox();
       if (!row || !api || !receiver?.mayRefresh || row.state !== "active" || !row.privateChannelMessages || row.updatedAt !== page.revision) return {};
+      const source = chat.platforms.get(row.platform)?.conversations?.privateEvents?.current;
       const ids = await chat.repository.retainedPrivatePosts(row.id, page.after, pageSize);
       let after = page.after, delay = ids.length === pageSize ? 30_000 : 300_000;
       for (const id of ids) {
         const delivery = await chat.repository.delivery(row.id, id), original = delivery?.privateMessage;
-        if (original && !original.message.change && original.installationRevision === row.updatedAt &&
+        if (original && !original.message.change && (source || original.message.message === id) && original.installationRevision === row.updatedAt &&
             original.message.speaker.platform === row.platform && original.message.installation === row.installation) {
           const address = { installation: row.id, conversation: original.message.conversation };
           const outside = original.message.message;
@@ -41,7 +42,6 @@ export function privateRevisionWorker(chat: ChatPlatformServices, tasks: Tasks, 
                 throw new WorkspaceError("forbidden", "The original private message can no longer be refreshed.");
             };
             try {
-              const source = chat.platforms.get(row.platform)?.conversations?.privateEvents?.current;
               const result = await sender.ask(row, api.get(outside, address.conversation), answer => api.read(answer, original.message), authorize,
                 source ? "privateChannel" : undefined);
               if ("failed" in result && result.failed === "rate_limited") { delay = Math.max(delay, 60_000); break; }

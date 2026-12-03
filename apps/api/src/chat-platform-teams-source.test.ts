@@ -76,13 +76,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a Teams R
     { id: string; text: string; removed?: boolean; sender: { name?: string } }[];
   clock += 1000;
   const root = graphMessage("1200000000001", clock, "<p>Review budget &amp; staffing</p>");
-  const reply = graphMessage("1200000000002", clock, "<p>Reply in thread</p>", root.id);
+  const reply = graphMessage("1200000000002", clock, '<p>Reply in thread <at id="0">Old alias</at> <at id="1">Private name</at></p>', root.id);
+  reply.mentions = [{ id: 0, mentioned: { user: { id: rsc.speaker } } }, { id: 1, mentioned: { user: { id: rsc.team } } }];
   fixture.messages.set(root.id, root); fixture.messages.set(reply.id, reply);
   fixture.messages.set("1200000000000", graphMessage("1200000000000", clock - 86_400_000, "Before pairing"));
   fixture.state.throttleNext = true;
   clock += 1000;
   await flush();
-  assert.equal((await list()).length, 0);
+  assert.equal(fixture.state.throttleNext, false);
+  assert.ok(!(await list()).some(entry => entry.text.includes("Review budget")));
   clock += 61_000;
   await flush();
   const original = (await list()).find(entry => entry.text === "Review budget & staffing");
@@ -94,7 +96,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a Teams R
     const row = await server.database.chatPlatforms.delivery(data.installation, data.delivery);
     assert.equal(row?.privateMessage?.message.text, "", "the job retains identifiers and reads the current authorized text when it projects");
   }
-  assert.deepEqual((await list(original.id)).map(entry => entry.text), ["Reply in thread"]);
+  assert.deepEqual((await list(original.id)).map(entry => entry.text), ["Reply in thread @Morgan Chen @…"]);
   assert.ok(!(await list()).some(entry => entry.text === "Before pairing"));
   assert.equal((await server.capability("chat.message.get", { conversation: room.id, message: original.id }, elsewhere)).status, 404);
   await ok("chat.message.send", { conversation: room.id, text: "OWS only" }, reader);

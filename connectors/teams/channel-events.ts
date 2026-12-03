@@ -1,8 +1,8 @@
-import { textOfHtml } from "@open-workspace/core/html-text";
 import type { PlatformFailure, PlatformPrivateMessage, PlatformResponse } from "@open-workspace/core/chat-platform";
 import type { PrivateConversationEvents } from "@open-workspace/core/chat-platform-targets";
 import { collectionGet, continuation, graphBody, graphChannel, graphFailure, graphGet, guid, messageId, unsupported } from "./channel-graph.ts";
 import { record } from "./json.ts";
+import { channelText } from "./channel-text.ts";
 import { privateChannelScopes } from "./manifest.ts";
 
 type Channel = NonNullable<ReturnType<typeof graphChannel>>;
@@ -39,7 +39,7 @@ function snapshots(row: unknown, at: Channel, conversation: string, installation
   if (!record(row.from) || row.from.application || !record(row.from.user) || !guid(row.from.user.id) ||
       (row.from.user.userIdentityType != null && row.from.user.userIdentityType !== "aadUser") ||
       (row.from.user.tenantId != null && (!guid(row.from.user.tenantId) || row.from.user.tenantId.toLowerCase() !== at.tenant)) || !record(row.body) || typeof row.body.content !== "string") return [];
-  const text = row.body.contentType === "html" ? textOfHtml(row.body.content) : row.body.contentType === "text" ? row.body.content : undefined;
+  const text = channelText(row.body, row.mentions, at.tenant);
   if (!text?.trim()) return [];
   const speaker = { platform: "teams", workspace: at.tenant, user: row.from.user.id.toLowerCase() };
   const events: SourceEvent[] = [{ id: outside + "/create", at: created.ms, message: { ...common, speaker, text } }];

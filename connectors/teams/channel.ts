@@ -1,5 +1,6 @@
 import type { ChatConversations } from "@open-workspace/core/chat-platform-targets";
 import { channelLink, collectionGet, continuation, graphBody, graphChannel, graphFailure, guid, unsupported } from "./channel-graph.ts";
+import { personReferences } from "./channel-text.ts";
 import { teamsPrivateEvents } from "./channel-events.ts";
 import { id, record } from "./json.ts";
 
@@ -26,6 +27,7 @@ export const teamsChannels: ChatConversations = {
     return { name: body.displayName, workspace: at.tenant, internalRoster: true, privateChannel: requested };
   },
   members: {
+    personReferences,
     list(conversation, cursor) {
       const at = graphChannel(conversation);
       if (!at) return unsupported;

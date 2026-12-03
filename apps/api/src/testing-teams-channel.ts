@@ -11,7 +11,7 @@ const origin = "https://graph.microsoft.com";
 const resource = `/v1.0/teams/${rsc.team}/channels/${rsc.channel}`;
 const answer = (body: unknown, status = 200) => ({ body: JSON.stringify(body), status });
 export function graphMessage(id: string, created: number, content: string, parent?: string) {
-  return { id, messageType: "message", channelIdentity: { teamId: rsc.team, channelId: rsc.channel },
+  return { id, messageType: "message", mentions: [] as { id: number; mentioned: { user: { id: string } } }[], channelIdentity: { teamId: rsc.team, channelId: rsc.channel },
     replyToId: parent ?? null, createdDateTime: new Date(created).toISOString(), lastModifiedDateTime: new Date(created).toISOString(),
     lastEditedDateTime: null as string | null, deletedDateTime: null as string | null,
     from: { user: { id: rsc.speaker, userIdentityType: "aadUser" } }, body: { contentType: "html", content } };

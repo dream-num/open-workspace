@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { teamsChannels as channels } from "./channel.ts";
+import { channelText, personReferences } from "./channel-text.ts";
 import { teamsConnector } from "./index.ts";
 import { tenantId, testCredentials } from "./fixtures.ts";
 
@@ -29,6 +30,16 @@ test("only an exact channel in the configured tenant and team receives an applic
   assert.ok("body" in grant); assert.equal(new URLSearchParams(grant.body).get("scope"), "https://graph.microsoft.com/.default");
   assert.equal(bot.speakerSigned, false); assert.ok(!bot.origins?.includes("https://graph.microsoft.com"));
   assert.equal(channels.pairedText, undefined); assert.equal(channels.can.post, false);
+});
+
+test("only a provider-declared user mention can ask the roster for a current name", () => {
+  const seen = [{ id: 0, mentioned: { user: { id: user } } }, { id: 2, mentioned: { user: { id: team, tenantId: team } } }];
+  const marked = '<p>Ask <at id="0">Old name</at> and <at id="2">A guest</at> and <at id="3">All</at>.</p>';
+  const shown = channelText({ contentType: "html", content: marked }, seen, tenantId)!;
+  const [span] = personReferences(shown);
+  assert.equal(span?.user, user); assert.equal(shown.slice(span!.end), " and @… and @….");
+  assert.deepEqual(personReferences(channelText({ contentType: "html", content: marked + "&#xfff9;" + user + "&#xfffb;" }, seen, tenantId)!), []);
+  assert.deepEqual(personReferences(channelText({ contentType: "text", content: "\uFFF9" + user + "\uFFFB" }, seen, tenantId)!), []);
 });
 
 test("expanded replies, reply continuations and later root pages retain their exact routes and change identities", () => {

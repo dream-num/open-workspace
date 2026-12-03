@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import type { ConnectorView, OfferedConnector } from "@open-workspace/automation-contracts/connectors";
-import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { SIGNED_IN_ROUTE, connectorSignIns, type ConnectorSignInKind, type ConnectorView, type OfferedConnector } from "@open-workspace/automation-contracts/connectors";
+import type { AppPageProps, ConnectionManagerProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -23,12 +23,21 @@ import "./connectors.css";
 type Listed = { mayAdd: boolean; connectors: OfferedConnector[] };
 
 export default function Connections({ app }: AppPageProps) {
+  return <div className="ph cn-shell"><ProductBar app={app}/><ConnectionList/></div>;
+}
+
+export function ConnectionManager(props: ConnectionManagerProps) {
+  return <ConnectionList manager={props}/>;
+}
+
+function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
   const t = useT();
   const locale = useLocale();
   const [listed, setListed] = useState<Listed>();
   const [problem, setProblem] = useState("");
   const [keyFor, setKeyFor] = useState<OfferedConnector>();
   const [adding, setAdding] = useState(false);
+  const [checked, setChecked] = useState<Record<string, string>>({});
   // The service sent the person back here: the address says how the sign-in ended.
   const [landed] = useState(() => new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("signIn") ?? "");
   const load = useCallback(() => {
@@ -37,29 +46,39 @@ export default function Connections({ app }: AppPageProps) {
   useEffect(load, [load]);
   const act = async (work: () => Promise<unknown>) => {
     setProblem("");
-    try { await work(); } catch (error) { setProblem(errorText(error)); }
+    try { await work(); manager?.onChanged(); } catch (error) { setProblem(errorText(error)); }
     load();
+  };
+  const authorize = async (id: string) => {
+    const { pathname, search, hash } = window.location;
+    const started = await callCapability<{ authorizationUrl?: string }>("automation.connector.connect", { connector: id, returnTo: manager?.returnTo ?? pathname + search + hash });
+    if (started.authorizationUrl) {
+      manager?.beforeAuthorize();
+      window.location.assign(started.authorizationUrl);
+    }
   };
   const connect = async (connector: OfferedConnector) => {
     if (connector.signIn === "key") return setKeyFor(connector);
-    await act(async () => {
-      const started = await callCapability<{ authorizationUrl?: string }>("automation.connector.connect", { connector: connector.id, returnTo: window.location.pathname });
-      // The person signs in at the service, which sends them back to the workspace to finish.
-      if (started.authorizationUrl) window.location.assign(started.authorizationUrl);
-    });
+    await act(() => authorize(connector.id));
   };
-  const state = (connector: OfferedConnector) => connector.connection ? t(`flows.connectors.state.${connector.connection.state}`) : t("flows.connectors.notConnected");
+  const check = (connector: string, connection: string) => act(async () => {
+    setChecked(previous => ({ ...previous, [connector]: "" }));
+    const result = await callCapability<{ checkedAt: number; reads: number }>("automation.connector.check", { connector, connection });
+    setChecked(previous => ({ ...previous, [connector]: t("flows.connectors.checked", { reads: result.reads, at: formatWhen(result.checkedAt, locale) }) }));
+  });
+  const updated = () => { load(); manager?.onChanged(); };
+  const state = (connector: OfferedConnector) => connector.connection ? t(`flows.connectors.state.${connector.connection.state}`) : t(connector.signIn === "none" ? "flows.connectors.signInKind.none" : "flows.connectors.notConnected");
+  const shown = listed?.connectors.filter(connector => !manager || connector.kind === "mcp");
+  const Heading = manager ? "h2" : "h1";
 
-  return <div className="ph cn-shell">
-    <ProductBar app={app}/>
-    <main className="cn-page">
-      <h1>{t("flows.connectors.title")}</h1>
+  const cards = <>
+      <Heading id="cn-manager-title">{t("flows.connectors.title")}</Heading>
       <p className="cn-lead">{t("flows.connectors.lead")}</p>
       {landed && <p className={landed === "connected" ? "cn-note" : "cn-error"} role="status">{t(landed === "connected" ? "flows.connectors.landedConnected" : "flows.connectors.landedNot")}</p>}
       {problem && <p className="cn-error" role="alert">{problem}</p>}
-      {!listed ? !problem && <p role="status">{t("flows.loading")}</p>
-        : !listed.connectors.length ? <p className="cn-note">{t("flows.connectors.noneOffered")}</p>
-        : listed.connectors.map((connector) => <section key={connector.id} className="cn-card" aria-labelledby={`cn-${connector.id}`}>
+      {!shown ? !problem && <p role="status">{t("flows.loading")}</p>
+        : !shown.length ? <p className="cn-note">{t("flows.connectors.noneOffered")}</p>
+        : shown.map((connector) => <section key={connector.id} className="cn-card" aria-labelledby={`cn-${connector.id}`}>
           <header>
             <Link size={24}/>
             <div>
@@ -87,7 +106,12 @@ export default function Connections({ app }: AppPageProps) {
             <p>{[...connector.connection.uses.flows.map((flow) => flow.name), ...connector.connection.uses.assistant ? [t("flows.connectors.assistantAt", { at: formatWhen(connector.connection.uses.assistant, locale) })] : []].join(", ") || t("flows.connectors.notUsed")}</p>
           </div>}
           {connector.organization.length > 0 && <p className="cn-row">{t("flows.connectors.organizationToo", { names: connector.organization.map((entry) => entry.name).join(", ") })}</p>}
+          {checked[connector.id] && <p className="cn-row" role="status">{checked[connector.id]}</p>}
           <div className="cn-actions">
+            {connector.enabled && connector.kind === "mcp" && (connector.connection?.state === "connected" || connector.signIn === "none" && !connector.connection) && <button type="button" className="text-button"
+              onClick={() => void check(connector.id, connector.connection?.id ?? connector.id)}>{t("flows.connectors.checkConnection")}</button>}
+            {connector.enabled && connector.kind === "mcp" && connector.organization.map(link => <button type="button" className="text-button" key={link.id}
+              onClick={() => void check(connector.id, link.id)}>{t("flows.connectors.checkNamed", { name: link.name })}</button>)}
             {connector.enabled && connector.signIn !== "none" && connector.connection?.state !== "off" && <button type="button" className="text-button"
               aria-label={t(connector.connection?.state === "connected" || connector.connection?.state === "lapsed" ? "flows.connectors.signInAgainTo" : "flows.connectors.connectTo", { name: connector.name })}
               onClick={() => void connect(connector)}>
@@ -104,10 +128,18 @@ export default function Connections({ app }: AppPageProps) {
         <header><Plus size={24}/><div><h2 id="cn-own">{t("flows.connectors.ownTitle")}</h2><p>{t("flows.connectors.ownLead")}</p></div></header>
         <div className="cn-actions"><button type="button" className="text-button" onClick={() => setAdding(true)}>{t("flows.connectors.addServer")}</button></div>
       </section>}
-    </main>
-    {keyFor && <KeyDialog connector={keyFor} onClose={() => setKeyFor(undefined)} onDone={load}/>}
-    {adding && <AddServer onClose={() => setAdding(false)} onDone={load}/>}
-  </div>;
+    </>;
+  return <>
+    {manager ? !adding && !keyFor && <Modal className="file-dialog cn-manager" labelledBy="cn-manager-title" onClose={manager.onClose}>
+      {cards}<div className="dialog-actions"><button type="button" className="text-button" onClick={manager.onClose}>{t("flows.connectors.close")}</button></div>
+    </Modal> : <main className="cn-page">{cards}</main>}
+    {keyFor && <KeyDialog connector={keyFor} onClose={() => setKeyFor(undefined)} onDone={updated}/>}
+    {adding && <AddServer onClose={() => setAdding(false)} onDone={async made => {
+      setAdding(false);
+      updated();
+      if (made.signIn.kind === "oauth") await act(() => authorize(made.id));
+    }}/>}
+  </>;
 }
 
 function Dialog({ title, action, onClose, onSubmit, disabled, children }: { title: string; action: string; onClose: () => void; onSubmit: () => Promise<unknown>; disabled?: boolean; children: ReactNode }) {
@@ -144,26 +176,52 @@ function KeyDialog({ connector, onClose, onDone }: { connector: OfferedConnector
 }
 
 /**
- * An MCP server of one's own (AGF-025): its address and how one signs in. Its tools are read when it is added; the
- * person allows the ones listed, and the server serves them alone.
+ * Addresses published by the providers. A workspace or sandbox can have a different address.
  */
-function AddServer({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+const presets = {
+  Salesforce: "https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads",
+  HubSpot: "https://mcp.hubspot.com",
+};
+
+function AddServer({ onClose, onDone }: { onClose: () => void; onDone: (made: ConnectorView) => Promise<void> }) {
   const t = useT();
+  const [preset, setPreset] = useState("");
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [key, setKey] = useState("");
-  return <Dialog title={t("flows.connectors.addServer")} action={t("flows.connectors.add")} disabled={!name.trim() || !address.trim()} onClose={onClose}
+  const [kind, setKind] = useState<ConnectorSignInKind>("oauth");
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [scope, setScope] = useState("");
+  const selectPreset = (value: string) => {
+    setPreset(value);
+    setName(value);
+    setAddress(value ? presets[value as keyof typeof presets] : "");
+    setKind("oauth");
+    setClientId(""); setClientSecret(""); setScope(""); setKey("");
+  };
+  return <Dialog title={t("flows.connectors.addServer")} action={t("flows.connectors.add")} disabled={!name.trim() || !address.trim() || kind === "oauth" && !clientId.trim() || kind === "key" && !key.trim()} onClose={onClose}
     onSubmit={async () => {
-      const made = await callCapability<ConnectorView>("automation.connector.add", { name: name.trim(), address: address.trim(), signIn: key.trim() ? { kind: "key" } : { kind: "none" }, ...(key.trim() ? { key: key.trim() } : {}) });
-      // What it lists is allowed for its person's own use: they chose to add this server.
-      const tools = made.operations.filter((operation) => operation.state !== "gone").map((operation) => operation.name);
-      if (tools.length) await callCapability("automation.connector.change", { id: made.id, expectedVersion: made.version, allow: tools });
-      onDone();
+      const signIn = kind === "oauth" ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) } : { kind };
+      const made = await callCapability<ConnectorView>("automation.connector.add", { name: name.trim(), address: address.trim(), signIn,
+        ...(kind === "key" ? { key: key.trim() } : {}), ...(kind === "oauth" && clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}) });
+      await onDone(made);
     }}>
     <p>{t("flows.connectors.addLead")}</p>
+    <label className="fl-conn-field">{t("flows.connectors.provider")}<select value={preset} onChange={event => selectPreset(event.target.value)}>
+      <option value="">{t("flows.connectors.customServer")}</option>{Object.keys(presets).map(provider => <option key={provider}>{provider}</option>)}
+    </select></label>
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.connectors.address")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label>
-    <label className="fl-conn-field">{t("flows.connectors.key")}<input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)}/></label>
-    <p className="fl-conn-hint">{t("flows.connectors.keyHint")}</p>
+    <label className="fl-conn-field">{t("flows.connectors.signIn")}<select value={kind} onChange={event => setKind(event.target.value as ConnectorSignInKind)}>
+      {connectorSignIns.map(signIn => <option key={signIn} value={signIn}>{t(`flows.connectors.signInKind.${signIn}`)}</option>)}
+    </select></label>
+    {kind === "oauth" && <>
+      <label className="fl-conn-field">{t("flows.connectors.redirectUri")}<input readOnly value={window.location.origin + SIGNED_IN_ROUTE}/></label>
+      <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} autoComplete="off" onChange={event => setClientId(event.target.value)}/></label>
+      <label className="fl-conn-field">{t("flows.connectors.optionalSecret")}<input type="password" autoComplete="off" value={clientSecret} onChange={event => setClientSecret(event.target.value)}/></label>
+      <label className="fl-conn-field">{t("flows.connectors.optionalScope")}<input value={scope} onChange={event => setScope(event.target.value)}/></label>
+    </>}
+    {kind === "key" && <label className="fl-conn-field">{t("flows.connectors.key")}<input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)}/></label>}
   </Dialog>;
 }

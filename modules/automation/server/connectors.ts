@@ -154,7 +154,7 @@ export function startConnectors(options: ConnectorsOptions) {
   }
 
   // What is presented to the server: the key, the access token, refreshed when it ended, or nothing.
-  type Kept = { key: string } | { access: string; refresh?: string; expiresAt?: number; type?: string; authority?: string };
+  type Kept = { key: string; resource?: string } | { access: string; refresh?: string; expiresAt?: number; type?: string; authority?: string; resource?: string };
   async function opened(link: ConnectorLink): Promise<Kept | undefined> {
     if (!link.secretRef) return undefined;
     const text = await secrets.read(link.secretRef);
@@ -175,7 +175,8 @@ export function startConnectors(options: ConnectorsOptions) {
     }
   }
   function authorityOf(connector: Connector, discovery: Awaited<ReturnType<typeof discovered>>) {
-    return sha256(JSON.stringify([connector.address, connector.signIn, connector.clientSecretRef, discovery.authorizationServerUrl, discovery.authorizationServerMetadata?.token_endpoint]));
+    const metadata = discovery.authorizationServerMetadata;
+    return sha256(JSON.stringify([connector.address, connector.signIn, connector.clientSecretRef, discovery.authorizationServerUrl, metadata?.token_endpoint, metadata?.revocation_endpoint]));
   }
   /** Marks a connection as needing its person to sign in again, and says so once. */
   async function lapse(link: ConnectorLink, connector: Connector, reason: string, context: ExecutionContext): Promise<ConnectorLink> {
@@ -190,6 +191,7 @@ export function startConnectors(options: ConnectorsOptions) {
     if (connector.signIn.kind === "none" || !link) return undefined;
     const kept = await opened(link);
     if (!kept) throw new Lapsed(`The sign-in to ${connector.name} cannot be opened: the server's key changed since it was sealed, or it was forgotten.`, link);
+    if (kept.resource && kept.resource !== connector.address) throw new Lapsed("The service address changed; sign in again.", link);
     if ("key" in kept) return { header: connector.signIn.kind === "key" && connector.signIn.header ? connector.signIn.header : "authorization", value: connector.signIn.kind === "key" && connector.signIn.header ? kept.key : `Bearer ${kept.key}` };
     if (kept.expiresAt !== undefined && kept.expiresAt <= now() + 30_000) {
       if (!kept.refresh) throw new Lapsed(`The sign-in to ${connector.name} ended.`, link);
@@ -201,7 +203,7 @@ export function startConnectors(options: ConnectorsOptions) {
           ...(info.authorizationServerMetadata ? { metadata: info.authorizationServerMetadata } : {}), clientInformation: await clientOf(connector), refreshToken: kept.refresh,
           resource: new URL(connector.address), fetchFn: mcp.fetch(),
         });
-        const next: Kept = { access: tokens.access_token, authority: authorityOf(connector, info), ...(tokens.refresh_token ?? kept.refresh ? { refresh: tokens.refresh_token ?? kept.refresh } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
+        const next: Kept = { access: tokens.access_token, resource: connector.address, authority: authorityOf(connector, info), ...(tokens.refresh_token ?? kept.refresh ? { refresh: tokens.refresh_token ?? kept.refresh } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
         await secrets.write(JSON.stringify(next), link.secretRef);
         return { header: "authorization", value: `Bearer ${next.access}` };
       } catch (error) {
@@ -574,6 +576,7 @@ export function startConnectors(options: ConnectorsOptions) {
     } catch (error) {
       // A server that asks everyone to sign in shows its tools to a signed-in connection: they are read at the first one.
       if (error instanceof SignInNeeded && !key) return undefined;
+      if (error instanceof SignInNeeded) throw new WorkspaceError("not_configured", "The service did not accept this key.");
       throw error;
     }
   }
@@ -673,8 +676,8 @@ export function startConnectors(options: ConnectorsOptions) {
       await forget(sealed);
       throw error;
     }
+    if (moved) for (const link of await repository.connectorLinks(context.workspace, { connector: next.id })) await end(link, current, context, "removed", false);
     if (current.clientSecretRef && current.clientSecretRef !== next.clientSecretRef) await forget(current.clientSecretRef);
-    if (moved) for (const link of await repository.connectorLinks(context.workspace, { connector: next.id })) await end(link, next, context, "removed", false);
     // A connector turned on again, or an operation allowed, lets the runs that waited for it go on.
     if (input.allow?.length || input.enabled === true) await wakeWaiting(context.workspace, next.id);
     return next;
@@ -688,7 +691,7 @@ export function startConnectors(options: ConnectorsOptions) {
     try {
       const info = await discovered(connector);
       const endpoint = (info.authorizationServerMetadata as { revocation_endpoint?: string } | undefined)?.revocation_endpoint;
-      if (!endpoint) return;
+      if (!endpoint || kept.authority && kept.authority !== authorityOf(connector, info)) return;
       const client = await clientOf(connector);
       const body = new URLSearchParams({ token: kept.refresh ?? kept.access, token_type_hint: kept.refresh ? "refresh_token" : "access_token", client_id: client.client_id, ...(client.client_secret ? { client_secret: client.client_secret } : {}) });
       await mcp.fetch()(endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() });
@@ -698,6 +701,7 @@ export function startConnectors(options: ConnectorsOptions) {
   async function end(link: ConnectorLink, connector: Connector, context: ExecutionContext, reason: "disconnected" | "turnedOff" | "removed" | "audience", keep: boolean) {
     await revoke(connector, link);
     await forget(link.secretRef);
+    if (link.pending) await forget(link.pending.verifierRef);
     if (keep) await changeLink(link, { state: "off", reason: reason === "turnedOff" ? "An administrator turned this connection off." : "Its person is no longer offered the connector." }, ["secretRef", "account", "pending"]);
     else await repository.removeConnectorLink(link.workspace, link.id);
     await events.publish(context, connectorEvents.disconnected.type, {
@@ -727,7 +731,11 @@ export function startConnectors(options: ConnectorsOptions) {
     });
     if (connector.signIn.kind !== "oauth") {
       if (connector.signIn.kind === "key" && !input.key?.trim()) throw new WorkspaceError("invalid_input", `${connector.name} is signed in to with a key: give it as key.`);
-      const secretRef = connector.signIn.kind === "key" ? await secrets.write(JSON.stringify({ key: input.key!.trim() })) : undefined;
+      if (connector.signIn.kind === "key" && connector.health?.tools === undefined && !connector.operations.length) {
+        const listed = await firstTools(connector.address, connector.signIn, input.key!.trim());
+        if (listed) await keepTools(connector, listed, context);
+      }
+      const secretRef = connector.signIn.kind === "key" ? await secrets.write(JSON.stringify({ key: input.key!.trim(), resource: connector.address })) : undefined;
       const before = link;
       const connected: Partial<ConnectorLink> = { state: "connected", ...(secretRef ? { secretRef } : {}), connectedAt: at };
       const next = before ? await changeLink(before, connected, ["reason", "serviceApproval", "pending", ...(secretRef ? [] : ["secretRef" as const])]) : { ...fresh(), ...connected } as ConnectorLink;
@@ -813,7 +821,7 @@ export function startConnectors(options: ConnectorsOptions) {
       const failed = await changeLink(link, link.secretRef ? {} : { state: "refused", reason: `${connector.name} did not give a token for the code.` }, ["pending"]);
       throw Object.assign(new WorkspaceError("not_configured", `${connector.name} did not finish the sign-in.`, { hint: SETTINGS_HINT, detail: { returnTo: pending.returnTo } }), { connection: failed });
     }
-    const kept: Kept = { access: tokens.access_token, authority: pending.authority, ...(tokens.refresh_token ? { refresh: tokens.refresh_token } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
+    const kept: Kept = { access: tokens.access_token, authority: pending.authority, resource: connector.address, ...(tokens.refresh_token ? { refresh: tokens.refresh_token } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
     const secretRef = await secrets.write(JSON.stringify(kept));
     const account = accountOf(tokens.id_token);
     const connected = await repository.atomically(async store => {

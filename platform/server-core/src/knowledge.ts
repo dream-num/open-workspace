@@ -28,12 +28,16 @@ export interface IndexedSource extends PassageSource {
 
 /** Native search keeps the source's own credentials, query semantics and authorization. */
 export interface NativeKnowledgeHit extends SourcePassage {
+  /** Current source-owned containers, used to enforce organization settings and scoped queries. */
+  places?: readonly ResourceRef[];
   resource: ResourceRef;
   revision: string;
   updatedAt: number;
 }
 export interface NativeKnowledgeSource {
   module: string;
+  /** Only providers that support the requested container receive a scoped query. */
+  placeTypes?: readonly string[];
   search(context: ExecutionContext, input: KnowledgeSearchInput): Promise<{ hits: NativeKnowledgeHit[]; nextCursor?: string }>;
   get(context: ExecutionContext, resource: ResourceRef, key: string): Promise<NativeKnowledgeHit | undefined>;
 }

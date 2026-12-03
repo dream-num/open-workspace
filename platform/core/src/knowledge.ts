@@ -64,6 +64,8 @@ export interface KnowledgePassage extends Omit<SourcePassage, "key"> {
 }
 
 export interface KnowledgeFilters {
+  /** Keyword search can display sources without waiting for a model connection. */
+  ranking?: "keyword" | "hybrid";
   module?: string;
   type?: string;
   place?: ResourceRef;
@@ -120,7 +122,7 @@ const query = {
 } as const;
 
 const filters = {
-  module: nonempty, type: nonempty, place: resource, field: { enum: passageFields },
+  module: nonempty, type: nonempty, place: resource, field: { enum: passageFields }, ranking: { enum: ["keyword", "hybrid"] },
   person: { ...nonempty, description: "Source-confirmed user ID or email address." }, from: offset, to: offset,
   entity: { ...nonempty, description: "An entity ID from knowledge.entity.get. Limits results to its resource and supporting sources." },
 };

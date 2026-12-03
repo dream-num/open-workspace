@@ -57,8 +57,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": live inde
   assert.equal(found.body.passages[0].resource.id, second.body.id);
   const url = (await app.server.notes()).map(note => /Metrics for Prometheus at (http:\S+\/metrics)\./.exec(note)?.[1]).find(Boolean);
   assert.ok(url);
+  // The two live jobs may have used their slots immediately. Let one waiting backfill job finish to measure its delay.
+  clock += 100;
+  await tasks.tick();
+  await tasks.idle();
   const metrics = await (await fetch(url)).text();
-  const completed = [...defaultJobs, ...await jobs("other")].filter(job => job.kind === "knowledge.resource.index" && job.state === "done");
+  const completed = [...await jobs("default"), ...await jobs("other")].filter(job => job.kind === "knowledge.resource.index" && job.state === "done");
   const queued = completed.reduce((total, job) => total + job.startedAt! - job.createdAt, 0);
   assert.ok(queued > 0);
   assert.ok(metrics.includes(`workspace_module_measure{module="knowledge",measure="index_jobs"} ${completed.length}\n`));

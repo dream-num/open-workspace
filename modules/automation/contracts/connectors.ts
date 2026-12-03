@@ -380,7 +380,7 @@ export const connectorOperations = {
     output: connectorView,
   },
   delete: { id: "automation.connector.delete", input: shape({ id }, ["id"]), output: shape({ removed: id }, ["removed"]) },
-  operations: { id: "automation.connection.operations", input: shape({}, []), output: list(usable) },
+  operations: { id: "automation.connection.operations", input: shape({ forQuestion: { type: "boolean", description: "Include organization API reads expressly offered for private secretary questions." } }, []), output: list(usable) },
 } as const satisfies Record<string, Pick<CapabilityDefinition, "id" | "input" | "output">>;
 
 /** The two calls through a connection, as capabilities for Copilot and the agent and as steps of flows. */

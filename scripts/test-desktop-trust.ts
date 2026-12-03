@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { exportLanRoot } from "../apps/server/bin/lan-enrollment.mjs";
+import { exportLanRoot } from "../platform/server-core/src/tls/enrollment.ts";
 import { certificate, newSerial } from "../platform/server-core/src/tls/certificate.ts";
 import { initializeLanHttps, renewLanHttps } from "../platform/server-core/src/tls/lan.ts";
 

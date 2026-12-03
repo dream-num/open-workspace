@@ -10,7 +10,10 @@ export interface ExtractionPoint { kind: "Decision" | "ActionItem" | "Topic"; as
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
-  read(resource: ResourceRef): Promise<(PassageSnapshot & { extraction?: {
+  read(resource: ResourceRef): Promise<(PassageSnapshot & {
+    /** Speech quoted by a passage and attributed by a person in the source transcript. */
+    confirmedSpeech?: { passageKey: string; segmentId: string; speaker: string; text: string; anchor: PassageAnchor }[];
+    extraction?: {
     subject: { type: string; resource: ResourceRef };
     points: ReadonlyMap<string, ExtractionPoint>;
   } }) | undefined>;

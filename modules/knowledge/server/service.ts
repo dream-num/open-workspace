@@ -1,8 +1,10 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { knowledgeEmbeddingUse, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import { confirmedSpeechType, knowledgeEmbeddingUse, speakerRelation, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { entityOf, relationId } from "./ontology.ts";
+import type { openSearch } from "./opensearch.ts";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { passageVectors } from "./embeddings.ts";
 import type { IndexedSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
@@ -36,7 +38,7 @@ interface SharedAnswerScope {
  * `entityVisible` refuses, for a search limited to an entity of the graph, an entity the caller may not see (graph.ts).
  */
 export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMap<string, IndexedSource>, secret: () => Buffer, models?: ModelService,
-  entityVisible?: (id: string, context: ExecutionContext) => Promise<void>) {
+  entityVisible?: (id: string, context: ExecutionContext) => Promise<void>, external?: Pick<ReturnType<typeof openSearch>, "ranker">) {
   /**
    * Indexes a resource as it is now. `facts` are what an event stated with this resource as their source (KG2): they
    * are kept only together with a current index of the resource, so a fact is never held for a source that is gone,
@@ -90,7 +92,15 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
     signal?.throwIfAborted();
     const extractionRevision = snapshot.extraction && passages.length ? snapshot.revision : undefined;
-    const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages, facts, extractionRevision });
+    const citedFacts = snapshot.confirmedSpeech?.map(statement => {
+      const passage = { id: passageId(resource, statement.passageKey), revision: snapshot.revision, anchor: statement.anchor };
+      const from = entityOf(resource.workspace, "Person", { principal: statement.speaker });
+      const to = { id: keyOf([confirmedSpeechType, identityOf(resource), statement.segmentId]), type: confirmedSpeechType,
+        resource, passage: passage.id, quote: statement.text };
+      return { id: relationId(resource.workspace, speakerRelation, from.id, to.id), type: speakerRelation, from, to, module: source.module,
+        origin: "module" as const, evidence: { passage } };
+    });
+    const published = await store.replace(resource, generation, { module: source.module, resource, places: snapshot.places, passages, facts, citedFacts, extractionRevision });
     // A later reservation publishes the text, and knows nothing of these facts: they are handed over again.
     if (!published && facts.length) throw new RetryLater("A later change of the source is being indexed.", 250);
     if (published && extractionRevision !== undefined) return { resource, revision: extractionRevision };
@@ -129,7 +139,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (!Number.isFinite(value.score) || typeof value.id !== "string" || typeof value.model !== "string") throw bad();
     return value;
   }
-  async function search(input: KnowledgeSearchInput, context: ExecutionContext, shared?: SharedAnswerScope): Promise<KnowledgeSearchPage> {
+  async function search(input: KnowledgeSearchInput, context: ExecutionContext, shared?: SharedAnswerScope, databaseOnly = false): Promise<KnowledgeSearchPage> {
     if (input.place && input.place.workspace !== context.workspace) throw new WorkspaceError("invalid_input", "The search place must belong to this organization.");
     const words = indexWords(input.query, context.localization?.uiLocale ?? "und");
     if (!words.length || shared?.resources.length === 0 && !shared.passages) return { passages: [] };
@@ -143,12 +153,24 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       await entityVisible(input.entity, context);
     }
     const [vector] = await passageVectors(models, [input.query], context, undefined, shared?.authorize);
-    const model = keyOf([vector?.connection, vector?.model, vector?.values.length]);
+    const localModel = [vector?.connection, vector?.model, vector?.values.length];
+    const localId = keyOf(localModel);
+    const canRank = !databaseOnly && position?.model !== localId && !vector && !shared && !input.place && !input.entity;
+    const ranked = canRank ? await external?.ranker(context) : undefined;
+    const model = ranked ? keyOf([...localModel, ranked.id]) : localId;
     if (position && position.model !== model) throw new WorkspaceError("invalid_input", "The semantic search model has changed since this page.");
     let after: CandidateCursor | undefined = position;
     const kept: IndexCandidate[] = [];
     for (;;) {
-      const batch = await store.search({ workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity, resources: shared?.resources, includePlace: shared?.passages, after, limit: 100 });
+      const rankedQuery = { workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity, resources: shared?.resources, includePlace: shared?.passages, after, limit: 100 };
+      let batch: IndexCandidate[];
+      if (ranked) {
+        try { batch = await ranked.rank(rankedQuery); }
+        catch {
+          if (input.cursor) throw new WorkspaceError("unavailable", "The search index changed or is unavailable. Start the search again.");
+          return search(input, context, shared, true);
+        }
+      } else batch = await store.search(rankedQuery);
       const allowed = await visible(context, batch.map(c => c.passage), shared?.passages);
       for (const hit of batch) {
         if (!allowed.has(hit.passage.id)) continue;

@@ -1,16 +1,16 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { knowledgeExpertiseCapabilities, type EntityNeighbourhood, type KnowledgeContribution, type KnowledgeContributions } from "@open-workspace/core/knowledge";
+import { confirmedSpeechType, knowledgeExpertiseCapabilities, speakerRelation, type EntityNeighbourhood, type KnowledgeContribution, type KnowledgeContributions } from "@open-workspace/core/knowledge";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { knowledgeGraph } from "./graph.ts";
 import { entityOf } from "./ontology.ts";
 import type { KnowledgeRepository } from "./repository.ts";
-import type { knowledgeService } from "./service.ts";
+import { indexWords, type knowledgeService } from "./service.ts";
 
 export const knowledgeProfile = "knowledge.profile";
-const roles: KnowledgeContribution["role"][] = ["authorOf", "owns", "assignedTo", "memberOf"];
+const roles: KnowledgeContribution["role"][] = ["authorOf", "owns", "assignedTo", "memberOf", speakerRelation];
 const missing = () => new WorkspaceError("not_found", "This contribution is unavailable.");
 const empty = (): KnowledgeContributions => ({ enabled: false, entries: [] });
 
@@ -70,11 +70,16 @@ export function expertiseCapabilities(graph: ReturnType<typeof knowledgeGraph>, 
   const search: Capability<{ query: string }> = { definition: knowledgeExpertiseCapabilities.search, async run(input, context) {
     if (!await enabled(context.workspace)) return empty();
     const candidates: KnowledgeContribution[] = [], seen = new Set<string>();
+    const words = new Set(indexWords(input.query, context.localization?.uiLocale ?? "und"));
     let cursor: string | undefined;
     do {
       const hits = await index.search({ query: input.query, cursor, limit: 20 }, context);
       for (const entity of await store.entitiesOf(context.workspace, hits.passages.map(p => p.resource))) {
-        if (seen.has(entity.id) || !["Document", "Message", "Todo", "ActionItem", "Project"].includes(entity.type)) continue;
+        if (seen.has(entity.id)) continue;
+        if (entity.type === confirmedSpeechType) {
+          // Another point in these minutes can match the query. Only recommend people whose own cited words also match.
+          if (!entity.passage || !indexWords(entity.quote ?? "", context.localization?.uiLocale ?? "und").some(word => words.has(word))) continue;
+        } else if (!["Document", "Message", "Todo", "ActionItem", "Project"].includes(entity.type)) continue;
         seen.add(entity.id);
         try {
           candidates.push(...await entries(await graph.related({ id: entity.id, relations: roles, limit: 50 }, context), context));

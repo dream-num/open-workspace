@@ -84,7 +84,7 @@ Leave them as they are unless a check or the administrator's measurements say ot
 
 ## Configure an installed TURN service
 
-A deployment administrator can open **Admin › Apps › Calls › Call relays**, enter one STUN or TURN URL per line, supply the shared TURN key and choose its lifetime in seconds. Save and check tests the configured endpoints. A new TURN host requires its key. An organization administrator can read the existing deployment checks. The administrative capabilities are `rtc.relay.get` and `rtc.relay.update`. Read the saved versions before changing the profile. **Use host settings** restores the deployment file or environment. Devices receive short-lived credentials.
+A deployment administrator can open **Admin › Apps › Calls › Call relays**, enter one STUN or TURN URL per line, supply the shared TURN key and choose its lifetime in seconds. Save and check tests the configured endpoints. A new TURN host requires its key. An organization administrator can read the existing deployment checks. The administrative capabilities are `capability:rtc.relay.get` and `capability:rtc.relay.update`. Read the saved versions before changing the profile. **Use host settings** restores the deployment file or environment. Devices receive short-lived credentials.
 
 ## Verify
 

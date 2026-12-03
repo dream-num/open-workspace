@@ -318,18 +318,21 @@ export const knowledgeGraphCapabilities = {
   },
 } satisfies Record<string, CapabilityDefinition>;
 
+export const expertiseSetting = "knowledge.expertise";
+export const confirmedSpeechType = "minutes.SpokenPassage";
+export const speakerRelation = "minutes.speakerOf";
 export interface KnowledgeContribution {
-  relation: string; role: "authorOf" | "owns" | "assignedTo" | "memberOf"; person: { id: string; name: string }; subject: string; source: KnowledgeSource; hidden?: boolean;
+  relation: string; role: "authorOf" | "owns" | "assignedTo" | "memberOf" | typeof speakerRelation; person: { id: string; name: string }; subject: string; source: KnowledgeSource; hidden?: boolean;
 }
 export interface KnowledgeContributions { enabled: boolean; entries: KnowledgeContribution[]; nextCursor?: string }
 const contribution = object({
-  relation: nonempty, role: { enum: ["authorOf", "owns", "assignedTo", "memberOf"] }, person: object({ id: nonempty, name: nonempty }), subject: nonempty,
+  relation: nonempty, role: { enum: ["authorOf", "owns", "assignedTo", "memberOf", speakerRelation] }, person: object({ id: nonempty, name: nonempty }), subject: nonempty,
   source: sourceSchema, hidden: { type: "boolean" },
 }, ["relation", "role", "person", "subject", "source"]);
 const contributions = object({ enabled: { type: "boolean" }, entries: { type: "array", items: contribution }, nextCursor: nonempty }, ["enabled", "entries"]);
 export const knowledgeExpertiseCapabilities = {
   search: { ...query, id: "knowledge.expertise.search", openWorld: true, acts: [{ act: "search", resource: "knowledge.source", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
-    description: "Find colleagues through currently readable evidence of what they wrote, owned, worked on or were assigned. Returns the original source and excludes contributions withdrawn by their owner.",
+    description: "Find colleagues through currently readable evidence of what they wrote, owned, worked on, were assigned or were confirmed saying in a cited meeting passage. Returns the original source and excludes contributions withdrawn by their owner.",
     input: object({ query: { ...nonempty, maxLength: 2000 } }), output: contributions },
   mine: { ...query, id: "knowledge.expertise.mine", openWorld: false, acts: [{ act: "read", resource: "knowledge.profile" }],
     description: "Review your own currently readable evidence for knowledge expertise suggestions, including entries you have hidden.",
@@ -338,6 +341,20 @@ export const knowledgeExpertiseCapabilities = {
     channels: ["http", "mcp", "cli"], leftOut: { automation: "Each employee controls the evidence used to suggest their expertise." },
     acts: [{ act: "edit", resource: "knowledge.profile" }], description: "Hide or restore one of your own contributions in expertise suggestions. Authorship and access to the original source stay with the owning product.",
     input: object({ relation: nonempty, hidden: { type: "boolean" } }), output: object({ hidden: { type: "boolean" } }) },
+} satisfies Record<string, CapabilityDefinition>;
+
+export const searchBackendSettings = { enabled: "knowledge.openSearchEnabled", address: "knowledge.openSearchUrl", region: "knowledge.openSearchRegion",
+  user: "knowledge.openSearchUser", password: "knowledge.openSearchCredential" };
+export interface KnowledgeSearchBackend { enabled: boolean; configured: boolean; current: boolean }
+export const knowledgeBackendCapabilities = {
+  status: { ...query, id: "knowledge.searchbackend.status", openWorld: false, acts: [{ act: "read", resource: "knowledge.source" }],
+    description: "Show an organization administrator whether the approved optional OpenSearch ranking service is configured and synchronized. Returns no endpoint or credential.",
+    input: object({}), output: object({ enabled: { type: "boolean" }, configured: { type: "boolean" }, current: { type: "boolean" } }) },
+  test: { ...query, id: "knowledge.searchbackend.test", kind: "command", effect: "external", openWorld: true, requires: { scopes: ["write"] },
+    channels: ["http", "mcp", "cli"], leftOut: { automation: "A deployment administrator explicitly tests the configured service." },
+    acts: [{ act: "test_connection", resource: "knowledge.source", reaches: ["outside"] }],
+    description: "Test the deployment-approved OpenSearch connection with a temporary synthetic record. Confirms index, search and cleanup permissions before synchronizing.",
+    input: object({}), output: object({ ok: { type: "boolean" }, state: { enum: ["not_configured", "incompatible", "unavailable", "ready"] } }) },
 } satisfies Record<string, CapabilityDefinition>;
 
 export const knowledgeEmbeddingUse = "knowledge.embedding";

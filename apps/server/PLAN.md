@@ -83,6 +83,8 @@ The private one-machine installer checks the speech wrapper, platform-specific n
 - [x] Qualify attended macOS enrollment, online leaf renewal and withdrawal of system trust in fresh desktop Chrome sessions.
 - [ ] Qualify phone enrollment and DNS-based renewal on the supported targets.
 
+The [deployment panel](../../docs/guides/installation.md#public-https-and-private-device-enrollment) supports the staging DNS challenge, production issuance, live rotation, expiry monitoring and one-use mobile enrollment. A customer domain and physical devices remain deployment acceptance steps.
+
 An operator can transfer one public certificate or profile through a QR code on the enrolled private IPv4 address. The transfer checks the public issuer, shows the operator the root fingerprint and ends after one download. Device trust remains an operating-system approval.
 
 A private Linux x64 image rehearsal uses the Verify workflow's `private_image` input. It retains the image archive and its source, image configuration digest and checksums for two days, then loads the archive on a fresh host with registry access disabled for the container and checks its Drive data after replacement.

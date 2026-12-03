@@ -63,6 +63,9 @@ export interface PassageSources {
   project(kind: string, snapshot: unknown): SourcePassage[];
 }
 
+/** Selectable page text extracted locally by the installed PDF exchange provider. */
+export const PDF_PASSAGES = token<{ read(bytes: Uint8Array): Promise<SourcePassage[]> }>("knowledge.pdf-passages", "read selectable passages from PDF bytes", "on-use");
+
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
 
 /** Visible file cards limit the search. The current audience must also be able to read each selected file. */

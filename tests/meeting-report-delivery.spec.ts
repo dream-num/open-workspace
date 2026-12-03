@@ -1,11 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
 import { firstDayInbox } from "./support/first-day-inbox.ts";
+import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
+import { configureMinutes } from "../apps/api/src/minutes.testing.ts";
+import { turnOnWithDefaults } from "./support/features";
+import { startModelStub } from "./support/model-stub.mjs";
+import { weeklyReportActions } from "./support/weekly-report-actions.ts";
 
-test("an employee shares a report with the named organization agent and reviews its exact recipient before delivery", async ({ page, browser }, info) => {
+for (const database of ["sqlite", "postgres"]) test(database + ": a spoken commitment becomes an employee-reviewed report delivered once to the approved recipient", async ({ page, browser }, info) => {
   test.setTimeout(180_000);
   const mail = await firstDayInbox();
-  const site = await freshServer(CORE + ",files,drive,office,automation,mail,notifications", "embedded").catch(async error => { await mail.stop(); throw error; });
+  const site = await freshServer(CORE + ",files,drive,office,automation,mail,notifications,knowledge,models,copilot,todos,calendar,rtc,meet,recording,transcription,minutes", "embedded",
+    { WORKSPACE_DATABASE: database }).catch(async error => { await mail.stop(); throw error; });
+  const model = await startModelStub();
+  const db = await openWorkspaceDatabase(site.databaseUrl ? "postgres" : "sqlite", { directory: site.data, url: site.databaseUrl });
   const bob = await browser.newPage();
   const session = async (who: Page) => (await (await who.request.get(site.origin + "/workspace-api/session")).json()).principal;
   async function call(who: Page, id: string, data: object = {}) {
@@ -37,7 +45,79 @@ test("an employee shares a report with the named organization agent and reviews 
     }
     await call(page, "mail.admin.binding.set", { user, address: recipient, bound: true });
     await call(page, "mail.admin.binding.set", { serviceAccount: account.id, address: sender, bound: true });
-    const report = await call(bob, "office.document.create", { kind: "smartdoc", name: "Bob's reviewed report", text: "The checked number is 47." });
+    const admin = (id: string, input: object) => call(page, id, input);
+    await configureMinutes(async (id, input) => ({ status: 200, body: await admin(id, input) }), model);
+    const defaults = await admin("models.feature.list", {});
+    const connection = defaults.defaults.find((entry: { kind: string }) => entry.kind === "chat").model.connection;
+    await admin("models.default.set", { kind: "fast", model: { connection, model: "gpt-4.1-mini" } });
+    await turnOnWithDefaults(admin, ["copilot.assistant", "copilot.agentWork"]);
+    const secretary = await call(bob, "copilot.agent.get");
+    await call(bob, "copilot.agent.update", { name: "Juniper", expectedVersion: secretary.version });
+    const { templates } = await admin("automation.template.list", {});
+    const followup = await admin("automation.flow.create", { definition: templates.find((template: { id: string }) => template.id === "meeting-action-tasks").definition });
+    const followupVersion = { id: followup.id, revision: followup.draftRevision };
+    await admin("automation.flow.verify", followupVersion);
+    await admin("automation.flow.turnon", followupVersion);
+    const organizer = (await session(page)).user.id;
+    const { meeting } = await admin("meet.meeting.create", { title: "Weekly report", invitees: [user] });
+    await page.goto(site.origin + "/" + meeting.link);
+    await page.getByRole("button", { name: "Join now" }).click();
+    await expect(page.getByTestId("tile")).toBeVisible();
+    const occurrence = await page.evaluate(() => {
+      const endpoint = Object.entries(sessionStorage).find(([key]) => key.startsWith("meet.endpoint."));
+      if (!endpoint) throw new Error("The organizer has not joined this meeting.");
+      return JSON.parse(endpoint[1]).call as string;
+    });
+    const { recording } = await weeklyReportActions(db, site.blobs, organizer, "default", model.port, [], { meeting: meeting.id, call: occurrence });
+    const { transcript } = await admin("transcription.transcript.create", { recording });
+    await expect.poll(async () => (await admin("transcription.transcript.get", { transcript })).state).toBe("ready");
+    const spoken = await admin("transcription.transcript.get", { transcript });
+    await admin("transcription.transcript.edit", { transcript, expectedRevision: spoken.revision, segmentId: "mic-1:0", confirmedUserId: user });
+    const { summary } = await admin("minutes.summary.generate", { transcript });
+    const pending = (who: Page) => call(who, "todos.item.list", { view: "pending" }).then(result => result.items);
+    await expect.poll(async () => (await pending(bob)).length, { timeout: 30000 }).toBe(1);
+    const [task] = await pending(bob);
+    expect([task.owner.id, task.due.date]).toEqual([user, "2026-12-04"]);
+    await expect.poll(async () => (await pending(page)).map((item: { title: string }) => item.title)).toEqual(["Prepare the staffing forecast"]);
+    const notes = await admin("minutes.summary.get", { summary });
+    const evidence = { summary, expectedRevision: notes.revision, user };
+    await admin("minutes.summary.share", { ...evidence, shared: true });
+    await bob.goto(site.origin + "/" + meeting.link);
+    await bob.getByRole("button", { name: "Join now" }).click();
+    await bob.getByRole("button", { name: "Search privately with Juniper" }).click();
+    const lookup = bob.getByRole("dialog", { name: "Search workspace content" });
+    await expect(lookup.getByLabel("Search in")).toHaveValue("place");
+    await lookup.getByRole("searchbox").fill("Friday");
+    await lookup.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(lookup.getByText("Bob will deliver the weekly report by Friday.", { exact: true }).first()).toBeVisible();
+    const source = { type: "transcription.transcript", query: "Friday", ranking: "keyword" };
+    const citation = (await call(bob, "knowledge.search", source)).passages[0];
+    await expect(lookup.locator("a").filter({ hasText: "transcription.transcript" }).first()).toHaveAttribute("href", citation.anchor.href);
+    await info.attach("bob-private-meeting-sources", { body: await lookup.screenshot(), contentType: "image/png" });
+    await lookup.getByLabel("Close", { exact: true }).click();
+    await bob.goto(site.origin + "/#/calendar/tasks/item/" + task.id);
+    const taskView = bob.getByRole("dialog", { name: "Task", exact: true });
+    await taskView.getByRole("link", { name: "Open where it came from" }).click();
+    await expect(bob.getByRole("listitem").filter({ hasText: "Bob will deliver the weekly report by Friday." })).toBeFocused();
+    await bob.getByRole("link", { name: "Open task" }).first().click();
+    await taskView.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(bob.getByRole("status").filter({ hasText: "Task confirmed" })).toBeVisible();
+    await bob.goto(site.origin + "/#/calendar/tasks/item/" + task.id);
+    const scripted = await bob.request.post(`http://127.0.0.1:${model.port}/stub/script`, { data: { model: "gpt-4.1",
+      responses: [{ toolCalls: [{ name: "give_answer", arguments: { text: "The checked number is 47." } }] }, { text: "Done." }]
+        .map(response => ({ ...response, promptIncludes: "Prepare a private editable draft for" })) } });
+    expect(scripted.ok()).toBe(true);
+    await taskView.getByRole("button", { name: "Give to Juniper" }).click();
+    await expect(taskView.getByText("Draft ready for your review")).toBeVisible({ timeout: 30000 });
+    await taskView.getByRole("button", { name: "Accept draft" }).click();
+    await expect(taskView.getByText("You accepted the draft")).toBeVisible();
+    const accepted = (await call(bob, "todos.item.get", { item: task.id })).agentWork;
+    const report = { id: accepted.file };
+    expect(accepted.acceptedDigest).toMatch(/^[a-f0-9]{64}$/);
+    await admin("minutes.summary.share", { ...evidence, shared: false });
+    expect((await call(bob, "knowledge.search", source)).passages).toEqual([]);
+    const revoked = await bob.request.post(site.origin + "/workspace-api/capabilities/knowledge.passage.get", { headers: { origin: site.origin }, data: { id: citation.id } });
+    expect(revoked.status()).toBe(404);
     const title = "Review delivery of a meeting report";
     await page.goto(site.origin + "/#/flows");
     await page.getByRole("button", { name: "Use the template " + title }).click();
@@ -63,7 +143,7 @@ test("an employee shares a report with the named organization agent and reviews 
     await share.getByRole("button", { name: "Confirm this version and give viewer access" }).click();
     await expect(share.getByRole("status")).toHaveText("Operations can now read the selected report.");
     const reviewedLink = await share.getByLabel("Reviewed version link for the sender").inputValue();
-    expect(reviewedLink).toMatch(/\?review=[a-f0-9]{64}$/);
+    expect(new URL(reviewedLink).searchParams.get("review")).toBe(accepted.acceptedDigest);
     await bob.goto(site.origin + "/#/flows/report/" + report.id + "/" + new URL(reviewedLink).searchParams.get("review"));
     await expect(share.getByLabel("Report to share")).toBeDisabled();
     await expect(share.getByText("The checked number is 47.", { exact: true })).toBeVisible();
@@ -139,5 +219,5 @@ test("an employee shares a report with the named organization agent and reviews 
     await bob.getByRole("button", { name: "Decline", exact: true }).click();
     await expect(bob.getByRole("status")).toHaveText("Declined.");
     expect(await delivered()).toHaveLength(1);
-  } finally { await bob.close(); await site.stop(); await mail.stop(); }
+  } finally { await bob.close(); await db.close(); await model.close(); await site.stop(); await mail.stop(); }
 });

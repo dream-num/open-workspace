@@ -5,9 +5,9 @@ import { CAPABILITY_ID, type JsonSchema } from "./capability.ts";
  * lets an agent act in one place for a time. A person appoints an agent to a place, a call or a Chat space, in a role
  * there, and the appointment names the capabilities the agent may call there without asking, those it asks about
  * first and those it never calls. It records what a grant records (AGP-020), and its id is the grant id the audit
- * keeps with every act done under it (AGP-044). It is written here because the
- * module that owns a place keeps its delegations, the execution pipeline reads them, and My agents lists and stops
- * them, and none of the three imports another.
+ * keeps with every act done under it (AGP-044). It is written here because Identity keeps it beside its grants, Meet
+ * and Chat make it for their places, the execution pipeline reads it and My agents lists and revokes it, and none of
+ * them imports another.
  *
  * - Bound to one place: a delegation for one call says nothing about the next call of the same meeting.
  * - Limited in time: it has an end when it is made, and ends earlier when it is stopped or its place does.

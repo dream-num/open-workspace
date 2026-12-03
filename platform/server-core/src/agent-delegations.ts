@@ -4,28 +4,37 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
 
 /*
- * Agent delegations, as the parts that keep them, read them and show them reach each other (AX1;
- * requirements-agent-host, AGH-001 to AGH-005; docs/design/agent-host.md, sections 5 and 6). The module that owns an
- * appointment keeps its delegations and registers a source: Meet for calls, Chat for conversations. The execution pipeline asks before an agent's call whose
- * rule says "ask first"; My agents lists a person's delegations and stops them. None of them imports another.
+ * Agent delegations, as the parts that make them, keep them, read them and show them reach each other (AX1;
+ * requirements-agent-host, AGH-001 to AGH-005; docs/design/agent-host.md, sections 5 and 6). Identity keeps them
+ * beside its grants, since an appointment is a grant bound to one place (decision 0072, item 2) and My agents lists
+ * and revokes it there. Meet makes one for a call and Chat one for a space, each after its own check of who may
+ * appoint; the execution pipeline asks before an agent's call. None of them imports another.
  *
- * - A source is the authority for its place type: it answers the delegation in force as it is now, at each asking.
+ * - The module that owns a place registers how the place is asked again: whether it still exists and its appointer
+ *   may still appoint there. A delegation whose place says no ends with that reason (AGH-004).
  * - `rule` answers only for a context that names an agent: "free" lets a call the rules would ask about run, "ask"
  *   asks its appointer, "never" refuses it. A rule that forbids was applied before it was asked, and stays (decision
  *   0042, AGH-001).
- * - Nothing here is provided yet: the platform's part is package AX1.
+ * - An end is told to whoever listens, at once on the machine that made it and by a notice on the others, so that a
+ *   stop takes effect within five seconds wherever it was made (AGH-004, AGH-302).
+ * - Nothing here is provided yet: the platform's and Identity's part is package AX1.
  */
 
-export interface DelegationSource {
-  /** The place type it answers for, as its delegations name it. */
+/** What the module that owns a kind of place says about its places, for the delegations bound to them. */
+export interface DelegationPlaceRules {
+  /** The place type it answers for, as delegations name it. */
   place: DelegationPlaceType;
-  /** The delegation in force for this agent at this place, or none. */
-  inForce(workspace: string, place: string, agent: string): Promise<AgentDelegation | undefined>;
-  /** Every delegation of an agent that is in force, for My agents. */
-  of(workspace: string, agent: string): Promise<AgentDelegation[]>;
-  /** Ends a delegation, as someone the place lets stop it, or as the agent's own person. Answers it ended; ending twice ends once. */
-  end(context: ExecutionContext, delegation: string, reason: DelegationEnd): Promise<AgentDelegation>;
+  /**
+   * Why a delegation no longer holds by its place, or `undefined` while it does: the place ended, or whoever
+   * appointed is no longer one who may. Asked when a delegation is read for a call and by the sweep.
+   */
+  ended(delegation: AgentDelegation): Promise<Extract<DelegationEnd, "place_ended" | "appointer_left"> | undefined>;
+  /** Whether this person may stop a delegation of the place besides its appointer and an administrator: a call's co-hosts, a space's managers. */
+  mayStop(context: ExecutionContext, delegation: AgentDelegation): Promise<boolean>;
 }
+
+/** What a module asks for when it appoints: everything of a delegation the keeper does not make itself. */
+export type NewDelegation = Pick<AgentDelegation, "place" | "role" | "agent" | "free" | "ask" | "never" | "source" | "expiresAt"> & { startsAt?: number };
 
 /** How a capability names the place it acts on, so that a delegation of that place can cover its calls. */
 export interface DelegatedPlaceOf {
@@ -34,20 +43,32 @@ export interface DelegatedPlaceOf {
 }
 
 export interface AgentDelegations {
-  register(source: DelegationSource): void;
+  register(rules: DelegationPlaceRules): void;
+  /**
+   * Records an appointment by the person in `context`, whom the calling module checked may appoint at the place. The
+   * agent is the appointer's own or an organization's that the place was given (AGH-002). A place has one delegation
+   * in force for a role: appointing again answers it, and another agent's replaces it.
+   */
+  appoint(context: ExecutionContext, delegation: NewDelegation): Promise<AgentDelegation>;
+  /** The delegation in force at a place for a role, or none. */
+  inForce(workspace: string, place: DelegationPlace, role: AgentDelegation["role"]): Promise<AgentDelegation | undefined>;
+  /** Changes the lists or the end of a delegation at the revision read, as its appointer. */
+  update(context: ExecutionContext, delegation: string, revision: number, change: Partial<DelegationLists> & { expiresAt?: number }): Promise<AgentDelegation>;
+  /** Ends a delegation: its appointer, an administrator, whoever its place lets stop it, or the workspace itself with a reason. Ending twice ends once. */
+  end(context: ExecutionContext, delegation: string, reason: DelegationEnd): Promise<AgentDelegation>;
+  /** Told of every end, whoever made it. Answers the function that stops listening. */
+  onEnd(listener: (delegation: AgentDelegation) => void): () => void;
   /**
    * What the delegations say about an agent's call: `free`, `ask` or `never` with the delegation that says so, or
-   * `undefined` when none covers it. Asked by the pipeline for a context whose actor names an agent or is a service account,
-   * after the rules and before a request is made.
+   * `undefined` when none covers it. Asked by the pipeline for a context whose actor names an agent or is a service
+   * account, after the rules and before a request is made.
    */
   rule(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">, input: Readonly<Record<string, unknown>>): Promise<{ ruling: Exclude<DelegationRuling, "outside">; delegation: AgentDelegation } | undefined>;
-  /** The delegations in force of the caller's own agent, across places. */
-  mine(context: ExecutionContext): Promise<AgentDelegation[]>;
-  /** Ends one of them, through its source. */
-  stop(context: ExecutionContext, delegation: Pick<AgentDelegation, "id" | "place">): Promise<AgentDelegation>;
+  /** The delegations in force of one agent, across places: what My agents lists (AGH-005, AGP-041). */
+  of(workspace: string, agent: string): Promise<AgentDelegation[]>;
 }
 
-export const AGENT_DELEGATIONS = token<AgentDelegations>("workspace.agent-delegations", "what lets an agent act in one place for a time, by the module that owns the place");
+export const AGENT_DELEGATIONS = token<AgentDelegations>("workspace.agent-delegations", "appointments of agents to one place for a time, kept beside the grants");
 
 /*
  * Host acts (section 6): what a hosting agent may do in a call, said by the module that offers each act. An entry

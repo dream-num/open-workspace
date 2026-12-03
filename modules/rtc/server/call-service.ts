@@ -218,8 +218,9 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
         await putTimedEndpoint(store, c, { ...seat, mode: "listen", connectionEpoch: seat.connectionEpoch + 1 });
       }
     }
-    if (endpoint?.state === "reconnecting") await emit(ctx, "rtc.endpoint.changed", c.id, { participant: p.id, endpoint: endpoint.id, state: "connected", reason: "returned" });
-    if (endpoint) endpoint = { ...endpoint, mode, state: "connected", seenAt: at, connectionEpoch: endpoint.connectionEpoch + 1 };
+    // Issuing a fresh grant is not a signaling connection. A dropped endpoint keeps its original grace deadline.
+    if (endpoint) endpoint = { ...endpoint, mode, ...(endpoint.state !== "reconnecting" && { state: "connected" as const, seenAt: at }),
+      connectionEpoch: endpoint.connectionEpoch + 1 };
     else endpoint = { id: randomUUID(), workspace: c.workspace, call: c.id, participant: p.id, user: ctx.actor.id,
       deviceRef: randomUUID(), clientKind: options.clientKind ?? "page", mode, state: "connected", createdAt: at, seenAt: at, connectionEpoch: 1, protocolVersion: 1 };
     await putTimedEndpoint(store, c, endpoint);

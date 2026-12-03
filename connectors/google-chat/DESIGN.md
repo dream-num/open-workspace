@@ -95,6 +95,12 @@ All requests carry the bearer the caller obtained with `authorize`, and go to `h
 
 **Answers.** A message's `name` is its id. `PERMISSION_DENIED` (403) and `NOT_FOUND` (404) are `not_in_conversation`, the app no longer in the space or the space gone; 429 is `rate_limited`; 500, 503 and 504 are `unavailable`; anything else is `unknown`, and Google's words stay inside the connector.
 
+## Private space event source
+
+An opted-in installation polls the authenticated Chat API for one explicitly paired space. The current access setting must be `PRIVATE`, its customer must match the installation, and external users must be disallowed. Current membership, the exact source message and its author are rechecked before displaying content. `spaces.get` requires `chat.app.spaces` to return access settings. Only GET requests can use the event credential. The ordinary `chat.bot` bearer can list human memberships. [Get a space](https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces/get) · [List space members](https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.members/list)
+
+The durable worker pages through creation, edit and deletion events using an exclusive start and inclusive end frozen across continuation tokens. Batches use a receipt per event and message. Recent windows overlap, and a separate daily pass recovers delayed event IDs within retention after both consents. Thread replies resolve their actual root through the API. Local replies use Google's idempotent client message ID and strict reply option. Public outbox entries contain only internal receipt references. [List space events](https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.spaceEvents/list) · [Get a message](https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.messages/get) · [Create a message](https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.messages/create)
+
 ## Open
 
 Each with what is built until it is answered, to be settled by the owner's run against a real Google Workspace (BR5.5):

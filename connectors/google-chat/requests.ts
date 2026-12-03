@@ -1,6 +1,6 @@
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
-import { assertionLife, chatApi, chatBotScope, tokenUrl } from "./hosts.ts";
+import { assertionLife, chatApi, chatBotScope, privateSpaceScopes, tokenUrl } from "./hosts.ts";
 import { entered, id, parsed, record, serviceAccount, spaceName, userName, within } from "./json.ts";
 import { googleChatPlatform } from "./receive.ts";
 
@@ -92,15 +92,15 @@ export function googleChatRequests(now: () => number = Date.now) {
 
     /**
      * The service account's bearer for the Chat API, by the JWT bearer grant: an assertion of the account's address,
-     * the scope `chat.bot`, the token endpoint as its audience and an hour of life, signed with RS256 by its private
+     * the normal app scope or the explicitly enabled event scopes, the token endpoint as its audience and an hour of life, signed with RS256 by its private
      * key, sent to Google's token endpoint. The key itself is never sent.
      */
-    authorize(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure {
+    authorize(credentials: PlatformCredentials, profile?: "privateChannel"): PlatformCredentialRequest | PlatformFailure {
       const signer = signingKey(credentials);
       if (!signer) return { failed: "unknown" };
       const issued = Math.floor(now() / 1000);
       const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
-      const unsigned = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({ iss: signer.email, scope: chatBotScope, aud: tokenUrl, iat: issued, exp: issued + assertionLife });
+      const unsigned = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({ iss: signer.email, scope: profile ? privateSpaceScopes.join(" ") : chatBotScope, aud: tokenUrl, iat: issued, exp: issued + assertionLife });
       let assertion: string;
       try {
         assertion = unsigned + "." + createSign("RSA-SHA256").update(unsigned).sign(signer.key).toString("base64url");
@@ -153,7 +153,7 @@ export const googleChatIdentified = (_response: PlatformResponse): PlatformIdent
 /** Google's OAuth 2.0 server answers a refused assertion with these: the account, its key or the client is no longer usable. */
 const refusedGrants = ["invalid_grant", "invalid_client", "unauthorized_client", "disabled_client", "deleted_client"];
 
-export function googleChatAuthorized({ status, body }: PlatformResponse): PlatformBearer {
+export function googleChatAuthorized({ status, body }: PlatformResponse, profile?: "privateChannel"): PlatformBearer {
   if (status === 429) return { failed: "rate_limited" };
   if (status >= 500) return { failed: "unavailable" };
   const result = typeof body === "string" ? parsed(body) : undefined;
@@ -164,6 +164,7 @@ export function googleChatAuthorized({ status, body }: PlatformResponse): Platfo
   }
   // An assertion refused for its times says the workspace's clock is wrong, not that the key is: "Invalid JWT: Token
   // must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values".
+  if (profile && ["invalid_scope", "unauthorized_client", "access_denied"].includes(String(result.error))) return { failed: "missing_permission" };
   const described = typeof result.error_description === "string" ? result.error_description : "";
   if (result.error === "invalid_grant" && /invalid jwt/i.test(described) && /\b(iat|exp)\b|timeframe/i.test(described)) return { failed: "unknown" };
   return { failed: typeof result.error === "string" && refusedGrants.includes(result.error) ? "revoked" : "unknown" };

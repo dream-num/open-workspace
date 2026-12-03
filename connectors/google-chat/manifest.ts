@@ -1,3 +1,4 @@
+import { privateSpaceScopes } from "./hosts.ts";
 import type { PlatformManifestOptions } from "@open-workspace/core/chat-platform";
 
 const description = "Your own Workspace Agent";
@@ -8,7 +9,7 @@ const description = "Your own Workspace Agent";
  * address as its HTTP endpoint and the project number as its authentication audience, and a service account with a
  * JSON key, which the app sends as. Where each credential is read, by the console's names.
  */
-export function googleChatManifest({ appName, requestUrl }: PlatformManifestOptions) {
+export function googleChatManifest({ appName, requestUrl, privateChannelMessages }: PlatformManifestOptions) {
   const url = requestUrl === undefined ? undefined : URL.parse(requestUrl);
   if (requestUrl !== undefined && (!url || url.protocol !== "https:" || url.username || url.password || url.hash)) {
     throw new Error("The Google Chat HTTP endpoint must be HTTPS and contain no credentials or fragment.");
@@ -29,6 +30,7 @@ export function googleChatManifest({ appName, requestUrl }: PlatformManifestOpti
         visibility: "Specific people and groups in your domain",
       },
       serviceAccount: { roles: [], key: "JSON" },
+      ...(privateChannelMessages && { privateSpaceSource: { requiredAdminApprovedScopes: privateSpaceScopes, method: "spaces.spaceEvents.list", membership: "Add the app to the named private space and pair it with one OWS space." } }),
     },
     credentials: {
       projectNumber: "Project number (IAM & Admin › Settings)",

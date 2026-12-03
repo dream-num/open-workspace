@@ -227,7 +227,7 @@ export const recipientSchema: JsonSchema = {
 // Rules.
 
 /** A rule forwards one way; a sync also brings the target's messages and replies back (BRG-052). */
-export const ruleDirections = ["one-way", "two-way"] as const;
+export const ruleDirections = ["one-way", "two-way", "incoming"] as const;
 export type RuleDirection = (typeof ruleDirections)[number];
 
 /** A rule runs, is paused by its managers or an administrator, or was stopped with its reason (BRG-032). */
@@ -276,7 +276,7 @@ const ruleProperties = {
   id: text("The rule's id."),
   source: object({ conversation: text("The conversation in Chat whose new messages it forwards.") }),
   recipients: { type: "array", minItems: 1, items: placeRefSchema, description: "Where it forwards to: never Me, since a rule is the conversation's." },
-  direction: { enum: [...ruleDirections], description: "one-way forwards; two-way also brings the target's messages back." },
+  direction: { enum: [...ruleDirections], description: "one-way forwards, two-way also receives messages, and incoming reads only from the approved target." },
   paused: object({ by: text("Who paused it, by user id."), at: { type: "integer", description: "When, in milliseconds since 1970." } }),
   stopped: object({
     why: { enum: [...ruleStopReasons], description: "Why it stopped, a fixed name a page translates." },

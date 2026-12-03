@@ -31,4 +31,4 @@ export const serviceAccount = /^[a-z0-9][a-z0-9.-]*@[a-z0-9][a-z0-9.-]*\.gservic
 export const spaceName = /^spaces\/[A-Za-z0-9_-]+$/;
 export const userName = /^users\/[0-9]{1,40}$/;
 export const within = (space: string, kind: "messages" | "threads", name: unknown): name is string =>
-  typeof name === "string" && name.startsWith(space + "/" + kind + "/") && /^[A-Za-z0-9_.-]+$/.test(name.slice(space.length + kind.length + 2));
+  spaceName.test(space) && typeof name === "string" && name.startsWith(space + "/" + kind + "/") && /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/.test(name.slice(space.length + kind.length + 2));

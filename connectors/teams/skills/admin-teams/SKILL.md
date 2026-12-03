@@ -77,6 +77,13 @@ In the Azure portal, `https://portal.azure.com` (the manifest's `azureBot.portal
 
 Files in an answer are not sent on Teams yet (`files` is false in `capability:identity.platform.list`). Messages and the text of their mentions are kept `setting:identity.platform.deliveryRetentionDays` days (7 unless changed).
 
+## Receive ordinary posts from one private channel
+
+1. In **Admin → Connections → Chat platforms**, open the Microsoft Teams installation and enable private channel messages. Repackage its generated manifest and icons. Have the team owner approve the three read permissions in the intended team and add the app to the private channel. The app must have the team-specific application grants `ChannelSettings.Read.Group`, `ChannelMember.Read.Group`, and `ChannelMessage.Read.Group`.
+2. Choose **Add conversation from an app**, select this installation and paste the channel's **Get link to channel** URL. Open the resulting target and choose **Check read access** (`capability:identity.platform.target.source.check`). A guest, missing permission or unavailable provider keeps the check from passing. Resolving the link requires the host team group ID and tenant ID.
+3. A manager opens the receiving OWS space's **Automatic forwarding** settings, selects the channel, checks the private message option and chooses **Start receiving**. This brings new posts and replies into that space. Each visible post identifies the Teams author. An employee with access can select the paired source in a Chat message starter in Flow.
+4. Use the space rule's **Pause** or **Remove** to stop receiving there. Turning off private messages at the installation stops every such rule. Remove the application grant in Teams to revoke the provider access. For live qualification, check a current private post, reply, edit and recall in the selected tenant.
+
 ## Undo
 
 - Pause: `capability:identity.platform.installation.update` with `state` `off`. Its address stops accepting Teams' messages; credentials and links stay. `state` `on` resumes it.

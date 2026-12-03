@@ -13,7 +13,8 @@ The [work package](https://github.com/dream-num/open-workspace/issues/503) bring
 - [x] Register `teams`, have identity read the keys and name the bot, and name Teams' fields on the Admin page in English and Chinese.
 - [x] Run AGP-AT-09 through the composed server on SQLite and PostgreSQL against stand-ins: an installation made, refused deliveries, an unlinked speaker invited, two speakers linked, a mention taken once and handed over, a state, its update and an answer sent.
 - [x] The review and the owner's answer of 2026-11-28: `speakerSigned` false, so changes wait for the person's own yes; the speaker's membership asked before a hand-over; the private reply in two steps, with a neutral notice in the thread where the app is not installed for the person; `unavailable` for what Teams asks to retry; the bearer's `origins` and the exchange's origin; a delivery named by its conversation and id; the activity's time within the token's life; `crit` refused; 403 for a key that does not endorse Teams; keys read again only for an unknown key; the app's version and its Chinese texts.
-- [ ] A Teams Workflows webhook as a send-only target, in BR2's target model.
+- [x] A Teams Workflows webhook as a send-only target, in BR2's target model.
+- [x] Offer individually paired private channel reads through Graph application RSC, with local SQLite/PostgreSQL qualification of source authorization, thread projection, visible edits and deletion, and native Flow wake-up. The live private-channel trial belongs to the tenant administrator.
 - [ ] Run against a real tenant, and settle each point under [Open](DESIGN.md#open).
 - [ ] Send files in an answer.
 - [ ] Serve GCC High and DoD, which have sign-in, keys and service addresses of their own.

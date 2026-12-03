@@ -130,7 +130,7 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
   /** Apply the current native state to this rule's accepted remote post. A replay addresses the same timestamp. */
   async function revise(row: StoredForwardRule, native: string) {
     const ref = row.rule.recipients[0], source = row.rule.source.conversation;
-    if (!row.incoming || !row.routingVersion || ref.kind !== "target" || row.flow || row.removed || row.rule.state !== "active") return;
+    if (row.rule.direction === "incoming" || !row.incoming || !row.routingVersion || ref.kind !== "target" || row.flow || row.removed || row.rule.state !== "active") return;
     const remote = targets();
     if (!remote?.revisePrivate || !await remote.pairedParent?.(row.workspace, row.incoming, row.rule.id, native)) return;
     async function current() {
@@ -252,7 +252,7 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
     });
   }
   async function drive(row: StoredForwardRule) {
-    if (row.removed || row.rule.state !== "active") return;
+    if (row.rule.direction === "incoming" || row.removed || row.rule.state !== "active") return;
     try {
       const legacy = !row.flow || row.pending?.task ? await admission(row) : undefined;
       if (legacy && !legacy.actor) { await stop(row, legacy.why); return; }

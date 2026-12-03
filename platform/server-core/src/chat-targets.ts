@@ -66,7 +66,7 @@ export interface PrivateChannelAddress { installation: string; conversation: str
 export interface PrivateChannelRule { rule: string; version: number }
 export interface ChatPrivateInbox {
   binding(workspace: string, address: PrivateChannelAddress, sentAt: number, textLength: number): Promise<PrivateChannelRule | undefined>;
-  receive(workspace: string, address: PrivateChannelAddress, binding: PrivateChannelRule & { installationRevision: number }, message: PlatformPrivateMessage, nativeRoot?: string): Promise<string | undefined>;
+  receive(workspace: string, address: PrivateChannelAddress, binding: PrivateChannelRule & { installationRevision: number; platform: string; platformName: string }, message: PlatformPrivateMessage, nativeRoot?: string): Promise<string | undefined>;
 }
 export const CHAT_PRIVATE_INBOX = token<ChatPrivateInbox>("chat.private-inbox", "opted-in inbound messages for named private channels", "on-use");
 

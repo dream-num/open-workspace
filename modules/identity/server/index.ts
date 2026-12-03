@@ -231,7 +231,9 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           const parent = post.message.change ? outside : thread;
           const root = parent ? await repository.pairByOutside(installation, conversation, post.rule, parent) : undefined;
           if (post.message.change && !root) return;
-          const native = await inbox.receive(event.workspace, { installation, conversation }, post, post.message, root);
+          const connector = platforms.get(row.platform)?.conversations;
+          if (!connector || "speaker" in post.message && post.message.speaker.platform !== row.platform) return;
+          const native = await inbox.receive(event.workspace, { installation, conversation }, { ...post, platform: row.platform, platformName: connector.name }, post.message, root);
           if (native && !post.message.change) await recordPrivatePair(repository, events, { workspace: event.workspace, actor: SYSTEM_ACTOR, channel: "automation",
             scopes: [], requestId: event.requestid, correlationId: event.correlationid, causationId: event.id },
             { installation, conversation, rule: post.rule, outside, native });

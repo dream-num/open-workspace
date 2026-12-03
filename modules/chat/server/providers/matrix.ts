@@ -316,7 +316,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     if (app && await isService(workspace, event.sender) && typeof app.connector === "string" && typeof app.requester === "string"
         && typeof app.name === "string" && (app.task === undefined || typeof app.task === "string")
         && (app.state === undefined || (app.task && chatTaskStates.includes(app.state)))
-        && (app.sequence === undefined || ((app.state || (app.platform === "slack" && app.connector.startsWith("rule:"))) && Number.isSafeInteger(app.sequence) && app.sequence >= 0))
+        && (app.sequence === undefined || ((app.state || (typeof app.platform === "string" && /^rule:[a-f0-9]{64}$/.test(app.connector))) && Number.isSafeInteger(app.sequence) && app.sequence >= 0))
         && (app.kept === undefined || (app.state === "completed" && answerKeptReasons.includes(app.kept)))) {
       message.app = app;
       base.sender = app.connector;

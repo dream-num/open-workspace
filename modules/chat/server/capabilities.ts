@@ -97,7 +97,7 @@ const message = {
     assistantRelation: { type: "object", required: ["kind", "answered"], properties: { kind: { enum: ["direct", "mention", "thread"] }, answered: { type: "boolean" } } },
     quote: { type: "object", required: ["state"], properties: { state: { enum: ["available", "unavailable"] }, message: { type: "string" }, thread: { type: "string" },
       sender: chatAuthorSchema, text: { type: "string" }, kind: { enum: ["text", "file", "voice", "meeting"] } }, description: "The quoted message as the current reader may see it. Unavailable quotes expose only their state." },
-    forwarded: { type: "object", required: ["conversationName", "authorName", "sentAt"], properties: { platform: { const: "slack" }, conversationName: { type: "string" }, authorName: { type: "string" },
+    forwarded: { type: "object", required: ["conversationName", "authorName", "sentAt"], properties: { platform: { type: "string", minLength: 1 }, conversationName: { type: "string" }, authorName: { type: "string" },
       sentAt: { type: "integer" }, source: { type: "object", properties: { conversation: { type: "string" }, message: { type: "string" } } } } },
     unavailable: { type: "boolean" },
   },

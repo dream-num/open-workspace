@@ -16,6 +16,8 @@ import { answered, sendRefusals } from "./requests.ts";
  */
 
 const chat = /^oc_[A-Za-z0-9]+$/;
+// A text node displays typed <at ...> markup literally. It cannot become an outside notification.
+const literalPost = (text: string) => ({ msg_type: "post", content: JSON.stringify({ zh_cn: { content: [[{ tag: "text", text }]] } }) });
 const links: Record<FeishuPlatform, string> = { feishu: "applink.feishu.cn", lark: "applink.larksuite.com" };
 
 export function feishuLink(platform: FeishuPlatform) {
@@ -41,6 +43,30 @@ export function feishuConversations(platform: FeishuPlatform): ChatConversations
   };
   return {
     name: platform === "feishu" ? "Feishu" : "Lark",
+    privateRosterNames: true,
+    pairedText: {
+      acceptsMessage: id => /^om_[A-Za-z0-9]+$/.test(id),
+      deduplicationMs: 3_600_000,
+      post(conversation, text, uuid, thread) {
+        const url = host + "/open-apis/im/v1/messages" + (thread ? "/" + encodeURIComponent(thread) + "/reply" : "?receive_id_type=chat_id");
+        return { kind: "request", method: "POST", url, authorization: "bearer", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...literalPost(text), uuid, ...(thread ? { reply_in_thread: true } : { receive_id: conversation }) }) };
+      },
+      revise(_conversation, message, text) {
+        return { kind: "request", method: text === undefined ? "DELETE" : "PUT", url: host + "/open-apis/im/v1/messages/" + encodeURIComponent(message),
+          authorization: "bearer", headers: { "content-type": "application/json" }, body: text === undefined ? "" : JSON.stringify(literalPost(text)) };
+      },
+      revised(response, _conversation, _message, removed) {
+        const result = answered(response, sendRefusals);
+        if ("failed" in result && (response.status === 400 || response.status === 200)) {
+          try {
+            const code = JSON.parse(response.body).code;
+            if (code === 230011 || code === 230110) return { sent: removed };
+          } catch { /* Use the connector's original failure. */ }
+        }
+        return "failed" in result ? result : { sent: true };
+      },
+    },
     can: { post: true, threadReply: feishuSupport.threads, edit: feishuSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: false, files: feishuSupport.files },
     members: {
       list: (conversation, cursor) => get(`/open-apis/im/v1/chats/${encodeURIComponent(conversation)}/members`, {
@@ -51,27 +77,31 @@ export function feishuConversations(platform: FeishuPlatform): ChatConversations
         if ("failed" in result) return result;
         const data = result.data.data as { items?: unknown; has_more?: unknown; page_token?: unknown } | undefined;
         if (!Array.isArray(data?.items) || typeof data.has_more !== "boolean") return { failed: "unknown" };
-        const members: string[] = [];
+        const members: string[] = [], people: { id: string; name: string }[] = [];
         for (const item of data.items) {
           if (!item || typeof item.member_id !== "string" || !/^ou_[A-Za-z0-9]+$/.test(item.member_id) ||
               item.member_id_type !== "open_id") return { failed: "unknown" };
           const name = typeof item.name === "string" ? item.name.trim() : "";
           members.push(name ? `${name} (${item.member_id})` : item.member_id);
+          if (name) people.push({ id: item.member_id, name });
         }
-        if (!data.has_more) return { members };
-        return typeof data.page_token === "string" && data.page_token ? { members, next: data.page_token } : { failed: "unknown" };
+        if (!data.has_more) return { members, people };
+        return typeof data.page_token === "string" && data.page_token ? { members, people, next: data.page_token } : { failed: "unknown" };
       },
     },
     link: feishuLink(platform),
     accepts: conversation => chat.test(conversation),
     describe: conversation => get(`/open-apis/im/v1/chats/${encodeURIComponent(conversation)}`),
-    described(response: PlatformResponse): DescribedConversation | PlatformFailure {
+    described(response: PlatformResponse, requested?: string): DescribedConversation | PlatformFailure {
       const result = answered(response, sendRefusals);
       if ("failed" in result) return result;
       const data = result.data.data as Record<string, unknown> | undefined;
       const name = data?.name;
       // No workspace is said: the installation is the app (its App ID), and the bearer it reads with is its tenant's.
-      return typeof name === "string" && name.trim() ? { name, ...(data?.external === false && { internalRoster: true }) } : { failed: "unknown" };
+      if (typeof name !== "string" || !name.trim()) return { failed: "unknown" };
+      const privateGroup = requested && chat.test(requested) && data?.external === false && data.chat_type === "private" &&
+        (data.chat_mode === "group" || data.chat_mode === "topic") && typeof data.tenant_key === "string" && data.tenant_key;
+      return { name, ...(data?.external === false && { internalRoster: true }), ...(privateGroup && { privateChannel: requested, privateTenant: String(data!.tenant_key) }) };
     },
     list: cursor => get("/open-apis/im/v1/chats", { page_size: "100", ...(cursor ? { page_token: cursor } : {}) }),
     listed(response: PlatformResponse): PlatformConversations | PlatformFailure {

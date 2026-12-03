@@ -63,6 +63,7 @@ export const slackConversations: ChatConversations = {
   name: "Slack",
   files: slackFiles,
   pairedText: {
+    acceptsMessage: id => /^\d{1,12}\.\d{6}$/.test(id),
     post: slackPairedPost,
     revise: slackPairedRevision,
     revised(response, conversation, message, removed) {

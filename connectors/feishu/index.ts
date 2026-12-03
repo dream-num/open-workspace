@@ -2,7 +2,7 @@ import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { openFeishu } from "./encryption.ts";
 import { feishuHosts, type FeishuPlatform } from "./hosts.ts";
 import { feishuManifest } from "./manifest.ts";
-import { feishuDeliveryId, readFeishu } from "./receive.ts";
+import { feishuDeliveryId, feishuPrivateMessage, feishuTenant, readFeishu } from "./receive.ts";
 import { feishuAuthorized, feishuIdentified, feishuRequests, feishuSent } from "./requests.ts";
 import { validFeishuDelivery } from "./signature.ts";
 
@@ -35,6 +35,8 @@ export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "
     verify: validFeishuDelivery,
     open: openFeishu,
     deliveryId: feishuDeliveryId,
+    tenant: feishuTenant,
+    privateMessage: delivery => feishuPrivateMessage(delivery, platform, botUserId),
     read: delivery => readFeishu(delivery, botUserId, platform),
     ...feishuRequests(platform),
     identified: feishuIdentified,

@@ -59,7 +59,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await expect(choice).not.toBeChecked();
     await choice.check();
     await rules.getByRole("button", { name: "Enable forwarding" }).click();
-    await expect(rules.getByText("New private Slack channel posts appear in this space with their original author.")).toBeVisible();
+    await expect(rules.getByText("New posts from the paired private conversation appear in this space with their original author.")).toBeVisible();
     const panel = await rules.boundingBox();
     expect(panel!.width).toBeGreaterThan(300);
     const screenshot = info.outputPath("paired-private-channel.png");
@@ -84,7 +84,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await sender.selectOption("rule:" + pair.rule.id);
     await expect(mentionFilter).toBeDisabled();
     await expect(mentionFilter).toHaveValue("");
-    await expect(mentionFilter).toHaveAccessibleDescription("Slack mentions arrive as plain text. Use Message contains to match words.");
+    await expect(mentionFilter).toHaveAccessibleDescription("External mentions arrive as plain text. Use Message contains to match words.");
     await page.getByLabel("Message contains").fill("shipment");
     await expect.poll(async () => {
       const draft = await call("automation.flow.get", { id: flow.id });

@@ -118,7 +118,7 @@ export default {
   "identity.platformSetup.create": "生成配置",
   "identity.platformSetup.configuration": "应用配置",
   "identity.platformSetup.copyInstructions": "请使用此清单在平台上创建应用。如果平台要求填写事件网址，请复制下方的请求地址。",
-  "identity.platformSetup.privateChannelMessages": "接收已配对的 Slack 私人频道消息。请重新安装应用清单，以授权读取消息记录和发言人姓名。",
+  "identity.platformSetup.privateChannelMessages": "接收已配对的 {platform} 私人频道消息。请重新安装应用清单，以授权读取消息记录和发言人姓名。",
   "identity.platformSetup.manifest": "应用清单",
   "identity.platformSetup.address": "请求地址",
   "identity.platformSetup.copyOf": "复制{label}",

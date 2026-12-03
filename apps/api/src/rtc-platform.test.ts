@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { JoinAnswer } from "@open-workspace/core/call";
 import { exportAs, flowDslVersion, type FlowDocument, type FlowFunction, type FlowView } from "@open-workspace/automation-server/flows";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { turnStandIn } from "../../../modules/rtc/server/turn.testing.ts";
+import { turnStandIn } from "@open-workspace/rtc-server/testing/turn";
 import { mediaStandIn } from "./rtc-media.testing.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 

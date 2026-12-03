@@ -1,4 +1,4 @@
-import { agentDelegationSchema } from "./agent-delegation.ts";
+import { agentDelegationSchema, type DelegatedAct } from "./agent-delegation.ts";
 import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
@@ -18,6 +18,30 @@ import type { EventDefinition } from "./event.ts";
  *   and a source list never widen that.
  */
 
+/**
+ * The acts the role `spaceAgent` is offered (agent-delegation.ts), by the owner's answer of 2026-12-04 and AGH-227.
+ * It posts in the space. What affects others is a proposal: for this role "ask" is a request any one manager of the
+ * space decides, not the appointer alone. Never, whatever managed mode's rules say: removing a member, removing
+ * another's message, changing the space's settings, managers or guests, adding an app, granting access to a file
+ * other than by posting its card, and anything on its own appointment or mode. The packages CA3 to CA7 add their acts
+ * (pins, join requests, polls) with their own lists.
+ */
+export const SPACE_ROLE_ACTS = [
+  { capability: "chat.message.send", starts: "free", most: "free" },
+  { capability: "chat.message.remove", starts: "ask", most: "free", guarded: "The message is the agent's own; another's is never removed by the agent." },
+  { capability: "chat.member.add", starts: "ask", most: "ask", guarded: "The person is a member of the organization; a guest is never added by the agent." },
+  { capability: "chat.member.remove", starts: "never", most: "never" },
+  { capability: "chat.member.update", starts: "never", most: "never" },
+  { capability: "chat.conversation.update", starts: "never", most: "never" },
+  { capability: "chat.conversation.delete", starts: "never", most: "never" },
+  { capability: "chat.file.grant", starts: "never", most: "never" },
+  { capability: "chat.agent.appoint", starts: "never", most: "never" },
+  { capability: "chat.agent.update", starts: "never", most: "never" },
+  { capability: "chat.agent.mode.set", starts: "never", most: "never" },
+] as const satisfies readonly DelegatedAct[];
+/** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, changes its duties or turns managed mode on. */
+export const SPACE_REFUSES_AGENTS = ["chat.agent.appoint", "chat.agent.update", "chat.agent.mode.set"] as const;
+
 export const spaceAgentModes = ["mentioned", "managed"] as const;
 export type SpaceAgentMode = (typeof spaceAgentModes)[number];
 
@@ -34,7 +58,11 @@ export const spaceSourceTypes = ["drive.folder", "drive.file", "sites.site", "kn
 export interface SpaceAgentSource {
   type: (typeof spaceSourceTypes)[number];
   id: string;
-  /** How many current members cannot open it, as the settings say; above zero it is not used in public (AGH-010). */
+  /** The source's name, given only to a reader who may open it (the lead's reading, 2026-12-04). */
+  name?: string;
+  /** Set for a reader who may not open it: a restricted entry, as a file card they cannot open is (CHAT-040). */
+  restricted?: true;
+  /** How many current members cannot open it, told to the space's managers alone; above zero it is not used in public (AGH-010). */
   unreadableBy?: number;
 }
 
@@ -123,7 +151,11 @@ const conversation = { ...id, description: "The space's conversation id, from ch
 const duties = { type: "array", uniqueItems: true, items: { enum: [...spaceAgentDuties] }, description: "The duties turned on; the others are off." } as const;
 const source = {
   type: "object", required: ["type", "id"], additionalProperties: false,
-  properties: { type: { enum: [...spaceSourceTypes] }, id, unreadableBy: { type: "integer", minimum: 0, description: "How many current members cannot open it; above zero it is not used in public." } },
+  properties: {
+    type: { enum: [...spaceSourceTypes] }, id, name: { ...id, description: "Its name, for a reader who may open it." },
+    restricted: { const: true, description: "Present for a reader who may not open it." },
+    unreadableBy: { type: "integer", minimum: 0, description: "How many current members cannot open it, told to managers alone; above zero it is not used in public." },
+  },
 } as const;
 const sources = { type: "array", maxItems: 50, items: source, description: "What it may use besides the space's own messages and files." } as const;
 const tone = { type: "string", maxLength: 500, description: "The tone it writes in, in the managers' words." } as const;
@@ -152,7 +184,7 @@ const revision = { type: "integer", minimum: 1, description: "The appointment's 
 export const spaceAgentCapabilities = {
   appoint: {
     ...all, id: "chat.agent.appoint", kind: "command", effect: "write", idempotent: true, acts: [...manages, { act: "enable", resource: "copilot.agent" }],
-    description: "Appoints an agent to a Chat space, as a manager of the space: your own Workspace Agent, or the organization's agent where its administrators offer it to this space. It starts in the mode mentioned, acting only when a member mentions it. A space has one agent; nobody appoints another person's. Answers the space agent and its delegation.",
+    description: "Appoints an agent to a Chat space, as a manager of the space: your own Workspace Agent, or the organization's agent where its administrators offer it to this space. It starts in the mode mentioned, acting only when a member mentions it. A space has one agent: appointing is refused while another's appointment is in force, and for a caller that names an agent. Answers the space agent and its delegation.",
     input: {
       type: "object", required: ["conversation"], additionalProperties: false,
       properties: {
@@ -166,13 +198,13 @@ export const spaceAgentCapabilities = {
   get: {
     ...all, id: "chat.agent.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
-    description: "Answers the agent appointed to a Chat space you are a member of: which agent and whose, its mode, its duties, the names of its sources and who appointed it. Answers nothing under agent when the space has none.",
+    description: "Answers the agent appointed to a Chat space you are a member of: which agent and whose, its mode, its duties, its sources and who appointed it. A source's name is given only where you may open it, a restricted entry otherwise; how many members cannot open a source is told to managers alone. Answers nothing under agent when the space has none.",
     input: { type: "object", required: ["conversation"], additionalProperties: false, properties: { conversation } },
     output: { type: "object", properties: { agent: spaceAgentViewSchema } },
   },
   update: {
     ...all, id: "chat.agent.update", kind: "command", effect: "write", idempotent: true, acts: manages,
-    description: "Changes a space agent's duties, sources or tone, or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Name the revision read; a changed appointment is a conflict. Answers the space agent.",
+    description: "Changes a space agent's duties, sources or tone, or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent.",
     input: {
       type: "object", required: ["conversation", "revision"], additionalProperties: false,
       properties: { conversation, revision, duties, sources, tone, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
@@ -181,7 +213,7 @@ export const spaceAgentCapabilities = {
   },
   mode: {
     ...all, id: "chat.agent.mode.set", kind: "command", effect: "write", idempotent: true, acts: manages,
-    description: "Turns managed mode on or off for a space's agent, as a manager of the space, and posts a notice in the space. Turned off, what the agent was doing unprompted is cancelled within five seconds and it acts only when mentioned. Refused where the organization forbids managed mode. Answers the space agent.",
+    description: "Turns managed mode on or off for a space's agent, as a manager of the space, and posts a notice in the space. Turned off, what the agent was doing unprompted is cancelled within five seconds and it acts only when mentioned. Refused where the organization forbids managed mode, and for a caller that names an agent. Answers the space agent.",
     input: { type: "object", required: ["conversation", "mode"], additionalProperties: false, properties: { conversation, mode: { enum: [...spaceAgentModes] } } },
     output: answer,
   },

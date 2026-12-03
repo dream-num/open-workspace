@@ -3,7 +3,11 @@ import { test } from "node:test";
 import { Ajv } from "ajv";
 import { CAPABILITY_ID } from "./capability.ts";
 import { EVENT_TYPE } from "./event.ts";
-import { MANAGED_DEFAULTS, managedSkip, spaceAgentCapabilities, spaceAgentEvents, spaceAgentViewSchema, type ManagedMessage, type SpaceAgentView } from "./space-agent.ts";
+import { delegationListProblems, offerProblems, roleActRuling, startingLists } from "./agent-delegation.ts";
+import {
+  MANAGED_DEFAULTS, managedSkip, SPACE_REFUSES_AGENTS, SPACE_ROLE_ACTS, spaceAgentCapabilities, spaceAgentEvents, spaceAgentViewSchema,
+  type ManagedMessage, type SpaceAgentView,
+} from "./space-agent.ts";
 
 const ajv = new Ajv();
 const managed: SpaceAgentView = {
@@ -12,6 +16,21 @@ const managed: SpaceAgentView = {
 };
 const question: ManagedMessage = { author: "person" };
 const hour = 3_600_000;
+
+test("a managing agent never removes a member or another's message, changes the space or grants a file, whatever a manager sets (AGH-227)", () => {
+  assert.deepEqual(offerProblems(SPACE_ROLE_ACTS), []);
+  const starts = startingLists(SPACE_ROLE_ACTS);
+  assert.deepEqual(starts.free, ["chat.message.send"]);
+  for (const id of ["chat.member.remove", "chat.member.update", "chat.conversation.update", "chat.file.grant", ...SPACE_REFUSES_AGENTS]) {
+    assert.ok(starts.never.includes(id), id);
+    assert.equal(delegationListProblems({ ...starts, never: starts.never.filter((each) => each !== id), ask: [...starts.ask, id] }, SPACE_ROLE_ACTS).length, 1, `${id} cannot be made a proposal`);
+  }
+  const remove = SPACE_ROLE_ACTS.find((act) => act.capability === "chat.message.remove")!;
+  assert.equal(roleActRuling(remove, "ask", "free"), "free", "its own message is taken back");
+  assert.equal(roleActRuling(remove, "ask", "never"), "never", "another's is never removed");
+  const add = SPACE_ROLE_ACTS.find((act) => act.capability === "chat.member.add")!;
+  assert.equal(roleActRuling(add, "ask", "free"), "ask", "admitting stays a proposal to the managers");
+});
 
 test("a space agent acts by itself only in managed mode with a duty turned on (AGH-202)", () => {
   assert.equal(managedSkip(managed, question, [], hour), undefined);
@@ -47,7 +66,8 @@ test("a managed agent posts at most six unprompted messages an hour and thirty a
 test("the view, the capabilities and the events are in their shapes", () => {
   const view = ajv.compile(spaceAgentViewSchema);
   assert.ok(view(managed), JSON.stringify(view.errors));
-  assert.ok(view({ ...managed, agent: { kind: "organization", id: "svc-helper", name: "Helper" }, sources: [{ type: "drive.folder", id: "f1", unreadableBy: 2 }], tone: "Brief and kind." }));
+  assert.ok(view({ ...managed, agent: { kind: "organization", id: "svc-helper", name: "Helper" }, sources: [{ type: "drive.folder", id: "f1", name: "Price lists", unreadableBy: 2 }], tone: "Brief and kind." }));
+  assert.ok(view({ ...managed, sources: [{ type: "drive.file", id: "f2", restricted: true }] }), "a member who cannot open a source sees a restricted entry, not its name");
   assert.equal(view({ ...managed, mode: "autonomous" }), false);
   assert.equal(view({ ...managed, duties: ["moderating"] }), false);
   assert.equal(view({ ...managed, sources: [{ type: "mail.mailbox", id: "m" }] }), false, "a mailbox is no source of a space");

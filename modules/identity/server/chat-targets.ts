@@ -675,15 +675,22 @@ export function chatTargets(chat: ChatTargetServices) {
       const address = { installation: connection.id, conversation };
       if (post?.speaker === undefined) { await authorize(); return address; }
       const { speaker, text } = post;
-      const people = connector.privateSpeaker, roster = connector.members;
-      if (!roster) return;
+      const people = connector.privateSpeaker, roster = connector.members, access = connector.mentionAccess;
+      if (!roster && !access) return;
       const references = people?.personReferences?.(text) ?? [];
       const requested = new Set([speaker, ...references.map(ref => ref.user)]);
       const visiblePeople = async () => {
         const visible = new Map<string, string>(), visited = new Set<string>();
+        if (!roster && access) {
+          for (const user of requested) {
+            const membership = await sender.ask(connection, access.member(conversation, user), access.checked, authorize);
+            if (!("failed" in membership || "kind" in membership) && membership.visible) visible.set(user, "");
+          }
+          return visible;
+        }
         let cursor: string | undefined;
         do {
-          const page = await sender.ask(connection, roster.list(conversation, cursor), roster.read, authorize);
+          const page = await sender.ask(connection, roster!.list(conversation, cursor), roster!.read, authorize);
           if ("kind" in page || "failed" in page) return;
           for (const user of page.members) if (requested.has(user)) visible.set(user, "");
           for (const person of page.people ?? []) if (requested.has(person.id)) visible.set(person.id, person.name);

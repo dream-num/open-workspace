@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { homeserver, MATRIX_KEY } from "./chat-matrix.testing.ts";
 import { toolName } from "@open-workspace/core/capability";
 import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarget, type TargetSent } from "@open-workspace/core/chat-platform-targets";
 import { mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
@@ -38,24 +37,10 @@ interface ForwardReceipt { deliveries: { state: string; task?: string; message?:
  * record or log line. What a person sees is in tests/chat-targets.spec.ts.
  */
 
-const MATRIX_KEY = "chat-targets-test-key";
 const SIGNING = "test-only-feishu-signing";
 const BOT_TOKEN = "test-only-slack-bot-token";
-const support = (file: string) => fileURLToPath(new URL(`../../../tests/support/${file}`, import.meta.url));
 /** What must never leave: the secret part of each webhook's address, and the secrets kept beside them. */
 const secretParts = ["testwebhooktoken0001", "test-signature", "token=test-token", "test-webhook-token", "00000000-0000-4000-8000-000000000001", SIGNING, BOT_TOKEN];
-
-async function homeserver(context: TestContext) {
-  const child = spawn(process.execPath, [support("matrix-homeserver.mjs")], {
-    env: { ...process.env, PORT: "0", MATRIX_JWT_KEY: MATRIX_KEY, MATRIX_JWT_ISSUER: "open-workspace", MATRIX_JWT_AUDIENCE: "open-workspace-chat", MATRIX_SERVER_NAME: "chat.test" },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  context.after(() => new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill(); }));
-  return new Promise<string>((resolve, reject) => {
-    child.stdout.on("data", (chunk: Buffer) => { const found = /(http:\/\/\S+)/.exec(chunk.toString()); if (found) resolve(found[1]); });
-    child.once("exit", (code) => reject(new Error(`The stand-in stopped with ${code}.`)));
-  });
-}
 
 /** Each platform as the tests need it: webhooks that accept, or answer that they were removed; Slack's Web API. */
 function platforms() {

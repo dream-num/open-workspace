@@ -37,7 +37,7 @@ export function privateRevisionWorker(chat: ChatPlatformServices, tasks: Tasks, 
                 throw new WorkspaceError("forbidden", "The original private message can no longer be refreshed.");
             };
             try {
-              const result = await sender.ask(row, api.get(id), answer => api.read(answer, original.message), authorize);
+              const result = await sender.ask(row, api.get(id, address.conversation), answer => api.read(answer, original.message), authorize);
               if ("failed" in result && result.failed === "rate_limited") { delay = Math.max(delay, 60_000); break; }
               if (!("failed" in result || "kind" in result) && result.change) {
                 const connector = chat.platforms.get(row.platform)!.conversations!;

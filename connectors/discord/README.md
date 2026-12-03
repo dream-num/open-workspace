@@ -56,7 +56,7 @@ An administrator's agent sets it up by the runbook [`admin-discord`](skills/admi
 | BR6.1 | The connector, its contract tests, the Gateway against a stand-in: a mention and a direct message once, resume, reconnect, zombie connections, refusals | done |
 | BR6.2 | Registration with the Gateway as the kept connection; AGP-AT-09 and BAT-09 over HTTP and MCP on SQLite and PostgreSQL; BAT-11 on PostgreSQL | done |
 | BR6.2b | After review: fenced holders that never reopen past their lease, the Gateway's filter and resume points, servers pinned by `guildIds`, the public bot shown, sessions ended when an installation is turned off | done |
-| BR6.3 | A channel webhook as a send-only target | waits for BR2's targets |
+| BR6.3 | A channel webhook as a send-only target | covered by BR2's target tests |
 | BR6.4 | A run against a real Discord server, and the answers to what is [open](DESIGN.md#open) | the owner's |
 
 ## Rules here
@@ -66,3 +66,8 @@ An administrator's agent sets it up by the runbook [`admin-discord`](skills/admi
 - Advance the resume point only past a message the receiver took. Nothing is acknowledged that was not taken.
 - A Discord user id selects a link made at workspace sign-in. Nothing else Discord says about a person is read.
 - Discord's API is written from its published pages, each named in the design. What a page does not say is under Open, not guessed in the code.
+### Paired private channels
+
+In Admin → Connections → Chat platforms, open the installed Discord bot and enable ordinary private-channel messages. Apply the resulting Message Content intent in the Developer Portal. Keep the company server allowlist limited to the guilds the organization uses. The worker opens a fresh Gateway session when consent changes. Admin shows a rejected intent under connection status. Without consent, the application continues to receive its mentions and direct messages using unprivileged intents.
+
+A space manager can pair an unencrypted OWS space with one named company text or announcement channel that explicitly denies View Channel to the server's everyone role. The bot checks each author's current channel permission before displaying their name. Nested replies continue in the mapped workspace thread. Individual and bulk deletes remove only mapped copies. Edits with full Gateway information apply immediately. The worker also checks the retained, previously accepted ID for edits that arrive with partial event data. Posts use Discord's nonce protection inside a bounded retry window and suppress notifications. A live guild and any required intent approval are verified by the installation owner.

@@ -4,12 +4,12 @@ import { contentLimit, discordApi, userAgent } from "./api.ts";
 type Request = Extract<PlatformRequest, { kind: "request" }>;
 
 const headers = { "content-type": "application/json", "user-agent": userAgent };
-const request = (method: string, path: string, body?: object, pending?: string): Request =>
+export const request = (method: string, path: string, body?: object, pending?: string): Request =>
   ({ kind: "request", method, url: discordApi + path, authorization: "bearer", headers: { ...headers }, body: body ? JSON.stringify(body) : "", ...(pending === undefined ? {} : { pending }) });
 export const get = (path: string) => request("GET", path);
 const segment = (value: string) => encodeURIComponent(value);
 // Nobody is notified by what the bot writes: no user, role or everyone is pinged, the person replied to neither.
-const quiet = { parse: [] as string[], replied_user: false };
+export const quiet = { parse: [] as string[], replied_user: false };
 
 /** Every ASCII punctuation character written literally: a backslash keeps Discord's Markdown and mentions from reading it. */
 export const literal = (text: string) => text.replace(/\r?\n/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&");

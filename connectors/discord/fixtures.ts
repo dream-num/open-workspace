@@ -67,6 +67,7 @@ export async function gatewayStandIn(options: { token?: string; application?: st
   const sessions = new Map<string, StandInSession>();
   const connections = new Set<WebSocketConnection>();
   const counts = { identified: 0, resumed: 0, invalid: 0, heartbeats: 0, opened: 0 };
+  const identifiedIntents: number[] = [];
   /** The close codes clients closed with, in order. A client's 1000 or 1001 ends its session, as Discord's does. */
   const closes: number[] = [];
   let acknowledge = true;
@@ -92,6 +93,7 @@ export async function gatewayStandIn(options: { token?: string; application?: st
         if (acknowledge) send({ op: 11, d: null, s: null, t: null });
       } else if (op === 2) {
         const identify = d as { token?: string; intents?: number };
+        if (typeof identify.intents === "number") identifiedIntents.push(identify.intents);
         if (identify.token !== token) return connection.close(4004, "Authentication failed.");
         counts.identified++;
         session = { id: "session-" + (sessions.size + 1), seq: 0, events: [], connection };
@@ -139,7 +141,11 @@ export async function gatewayStandIn(options: { token?: string; application?: st
     return { send: (text) => { if (client.readyState === WebSocket.OPEN) client.send(text); }, close: (code, reason) => client.close(code, reason) };
   };
   return {
-    socket, opened, counts, closes,
+    socket, opened, counts, closes, identifiedIntents,
+    event(type: string, data: object) {
+      if (!latest) throw new Error("No session was identified yet.");
+      emit(latest, type, data);
+    },
     /** Dispatches a message to the latest session, at once if a connection holds it, or at its next resume. */
     message(message: MessageFixture) {
       if (!latest) throw new Error("No session was identified yet.");

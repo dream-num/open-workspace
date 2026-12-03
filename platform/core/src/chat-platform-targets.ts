@@ -155,7 +155,7 @@ export interface ChatConversations {
     deduplicationMs?: number;
     /** An installed app whose provider omits an edit event may re-read one accepted human post by its original ID. */
     current?: {
-      get(message: string): PlatformRequest;
+      get(message: string, conversation: string): PlatformRequest;
       read(response: PlatformResponse, original: PlatformPrivateMessage): { change?: PlatformPrivateMessage } | PlatformFailure;
     };
   };

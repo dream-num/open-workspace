@@ -1,3 +1,4 @@
+import { relayInstallation } from "./relay-settings.ts";
 import { administrationLeftOut } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -49,10 +50,10 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
     const url = await configuration.value<string>("rtc.mediaUrl");
     const secret = await configuration.secret("rtc.mediaSecret");
     const grantKey = await configuration.secret("rtc.grantKey");
-    const turn = await configuration.value<string[]>("rtc.turnUrls") ?? [];
-    const turnSecret = await configuration.secret("rtc.turnSecret");
+    const turn = await configuration.value<string[]>("rtc.turnUrls", relayInstallation) ?? [];
+    const turnSecret = await configuration.secret("rtc.turnSecret", relayInstallation);
     const timeoutMs = ((await configuration.value<number>("rtc.mediaTimeoutSeconds")) ?? 5) * 1000;
-    const credentialSeconds = (await configuration.value<number>("rtc.turnCredentialSeconds")) ?? CALL_DEFAULTS.turnCredentialSeconds;
+    const credentialSeconds = (await configuration.value<number>("rtc.turnCredentialSeconds", relayInstallation)) ?? CALL_DEFAULTS.turnCredentialSeconds;
     return {
       url, secret, timeoutMs, turn, turnSecret: Boolean(turnSecret), turnKey: turnSecret, credentialSeconds,
       secretOk: Boolean(secret && Buffer.byteLength(secret) >= SECRET_BYTES),

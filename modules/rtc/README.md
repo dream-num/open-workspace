@@ -18,3 +18,5 @@ RTC declares grants on `rtc.call` for joining, answering, leaving, participating
 An administrator can set the distinct people per meeting with `rtc.meetingParticipants` (default 16). A reconnect or an additional listening device uses the same person’s place. When a meeting is full, another person can join after someone leaves. Capacity depends on the media deployment and subscriptions.
 
 An admitted participant can raise or lower their own hand. Hosts and co-hosts use `rtc.hand.lower` with the user IDs and hand revisions from `rtc.call.get` to lower a selection. A newer raise asks the host to refresh. Each changed hand emits `rtc.participant.hand`.
+
+Deployment administrators can configure the installation's STUN and TURN URLs, credential lifetime and write-only TURN key in **Admin › Apps › Calls › Call relays**. Save and check runs the STUN and TURN diagnostics. New calls and ICE restarts use the new profile immediately. **Use host settings** restores the original configuration.

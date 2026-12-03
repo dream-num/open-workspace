@@ -64,7 +64,7 @@ export async function prepareSpeechWindows(ffmpeg: string, folder: string, input
   if (!channels) return;
   const bytesPerMs = 48 * channels * 3, scratch = join(folder, input.name + ".speech.pcm");
   const file = await open(scratch, "w+", 0o600);
-  const child = spawn(ffmpeg, ["-nostdin", "-v", "error", "-xerror", "-i", source, "-map", "0:a:0", "-ar", "48000", "-f", "s24le", "pipe:1"],
+  const child = spawn(ffmpeg, ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", "ogg", "-i", source, "-map", "0:a:0", "-ar", "48000", "-f", "s24le", "pipe:1"],
     { stdio: ["ignore", "pipe", "ignore"] });
   const ended = finished(child, signal);
   const generated = new Set<string>();

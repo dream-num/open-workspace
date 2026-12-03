@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { configureMinutes } from "../../apps/api/src/minutes.testing.ts";
+import { configureSpeech } from "../../apps/api/src/transcription.testing.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { startModelStub } from "../support/model-stub.mjs";
 
@@ -15,7 +16,7 @@ export async function recordingProfile(t, mode, people) {
   assert.ok(engine === "sqlite" || engine === "postgres", "Select sqlite or postgres for the recording profile");
   const settings = { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,rtc,meet,recording,models,transcription,minutes",
     WORKSPACE_RECORDING_ALLOWED: "true", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "100" };
-  let recorder, model;
+  let recorder, model, native;
   let speechReceived = false;
   const speechReply = Promise.withResolvers<void>();
   if (mode === "configured") {
@@ -35,6 +36,7 @@ export async function recordingProfile(t, mode, people) {
     Object.assign(settings, { WORKSPACE_RECORDING_URL: `http://127.0.0.1:${port}`, WORKSPACE_RECORDING_SECRET: recorderSecret });
     model = await startModelStub({ onTranscription: async () => { speechReceived = true; await speechReply.promise; } });
     t.after(async () => { speechReply.resolve(); await model.close(); });
+    if (process.env.MEET_SPEECH_MODEL_DIRECTORY) native = await (await import("./meet-room-speech.mts")).nativeSpeech(t, process.env.MEET_SPEECH_MODEL_DIRECTORY);
   }
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) Object.assign(settings, { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() });
@@ -54,6 +56,7 @@ export async function recordingProfile(t, mode, people) {
       await app.database.accounts.addAdministrator("bench-0@example.com", Date.now());
       await app.database.accounts.claimAdministrator("bench-0@example.com", "bench-0");
       await configureMinutes((id, input) => request(0, id, input), model);
+      if (native) await configureSpeech((id, input) => request(0, id, input), native.connection);
       const waits = { timeout: 60_000, intervals: [150, 300, 500] };
       const view = recording => ok("recording.recording.get", { recording });
       async function start() {
@@ -91,9 +94,10 @@ export async function recordingProfile(t, mode, people) {
         const { transcript } = await ok("transcription.transcript.create", { recording });
         let overlap;
         try {
-          await expect.poll(() => speechReceived, waits).toBe(true);
+          if (native) await native.started;
+          else await expect.poll(() => speechReceived, waits).toBe(true);
           assert.equal((await view(next)).state, "recording");
-          overlap = await measureWhileProcessing();
+          overlap = await measureWhileProcessing(native ? 150 : 1000);
           assert.equal((await view(next)).state, "recording");
         } finally { speechReply.resolve(); }
         const speech = () => ok("transcription.transcript.get", { transcript });
@@ -115,9 +119,13 @@ export async function recordingProfile(t, mode, people) {
         assert.deepEqual(topic.evidence, [{ segmentId: passage.segmentId, transcriptRevision: spoken.revision, startMs: passage.startMs, endMs: passage.endMs }]);
         assert.ok([403, 404].includes((await request(1, "minutes.summary.get", { summary })).status));
         const calls = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json();
-        const uploads = calls.filter(row => row.path === "/v1/audio/transcriptions");
+        const controlled = calls.filter(row => row.path === "/v1/audio/transcriptions");
+        if (native) assert.equal(controlled.length, 0);
+        assert.ok(controlled.every(row => row.keyed));
+        const uploads = native?.uploads ?? controlled.map(row => row.digest);
         assert.equal(uploads.length, 1);
-        assert.ok(uploads[0].keyed && filed.objects.some(object => object.sha256 === uploads[0].digest));
+        assert.ok(filed.objects.some(object => object.sha256 === uploads[0]));
+        const recognition = native?.evidence(overlap, spoken.segments.map(segment => segment.text).join(" "));
         assert.equal(calls.filter(row => row.path === "/v1/chat/completions" && row.keyed).length, 1);
         await ok("recording.recording.stop", { call });
         await expect.poll(async () => (await view(next)).drive?.file, waits).toBe(next);
@@ -135,9 +143,10 @@ export async function recordingProfile(t, mode, people) {
         const node = await recorder.handle("node.describe", {});
         assert.equal(node.sessions, 0);
         assert.equal(node.tracks, 0);
-        return { engine, recorder: node.engine.version, microphoneMs: source.durationMs, microphoneBytes: bytes.length, overlap, nextMicrophoneMs: joined.durationMs,
+        return { engine, recorder: node.engine.version, microphoneMs: source.durationMs, microphoneBytes: bytes.length,
+          overlap: { ms: overlap.ms, listeners: overlap.listeners }, ...(recognition && { recognition }), nextMicrophoneMs: joined.durationMs,
           transcriptPassages: spoken.segments.length, citedItems: 1, verifiedSpeechUploads: uploads.length, liveRecorderSessionsAfterFiling: node.sessions,
-          deletedExportStatus: 404, model: "controlled HTTP speech and chat" };
+          deletedExportStatus: 404, model: native ? "local CPU speech and controlled HTTP chat" : "controlled HTTP speech and chat" };
       };
     },
   };

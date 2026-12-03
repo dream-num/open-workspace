@@ -65,6 +65,8 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     assert.ok(["configured", "absent"].includes(records), "Select configured or absent recording");
     assert.ok([2, 4, 8, 16].includes(people) && selection === "audio", "The recording qualification uses 2, 4, 8 or 16 people and one microphone");
   }
+  const nativeSpeech = process.env.MEET_SPEECH_MODEL_DIRECTORY;
+  if (nativeSpeech) assert.ok(records === "configured" && people === 4, "Native CPU speech uses one four-person configured profile");
   const camera = selection !== "audio";
   const senders = selection === "two-cameras" ? 2 : 1;
   const { workerCount, singleRouterReceivers, directConsumers } = roomCapacity(people, selection);
@@ -89,7 +91,8 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const receiverBrowsers = [], pages = [];
   const directory = await mkdtemp(pathJoin(tmpdir(), "meet-pattern-"));
   const microphone = pathJoin(directory, "microphone.wav");
-  await writeFile(microphone, microphoneWav());
+  if (nativeSpeech) (await import("./meet-room-speech.mts")).synthesizeMicrophone(microphone);
+  else await writeFile(microphone, microphoneWav());
   t.after(async () => {
     for (const client of clients.values()) client.close();
     try {
@@ -219,7 +222,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const sourcesBefore = await sampleSources();
   const firstWorkers = workers(), measured = performance.now();
   assert.equal(firstWorkers.length, workerCount);
-  await pause(5000);
+  await pause(nativeSpeech ? 10_000 : 5000);
   const after = await sample(), elapsed = performance.now() - measured, endWorkers = workers();
   assert.deepEqual(new Set(endWorkers.map(w => w.pid)), new Set(firstWorkers.map(w => w.pid)), "the same native workers survived the sample");
   const sourcesAfter = await sampleSources();
@@ -251,10 +254,10 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones,
       ...(video && { camera: video }), ...(secondCamera && { secondCamera }) };
   });
-  const recording = finishRecording && await finishRecording(async () => {
-    const before = new Map((await sample()).map(row => [row.person, row]));
+  const recording = finishRecording && await finishRecording(async (windowMs = 1000) => {
     const start = performance.now();
-    await pause(1000);
+    const before = new Map((await sample()).map(row => [row.person, row]));
+    await pause(windowMs);
     const listeners = (await sample()).map(row => {
       const previous = before.get(row.person);
       const packets = row.packets - previous.packets, bytes = row.bytes - previous.bytes;
@@ -262,7 +265,8 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       return { person: row.person, packets, bytes };
     });
     assert.equal(listeners.length, people - 1);
-    return { ms: Math.round(performance.now() - start), listeners };
+    const end = performance.now();
+    return { start, end, ms: Math.round(end - start), listeners };
   });
   if (recording) {
     await expect.poll(async () => (await sample()).filter(receiver => receiver.connection === "connected" &&

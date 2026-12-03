@@ -41,7 +41,24 @@ The configured profile accepts 2, 4, 8 or 16 people. Each person has their own a
 
 Once released, the speech endpoint returns a fixed passage. A controlled chat response cites its real segment ID. The saved minutes must cite the transcript revision and exact passage interval. A different participant cannot read the host's private minutes. Deleting the recording invalidates its prior export URL and the derived transcript and minutes. The recorder must release its temporary sessions and tracks. In the absent-recorder case, the host sees which service is missing, starting recording returns 503 and all listeners continue to receive RTP.
 
-The [32-person native LAN reference](https://github.com/dream-num/open-workspace/actions/runs/46227157659) exercises network transport separately. The controlled endpoints exercise the speech and chat protocols. Real inference quality and throughput, target hardware and network behavior, active-speaker selection, bandwidth adaptation and a multi-node drain remain separate acceptance cases in [R9](https://github.com/dream-num/open-workspace/issues/49).
+The December 3, 2026 runs used Chrome 145.0.7632.6, Node 24.22.3, mediasoup 3.32.2 and FFmpeg 6.1.1 on a Linux container on an Intel i7-14700 host. Linux reported 27 logical CPUs and about 21.5 GiB of RAM. Each cell below gives the number of listeners receiving fresh RTP and decoding both tones, followed by the per-listener RTP packet increase inside the overlap. Every room admitted and released the requested people and refused the extra join with HTTP 409. The four-person absent-recorder case passed on both databases.
+
+| People | SQLite | PostgreSQL |
+| --- | --- | --- |
+| 2 | 1/1, 50 packets | 1/1, 50 packets |
+| 4 | 3/3, 50 packets | 3/3, 50–51 packets |
+| 8 | 7/7, 50 packets | 7/7, 51 packets |
+| 16 | 15/15, 50 packets | 15/15, 50 packets |
+
+For a separate four-person CPU model check, install the [optional speech service](../../services/speech/README.md), supply a local Whisper model directory, and use a test FFmpeg with the Flite speech-synthesis filter. The test synthesizes a sentence about a weekly report due Friday, records it from Chrome and checks for the words in the real transcript. It times the native decoder directly. Both RTP samples must fall inside a single unpaused CPU decode while the next recording is active. The minutes endpoint still returns a controlled response.
+
+```sh
+MEET_PEOPLE=4 MEET_RECORDS=configured MEET_DATABASE=sqlite MEET_SPEECH_MODEL_DIRECTORY=/path/to/operator-installed-model MEET_REPORT=/tmp/meeting-native-speech.json node --test tests/perf/meet-media-room.mts
+```
+
+The Whisper Base INT8 sample on this host used two CPU threads. A 10.120-second, 43,000-byte microphone recording produced three transcript passages. Starting 7 ms into a 1,072 ms native decode, all three listeners received eight additional packets and 798 bytes in a 160 ms window. The second recording contained 3.360 seconds of microphone audio. The transcript contained both “report” and “Friday”, and the saved minutes cited a source passage. These are a single synthetic speech sample and the timings for this host.
+
+The [32-person native LAN reference](https://github.com/dream-num/open-workspace/actions/runs/46227157659) exercises network transport separately. The media registry enforces per-worker slots and endpoint leases. Room placement currently uses one configured media service, with workers inside that process. The SFU has no active-speaker observer or multi-SFU draining interface, and the browser currently sends a single encoding per track. Speaker-based selection, bandwidth-driven layer changes and placement across draining SFUs require implementation. Production model quality and throughput, deployment-specific network paths, authorization loss and alerting across a production pool, restore followed by timed retention, and the operator's redistributable media build still require qualification. [R9](https://github.com/dream-num/open-workspace/issues/49)
 
 ## Physical two-host recording of the capacity drill
 

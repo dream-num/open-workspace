@@ -1,5 +1,42 @@
 import assert from "node:assert/strict";
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect, type Locator } from "@playwright/test";
+
+/** Enroll using the real OWS form; intercept the one synthetic credential before it can leave the browser test. */
+export async function checkCloudImport(section: Locator, personal: boolean, target: string) {
+  const service = personal ? "microsoft" : "gmail", source = service + "@example.test";
+  const expectedHost = personal ? "outlook.office365.com" : "imap.gmail.com";
+  const scope = personal ? "https://outlook.office.com/IMAP.AccessAsUser.All" : "https://mail.google.com/";
+  const provider = section.getByLabel("Source mail service");
+  await provider.selectOption(service);
+  await expect(section).toContainText("Your organization must allow IMAP connections to " + expectedHost);
+  await expect(section.getByLabel("IMAP host")).toHaveValue(expectedHost);
+  await expect(section.getByLabel("IMAP host")).not.toBeEditable();
+  await expect(section.getByLabel("IMAP port")).toHaveValue("993");
+  await expect(section.getByLabel("Connection security")).toBeDisabled();
+  await section.getByLabel("Old email address").fill(source);
+  if (!personal) await section.getByLabel("Target mailbox").fill(target);
+  await section.getByRole("button", { name: "Continue to private sign-in" }).click();
+  const item = section.getByRole("region", { name: source + " → " + target });
+  await expect(item).toContainText(scope);
+  await expect(item.getByRole("link", { name: "Provider authorization guide" })).toHaveAttribute("href", personal ? /^https:\/\/learn\.microsoft\.com\// : /^https:\/\/developers\.google\.com\//);
+  const credential = item.getByLabel("OAuth access token");
+  await expect(credential).toHaveAttribute("type", "password");
+  const route = personal ? "/workspace-api/mail/import/personal/private-source" : "/workspace-api/mail/import/private-source";
+  const intercepted = Promise.withResolvers<unknown>();
+  await section.page().route("**" + route, async request => {
+    intercepted.resolve(request.request().postDataJSON());
+    await request.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ message: "Local test sign-in declined" }) });
+  }, { times: 1 });
+  await credential.fill("test-only");
+  await item.getByRole("button", { name: "Test both mailboxes" }).click();
+  assert.deepEqual(await intercepted.promise, { id: await item.getAttribute("data-import-id"), revision: 0, login: source, authentication: "oauth", credential: "test-only" });
+  await expect(item.getByRole("alert")).toHaveText("Local test sign-in declined");
+  await item.getByRole("button", { name: "End import" }).click();
+  await item.getByRole("button", { name: "Erase working copy and end" }).click();
+  await expect(item).toContainText("Ended", { timeout: 30_000 });
+  await provider.selectOption("");
+}
+
 
 /** Optional native fixture: the page and its worker share the same isolated Stalwart and database as the HTTP and MCP checks. */
 export async function migrationPage(options: { origin: string; cookie: string; source: string; target: string; imapPort: number; privatePassword: string; screenshots?: string; engine: string }) {
@@ -79,6 +116,7 @@ export async function migrationPage(options: { origin: string; cookie: string; s
     await expect(job).toContainText("Ended", { timeout: 30_000 });
     await section.getByLabel("Source mailbox").selectOption("private");
     await section.getByLabel("Member whose mail is being imported").selectOption("ada");
+    await checkCloudImport(section, false, options.target);
     await section.getByLabel("Old email address").fill(options.source);
     await section.getByLabel("IMAP host").fill("127.0.0.1");
     await section.getByLabel("Connection security").selectOption("none");

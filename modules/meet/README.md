@@ -14,6 +14,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 The organizer can request private cited notes from an active recording in the Recording panel. The [desktop test](../../tests/meeting-organizer-transcript.spec.ts) follows those notes after the organizer leaves.
 
+Meet details and the Drive recording reader can follow the current transcript while a person plays or seeks. Select a passage to stay on its video, or choose **Listen to original microphone**. [Playback and transcript](client/RecordingPlayback.tsx)
+
 ## Owns
 
 - Meetings: instant and scheduled, links, hosts and co-hosts, the waiting room, guests

@@ -5,7 +5,7 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { errorText } from "@open-workspace/client-core/shell";
 import { recordingNotesCommand, type CallRecordingStatus, type RecordingView } from "@open-workspace/core/call-artifacts";
 
-import { RecordingPlayer } from "./RecordingPlayer";
+import { RecordingPlayback } from "./RecordingPlayback";
 
 /*
  * Recording in a call, as Google Meet shows it (docs/ui/meet.md, "Recording"; R5; RTC-037, RTC-041): a pill at the
@@ -117,7 +117,7 @@ export function MeetingRecordings({ origin, call }: { origin: { type: string; id
         <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
         <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
-        <RecordingPlayer recording={recording}/>
+        <RecordingPlayback key={recording.id + ":" + recording.revision} recording={recording} compact/>
       </article>)}
   </section>;
 }

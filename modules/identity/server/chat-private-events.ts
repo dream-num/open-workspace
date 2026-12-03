@@ -29,11 +29,14 @@ export function privateConversationWorkers(chat: ChatPlatformServices, targets: 
       chat.platforms.get(row.platform)?.conversations?.privateEvents ? row : undefined;
   }
 
-  chat.events.subscribe({ name: "identity.privateChannelEventDiscovery", types: [chatPlatformEvents.changed.type], async handle(event) {
-    const row = await chat.repository.installation(event.workspace, (event.data as { id: string }).id);
-    if (!row?.privateChannelMessages || row.state !== "active" || !chat.platforms.get(row.platform)?.conversations?.privateEvents) return;
-    await queue(discover, { id: row.id, revision: row.updatedAt }, { workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: event.id }, "first", chat.now());
-  } });
+  chat.events.subscribe({ name: "identity.privateChannelEventDiscovery", types: [chatPlatformEvents.changed.type],
+    wants: event => Boolean(chat.platforms.get((event.data as { platform: string }).platform)?.conversations?.privateEvents),
+    async handle(event) {
+      const row = await chat.repository.installation(event.workspace, (event.data as { id: string }).id);
+      if (!row?.privateChannelMessages || row.state !== "active") return;
+      await queue(discover, { id: row.id, revision: row.updatedAt }, { workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: event.id }, "first", chat.now());
+    },
+  });
 
   tasks.define({ kind: discover, queue: OUTSIDE_QUEUE, description: "Find enabled, explicitly paired chat spaces for an authenticated event reader.",
     async run(input: Installation, { context, task }) {

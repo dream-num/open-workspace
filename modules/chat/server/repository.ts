@@ -1,6 +1,8 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
 import type { ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
+import type { SpaceAgentDuty, SpaceAgentMode, SpaceAgentSource } from "@open-workspace/core/space-agent";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -130,7 +132,54 @@ export interface StoredForwardRule extends ForwardRuleView {
   awaitingFlowEnable?: boolean;
   pending?: { message: string; position: number; task?: string; flowEvent?: string; sourceRevision?: string; targets?: string[] };
 }
+/**
+ * What a space keeps about its agent (CA1; AGH-200, AGH-201). The appointment itself is a delegation the identity
+ * module keeps (AX1); `delegation` names the one in force and is absent once it ended. The duties, the sources and
+ * the tone are the space's: they stay when an appointment ends, for whoever is appointed next (AGH-015). The mode is
+ * the appointment's, and every new one starts as `mentioned`.
+ */
+export interface StoredSpaceAgent {
+  workspace: string;
+  conversation: string;
+  delegation?: string;
+  /** The agent appointed now, with whose it is; absent while the space has none. */
+  agent?: DelegatedAgent;
+  mode: SpaceAgentMode;
+  duties: SpaceAgentDuty[];
+  /** The sources the managers named, by type and id: a name is read for each reader, never kept. */
+  sources: Pick<SpaceAgentSource, "type" | "id">[];
+  tone?: string;
+  appointedBy?: string;
+  appointedAt?: number;
+  expiresAt?: number;
+  /** How the last appointment ended, for the managers who are told and may appoint anew (AGH-204). */
+  ended?: { at: number; reason: DelegationEnd; agent: DelegatedAgent; appointedBy: string; by?: string };
+  /** Raised by every change. */
+  revision: number;
+  changedAt: number;
+}
+
+/** A message the space's agent posted without being mentioned, kept for the limits of managed mode (AGH-032, AGH-212). */
+export interface UnpromptedMessage { workspace: string; conversation: string; message: string; thread: string; at: number }
+
 export interface ChatRepository {
+  /** What the space keeps about its agent, whether one is appointed now or not. */
+  spaceAgent(workspace: string, conversation: string): Promise<StoredSpaceAgent | undefined>;
+  /** The same for several conversations at once, for a list of them; those that keep nothing are left out. */
+  spaceAgents(workspace: string, conversations: string[]): Promise<StoredSpaceAgent[]>;
+  /** The space whose appointment in force is this delegation. */
+  spaceAgentByDelegation(workspace: string, delegation: string): Promise<StoredSpaceAgent | undefined>;
+  /** The appointments in force a person made, across spaces: what ends when they leave (AGH-004). */
+  spaceAgentsAppointedBy(workspace: string, user: string): Promise<StoredSpaceAgent[]>;
+  /** Inside `atomically`. */
+  putSpaceAgent(entry: StoredSpaceAgent): Promise<void>;
+  /** Records an unprompted message once, by its id. */
+  putUnprompted(entry: UnpromptedMessage): Promise<void>;
+  /** The unprompted messages of the agent in a space since a time, oldest first. */
+  unprompted(workspace: string, conversation: string, since: number): Promise<UnpromptedMessage[]>;
+  /** Forgets the unprompted messages before a time: the limits look back a day at most. Answers how many. */
+  forgetUnprompted(workspace: string, before: number): Promise<number>;
+
   incomingRule(workspace: string, address: PrivateChannelAddress): Promise<StoredForwardRule | undefined>;
   forwardingRule(workspace: string, id: string): Promise<StoredForwardRule | undefined>;
   forwardingRules(workspace: string, source: string | undefined, after: string, limit: number): Promise<StoredForwardRule[]>;

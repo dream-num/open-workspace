@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import { project, systemContext } from "./projection.ts";
 import type { ProviderMessage } from "./provider.ts";
-import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
+import type { ChatRepository, StoredConversation, StoredMember, StoredMessage, StoredSpaceAgent } from "./repository.ts";
 
 /*
  * What every store of Chat's does, run against each: memory here (memory.test.ts), SQLite and PostgreSQL in
@@ -24,6 +24,53 @@ const message = (id: string, position: number, change: Partial<StoredMessage> = 
 });
 
 export function chatRepositoryContract(name: string, make: () => ChatRepository | Promise<ChatRepository>) {
+  test(`${name}: a space keeps its agent, found by its appointment and its appointer, and what it is given stays when the appointment ends`, async () => {
+    const store = await make();
+    for (const id of ["c1", "c2", "c3"]) await store.putConversation(conversation(id));
+    const mochi = { kind: "personal" as const, id: "agent-ada", name: "Mochi", person: "ada" };
+    const appointed: StoredSpaceAgent = {
+      workspace: "default", conversation: "c1", delegation: "d1", agent: mochi, mode: "managed", duties: ["answering", "summaries"],
+      sources: [{ type: "drive.folder", id: "f1" }, { type: "knowledge.source", id: "k1" }], tone: "Brief and kind", appointedBy: "ada", appointedAt: 10, expiresAt: 90, revision: 3, changedAt: 12,
+    };
+    await store.putSpaceAgent(appointed);
+    await store.putSpaceAgent({ workspace: "default", conversation: "c2", delegation: "d2", agent: { kind: "organization", id: "svc-1", name: "Helper" }, mode: "mentioned", duties: [], sources: [], appointedBy: "ada", appointedAt: 11, revision: 1, changedAt: 11 });
+    assert.deepEqual(await store.spaceAgent("default", "c1"), appointed);
+    assert.equal(await store.spaceAgent("other", "c1"), undefined);
+    assert.equal(await store.spaceAgent("default", "c3"), undefined);
+    assert.deepEqual((await store.spaceAgents("default", ["c3", "c2", "c1"])).map((entry) => entry.conversation), ["c1", "c2"]);
+    assert.deepEqual(await store.spaceAgents("default", []), []);
+    assert.equal((await store.spaceAgentByDelegation("default", "d2"))?.conversation, "c2");
+    assert.equal(await store.spaceAgentByDelegation("other", "d2"), undefined);
+    assert.deepEqual((await store.spaceAgentsAppointedBy("default", "ada")).map((entry) => entry.conversation), ["c1", "c2"]);
+    assert.deepEqual(await store.spaceAgentsAppointedBy("default", "grace"), []);
+    // Ended, the row keeps the space's duties, sources and tone and names no appointment.
+    const ended: StoredSpaceAgent = {
+      workspace: "default", conversation: "c1", mode: "mentioned", duties: appointed.duties, sources: appointed.sources, tone: appointed.tone,
+      ended: { at: 20, reason: "appointer_left", agent: mochi, appointedBy: "ada" }, revision: 4, changedAt: 20,
+    };
+    await store.putSpaceAgent(ended);
+    assert.deepEqual(await store.spaceAgent("default", "c1"), ended);
+    assert.equal(await store.spaceAgentByDelegation("default", "d1"), undefined);
+    assert.deepEqual((await store.spaceAgentsAppointedBy("default", "ada")).map((entry) => entry.conversation), ["c2"]);
+    // Two spaces without an appointment are two rows: the appointment's index holds only those in force.
+    await store.putSpaceAgent({ ...ended, conversation: "c3" });
+    assert.equal((await store.spaceAgents("default", ["c1", "c3"])).length, 2);
+  });
+
+  test(`${name}: the agent's unprompted messages are kept once each, read since a time and forgotten before one`, async () => {
+    const store = await make();
+    for (const [message, at] of [["m1", 100], ["m2", 200], ["m3", 300]] as const) await store.putUnprompted({ workspace: "default", conversation: "c1", message, thread: message === "m3" ? "t1" : "", at });
+    await store.putUnprompted({ workspace: "default", conversation: "c1", message: "m2", thread: "", at: 999 });
+    await store.putUnprompted({ workspace: "default", conversation: "c2", message: "n1", thread: "", at: 250 });
+    await store.putUnprompted({ workspace: "other", conversation: "c1", message: "o1", thread: "", at: 250 });
+    assert.deepEqual((await store.unprompted("default", "c1", 0)).map((entry) => [entry.message, entry.thread, entry.at]), [["m1", "", 100], ["m2", "", 200], ["m3", "t1", 300]]);
+    assert.deepEqual((await store.unprompted("default", "c1", 200)).map((entry) => entry.message), ["m2", "m3"]);
+    assert.equal(await store.forgetUnprompted("default", 260), 3);
+    assert.deepEqual((await store.unprompted("default", "c1", 0)).map((entry) => entry.message), ["m3"]);
+    assert.deepEqual(await store.unprompted("default", "c2", 0), []);
+    assert.equal((await store.unprompted("other", "c1", 0)).length, 1);
+  });
+
   test(`${name}: conversations are kept, a direct message is found by its people, and only discoverable spaces are offered`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1", { description: "Plans", room: "!r1", settings: { membersMayAdd: false, everyone: "managers" } }));

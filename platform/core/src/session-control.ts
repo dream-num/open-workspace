@@ -30,6 +30,9 @@ export interface MemberSession {
   id: string;
   /** The browser and system that signed in, as the browser named them: "Chrome on macOS". Absent when it named none. */
   device?: string;
+  /** The two parts of `device` where both were recognised, for a page that says it in its own language. */
+  browser?: string;
+  system?: string;
   signedInAt: number;
   /** When it was last used, to within a few minutes. */
   lastUsedAt?: number;
@@ -45,6 +48,7 @@ const session: JsonSchema = {
   properties: {
     id: { type: "string", description: "Names the session for identity.session.end. It signs nobody in." },
     device: { type: "string", description: "The browser and system, such as \"Chrome on macOS\"." },
+    browser: { type: "string", description: "The browser's name, where it was recognised." }, system: { type: "string", description: "The system's name, where it was recognised." },
     signedInAt: { type: "number" }, lastUsedAt: { type: "number" }, endsAt: { type: "number" },
     here: { type: "boolean", description: "Whether the session works in the caller's organization." },
   },
@@ -101,6 +105,16 @@ export const sessionEvents = {
   },
 } satisfies Record<string, EventDefinition>;
 
+/** The browser and the system a User-Agent header names, each only where it is one this knows. */
+export function deviceParts(userAgent: string | undefined): { browser?: string; system?: string } {
+  const agent = userAgent?.trim() ?? "";
+  const browser = /\bEdg(?:e|A|iOS)?\//.test(agent) ? "Edge" : /\bOPR\//.test(agent) ? "Opera" : /\bFirefox\//.test(agent) ? "Firefox"
+    : /\b(?:Chrome|CriOS)\//.test(agent) ? "Chrome" : /\bSafari\//.test(agent) ? "Safari" : undefined;
+  const system = /\bAndroid\b/.test(agent) ? "Android" : /\b(?:iPhone|iPad|iPod)\b/.test(agent) ? "iOS" : /\bWindows\b/.test(agent) ? "Windows"
+    : /\bMac OS X\b|\bMacintosh\b/.test(agent) ? "macOS" : /\bCrOS\b/.test(agent) ? "ChromeOS" : /\bLinux\b/.test(agent) ? "Linux" : undefined;
+  return { ...(browser ? { browser } : {}), ...(system ? { system } : {}) };
+}
+
 /**
  * The browser and system a User-Agent header names, in a few words. It is for a person choosing which session to
  * end, so it prefers saying less to guessing: an agent it does not know is given back shortened.
@@ -108,10 +122,7 @@ export const sessionEvents = {
 export function deviceLabel(userAgent: string | undefined): string | undefined {
   const agent = userAgent?.trim();
   if (!agent) return undefined;
-  const browser = /\bEdg(?:e|A|iOS)?\//.test(agent) ? "Edge" : /\bOPR\//.test(agent) ? "Opera" : /\bFirefox\//.test(agent) ? "Firefox"
-    : /\b(?:Chrome|CriOS)\//.test(agent) ? "Chrome" : /\bSafari\//.test(agent) ? "Safari" : undefined;
-  const system = /\bAndroid\b/.test(agent) ? "Android" : /\b(?:iPhone|iPad|iPod)\b/.test(agent) ? "iOS" : /\bWindows\b/.test(agent) ? "Windows"
-    : /\bMac OS X\b|\bMacintosh\b/.test(agent) ? "macOS" : /\bCrOS\b/.test(agent) ? "ChromeOS" : /\bLinux\b/.test(agent) ? "Linux" : undefined;
+  const { browser, system } = deviceParts(agent);
   if (browser && system) return `${browser} on ${system}`;
   return browser ?? system ?? agent.slice(0, 60);
 }

@@ -204,7 +204,12 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   if (query.resources) {
     const keys = bind(JSON.stringify(query.resources.map(resourceKey)));
     const rows = engine === "sqlite" ? `SELECT value FROM json_each(${keys})` : `SELECT jsonb_array_elements_text(${keys}::jsonb)`;
-    filters.push(`p.resource_key IN (${rows})`);
+    const shared = `p.resource_key IN (${rows})`;
+    const additional = query.includePlace;
+    if (additional && additional.place.workspace === query.workspace) {
+      filters.push(`(${shared} OR (p.resource_type=${bind(additional.type)} AND EXISTS (SELECT 1 FROM knowledge_places l
+        WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(additional.place))})))`);
+    } else filters.push(shared);
   }
   if (query.place) filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(query.place))})`);
   filters.push(...entityFilters(query, bind));

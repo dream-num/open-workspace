@@ -81,7 +81,7 @@ export const knowledge: ServerModule = {
     services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal, persona) {
       const available = await answers.available(service);
       if (available.state !== "ready") throw new WorkspaceError("not_enabled", available.reason ?? "Knowledge answers are unavailable.");
-      return answers.answer({ question, module: "drive" }, service, signal, async candidates => {
+      return answers.answer({ question }, service, signal, async candidates => {
         if (!await host.isOn(service.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
         return shared(candidates);
       }, persona);

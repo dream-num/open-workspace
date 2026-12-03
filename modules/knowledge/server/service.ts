@@ -5,7 +5,7 @@ import { knowledgeEmbeddingUse, type KnowledgePassage, type KnowledgeSearchInput
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { passageVectors } from "./embeddings.ts";
-import type { IndexedSource } from "@open-workspace/server-core/knowledge";
+import type { IndexedSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { CandidateCursor, GraphFact, IndexCandidate, IndexedPassage, KnowledgeRepository } from "./repository.ts";
 
@@ -27,7 +27,8 @@ const notFound = () => new WorkspaceError("not_found", "This passage is unavaila
 
 interface SharedAnswerScope {
   resources: readonly ResourceRef[];
-  readable(file: string): Promise<boolean>;
+  passages?: SharedFileAccess["passages"];
+  readable(resource: ResourceRef): Promise<boolean>;
   authorize(): Promise<void>;
 }
 
@@ -95,7 +96,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (published && extractionRevision !== undefined) return { resource, revision: extractionRevision };
   }
 
-  async function visible(context: ExecutionContext, candidates: KnowledgePassage[]) {
+  async function visible(context: ExecutionContext, candidates: KnowledgePassage[], additional?: SharedAnswerScope["passages"]) {
     const groups = new Map<string, KnowledgePassage[]>();
     for (const p of candidates) {
       if (p.resource.workspace !== context.workspace) continue;
@@ -107,7 +108,8 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     for (const [type, entries] of groups) {
       const source = sources.get(type);
       if (!source) continue;
-      const revisions = await source.readableRevisions(context, entries.map(p => p.resource));
+      const reader = additional?.type === type ? additional.reader : context;
+      const revisions = await source.readableRevisions(reader, entries.map(p => p.resource));
       if (revisions.length !== entries.length) throw new Error("A knowledge source returned an incomplete access check.");
       entries.forEach((p, i) => { if (p.revision === revisions[i]) allowed.add(p.id); });
     }
@@ -130,7 +132,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
   async function search(input: KnowledgeSearchInput, context: ExecutionContext, shared?: SharedAnswerScope): Promise<KnowledgeSearchPage> {
     if (input.place && input.place.workspace !== context.workspace) throw new WorkspaceError("invalid_input", "The search place must belong to this organization.");
     const words = indexWords(input.query, context.localization?.uiLocale ?? "und");
-    if (!words.length || shared?.resources.length === 0) return { passages: [] };
+    if (!words.length || shared?.resources.length === 0 && !shared.passages) return { passages: [] };
     const limit = input.limit ?? 20;
     const queryKey = keyOf([context.workspace, context.actor.kind, context.actor.id, context.delegation?.grant, input.query, words,
       input.module, input.type, input.place && identityOf(input.place), ...(input.entity === undefined ? [] : [input.entity])]);
@@ -146,11 +148,11 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     let after: CandidateCursor | undefined = position;
     const kept: IndexCandidate[] = [];
     for (;;) {
-      const batch = await store.search({ workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity, resources: shared?.resources, after, limit: 100 });
-      const allowed = await visible(context, batch.map(c => c.passage));
+      const batch = await store.search({ workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity, resources: shared?.resources, includePlace: shared?.passages, after, limit: 100 });
+      const allowed = await visible(context, batch.map(c => c.passage), shared?.passages);
       for (const hit of batch) {
         if (!allowed.has(hit.passage.id)) continue;
-        if (shared && !await shared.readable(hit.passage.resource.id)) continue;
+        if (shared && !await shared.readable(hit.passage.resource)) continue;
         if (kept.length === limit) {
           const payload = Buffer.from(JSON.stringify({ ...kept[kept.length - 1].cursor, model })).toString("base64url");
           return { passages: kept.map(c => c.passage), nextCursor: payload + "." + signature(queryKey, payload).toString("base64url") };

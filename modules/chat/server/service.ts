@@ -113,11 +113,15 @@ export function createChat(deps: ChatDeps) {
   }
   /** The active recipients for one check. A queued response or a later delivery must read the roster again. */
   async function appAudience(workspace: string, conversation: StoredConversation) {
-    const users = (await repository.members(workspace, conversation.id)).filter(member => member.state === "active").map(member => member.user);
+    const members = (await repository.members(workspace, conversation.id)).filter(member => member.state === "active");
+    const users = members.map(member => member.user);
     const roles = await rolesOf(workspace, users);
     return {
       within(audience: "organization" | string[]) {
         return users.every(user => audience === "organization" ? roles.has(user) && roles.get(user) !== "guest" : audience.includes(user));
+      },
+      readsMessage(position: number) {
+        return members.length > 0 && members.every(member => roles.has(member.user) && member.firstPosition <= position);
       },
       async readable(file: string) {
         for (const user of users) {
@@ -157,6 +161,14 @@ export function createChat(deps: ChatDeps) {
   }
   function authorOf(people: Map<string, ChatPerson>, message: StoredMessage, organizations: Map<string, { name: string; face: AgentFace }>): ChatAuthor {
     return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace }), ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+  }
+
+  /** The reader's current organization role, including while a provider response is outstanding. */
+  async function currentReader(context: ExecutionContext) {
+    if (context.actor.kind !== "person" || !memberships) return context;
+    const role = memberships.roles ? (await memberships.roles(context.workspace, [context.actor.id])).get(context.actor.id)
+      : (await memberships.of(context.actor.id)).find(org => org.id === context.workspace)?.role;
+    return role && { ...context, role };
   }
 
   /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
@@ -1112,14 +1124,8 @@ export function createChat(deps: ChatDeps) {
       const [view] = await messageViews(context, conversation, member, [stored]);
       if (recheck) {
         // Matrix can answer after the source or the reader's standing changed. Check the local index before releasing its text.
-        let reader = context;
-        if (context.actor.kind === "person") {
-          const role = memberships?.roles
-            ? (await memberships.roles(context.workspace, [context.actor.id])).get(context.actor.id)
-            : (await memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
-          if (!role) throw notFound();
-          reader = { ...context, role };
-        }
+        const reader = await currentReader(context);
+        if (!reader || context.actor.kind === "person" && !memberships) throw notFound();
         const current = await within(reader, input.conversation);
         if (current.conversation.encrypted || current.conversation.room !== conversation.room) throw messageNotFound();
         const latest = await oneMessage(reader, current.conversation, current.member, input.message);
@@ -1622,6 +1628,7 @@ export function createChat(deps: ChatDeps) {
     textOf,
     messageViews,
     appAudience,
+    currentReader,
     within,
   };
   return service;

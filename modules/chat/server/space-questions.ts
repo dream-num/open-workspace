@@ -1,4 +1,4 @@
-import { CONVERSATION } from "@open-workspace/chat-contracts";
+import { CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
 import { knowledgeGraphCapabilities } from "@open-workspace/core/knowledge";
@@ -44,8 +44,8 @@ export function spaceQuestions(chat: Pick<Chat, "within" | "appAudience">, repos
   return {
     definition: {
       ...knowledgeGraphCapabilities.answer, id: "chat.agent.ask", module: "chat",
-      description: "Ask the selected organization agent a private question inside its shared Chat space. Returns cited passages only from files shared in the visible space history that the service account and current audience can read.",
-      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+      description: "Ask the selected organization agent a private question inside its shared Chat space. Cites readable shared files and, when the space permits it, messages visible to every current member.",
+      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }, { act: "read", resource: MESSAGE }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       input: { type: "object", additionalProperties: false, required: ["conversation", "address", "question"], properties: {
         conversation: { type: "string", minLength: 1 }, address: { type: "string", minLength: 1 },
         question: { type: "string", minLength: 1, maxLength: 4096 },
@@ -81,7 +81,18 @@ export function spaceQuestions(chat: Pick<Chat, "within" | "appAudience">, repos
         // Rank visible cards first. Only matching files need a roster and Drive checks, once per file in this phase.
         let audience: Awaited<ReturnType<Chat["appAudience"]>> | undefined;
         const checked = new Map<string, boolean>();
-        return { files, async readable(id: string) {
+        // A publication grant does not give the service account general access to Chat. A manager can share
+        // this space's human-authored messages for answers; the employee and the current audience must read each one.
+        const passages = current.conversation.settings.agentMessageAnswers && !current.conversation.encrypted ? {
+          type: MESSAGE, place: { workspace: context.workspace, type: CONVERSATION, id: conversation }, reader: context,
+          async readable(id: string) {
+            const message = await repository.message(context.workspace, id);
+            if (!message || message.conversation !== conversation || message.app || message.notice || message.removedAt) return false;
+            audience ??= await chat.appAudience(context.workspace, current.conversation);
+            return audience.readsMessage(message.position);
+          },
+        } : undefined;
+        return { files, passages, async readable(id: string) {
           if (!files.has(id)) return false;
           const known = checked.get(id);
           if (known !== undefined) return known;

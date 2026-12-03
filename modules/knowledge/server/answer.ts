@@ -2,9 +2,10 @@ import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentPersonas, type AgentPersona } from "@open-workspace/core/agent-face";
-import { fileRef } from "@open-workspace/core/files";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import { FILE_RESOURCE_TYPE, fileRef } from "@open-workspace/core/files";
 import { knowledgeAnswerUse, type KnowledgeAnswer, type KnowledgeAnswerInput } from "@open-workspace/core/knowledge";
-import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
+import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { knowledgeService } from "./service.ts";
 
@@ -33,6 +34,12 @@ const output: JsonSchema = {
 
 type SharedFiles = Parameters<SharedFileAnswers["answer"]>[2];
 
+async function sharedRead(access: SharedFileAccess, resource: ResourceRef) {
+  if (resource.source) return false;
+  if (access.passages?.type === resource.type) return access.passages.readable(resource.id);
+  return resource.type === FILE_RESOURCE_TYPE && access.readable(resource.id);
+}
+
 export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>, "search" | "get">, models: ModelService | undefined) {
   return {
     async available(context: ExecutionContext): Promise<Availability> {
@@ -44,15 +51,16 @@ export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>
       if (!models) return nothing;
       const access = await shared?.();
       const { passages } = await index.search({ query: input.question, module: input.module, type: input.type, place: input.place, limit: input.limit ?? PASSAGES },
-        context, access && { resources: [...access.files].map(id => fileRef(context.workspace, id)), readable: access.readable,
+        context, access && { resources: [...access.files].map(id => fileRef(context.workspace, id)), passages: access.passages, readable: resource => sharedRead(access, resource),
           authorize: async () => { await shared?.([]); } });
       // Nothing the caller may read speaks of it: said without asking a model, which would only guess.
       if (!passages.length) return nothing;
       // Both the model queue and a slow answer may outlive a share, a source revision or the space's agent.
       const authorize = async () => {
-        const current = await shared?.([...new Set(passages.map(p => p.resource.id))]);
+        const current = await shared?.([...new Set(passages.filter(p => p.resource.type === FILE_RESOURCE_TYPE).map(p => p.resource.id))]);
         for (const passage of passages) {
-          if (current && !await current.readable(passage.resource.id) || (await index.get(passage.id, context)).revision !== passage.revision)
+          const reader = current?.passages?.type === passage.resource.type ? current.passages.reader : context;
+          if (current && !await sharedRead(current, passage.resource) || (await index.get(passage.id, reader)).revision !== passage.revision)
             throw new WorkspaceError("forbidden", "A source or its audience changed. Ask the question again.");
         }
       };

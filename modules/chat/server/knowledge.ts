@@ -22,7 +22,7 @@ const revisionOf = (message: StoredMessage) => createHash("sha256")
   .update(JSON.stringify([message.conversation, message.eventId, message.editEvent ?? null])).digest("hex");
 const indexable = (message: StoredMessage | undefined): message is StoredMessage => Boolean(message && !message.removedAt && !message.notice);
 
-export function chatPassages(chat: Pick<Chat, "within">, repository: ChatRepository, provider: ChatProvider): IndexedSource {
+export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repository: ChatRepository, provider: ChatProvider): IndexedSource {
   return {
     module: "chat",
     indexingPlace: { type: CONVERSATION, async ancestors(place) {
@@ -55,7 +55,7 @@ export function chatPassages(chat: Pick<Chat, "within">, repository: ChatReposit
       const message = await repository.message(resource.workspace, resource.id);
       if (!indexable(message)) return undefined;
       const conversation = await repository.conversation(resource.workspace, message.conversation);
-      if (!conversation || conversation.deletedAt || !conversation.room) return undefined;
+      if (!conversation || conversation.deletedAt || conversation.encrypted || !conversation.room) return undefined;
       const event = message.editEvent ?? message.eventId;
       const content = (await provider.read(resource.workspace, conversation.room, [event])).get(event);
       // The provider leaves out what it cannot give at the moment. Failing keeps what is indexed and lets the task try again.
@@ -68,6 +68,8 @@ export function chatPassages(chat: Pick<Chat, "within">, repository: ChatReposit
       };
     },
     async readableRevisions(context, resources) {
+      const reader = await chat.currentReader(context);
+      if (!reader) return resources.map(() => undefined);
       const memberships = new Map<string, StoredMember | undefined>();
       const revisions: (string | undefined)[] = [];
       for (const resource of resources) {
@@ -75,7 +77,7 @@ export function chatPassages(chat: Pick<Chat, "within">, repository: ChatReposit
         if (!indexable(message)) { revisions.push(undefined); continue; }
         if (!memberships.has(message.conversation)) {
           // The rule Chat's own reads use: an active member, in a conversation that still exists and admits them.
-          memberships.set(message.conversation, await chat.within(context, message.conversation).then(found => found.member, (error: unknown) => {
+          memberships.set(message.conversation, await chat.within(reader, message.conversation).then(found => found.conversation.encrypted ? undefined : found.member, (error: unknown) => {
             if (error instanceof WorkspaceError) return undefined;
             throw error;
           }));

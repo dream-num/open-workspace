@@ -38,6 +38,8 @@ export interface IndexQuery {
   place?: ResourceRef;
   /** Limit candidates to sources that another module explicitly shared. */
   resources?: readonly ResourceRef[];
+  /** Include this type of source inside an authorized place alongside the explicitly shared resources. */
+  includePlace?: { type: string; place: ResourceRef };
   /** Only passages of resources that are entities of the graph, of this type when one is named. */
   entities?: { type?: string };
   /** Only passages of this entity: of the resource it is, and of the sources of its relations. */

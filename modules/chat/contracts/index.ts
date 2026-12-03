@@ -288,6 +288,8 @@ export interface SpaceSettings {
   membersMayAdd: boolean;
   /** Who may mention everyone. */
   everyone: "members" | "managers";
+  /** Allow the configured organization agent to cite messages that every current member can read. */
+  agentMessageAnswers?: boolean;
 }
 export const defaultSpaceSettings: SpaceSettings = { membersMayAdd: true, everyone: "members" };
 

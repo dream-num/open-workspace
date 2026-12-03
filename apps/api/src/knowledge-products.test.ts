@@ -16,7 +16,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   const port = await matrix.listen(0);
   t.after(() => matrix.close());
   const mail = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: "admin:" + key }, stdio: ["ignore", "pipe", "inherit"],
+    env: { ...process.env, PORT: "0", JMAP_SEED: "1", JMAP_SEED_ACCOUNTS: "grace", STALWART_RECOVERY_ADMIN: "admin:" + key }, stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(async () => { const closed = once(mail, "exit"); mail.kill(); await closed; });
   const [line] = await once(createInterface({ input: mail.stdout! }), "line") as [string];
@@ -79,6 +79,20 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
     cursor = page.nextCursor;
   } while (cursor);
   assert.deepEqual([...seen].sort(), combined.map(p => p.id).sort());
+  // Measure a real signed-in HTTP request for this small mixed fixture, checking all returned IDs every time.
+  const address = await api.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const elapsed: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    const start = performance.now();
+    const response = await fetch(address + "/workspace-api/capabilities/knowledge.search", { method: "POST",
+      headers: { ...ada, "content-type": "application/json" }, body: JSON.stringify({ query: word, ranking: "keyword" }) });
+    assert.equal(response.status, 200);
+    const result = await response.json() as KnowledgeSearchPage;
+    if (i > 0) elapsed.push(performance.now() - start);
+    assert.deepEqual(result.passages.map(p => p.id).sort(), [...seen].sort());
+  }
+  elapsed.sort((a, b) => a - b);
+  t.diagnostic("Contract, Chat and mailbox, 7 sequential warm HTTP reads. Median " + elapsed[3].toFixed(1) + " ms, maximum " + elapsed[6].toFixed(1) + " ms.");
   const program = await api.app("Read my sources", ada, "read");
   const tool = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, program.headers);
   assert.ok(!tool.body.result?.isError, JSON.stringify(tool.body));
@@ -89,6 +103,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   assert.ok(!narrow.body.result?.isError, JSON.stringify(narrow.body));
   assert.deepEqual(JSON.parse(narrow.body.result.content[0].text).passages, []);
   await denied(letter, restricted.headers);
+  const bobBox = "bob@openworkspace.test", blind = "grace@openworkspace.test";
+  await ok("mail.admin.binding.set", { user: "bob", address: bobBox, bound: true }, admin);
+  await ok("mail.message.send", { mailbox, to: [bobBox], bcc: [blind], subject: "Alderhandoff", text: "Review the renewal on Thursday." });
+  assert.ok((await find("Alderhandoff", { module: "mail", person: blind })).length, "the Sent copy shows its own blind recipient");
+  const inbox = await ok("mail.message.search", { mailbox: bobBox, folder: "inbox", text: "Alderhandoff" }, bob);
+  const received = (await ok("mail.thread.get", { mailbox: bobBox, message: inbox.messages[0].id }, bob)).messages[0];
+  assert.deepEqual(received.bcc, []);
+  assert.ok((await find("Alderhandoff", { module: "mail" }, bob)).length);
+  assert.deepEqual(await find("Alderhandoff", { module: "mail", person: blind }, bob), [], "the recipient cannot find a blind copy through Knowledge");
   const contact = await ok("contacts.contact.create", { contact: { name: { full: "Arbor contact" }, emails: ["bob@example.com"] } });
   const [contactHit] = await find("Arbor", { module: "contacts", person: "bob" });
   assert.equal(href(contactHit), "#/contacts/" + contact.id);

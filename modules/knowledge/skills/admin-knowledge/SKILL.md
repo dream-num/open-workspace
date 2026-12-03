@@ -31,6 +31,12 @@ Open Workspace {{version}}. Use this when an administrator wants the workspace's
 2. **Where index text may go.** `setting:knowledge.privateEmbeddings` (on by default) sends index text and search queries only to model connections marked private, running on the company's own machines. Turned off, they may go to any connection the organization allows: say so, and ask first.
 3. **Search by meaning and answers.** Each is an AI feature of the models module: turn it on with its model as the skill `admin-models` says, with `capability:models.feature.enable` and `knowledge.index` or `knowledge.answers`. Without them, search still finds words; with private embeddings on and no private connection, search by meaning has no model.
 
+## Optional OpenSearch ranking
+
+1. The deployment administrator sets `setting:knowledge.openSearchUrl`, `setting:knowledge.openSearchRegion` and any required `setting:knowledge.openSearchUser` and `setting:knowledge.openSearchCredential`. Use HTTPS outside loopback when sending credentials. Clear the previous credential before changing the endpoint. The username selects Basic authentication. A credential without a username uses Bearer authentication.
+2. Run `capability:knowledge.searchbackend.test`. Report whether the cluster identified itself and accepted a synthetic write, search and cleanup. Never enter a real customer name or a secret in the test.
+3. The organization can enable `setting:knowledge.openSearchEnabled`. Read `capability:knowledge.searchbackend.status` to check catch-up. If the cluster is offline, the database can still answer. A tenant verifies its own credentials and network placement.
+
 ## Outside the workspace
 
 Nothing, unless a private model connection is to be added for embeddings: that is the skill `admin-models`, and its machine is the deployment's.

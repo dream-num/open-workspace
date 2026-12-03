@@ -340,6 +340,20 @@ export const knowledgeExpertiseCapabilities = {
     input: object({ relation: nonempty, hidden: { type: "boolean" } }), output: object({ hidden: { type: "boolean" } }) },
 } satisfies Record<string, CapabilityDefinition>;
 
+export const searchBackendSettings = { enabled: "knowledge.openSearchEnabled", address: "knowledge.openSearchUrl", region: "knowledge.openSearchRegion",
+  user: "knowledge.openSearchUser", password: "knowledge.openSearchCredential" };
+export interface KnowledgeSearchBackend { enabled: boolean; configured: boolean; current: boolean }
+export const knowledgeBackendCapabilities = {
+  status: { ...query, id: "knowledge.searchbackend.status", openWorld: false, acts: [{ act: "read", resource: "knowledge.source" }],
+    description: "Show an organization administrator whether the approved optional OpenSearch ranking service is configured and synchronized. Returns no endpoint or credential.",
+    input: object({}), output: object({ enabled: { type: "boolean" }, configured: { type: "boolean" }, current: { type: "boolean" } }) },
+  test: { ...query, id: "knowledge.searchbackend.test", kind: "command", effect: "external", openWorld: true, requires: { scopes: ["write"] },
+    channels: ["http", "mcp", "cli"], leftOut: { automation: "A deployment administrator explicitly tests the configured service." },
+    acts: [{ act: "test_connection", resource: "knowledge.source", reaches: ["outside"] }],
+    description: "Test the deployment-approved OpenSearch connection with a temporary synthetic record. Confirms index, search and cleanup permissions before synchronizing.",
+    input: object({}), output: object({ ok: { type: "boolean" }, state: { enum: ["not_configured", "incompatible", "unavailable", "ready"] } }) },
+} satisfies Record<string, CapabilityDefinition>;
+
 export const knowledgeEmbeddingUse = "knowledge.embedding";
 
 /** An administration target always uses the authenticated organization. */

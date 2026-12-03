@@ -51,7 +51,15 @@ export interface IndexQuery {
 /** Administration may disable a whole source module or a place within that module in one organization. */
 export interface IndexScope { workspace: string; module: string; place?: ResourceRef }
 
+export interface SearchCheckpoint { version: number; key: string }
+export interface SearchExport { id: string; revision: string; words: string; module: string; type: string }
+
 export interface KnowledgeRepository {
+  searchCheckpoint(workspace: string, target: string): Promise<SearchCheckpoint>;
+  searchChanges(workspace: string, after: SearchCheckpoint, limit: number): Promise<SearchCheckpoint[]>;
+  searchExport(workspace: string, key: string, after: string, limit: number): Promise<SearchExport[]>;
+  saveSearchCheckpoint(workspace: string, target: string, previous: SearchCheckpoint, next: SearchCheckpoint): Promise<void>;
+  searchPassages(workspace: string, ids: string[]): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
   hiddenContributions(workspace: string, relations: string[]): Promise<string[]>;
   setContribution(workspace: string, person: string, personEntity: string, relation: string, hidden: boolean, onChange: () => Promise<void>): Promise<void>;
   mappingState(workspace: string): Promise<OntologyMappingState>;

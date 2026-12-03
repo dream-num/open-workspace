@@ -4,6 +4,8 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 
 The existing Open Workspace Admin pages remain the design reference for implementation. The measurements below document the comparison with Google.
 
+The Knowledge search connection uses the same two-column setting row and actions as the other service settings: 20 × 24 px padding, a 24 px column gap, a 14/20 px heading, 12/16 px supporting text and 36 px outlined action buttons. Its connection result is announced in place. `tests/knowledge-opensearch.spec.ts` captures the production view after a successful connection check.
+
 ## What follows the console
 
 In Apps › Knowledge, the ontology uses the console's existing cards, labeled selects and search fields. Source events and sample queries are specific to the workspace knowledge graph. Samples use the active administrator's ordinary resource access.

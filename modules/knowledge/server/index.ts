@@ -7,6 +7,7 @@ import {
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { administers } from "@open-workspace/core/organization";
+import { PRIVATE_DATA_SETTING } from "@open-workspace/server-core/data-policy";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
@@ -74,7 +75,7 @@ export const knowledge: ServerModule = {
       { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch", sends: ["files"] },
       { privateConnectionSetting: "knowledge.privateExtraction", id: knowledgeExtractionUse, kind: "chat", needs: ["structured-output"], priority: "batch",
         label: "Knowledge extraction", description: "Identifies cited decisions and actions in meeting minutes and named subjects in authorized Chat messages.", sends: ["recordings", "documents", "messages"] },
-      { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on.", sends: ["typed", "documents", "messages"] },
+      { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on.", sends: ["typed", "documents", "messages", "recordings"] },
     ],
     // Decision 0054. Indexing runs by itself on every change, so the quick set-up never proposes it ticked; the
     // organization's `knowledge.privateEmbeddings` still keeps its text on private connections once it is on.
@@ -296,7 +297,8 @@ export const knowledge: ServerModule = {
       for (const workspace of await store.workspaceIds()) {
         await scheduleSearch(workspace);
         for (const [type, source] of types) {
-          if ((await source.existing(workspace, undefined, 1)).resources.length) await backfill(workspace, type, "install");
+          if ((await source.existing(workspace, undefined, 1)).resources.length)
+            await backfill(workspace, type, source.projectionVersion ? "install:" + source.projectionVersion : "install");
         }
       }
     });
@@ -310,14 +312,15 @@ export const knowledge: ServerModule = {
           : data.change === "removed" || Boolean(data.fields?.some(field => ["private", "address", "enabled", "models"].includes(field)));
       },
       async handle(event) {
-        const data = event.data as { use?: string; kind?: string };
+        const data = event.data as { use?: string; kind?: string; settings?: string[] };
+        const uploadPolicy = event.type === "models.policy.changed" && data.settings?.includes(PRIVATE_DATA_SETTING);
         const connection = event.type === "models.connection.changed";
         const shared = connection || Boolean(data.kind);
         const embeddings = connection || data.kind === "embedding" || data.use === knowledgeEmbeddingUse;
         for (const workspace of shared ? await store.workspaceIds() : [event.workspace]) {
           const extraction = connection || event.type === "models.feature.changed" || event.type === "models.policy.changed" || data.kind === "chat" || data.use === knowledgeExtractionUse;
           for (const [type, source] of types) {
-            if ((embeddings || extraction && await extractionEnabled(workspace, type)) && (await source.existing(workspace, undefined, 1)).resources.length)
+            if ((embeddings || uploadPolicy && source.module === "drive" || extraction && await extractionEnabled(workspace, type)) && (await source.existing(workspace, undefined, 1)).resources.length)
               await backfill(workspace, type, event.id);
           }
         }

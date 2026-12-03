@@ -5,6 +5,7 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { knowledgeOcrSettings as keys, type SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { PRIVATE_DATA_SETTING, privateDataRefuses } from "@open-workspace/server-core/data-policy";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { UploadPassages } from "@open-workspace/server-core/knowledge";
 import { RetryLater } from "@open-workspace/server-core/tasks";
@@ -73,13 +74,16 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
     const at = { organization: workspace }, reader = await configuration.snapshot(at);
     const versions: number[] = [];
     for (const key of Object.values(keys)) versions.push((await reader.stored(key, "organization", at)).version);
-    const version = versions.join(".");
-    return { version, enabled: (await reader.resolve(keys.enabled, at)).value === true, address: (await reader.resolve(keys.address, at)).value,
+    const privateKinds = configuration.definition(PRIVATE_DATA_SETTING) ? (await reader.resolve(PRIVATE_DATA_SETTING, at)).value as string[] | undefined : undefined;
+    const refusal = privateDataRefuses(["files"], privateKinds, { name: "the OCR service", private: false });
+    const version = versions.join(".") + (refusal ? ":private-files" : "");
+    return { version, refusal, enabled: (await reader.resolve(keys.enabled, at)).value === true, address: (await reader.resolve(keys.address, at)).value,
       region: (await reader.resolve(keys.region, at)).value as string | undefined, credential: (await reader.resolve(keys.credential, at)).set,
       maxBytes: Number((await reader.resolve(keys.maxMiB, at)).value ?? 16) * 1024 * 1024 };
   }
   type Binding = Awaited<ReturnType<typeof settings>>;
   async function request(binding: Binding, context: ExecutionContext, path: string, current: () => Promise<boolean>, init: RequestInit = {}) {
+    if (binding.refusal) throw new WorkspaceError("forbidden", binding.refusal);
     const origin = ocrOrigin(binding.address);
     const target = { service: "knowledge.ocr", region: binding.region, destination: new URL(origin).hostname };
     for (const action of ["send", "process", "store"] as const) {
@@ -111,7 +115,7 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
       const current = async () => await indexing(resource.workspace, places) && await input.current();
       if (input.version !== binding.version || input.size <= 0 || input.size > binding.maxBytes || !await current()) return [];
       const readPdf = mediaType === "application/pdf" ? pdf() : undefined;
-      if (!readPdf && (!binding.enabled || !binding.address || !binding.credential || mediaType === "application/pdf")) return [];
+      if (!readPdf && (binding.refusal || !binding.enabled || !binding.address || !binding.credential || mediaType === "application/pdf")) return [];
       const bytes = await input.bytes();
       if (bytes.byteLength !== input.size || !await current()) return [];
       if (!readPdf && !isImage(bytes, mediaType)) return [];
@@ -121,7 +125,7 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
         catch { return []; } // An unreadable PDF keeps its filename; only parsed pages are eligible for recognition.
       }
       const passages = native?.passages ?? [];
-      if (!binding.enabled || !binding.address || !binding.credential || native && (native.redacted || !native.ocrPages.length)) return passages;
+      if (binding.refusal || !binding.enabled || !binding.address || !binding.credential || native && (native.redacted || !native.ocrPages.length)) return passages;
       try {
         const context: ExecutionContext = { workspace: resource.workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: ["read"],
           requestId: "knowledge.ocr:" + resource.id };

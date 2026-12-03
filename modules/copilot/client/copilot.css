@@ -115,6 +115,33 @@
 .cp-composer .ow-voice-words:empty { display: none; }
 .cp-composer .ow-voice-meter, .cp-composer .ow-voice-time { align-self: center; }
 .cp-composer .ow-voice-time { margin-inline-end: auto; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+
+.cp-source-trigger, .cp-selected-source { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; border: 1px solid var(--ow-color-outline-variant); border-radius: 16px; padding: 0 12px; background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); cursor: pointer; }
+.cp-source-trigger { align-self: center; }
+.cp-source-trigger:hover:not(:disabled), .cp-selected-source:hover:not(:disabled), .cp-source-option:hover { background: var(--ow-color-surface-tonal); }
+.cp-selected-sources { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 16px; }
+.cp-selected-source { max-width: 100%; border-color: transparent; color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
+.cp-selected-source svg { flex-shrink: 0; }
+.cp-selected-source span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-source-status { margin: 4px 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.cp-source-dialog { box-sizing: border-box; width: min(440px, calc(100vw - 32px)); max-height: min(560px, calc(100dvh - 32px)); display: flex; flex-direction: column; gap: 12px; }
+.cp-source-dialog header, .cp-source-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cp-source-dialog header h2, .cp-source-dialog p { margin: 0; }
+.cp-source-dialog footer { justify-content: flex-end; }
+.cp-source-dialog footer button:first-of-type:not(:only-child) { margin-inline-end: auto; }
+.cp-source-query { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
+.cp-source-query:focus-within { outline: 2px solid var(--ow-color-primary); }
+.cp-source-query input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: inherit; }
+.cp-source-options { display: grid; gap: 12px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.cp-source-options fieldset { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.cp-source-options legend { padding: 4px 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); }
+.cp-source-option { display: flex; align-items: center; gap: 12px; padding: 6px 8px; min-height: 32px; border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.cp-source-option input { flex-shrink: 0; accent-color: var(--ow-color-primary); }
+.cp-source-option small { display: block; color: var(--ow-color-on-surface-variant); }
+.cp-source-citations h3 { margin: 8px 0 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-source-citations ul { margin: 0; padding-inline-start: 20px; }
+.cp-source-citations a { color: var(--ow-color-primary); }
+
 .cp-doc-sources { flex: 0 0 auto; margin: 0 16px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-doc-sources summary { cursor: pointer; width: fit-content; padding: 4px 0; }
 .cp-doc-sources > div { max-height: 160px; overflow: auto; }

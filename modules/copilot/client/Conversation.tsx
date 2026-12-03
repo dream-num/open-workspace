@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useSession } from "@open-workspace/client-core/account";
+import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { requestPage } from "@open-workspace/core/request";
 import { UserText } from "@open-workspace/client-core/text";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -11,7 +11,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, S
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { type AgentNotice, COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { type AgentNotice, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, driveDocument, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro } from "./AgentIntro";
@@ -25,6 +25,9 @@ import { MeetingPreview } from "./MeetingPreview";
 import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { TimeNote } from "./TimeNote";
+import { SelectedSources, SourceCitations, SourcePicker } from "./TurnSources";
+import { saveSourceDraft, sourceKey, takeSourceDraft, useTurnSources } from "./turn-sources";
+import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
 
 /*
  * The conversation, as Gemini's side panel shows it (docs/ui/copilot.md): what Copilot sees of the open app, a greeting
@@ -196,6 +199,7 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
       <button type="button" className="cp-chip" onClick={() => setDraftResult(insertSurfaceDraft(turn.draftTarget!, run.answer) ? "used" : "full")}>{t("copilot.chat.insertReply")}</button>}
     {draftResult && <p role="status">{t(draftResult === "used" ? "copilot.chat.insertedReply" : "copilot.chat.replyTooLong")}</p>}
     <UsedSkills run={run}/>
+    <SourceCitations citations={run.sourceCitations}/>
     {!working && !dismissed && run.answer.trim() && <ReadAloud run={run} owner={store.voiceOwner}/>}
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
@@ -241,7 +245,10 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   return ["whatCanYouDo", "recentFiles", "newSheet"];
 }
 
-interface PrivateThread { store: typeof conversationStore; notices: AgentNotice[]; refresh(): Promise<void>; recorder: ReactNode }
+interface PrivateThread {
+  session: string; generation?: number; store: typeof conversationStore; notices: AgentNotice[]; refresh(): Promise<void>;
+  recorder(selection: RunSourceSelection[], sent: () => void): ReactNode;
+}
 
 export function Conversation({ wide = false, onAgent, setupStore, privateThread }: {
   wide?: boolean; onAgent?: () => void; setupStore?: typeof conversationStore; privateThread?: PrivateThread;
@@ -261,6 +268,22 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   const [draft, setDraft] = useState("");
   // Whether the draft holds words the person said and kept to review: sent after editing, it is still a spoken prompt.
   const [dictated, setDictated] = useState(false);
+  const identity = sessionScope(who);
+  const scope = privateThread && identity ? JSON.stringify([identity, privateThread.session, privateThread.generation ?? 0]) : undefined;
+  const turnSources = useTurnSources(scope);
+  const { setSelected } = turnSources;
+  const [picking, setPicking] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  useEffect(() => {
+    if (!scope) return;
+    const saved = takeSourceDraft(scope);
+    if (saved) { setDraft(saved.text); setDictated(saved.dictated); setSelected(saved.selected); setPicking(true); }
+  }, [scope, setSelected]);
+  const beforeAuthorize = () => {
+    if (!scope) throw new Error(t("copilot.source.saveFailed"));
+    try { saveSourceDraft({ scope, text: draft, dictated, selected: turnSources.selected }); }
+    catch { throw new Error(t("copilot.source.saveFailed")); }
+  };
   // A tidied transcript waiting to be sent or undone, and whether the model is still at it (VOI-013).
   const [proposal, setProposal] = useState<TidyProposal>();
   const [tidying, setTidying] = useState(false);
@@ -282,7 +305,17 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   // How often the composer itself sent: the voice input is made anew then, see below.
   const [sends, setSends] = useState(0);
   const deliver = (text: string, input: PromptInput, action?: SurfaceAction) => {
-    if (!text.trim() || blocked) return false;
+    if (!text.trim() || blocked || submitting) return false;
+    if (privateThread && !going && turnSources.selected.length) {
+      if (!turnSources.ready || action) return false;
+      setSubmitting(true);
+      void say(text, input, undefined, undefined, { sourceSelection: turnSources.selected }).then(accepted => {
+        if (accepted) {
+          setSelected([]); setDraft(""); setDictated(false); setPicking(false);
+        }
+      }).finally(() => { setSubmitting(false); requestAnimationFrame(() => field.current?.focus()); });
+      return true;
+    }
     // Sending settles a proposal: what stands in the composer goes, and the words as said are let go.
     settled.current += 1;
     setProposal(undefined);
@@ -292,7 +325,7 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     if (!action && !going && driveSelection) {
       void say(text, input, "referenceDocuments", active.generation);
     } else if (!action && !going && currentDoc && documents.length) {
-      void say(text, input, "referenceDocuments", active.generation, documents);
+      void say(text, input, "referenceDocuments", active.generation, { documents });
       setSources(undefined);
     } else {
       void say(text, input, action, action ? active.generation : undefined);
@@ -352,8 +385,10 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
         field.current?.focus();
       });
   };
-  // What @ offers: the person's skills that are used now (WA6).
-  const mention = useSkillMention(draft, field);
+  const mention = useSkillMention(draft, field, privateThread && !going && !picking ? {
+    options: turnSources.selected.length < CONTEXT_MAX_RESOURCES ? (turnSources.catalog?.entries ?? []).filter(option => !turnSources.chosen.has(sourceKey(option.selection))) : [],
+    add: turnSources.add,
+  } : undefined);
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While the microphone listens, Enter ends the listening and is the voice input's: it has taken the key already.
     if (event.defaultPrevented) return;
@@ -416,12 +451,17 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     {mailbox && !blocked && !going && <MailboxQuestion key={mailbox} mailbox={mailbox}/>}
     {currentDoc && !blocked && !going && <DocumentSources key={currentDoc} current={currentDoc} selected={documents}
       onChange={ids => setSources({ generation: active.generation, ids })}/>}
-    <SkillMenu mention={mention} onPick={write}/>
+    {!picking && <SkillMenu mention={mention} onPick={write}/>}
+    {privateThread && !going && <SelectedSources sources={turnSources} disabled={submitting}/>}
+    {privateThread && !going && turnSources.catalog && !turnSources.ready && <p role="status" className="cp-source-status">{t("copilot.source.reselect")}</p>}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
-      <textarea ref={field} rows={1} value={draft} disabled={blocked} aria-label={promptLabel}
+      <textarea ref={field} rows={1} value={draft} disabled={blocked || submitting} aria-label={promptLabel}
+        aria-autocomplete="list" aria-controls={mention.options.length ? mention.id : undefined}
+        aria-activedescendant={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
         placeholder={promptLabel} onChange={(event) => write(event.target.value)} onKeyDown={keys} onSelect={mention.follow}/>
-      {!blocked && (privateThread ? privateThread.recorder : <Suspense fallback={null}><VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})}>
+      {privateThread && !going && <SourcePicker sources={turnSources} open={picking} onOpen={setPicking} beforeAuthorize={beforeAuthorize} disabled={submitting}/>}
+      {!blocked && (privateThread ? !submitting && (going || turnSources.ready) && privateThread.recorder(going ? [] : turnSources.selected, () => setSelected(previous => previous.filter(item => !turnSources.chosen.has(sourceKey(item))))) : <Suspense fallback={null}><VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})}>
         {/* The person's choice of having each new answer read aloud, in the voice input's menu with their other voice choices. */}
         {reading.choice && <label className="cp-read-choice"><input type="checkbox" checked={reading.choice.readAloud} disabled={!reading.choice.may.readAloud}
           onChange={(event) => void chooseReading(event.target.checked)}/>{t("copilot.read.always")}
@@ -429,7 +469,7 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
       </VoiceInput></Suspense>)}
       {going && !draft.trim()
         ? <button type="button" className="cp-round cp-stop" aria-label={t("copilot.stop")} title={t("copilot.stop")} onClick={() => void stop()}><StopCircle size={24}/></button>
-        : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!draft.trim() || blocked}><Send size={22}/></button>}
+        : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!draft.trim() || blocked || submitting || (!going && !turnSources.ready)}><Send size={22}/></button>}
     </form>
     <p className="cp-notice">{t("copilot.notice")}</p>
   </div>;

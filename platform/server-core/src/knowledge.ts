@@ -1,14 +1,17 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeSearchInput, KnowledgeSearchPage, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeFollowThrough, KnowledgeSearchInput, KnowledgeSearchPage, KnowledgeSource, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
 export interface ExtractionPoint { kind: "Decision" | "ActionItem" | "Topic"; assignee?: { id: string; anchor?: PassageAnchor } }
+export type LinkedSourceAllowed = (module: string, place?: ResourceRef) => Promise<boolean>;
 
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
+  /** Resolve accepted work for the visible citations of one resource. The map is keyed by passage ID. */
+  followThrough?(context: ExecutionContext, resource: ResourceRef, citations: readonly NonNullable<KnowledgeSource["passage"]>[], allowed: LinkedSourceAllowed): Promise<ReadonlyMap<string, KnowledgeFollowThrough[]>>;
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
   read(resource: ResourceRef, previousCheckpoint?: string): Promise<(PassageSnapshot & {
     /** An opaque source-owned checkpoint, including the protection and placement of the resource. */

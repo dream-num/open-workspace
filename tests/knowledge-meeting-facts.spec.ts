@@ -6,6 +6,7 @@ import { startModelStub } from "./support/model-stub.mjs";
 import { weeklyReportActions } from "./support/weekly-report-actions.ts";
 
 test("an organizer enables meeting extraction and opens a cited decision at its original audio", async ({ page }) => {
+  test.setTimeout(120_000);
   const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,minutes,models,todos,calendar,knowledge,copilot", "embedded");
   const models = await startModelStub();
   const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
@@ -38,10 +39,15 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
     const { transcript } = await call("transcription.transcript.create", { recording });
     await expect.poll(async () => (await call("transcription.transcript.get", { transcript })).state).toBe("ready");
     const unreviewed = await call("transcription.transcript.get", { transcript });
-    await call("transcription.transcript.edit", { transcript, expectedRevision: unreviewed.revision, segmentId: "mic-1:2", confirmedUserId: principal.user.id });
+    const confirmed = await call("transcription.transcript.edit", { transcript, expectedRevision: unreviewed.revision, segmentId: "mic-1:2", confirmedUserId: principal.user.id });
+    await call("transcription.transcript.edit", { transcript, expectedRevision: confirmed.revision, segmentId: "mic-1:1", confirmedUserId: principal.user.id });
     const { summary } = await call("minutes.summary.generate", { transcript });
     await expect.poll(async () => (await call("minutes.summary.get", { summary })).state).toBe("ready");
     const { revision } = await call("minutes.summary.get", { summary });
+    await call("minutes.summary.propose", { summary, expectedRevision: revision });
+    const proposal = (await call("todos.item.list", { view: "pending" })).items.find((item: { source?: { anchor?: { id: string } } }) => item.source?.anchor?.id === "1");
+    expect(proposal).toBeTruthy();
+    await call("todos.item.confirm", { item: proposal.id, title: "Staffing forecast follow-up" });
     await script(model, { text: JSON.stringify({ observations: [{ point: 3, kind: "Decision", quote: decision, confidence: 0.93 }] }) });
     await page.goto(server.origin + "/#/admin/knowledge");
     const setting = page.getByRole("region", { name: "Extract decisions and actions from meeting minutes" });
@@ -54,6 +60,13 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
     await catalog.getByLabel("Search your accessible examples").fill("noon");
     await catalog.getByRole("button", { name: "Find examples" }).click();
     await catalog.getByRole("combobox", { name: "Example", exact: true }).selectOption({ label: decision });
+    const task = catalog.getByRole("link", { name: "Staffing forecast follow-up" });
+    await expect(task).toHaveAttribute("href", "#/calendar/tasks/item/" + proposal.id);
+    await expect(catalog.getByRole("link", { name: "Speech cited by both items" })).toHaveAttribute("href", "#/meet/minutes/" + summary + "/2/" + revision + "/1");
+    const tasksPage = await page.context().newPage();
+    await tasksPage.goto(server.origin + "/" + await task.getAttribute("href"));
+    await expect(tasksPage.getByText("Staffing forecast follow-up", { exact: true }).first()).toBeVisible();
+    await tasksPage.close();
     const cited = catalog.getByRole("link", { name: "Open cited minutes" });
     const href = "#/meet/minutes/" + summary + "/2/" + revision;
     await expect(cited).toHaveAttribute("href", href);

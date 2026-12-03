@@ -1,4 +1,4 @@
-import type { AgentDelegation, DelegatedAct, DelegationEnd, DelegationLists, DelegationPlace, DelegationPlaceType, DelegationRole, ListedRuling } from "@open-workspace/core/agent-delegation";
+import type { AgentDelegation, AppointmentBinding, DelegatedAct, DelegationEnd, DelegationLists, DelegationPlace, DelegationPlaceType, DelegationRole, ListedRuling } from "@open-workspace/core/agent-delegation";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
@@ -10,14 +10,21 @@ import { token } from "./module.ts";
  * and revokes it there. Meet makes one for a call and Chat one for a space, each after its own check of who may
  * appoint; the execution pipeline asks before an agent's call. None of them imports another.
  *
- * - A delegation covers only the run its place's module started for it: that module marks the run's context with
- *   `withDelegation`, and `rule` answers a delegation's lists only for a context that carries its mark. A mail run or
- *   a chat mention of the same agent carries none.
- * - `rule` answers only for a context that names an agent. For a capability a role is offered (`HOST_ACTS`) it always
- *   answers: "free" lets a call the rules would ask about run, "ask" asks, "never" refuses, and a call no delegation
- *   covers is refused as `unappointed`, with `forbidden`, by the pipeline: an agent does no act of a role without an
- *   appointment in force for that place and run (AGH-103, HAT-28). For any other capability it answers nothing, and
- *   the agent's ordinary rules decide. A rule that forbids was applied before it was asked, and stays (decision 0042).
+ * - A delegation covers only the run its place's module started for it. That module marks the run's context with
+ *   `withAppointment` and binds the run's id with `bind`. The mark lives in one process and under a symbol, so the
+ *   module that runs the agent, which builds each call's context anew, carries it onto that run's own calls with
+ *   `carryAppointment`, and onto no other run's. A run restored from storage has no mark: it is known by its binding,
+ *   and so is an asked act that runs after its approval, perhaps days later, by the binding of its request, which the
+ *   keeper makes when the request is made under the delegation. `rule` takes a binding only for the delegation's own
+ *   agent, and reads the delegation again as in force.
+ * - `rule` answers only for a context that names an agent, and only for a capability a role is offered (`HOST_ACTS`).
+ *   In an appointment's run it always answers: "free" lets a call the rules would ask about run, "ask" asks, "never"
+ *   refuses, and a call no delegation covers, because it ended or the call is for another place, is refused as
+ *   `unappointed`, with `forbidden`, by the pipeline (AGH-103, HAT-28). An act that is a role's alone, as speaking
+ *   into a call is, is refused so in any run. For every other call it answers nothing, and the agent's ordinary rules
+ *   decide as they did before there were appointments: a person's own agent still posts to Chat, changes a meeting
+ *   or records for its person where its rules let it (`roleActRuling`). A rule that forbids was applied before it
+ *   was asked, and stays (decision 0042).
  * - "Ask" goes to whom the role says: a host's to its appointer, a space agent's to any one manager of the space
  *   (AGH-171, AGH-227). An approved act is checked against the delegation again when it runs.
  * - A delegation ends by events, not by waiting to be read: the keeper ends those of a member who was suspended or
@@ -27,14 +34,25 @@ import { token } from "./module.ts";
  * - Nothing here is provided yet: the platform's and Identity's part is package AX1.
  */
 
-const delegated = Symbol("the delegation a run was started under");
-type Marked = ExecutionContext & { [delegated]?: string };
-/** The context of the run a place's module starts for a delegation. Only that module calls it, for a delegation it just read as in force. */
-export function withDelegation(context: ExecutionContext, delegation: Pick<AgentDelegation, "id">): ExecutionContext {
-  return Object.assign({ ...context }, { [delegated]: delegation.id });
+const appointed = Symbol("the appointment a run was started under");
+type Marked = ExecutionContext & { [appointed]?: string };
+/**
+ * The context of the run a place's module starts for a delegation. Only that module calls it, for a delegation it just
+ * read as in force. The names say appointment, since `context.delegation` is another thing: an app's grant.
+ */
+export function withAppointment(context: ExecutionContext, delegation: Pick<AgentDelegation, "id">): ExecutionContext {
+  return Object.assign({ ...context }, { [appointed]: delegation.id });
 }
 /** The delegation a context is marked with, or `undefined`: the mark is under a symbol, so no caller's input and no queue's copy carries it. */
-export const delegationMark = (context: ExecutionContext): string | undefined => (context as Marked)[delegated];
+export const appointmentMark = (context: ExecutionContext): string | undefined => (context as Marked)[appointed];
+/**
+ * A call's context with the mark of the run it belongs to: for the module that runs an agent and builds each call's
+ * context field by field. `run` is the context the run was started with; a run that has no mark gives none.
+ */
+export function carryAppointment(run: ExecutionContext, call: ExecutionContext): ExecutionContext {
+  const mark = appointmentMark(run);
+  return mark === undefined ? call : Object.assign({ ...call }, { [appointed]: mark });
+}
 
 /** What the module that owns a kind of place says about its places, for the delegations bound to them. */
 export interface DelegationPlaceRules {
@@ -67,7 +85,7 @@ export interface DelegationAnswer {
   ruling: ListedRuling;
   /** The delegation that says so; absent for `unappointed`. */
   delegation?: AgentDelegation;
-  /** `list`: the delegation's lists. `guard`: a guard that saw the input. `unappointed`: an act of a role, and no delegation covers the call. */
+  /** `list`: the delegation's lists. `guard`: a guard that saw the input. `unappointed`: an appointment's run or a role's own act, and no delegation covers the call. */
   because: "list" | "guard" | "unappointed";
   /** Who is asked, for `ask`: the appointer, or the managers of the place. */
   asks?: "appointer" | "managers";
@@ -89,12 +107,19 @@ export interface AgentDelegations {
   update(context: ExecutionContext, delegation: string, revision: number, change: Partial<DelegationLists> & { expiresAt?: number | null }): Promise<AgentDelegation>;
   /** Ends a delegation: its appointer, an administrator, whoever its place lets stop it, or the workspace itself with a reason. Ending twice ends once. */
   end(context: ExecutionContext, delegation: string, reason: DelegationEnd): Promise<AgentDelegation>;
+  /**
+   * Binds a run or a request to a delegation in force, so that its calls are known as the appointment's where the mark
+   * is gone: the place's module binds the run's id when it starts the run, and the keeper binds each request made
+   * under the delegation. A binding ends with its delegation.
+   */
+  bind(delegation: string, binding: AppointmentBinding): Promise<void>;
   /** Told of every end, whoever made it. Answers the function that stops listening. */
   onEnd(listener: (delegation: AgentDelegation) => void): () => void;
   /**
-   * What the delegations say about an agent's call, or `undefined` for a capability no role is offered. Asked by the
-   * pipeline for a context whose actor names an agent or is a service account, after the rules and before a request
-   * is made, and again when an approved act runs.
+   * What the delegations say about an agent's call, or `undefined` where they say nothing: a capability no role is
+   * offered, or one agents also call by their ordinary rules, in a run that is no appointment's. Asked by the pipeline
+   * for a context whose actor names an agent or is a service account, after the rules and before a request is made,
+   * and again when an approved act runs, where the request's binding stands for the mark.
    */
   rule(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">, input: Readonly<Record<string, unknown>>): Promise<DelegationAnswer | undefined>;
   /** The delegations in force of one agent, across places: what My agents lists (AGH-005, AGP-041). */
@@ -117,7 +142,8 @@ export interface HostAct extends DelegatedAct {
   placeOf: DelegatedPlaceOf;
   /**
    * Sees the call's input and answers what the lists cannot say: whose recording, whom to admit, whose message. Its
-   * answer holds within the act's `most` (`roleActRuling`). An act declared `guarded` asks until its guard is registered.
+   * answer holds within the act's `most` (`roleActRuling`). An act declared `guarded` is asked about at the least,
+   * whatever list it is on, until its guard is registered and answers.
    */
   guard?(input: Readonly<Record<string, unknown>>, context: ExecutionContext, delegation: AgentDelegation): Promise<ListedRuling | undefined>;
   /** One sentence for the agent's run on when the act is the role's to do. English; the model is told, not the page. */

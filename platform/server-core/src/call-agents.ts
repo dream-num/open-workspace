@@ -42,7 +42,7 @@ export interface CallAgents {
    * waits for no worker. Leaving twice leaves once.
    */
   leave(workspace: string, call: string, delegation: string): Promise<void>;
-  /** Holds the agent or lets it go on (AGH-175): held, its voice is cleared in the calling process and it says nothing until resumed. */
+  /** Holds the agent or lets it go on (AGH-175): held, its voice is cleared from the calling process (`voice.clear` with `hold`) and the service plays nothing of it until resumed. */
   hold(workspace: string, call: string, delegation: string, held: boolean): Promise<void>;
   /**
    * Turns an agent's hearing of the room on or off; everyone in the call is told (AGH-110, AGH-111). `notes` keeps
@@ -59,7 +59,10 @@ export interface CallAgents {
    * speak now, or another agent speaks (AGH-025).
    */
   say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; interrupt?: boolean }): Promise<Spoken>;
-  /** Drops what the agent is saying and has queued, at once, in the calling process: a hold, a stop, a newer utterance that interrupts. */
+  /**
+   * Drops what the agent is saying and has queued, at once, from the calling process, the holder or not: it asks the
+   * call voice service itself (`voice.clear`), so a hold or a stop made on an API machine waits for no worker.
+   */
   clear(workspace: string, call: string, delegation: string): Promise<{ utterance?: string; playedMs: number }>;
   /**
    * The final captions of a call after a position, oldest first, for a person admitted to it who has captions on:
@@ -116,7 +119,8 @@ export interface CallAgentSession extends SessionBase {
   readonly participant: ParticipantView;
   /**
    * The context the agent acts in: its person as the actor, with the agent on it, marked with the delegation
-   * (`withDelegation`), so that the delegation covers this run and no other of the agent's.
+   * (`withAppointment`), so that the delegation covers this run and no other of the agent's. The loop starts its run
+   * with it and carries the mark onto the run's calls (`carryAppointment`); RTC binds the run's id when told of it.
    */
   acting(): Promise<ExecutionContext>;
   /** Who is in the call now, with each participant's user: what tells the loop that a caption's participant is the appointer (AGH-013). */
@@ -129,6 +133,8 @@ export interface CallAgentSession extends SessionBase {
   voices(): AsyncIterable<{ participant: string; speaking: boolean; at: number }>;
   /** How the agent's utterances end, as RTC played or cut them (AGH-122). */
   spoken(): AsyncIterable<Spoken>;
+  /** Binds a run the loop started to the session's delegation, by the run's correlation id, for the calls that reach the pipeline without the mark. */
+  started(run: string): Promise<void>;
   /** Whether the agent is held now: it hears and notes, and neither speaks nor acts (AGH-175). */
   held(): boolean;
   state(state: AgentState, detail?: { utterance?: string; reason?: string }): void;

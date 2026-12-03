@@ -280,6 +280,8 @@ async function seeded() {
     facts: [{ id: "wrote", type: "authorOf", module: "files", origin: "module", from: { id: "ada", type: "Person", principal: "u-ada" }, to: { id: "budget", type: "Document", resource } }],
   });
   await knowledge.setContribution("default", "u-ada", "ada", "wrote", true, async () => {});
+  await knowledge.claimOcr("default", "invoice", "upload-v1", "recognition-worker", Date.now());
+  assert.equal(await knowledge.recordOcr("default", "invoice", "upload-v1", "recognition-worker", "/analyzeResults/one"), true);
   const searchStart = await knowledge.searchCheckpoint("default", "cluster");
   const [indexed] = await knowledge.searchChanges("default", searchStart, 1);
   assert.ok(indexed);
@@ -362,7 +364,7 @@ function expectedTables() {
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
     { table: "knowledge_expertise_exclusions", rows: 1 }, { table: "knowledge_search_checkpoints", rows: 1 },
-    { table: "knowledge_ontology_versions", rows: 2 },
+    { table: "knowledge_ontology_versions", rows: 2 }, { table: "knowledge_ocr_operations", rows: 1 },
     { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
@@ -457,6 +459,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual((await knowledge.search({ workspace: "default", words: ["budget"], place, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.deepEqual((await knowledge.search({ workspace: "default", words: [], vector: { model: "small", connection: "c1", values: [1, 0] }, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.deepEqual(await knowledge.hiddenContributions("default", ["wrote"]), ["wrote"]);
+  assert.equal((await knowledge.claimOcr("default", "invoice", "upload-v1", "resumed-worker", Date.now())).operation, "/analyzeResults/one");
   const checkpoint = await knowledge.searchCheckpoint("default", "cluster");
   assert.deepEqual(checkpoint, await sqliteKnowledge(source).searchCheckpoint("default", "cluster"));
   assert.ok(checkpoint.version > 0);

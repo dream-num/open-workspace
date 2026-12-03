@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { authorizationDetailType, type AuthorizationDetail, type GrantItem } from "@open-workspace/core/grant";
+import { knowledgePdf } from "../../../tests/support/knowledge-pdf.ts";
+import type { KnowledgePassage, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import { PASSAGE_SOURCES, PDF_PASSAGES, type PassageSources } from "@open-workspace/server-core/knowledge";
 import type { DocumentReviewSetting, DocumentWorktree, WorktreePreview } from "@open-workspace/core/office-review";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
-import type { ServerModule } from "@open-workspace/server-core/module";
+import type { ServerModule, Token } from "@open-workspace/server-core/module";
 import { installed } from "./server.ts";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
@@ -46,10 +51,10 @@ function scenario(kind: "sqlite" | "postgres", title: string, exercise: (context
 
 /** Hands the test the main documents' port, as the collaboration service gives it to the other modules. */
 function probe() {
-  const held: { main?: Collaboration } = {};
+  const held: { main?: Collaboration; passages?: PassageSources; pdf?: typeof PDF_PASSAGES extends Token<infer T> ? T : never } = {};
   const module: ServerModule = {
-    manifest: { id: "probe", version: "0.0.1", platform: 1, requires: [COLLABORATION] },
-    start(_context, services) { held.main = services.get(COLLABORATION); return {}; },
+    manifest: { id: "probe", version: "0.0.1", platform: 1, requires: [COLLABORATION], optional: [PASSAGE_SOURCES, PDF_PASSAGES] },
+    start(_context, services) { held.main = services.get(COLLABORATION); held.passages = services.find(PASSAGE_SOURCES); held.pdf = services.find(PDF_PASSAGES); return {}; },
   };
   return { module, held };
 }
@@ -146,6 +151,62 @@ const kinds: Record<string, { write(id: string, text: string): [string, object];
 };
 
 for (const kind of ["sqlite", "postgres"] as const) {
+  scenario(kind, "Office indexes only anchored SDK comment threads and invalidates edits and withdrawals", async (context, variables) => {
+    const { module, held } = probe();
+    const server = await accountsServer(context, variables, [...installed, module]);
+    const { ok } = callers(server), { raw } = await sdkRoutes(server, context);
+    const ada = await server.person("ada", "admin"), other = await server.person("bob", "member");
+    const file = (await ok("office.document.create", { kind: "sheet", name: "Comment source", rows: [["Reviewed"]] }, ada)).id;
+    const sheet = (await ok("office.range.list", { id: file }, ada)).sheets[0].id;
+    const origin: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, channel: "page", scopes: ["read", "write"], requestId: "native-comment" };
+    const caller = { workspace: "default", user: "ada", context: origin }, resource = { workspace: "default", id: file, type: "drive.file" };
+    const main = held.main!, provider = held.passages!.canonical!("sheet")!;
+    const opened = await main.open(caller, file);
+    const native = async (action: string, body: object) => {
+      const r = await raw("POST", "/universer-api/comment/unit/" + file + "/" + action, ada, { unitId: file, memberId: "editor-session", mention: [], ...body });
+      assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body;
+    };
+    const content = (text: string) => JSON.stringify({ dataStream: text });
+    const root = (await native("add", { content: content("Original forecast") })).comment;
+    await native("add", { content: content("Unanchored draft comment") });
+    const threadId = root.threadId, replyId = root.replies[0].replyId;
+    assert.equal((await provider.revisions("default", [file])).get(file), String(opened.revision));
+    await main.submit(caller, file, [{ id: "thread-comment.mutation.add-comment", params: { unitId: file, subUnitId: sheet, sync: true,
+      comment: { id: replyId, threadId, ref: "A1", personId: "ada", dT: "2026-01-01T12:00:00Z", unitId: file, subUnitId: sheet, text: { dataStream: "Original forecast" } } } }], opened.revision);
+    const current = async () => (await provider.revisions("default", [file])).get(file)!;
+    const before = await current();
+    const initial = (await provider.read(resource, before)).filter(p => p.field === "comment");
+    assert.deepEqual(initial.map(p => [p.text, p.anchor]), [["Original forecast", { kind: "comment", subUnitId: sheet, threadId, commentId: replyId }]]);
+    await native("edit", { threadId, replyId, content: content("NovemberTarget") });
+    const after = await current();
+    assert.notEqual(after, before);
+    await assert.rejects(provider.read(resource, before));
+    const end = Date.now() + 20_000;
+    let hit: KnowledgePassage | undefined;
+    while (!(hit = (await ok("knowledge.search", { query: "NovemberTarget", field: "comment" }, ada)).passages[0])) {
+      assert.ok(Date.now() < end, "Edited comment was not reindexed"); await new Promise(resolve => setTimeout(resolve, 90));
+    }
+    assert.notEqual((await server.capability("knowledge.passage.get", { id: hit.id }, other)).status, 200);
+    const reply = (await native("reply", { threadId, content: content("Reviewed in thread") })).reply;
+    assert.deepEqual((await provider.read(resource, await current())).filter(p => p.field === "comment").map(p => p.text).sort(), ["NovemberTarget", "Reviewed in thread"]);
+    await native("delete", { threadId, replyId: reply.replyId });
+    await native("delete", { threadId });
+    assert.equal((await provider.read(resource, await current())).filter(p => p.field === "comment").length, 0);
+    assert.notEqual((await server.capability("knowledge.passage.get", { id: hit.id }, ada)).status, 200);
+  });
+
+  scenario(kind, "PDF sources expose physical page text and image-only OCR candidates through the installed exchange", async (context, variables) => {
+    const { module, held } = probe();
+    await accountsServer(context, variables, [...installed, module]);
+    assert.ok(held.pdf);
+    const normal = await held.pdf.read(knowledgePdf());
+    assert.deepEqual(normal.passages.map(({ anchor, text }) => [anchor, text]), [[{ kind: "page", page: 1 }, "January report"], [{ kind: "page", page: 2 }, "February contract"]]);
+    assert.deepEqual([normal.pageCount, normal.ocrPages, normal.redacted], [3, [3], undefined]);
+    const redacted = await held.pdf.read(knowledgePdf(true));
+    assert.deepEqual(redacted.passages.map(({ text }) => text), ["January report"]);
+    assert.deepEqual([redacted.pageCount, redacted.ocrPages, redacted.redacted], [3, [], true]);
+  });
+
   scenario(kind, "Office delivers committed sheet regions and keeps draft revisions separate until merge", async (context, variables) => {
     const { module, held } = probe();
     const server = await accountsServer(context, variables, [...installed, module]);
@@ -153,6 +214,15 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const ada = await server.person("ada", "admin");
     const assistant = await server.app("Sheet assistant", ada);
     const file = (await ok("office.document.create", { kind: "sheet", name: "Updates", rows: [[5]] }, ada)).id as string;
+    const canonical = held.passages?.canonical?.("sheet");
+    assert.ok(canonical);
+    const resource = { workspace: "default", type: "drive.file", id: file };
+    const query = async (word: string) => ((await ok("knowledge.search", { query: word }, ada) as KnowledgeSearchPage).passages).filter(p => p.resource.id === file);
+    async function indexed(word: string): Promise<KnowledgePassage[]> {
+      const deadline = Date.now() + 20_000;
+      for (;;) { const results = await query(word); if (results.length) return results;
+        assert.ok(Date.now() < deadline, "Did not index native text: " + word); await new Promise(resolve => setTimeout(resolve, 80)); }
+    }
     const listed = await ok("office.range.list", { id: file }, ada);
     const sheet = listed.sheets[0].id as string;
     const owner: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" },
@@ -188,12 +258,32 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const sparse = await main.submit(caller, file, cells, unchanged, { submissionId: "sparse" });
     assert.equal(await main.submit(caller, file, cells, unchanged, { submissionId: "sparse" }), sparse);
     assert.deepEqual((await delivered(changed, sparse)).data.ranges, [rect(1, 1), rect(3, 2)]);
+    const delta = await canonical.changes!(resource, String(unchanged), String(sparse));
+    assert.deepEqual(delta?.passages.map(p => p.text), ["12", "25"]);
+    assert.equal(delta?.keys.length, 4);
+    assert.equal(await canonical.changes!(resource, String(sparse), String(sparse + 2)), undefined);
+    const [one] = await indexed("25");
+    assert.deepEqual(one.anchor, { kind: "cell", sheetId: sheet, row: 3, column: 2 });
 
     await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
     await ok("office.review.update", { id: file, expectedVersion: 0, enabled: true }, ada);
     assert.equal((await tool("office.sheet.write", { id: file, cell: "C7", rows: [["Draft value"]] }, assistant.headers)).refused, false);
     const [draft] = await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[];
     const branch = await delivered(updated);
+    const draftHit = await tool("office.worktree.search", { id: file, worktree: draft.id, query: "Draft value" }, assistant.headers);
+    assert.equal(draftHit.refused, false, JSON.stringify(draftHit));
+    assert.deepEqual(draftHit.output.passages.map((p: { text: string }) => p.text), ["Draft value"]);
+    const { port } = await sdkRoutes(server, context);
+    const cliDirectory = join(variables.WORKSPACE_DATA, "test-terminal"), cliServer = "http://127.0.0.1:" + port;
+    await mkdir(join(cliDirectory, "open-workspace"), { recursive: true });
+    await writeFile(join(cliDirectory, "open-workspace", "cli.json"), JSON.stringify({ server: cliServer, clientId: assistant.client,
+      accessToken: assistant.tokens.access_token, refreshToken: assistant.tokens.refresh_token, expiresAt: Date.now() + 60_000, scope: "read write" }), { mode: 0o600 });
+    const terminal = await promisify(execFile)(process.execPath, ["--no-warnings", "--experimental-strip-types", "apps/cli/src/main.ts", "call",
+      "office.worktree.search", JSON.stringify({ id: file, worktree: draft.id, query: "Draft value" })], { env: { ...process.env, XDG_CONFIG_HOME: cliDirectory, WORKSPACE_SERVER: cliServer } });
+    assert.deepEqual(JSON.parse(terminal.stdout).passages, draftHit.output.passages);
+    assert.equal((await tool("office.worktree.search", { id: file, worktree: draft.id, query: "Draft value" }, (await server.app("Another agent", ada)).headers)).refused, true);
+    assert.deepEqual(await query("Draft value"), []);
+    assert.equal((await canonical.revisions("default", [file])).get(file), String(sparse));
     assert.deepEqual(branch.data, { id: draft.id, file, revision: branch.data.revision });
     assert.equal((await events(edited)).filter((e) => e.data.revision > sparse).length, 0);
     await ok("office.sheet.reshape", { id: file, change: "insert_rows", at: 1, count: 1 }, ada);
@@ -202,6 +292,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const merged = (await main.open(caller, file)).revision;
     assert.deepEqual((await delivered(changed, merged)).data.ranges, [rect(7, 2)]);
     assert.deepEqual((await delivered(edited, merged)).data.ranges, [rect(7, 2)]);
+    await delivered("office.document.committed", merged);
+    assert.deepEqual((await indexed("Draft value")).map(p => p.anchor), [{ kind: "cell", sheetId: sheet, row: 7, column: 2 }]);
+    assert.equal(await canonical.changes!(resource, String(sparse), String(merged)), undefined);
+    assert.notEqual((await server.capability("knowledge.passage.get", { id: one.id }, await server.person("other", "member"))).status, 200);
 
     const chartAt = await main.submit(caller, file, [{ id: "sheet.mutation.insert-chart", params:
       { unitId: file, subUnitId: sheet, chartId: "line", chartType: 2, range: rect(0, 0) } }], merged);

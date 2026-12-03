@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+import { routes } from "@open-workspace/core/api";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer } from "./testing.ts";
+import { knowledgePdf } from "../../../tests/support/knowledge-pdf.ts";
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configured OCR service recognizes an upload only within its current indexing and access rules", async t => {
+  let address = "", submitted = 0, polls = 0, online = true;
+  const postedPages: (string | null)[] = [];
+  const endpoint = createServer(async (req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.headers["ocp-apim-subscription-key"] !== "local-fixture") { res.writeHead(403).end("{}"); return; }
+    if (!online) { res.writeHead(503).end("{}"); return; }
+    if (req.method === "POST") {
+      for await (const _part of req) { /* Consume the uploaded test image. */ }
+      submitted++;
+      postedPages.push(new URL(req.url!, address).searchParams.get("pages"));
+      res.writeHead(202, { "operation-location": address + "/documentintelligence/documentModels/prebuilt-read/analyzeResults/image-" + submitted, "retry-after": "0" }).end();
+    } else if (req.url?.includes("analyzeResults")) {
+      polls++;
+      const submittedId = Number(req.url.match(/image-(\d+)/)?.[1]);
+      const pages = postedPages[submittedId - 1] === "3" ? [
+        { pageNumber: 3, lines: [{ content: "Amberite scan detail" }] },
+        { pageNumber: 2, lines: [{ content: "Unrequested page data" }] },
+      ] : [{ pageNumber: 1, lines: [{ content: "Jasperite invoice" }] }];
+      res.end(JSON.stringify({ status: "succeeded", analyzeResult: { pages } }));
+    } else res.end(JSON.stringify({ modelId: "prebuilt-read" }));
+  });
+  await new Promise<void>(resolve => endpoint.listen(0, "127.0.0.1", resolve));
+  address = "http://127.0.0.1:" + (endpoint.address() as AddressInfo).port;
+  t.after(() => new Promise<void>(done => endpoint.close(() => done())));
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,knowledge", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
+  const owner = await site.person("ada", "owner"), bob = await site.person("bob", "member"), admin = await site.person("carol", "admin");
+  await site.database.accounts.addAdministrator("ada@example.com", Date.now()); await site.database.accounts.claimAdministrator("ada@example.com", "ada");
+  const ok = async (id: string, input: object = {}, reader = owner) => {
+    const res = await site.capability(id, input, reader);
+    assert.equal(res.status, 200, id + " " + JSON.stringify(res.body)); return res.body;
+  };
+  const configure = (key: string, value: unknown, expectedVersion = 0) => ok("admin.setting.change", { key: "knowledge." + key, value, expectedVersion });
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "not_configured" });
+  assert.equal((await site.capability("knowledge.ocr.test", {}, bob)).status, 403);
+  assert.equal((await site.capability("admin.setting.change", { key: "knowledge.ocrUrl", value: address, expectedVersion: 0 }, admin)).status, 403);
+  await configure("ocrUrl", address);
+  await configure("ocrCredential", "local-fixture");
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "ready" });
+  assert.equal(submitted, 0);
+  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC7cAAAAASUVORK5CYII=", "base64");
+  const row = await site.call("POST", routes.files, { name: "Invoice scan", kind: "upload", parentId: null, size: bytes.length, mediaType: "image/png" }, owner);
+  assert.equal(row.status, 201); const id = row.body.id;
+  assert.equal((await site.call("PUT", routes.fileBytes(id), bytes, { ...owner, "content-type": "application/octet-stream" })).status, 200);
+  const search = async (query: string, reader = owner) => (await ok("knowledge.search", { query, type: "drive.file", ranking: "keyword" }, reader)).passages;
+  await t.waitFor(async () => assert.ok((await search("scan")).length), { timeout: 15000 });
+  assert.deepEqual(await search("Jasperite"), []);
+  assert.equal(submitted, 0);
+  await configure("ocrEnabled", true);
+  await t.waitFor(async () => assert.ok((await search("Jasperite")).length), { timeout: 20000 });
+  const [hit] = await search("Jasperite");
+  assert.deepEqual(hit.anchor, { kind: "page", page: 1 }); assert.equal(hit.resource.id, id); assert.equal(submitted, 1); assert.ok(polls >= 1);
+  assert.deepEqual(await search("Jasperite", bob), []);
+  await ok("drive.access.grant", { id, subject: { kind: "user", id: "bob" }, role: "viewer" });
+  const tool = (await site.mcp("tools/call", { name: "knowledge_search", arguments: { query: "Jasperite", type: "drive.file" } }, bob)).body.result;
+  assert.deepEqual(JSON.parse(tool.content[0].text).passages.map((p: { id: string }) => p.id), [hit.id]);
+  await ok("drive.access.revoke", { id, subject: { kind: "user", id: "bob" } });
+  assert.equal((await site.capability("knowledge.passage.get", { id: hit.id }, bob)).status, 404);
+  await configure("ocrEnabled", false, 1);
+  assert.deepEqual(await search("Jasperite"), []);
+  assert.equal((await site.capability("knowledge.passage.get", { id: hit.id }, owner)).status, 404);
+  assert.equal(submitted, 1);
+  online = false;
+  await configure("ocrEnabled", true, 2);
+  await t.waitFor(async () => assert.ok((await search("scan")).some((p: { resource: { id: string } }) => p.resource.id === id)), { timeout: 15000 });
+  assert.deepEqual(await search("Jasperite"), []);
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "unavailable" });
+  await ok("authorization.protection.set", { resource: { type: "drive.file", id } });
+  await configure("ocrEnabled", false, 3);
+  online = true;
+  await configure("ocrEnabled", true, 4);
+  await t.waitFor(async () => assert.ok((await search("scan")).some((p: { revision: string }) => p.revision.endsWith(":protected"))), { timeout: 15000 });
+  assert.deepEqual(await search("Jasperite"), []);
+  assert.equal(submitted, 1);
+  async function uploadPdf(name: string, redacted: boolean) {
+    const pdf = Buffer.from(knowledgePdf(redacted));
+    const created = await site.call("POST", routes.files, { name, kind: "upload", parentId: null, size: pdf.length, mediaType: "application/pdf" }, owner);
+    assert.equal(created.status, 201);
+    assert.equal((await site.call("PUT", routes.fileBytes(created.body.id), pdf, { ...owner, "content-type": "application/octet-stream" })).status, 200);
+    return created.body.id;
+  }
+  const plain = await uploadPdf("Three-page source.pdf", false);
+  await t.waitFor(async () => assert.ok((await search("Amberite")).length), { timeout: 25000 });
+  const [pdfPage] = await search("February"), [scan] = await search("Amberite");
+  assert.deepEqual([pdfPage.resource.id, pdfPage.anchor, scan.resource.id, scan.anchor], [plain, { kind: "page", page: 2 }, plain, { kind: "page", page: 3 }]);
+  assert.deepEqual(await search("Unrequested"), []);
+  assert.deepEqual(postedPages, [null, "3"]);
+  const masked = await uploadPdf("Redacted source.pdf", true);
+  await t.waitFor(async () => assert.ok((await search("January")).some((p: { resource: { id: string } }) => p.resource.id === masked)), { timeout: 15000 });
+  assert.deepEqual((await search("February")).map((p: { resource: { id: string } }) => p.resource.id), [plain]);
+  assert.deepEqual(postedPages, [null, "3"]);
+  await configure("ocrEnabled", false, 5);
+  await t.waitFor(async () => assert.ok((await search("February")).length), { timeout: 15000 });
+  assert.deepEqual(await search("Amberite"), []);
+});

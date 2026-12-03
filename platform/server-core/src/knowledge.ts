@@ -13,7 +13,11 @@ export interface IndexedSource extends PassageSource {
   /** Resolve accepted work for the visible citations of one resource. The map is keyed by passage ID. */
   followThrough?(context: ExecutionContext, resource: ResourceRef, citations: readonly NonNullable<KnowledgeSource["passage"]>[], allowed: LinkedSourceAllowed): Promise<ReadonlyMap<string, KnowledgeFollowThrough[]>>;
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
-  read(resource: ResourceRef): Promise<(PassageSnapshot & {
+  read(resource: ResourceRef, previousCheckpoint?: string): Promise<(PassageSnapshot & {
+    /** An opaque source-owned checkpoint, including the protection and placement of the resource. */
+    checkpoint?: string;
+    /** When a checkpoint was supplied, only these source keys changed or disappeared. Absence means a full snapshot. */
+    changedKeys?: readonly string[];
     /** Speech quoted by a passage and attributed by a person in the source transcript. */
     confirmedSpeech?: { passageKey: string; segmentId: string; speaker: string; text: string; anchor: PassageAnchor }[];
     extraction?: {
@@ -45,15 +49,39 @@ export interface NativeKnowledgeSource {
   get(context: ExecutionContext, resource: ResourceRef, key: string): Promise<NativeKnowledgeHit | undefined>;
 }
 
+/** A product whose committed content may advance before its Drive snapshot arrives. Drafts never enter this reader. */
+export interface CanonicalPassages {
+  /** A content-free event naming the committed file in data.id. */
+  events: readonly string[];
+  revisions(workspace: string, ids: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  /** Read exactly the requested provider revision. A change under the read fails the attempt. */
+  read(resource: ResourceRef, revision: string): Promise<SourcePassage[]>;
+  /** A complete, contiguous main-document change. An unknown mutation, missing revision or import requires a full read. */
+  changes?(resource: ResourceRef, fromExclusive: string, toInclusive: string): Promise<{ keys: string[]; passages: SourcePassage[] } | undefined>;
+}
+
 export type PassageProjection = (kind: string, snapshot: unknown) => SourcePassage[];
 export interface PassageSources {
   register(type: string, source: IndexedSource): void;
   registerQuery(type: string, source: NativeKnowledgeSource): void;
-  registerProjection(kinds: readonly string[], project: PassageProjection): void;
+  registerProjection(kinds: readonly string[], project: PassageProjection, canonical?: CanonicalPassages): void;
+  canonical?(kind: string): CanonicalPassages | undefined;
+  projectionEvents?(): readonly string[];
   project(kind: string, snapshot: unknown): SourcePassage[];
 }
 
+/** Selectable page text extracted locally by the installed PDF exchange provider. */
+export const PDF_PASSAGES = token<{ read(bytes: Uint8Array): Promise<{ passages: SourcePassage[]; pageCount: number; ocrPages: number[]; redacted?: boolean }> }>("knowledge.pdf-passages", "read selectable passages from PDF bytes", "on-use");
+
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
+
+/** Drive supplies bytes only after rechecking the committed revision and its protection. */
+export interface UploadPassages {
+  version(workspace: string): Promise<string>;
+  read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; size: number; version: string; revision: string;
+    bytes(): Promise<Uint8Array>; current(): Promise<boolean> }): Promise<SourcePassage[]>;
+}
+export const UPLOAD_PASSAGES = token<UploadPassages>("knowledge.upload-passages", "text of eligible unprotected uploads", "on-use");
 
 /** Visible file cards limit the search. The current audience must also be able to read each selected file. */
 export interface SharedFileAccess {

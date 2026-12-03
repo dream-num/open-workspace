@@ -1,55 +1,125 @@
 import type { SourcePassage } from "@open-workspace/core/knowledge";
-import type { IDocumentData, IWorkbookData } from "@univerjs/core";
+import { BaseFieldType, type IBaseSnapshot, type IDocumentData, type IWorkbookData } from "@univerjs/core";
+import { getBoardConnectorLabelText, type IBoardData, type IBoardPageElement } from "@univerjs-pro/boards";
+import { indexPdf } from "./knowledge-pdf.ts";
+import type { IPdfUnitData } from "@univerjs-pro/pdfs";
 import type { ISlideData } from "@univerjs-pro/slides";
 import { slideElementText } from "./slide-text.ts";
+import { indexWorkbook } from "./knowledge-sheet.ts";
+import { commentLocations } from "./knowledge-comments.ts";
 
-function language(tag: unknown) {
+export type AddPassage = (anchor: SourcePassage["anchor"], text: string | undefined, field?: SourcePassage["field"], key?: string) => void;
+
+export function sourceLanguage(tag: unknown) {
   if (typeof tag !== "string" || !tag) return "und";
-  // Univer stores locales such as zhCN and jaJP. Keep an ordinary BCP 47 tag when a source already has one.
   try { return Intl.getCanonicalLocales(tag.replace(/^([a-z]{2,3})([A-Z]{2})$/, "$1-$2"))[0] ?? "und"; }
   catch { return "und"; }
 }
 const plain = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f]/gu, " ").trim();
 
-export function officePassages(kind: string, snapshot: unknown): SourcePassage[] {
+export function addPassage(passages: SourcePassage[], language: string): AddPassage {
+  return (anchor, input, field, key) => {
+    const text = typeof input === "string" ? plain(input) : "";
+    if (!text) return;
+    passages.push({ key: key ?? JSON.stringify(field ? [anchor, field] : anchor), anchor, language, text, ...(field && { field }) });
+  };
+}
+
+function boardText(element: IBoardPageElement) {
+  switch (element.type) {
+    case "text": return element.textData?.body?.dataStream ?? element.text;
+    case "placeholder": return element.text;
+    case "shape": {
+      const text = element.shapeData?.shapeText;
+      return text && "dataModel" in text ? text.dataModel?.doc?.body?.dataStream ?? text.text : text?.text;
+    }
+    case "container": return element.containerData?.titleVisible !== false ? element.containerData?.title : undefined;
+    case "connector": return element.connectorData?.labels?.map(getBoardConnectorLabelText).join("\n");
+    default: return undefined;
+  }
+}
+
+function indexBase(base: IBaseSnapshot, add: AddPassage) {
+  for (const tableId of base.tableOrder ?? []) {
+    const table = base.tables?.[tableId];
+    if (!table) continue;
+    for (const [recordId, record] of Object.entries(table.records ?? {})) {
+      const parts: string[] = [];
+      for (const fieldId of table.fieldOrder ?? []) {
+        const field = table.fields?.[fieldId];
+        if (!field || field.system || field.type === BaseFieldType.Attachment) continue;
+        const row = table.rowIndex?.[recordId], col = table.colIndex?.[fieldId];
+        const cell = row !== undefined && col !== undefined ? table.cellData?.[row]?.[col] : undefined;
+        const value = cell?.p?.body?.dataStream ?? cell?.v ?? record.values?.[fieldId];
+        if (value == null) continue;
+        let visible: string | undefined;
+        if (field.type === BaseFieldType.SingleSelect || field.type === BaseFieldType.MultiSelect) {
+          const options = Array.isArray(field.config?.options) ? field.config.options : [];
+          const ids = Array.isArray(value) ? value : table.resources?.multiValueSets?.[String(value)] ?? [value];
+          visible = ids.map(id => options.find(option => typeof option === "string" ? option === id : option?.id === id))
+            .map(option => typeof option === "string" ? option : option?.name).filter(Boolean).join(", ");
+        } else if (typeof value === "object") {
+          if ("text" in value && typeof value.text === "string") visible = value.text;
+        } else if ([BaseFieldType.Text, BaseFieldType.Number, BaseFieldType.Currency, BaseFieldType.Progress, BaseFieldType.Rating,
+          BaseFieldType.Checkbox, BaseFieldType.Date, BaseFieldType.Email, BaseFieldType.Phone, BaseFieldType.Formula, BaseFieldType.Link].includes(field.type)) {
+          visible = String(value);
+        }
+        if (visible?.trim()) parts.push(field.name + ": " + visible);
+      }
+      add({ kind: "baseRecord", tableId, recordId }, parts.join("\n"), "record");
+    }
+  }
+}
+
+export function officePassages(kind: string, snapshot: unknown, includeSnapshotComments = true): SourcePassage[] {
   const passages: SourcePassage[] = [];
   if (!snapshot || typeof snapshot !== "object") return passages;
-  const locale = language((snapshot as { locale?: string }).locale);
-  const add = (anchor: SourcePassage["anchor"], text: string | undefined) => {
-    if (text && plain(text)) passages.push({ key: JSON.stringify(anchor), anchor, language: locale, text: plain(text) });
-  };
+  const add = addPassage(passages, sourceLanguage((snapshot as { locale?: string }).locale));
   if (kind === "doc" || kind === "smartdoc") {
     const doc = snapshot as IDocumentData;
     const collect = (body: IDocumentData["body"], segmentId?: string) => {
-      if (!body?.dataStream) return;
+      if (typeof body?.dataStream !== "string") return;
       for (const match of body.dataStream.matchAll(/[^\r\n]+/gu)) {
         add({ kind: "paragraph", start: match.index, ...(segmentId ? { segmentId } : {}) }, match[0]);
       }
     };
     collect(doc.body);
-    for (const [segmentId, segment] of [...Object.entries(doc.headers ?? {}), ...Object.entries(doc.footers ?? {})]) collect(segment.body, segmentId);
+    for (const [segmentId, segment] of [...Object.entries(doc.headers ?? {}), ...Object.entries(doc.footers ?? {})]) collect(segment?.body, segmentId);
   } else if (kind === "sheet") {
-    const book = snapshot as IWorkbookData;
-    for (const sheetId of book.sheetOrder ?? []) {
-      const sheet = book.sheets?.[sheetId];
-      for (const [row, cells] of Object.entries(sheet?.cellData ?? {})) {
-        for (const column of Object.keys(cells ?? {})) {
-          const cell = sheet?.cellData?.[Number(row)]?.[Number(column)];
-          const text = cell?.p?.body?.dataStream ?? (cell?.v === undefined || cell.v === null ? undefined : String(cell.v));
-          add({ kind: "cell", sheetId, row: Number(row), column: Number(column) }, text);
-        }
-      }
-    }
+    indexWorkbook(snapshot as IWorkbookData, add);
   } else if (kind === "slide") {
     const deck = snapshot as ISlideData;
     for (const slideId of deck.slideOrder ?? []) {
       const slide = deck.slides?.[slideId];
-      if (!slide) continue;
+      if (!slide || slide.visible === false) continue;
       for (const elementId of slide.elementOrder ?? []) {
-        const element = slide.elements[elementId];
-        if (element) add({ kind: "slide", slideId, elementId }, slideElementText(element));
+        const element = slide.elements?.[elementId];
+        if (element && element.visible !== false) add({ kind: "slide", slideId, elementId }, slideElementText(element));
       }
       add({ kind: "slide", slideId }, slide.speakerNotes);
+    }
+  } else if (kind === "pdf") {
+    indexPdf(snapshot as IPdfUnitData, add);
+  } else if (kind === "base") {
+    indexBase(snapshot as IBaseSnapshot, add);
+  } else if (kind === "board") {
+    const board = snapshot as IBoardData;
+    for (const pageId of board.pageOrder ?? board.slideOrder ?? []) {
+      const page = board.pages?.[pageId] ?? board.slides?.[pageId];
+      if (!page || page.visible === false) continue;
+      for (const elementId of page.elementOrder ?? []) {
+        const element = page.elements?.[elementId];
+        if (element && element.visible !== false) add({ kind: "boardElement", pageId, elementId }, boardText(element));
+      }
+    }
+  }
+  if (includeSnapshotComments) {
+    for (const { subUnitId, thread } of commentLocations(kind, snapshot)) {
+      for (const comment of [thread, ...thread.children ?? []]) {
+        if (comment.threadId === thread.threadId && comment.id) {
+          add({ kind: "comment", subUnitId, threadId: thread.threadId, commentId: comment.id }, comment.text?.dataStream, "comment");
+        }
+      }
     }
   }
   return passages;

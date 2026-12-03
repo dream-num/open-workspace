@@ -16,7 +16,7 @@ import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/ico
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
 import { SetupList } from "./setup-list";
 import OntologyMappings from "./ontology-mappings";
-import { ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
+import { knowledgeOcrSettings, ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
 import Indexing from "./indexing";
 import Ontology from "./ontology";
 import SearchBackend from "./search-backend";
@@ -312,9 +312,10 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules, contributedPages]);
   const words = query.trim().toLowerCase();
   const minuteFallbacks = new Set(settings?.flatMap(setting => setting.repeatInterval ? [setting.repeatInterval.fallbackMinutes] : []));
-  const searchSettings = Object.values(searchBackendSettings);
+  const searchSettings = [...Object.values(searchBackendSettings), ...Object.values(knowledgeOcrSettings)];
+  const organizationSearchSettings = [searchBackendSettings.enabled, knowledgeOcrSettings.enabled, knowledgeOcrSettings.maxMiB];
   const searchVersion = settings?.filter(setting => searchSettings.includes(setting.key)).map(setting => setting.own?.version).join(",");
-  const listed = (settings ?? []).filter(setting => deployment || setting.key === searchBackendSettings.enabled || !searchSettings.includes(setting.key)).filter((setting) => words
+  const listed = (settings ?? []).filter(setting => deployment || organizationSearchSettings.includes(setting.key) || !searchSettings.includes(setting.key)).filter((setting) => words
     ? `${label(setting)} ${description(setting)} ${setting.key}`.toLowerCase().includes(words)
     : setting.module === module && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.

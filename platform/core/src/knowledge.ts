@@ -14,7 +14,7 @@ export type PassageAnchor =
   | { kind: "chart"; sheetId: string; chartId: string }
   | { kind: "comment"; subUnitId: string; threadId: string; commentId: string }
   | { kind: "baseRecord"; tableId: string; recordId: string }
-  | { kind: "boardElement"; elementId: string }
+  | { kind: "boardElement"; pageId?: string; elementId: string }
   | { kind: "page"; page: number }
   | { kind: "source"; href: string }
   | { kind: "slide"; slideId: string; elementId?: string }
@@ -84,7 +84,12 @@ export interface KnowledgeSearchInput extends KnowledgeFilters {
   limit?: number;
 }
 
-export interface KnowledgeSearchPage { passages: KnowledgePassage[]; nextCursor?: string }
+export interface KnowledgeSearchPage {
+  passages: KnowledgePassage[];
+  nextCursor?: string;
+  /** A transiently unavailable installed product can be retried. Private or unconfigured sources are never listed. */
+  unavailableModules?: string[];
+}
 export interface PassageGetInput { id: string }
 
 const nonempty = { type: "string", minLength: 1 } as const;
@@ -103,7 +108,7 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "chart" }, sheetId: nonempty, chartId: nonempty }),
   object({ kind: { const: "comment" }, subUnitId: nonempty, threadId: nonempty, commentId: nonempty }),
   object({ kind: { const: "baseRecord" }, tableId: nonempty, recordId: nonempty }),
-  object({ kind: { const: "boardElement" }, elementId: nonempty }),
+  object({ kind: { const: "boardElement" }, pageId: nonempty, elementId: nonempty }, ["kind", "elementId"]),
   object({ kind: { const: "page" }, page: { type: "integer", minimum: 1 } }),
   object({ kind: { const: "source" }, href: { type: "string", pattern: "^#/[a-zA-Z0-9]" } }),
   object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),
@@ -129,6 +134,11 @@ const filters = {
 const answerEvidence = { type: "array", minItems: 1, maxItems: 20, items: object({ id: nonempty, revision: nonempty }) } as const;
 
 export const knowledgeCapabilities = {
+  sources: {
+    ...query, id: "knowledge.source.list", openWorld: false, acts: [{ act: "read", resource: "knowledge.source" }],
+    description: "List the installed source types enabled for search in the caller's workspace. Exposes no resources, content, counts or credentials.",
+    input: object({}), output: object({ sources: { type: "array", items: object({ module: nonempty, type: nonempty }) } }),
+  },
   search: {
     ...query, id: "knowledge.search", openWorld: true,
     acts: [
@@ -138,7 +148,8 @@ export const knowledgeCapabilities = {
     description: "Searches the caller’s organization for currently readable passages and returns their source revisions and locations. An allowed embedding model can contribute to ranking.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, ...filters,
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: nonempty }, ["query"]),
-    output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty }, ["passages"]),
+    output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty,
+      unavailableModules: { type: "array", items: nonempty } }, ["passages"]),
   },
   get: {
     ...query, id: "knowledge.passage.get", openWorld: false,
@@ -418,6 +429,13 @@ export const knowledgeExpertiseCapabilities = {
     input: object({ relation: nonempty, hidden: { type: "boolean" } }), output: object({ hidden: { type: "boolean" } }) },
 } satisfies Record<string, CapabilityDefinition>;
 
+export const knowledgeOcrSettings = { enabled: "knowledge.ocrEnabled", address: "knowledge.ocrUrl", region: "knowledge.ocrRegion",
+  credential: "knowledge.ocrCredential", maxMiB: "knowledge.uploadTextMaxMiB" };
+export const knowledgeOcrTest = { ...query, id: "knowledge.ocr.test", kind: "query", openWorld: true, administrative: true,
+  channels: ["http", "cli"], leftOut: administrationLeftOut, acts: [{ act: "read", resource: "knowledge.source", reaches: ["outside"] }],
+  description: "Test the deployment-configured Document Intelligence Read model for this organization without sending a workspace file.",
+  input: object({}), output: object({ state: { enum: ["ready", "not_configured", "unavailable"] } }),
+} satisfies CapabilityDefinition;
 export const searchBackendSettings = { enabled: "knowledge.openSearchEnabled", address: "knowledge.openSearchUrl", region: "knowledge.openSearchRegion",
   user: "knowledge.openSearchUser", password: "knowledge.openSearchCredential" };
 export interface KnowledgeSearchBackend { enabled: boolean; configured: boolean; current: boolean }

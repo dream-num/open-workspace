@@ -115,8 +115,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
   const told = (await mcp("tools/call", { name: "knowledge_answer", arguments: { question: "Bluewhale pricing?" } }, agent)).body.result;
   assert.notEqual(told.isError, true, JSON.stringify(told));
   assert.deepEqual(JSON.parse(told.content[0].text), { found: true, answer: "40 euros per seat.", sources: bobs.sources });
+  const pinned = bobs.sources.map(({ id, revision }) => ({ id, revision }));
+  await stub.says({ found: true, answer: "40 euros.", used: [1] });
+  const followup: KnowledgeAnswer = await call("knowledge.answer", { question: "What does it cost?", evidence: pinned }, bob);
+  assert.deepEqual(followup.sources, bobs.sources);
+  assert.equal((await capability("knowledge.answer", { question: "What does it cost?", evidence: [{ ...pinned[0], revision: "old" }] }, bob)).status, 412);
   await call("drive.access.revoke", { id: rates.id, subject: { kind: "user", id: "bob" } });
   const asked = (await stub.asked()).length;
+  assert.equal((await capability("knowledge.answer", { question: "What does it cost?", evidence: pinned }, bob)).status, 412);
   assert.deepEqual(await ask("Bluewhale pricing?", bob), { found: false, sources: [] });
   assert.equal((await stub.asked()).length, asked);
 });

@@ -19,6 +19,7 @@ export function todoKnowledge(registry: CapabilityRegistry): NativeKnowledgeSour
       const rows = await productRead<{items: TodoView[]}>(registry, context, "todos.item.list", input.place ? { list: input.place.id } : {});
       const pageOut = productPage(context, TODO, input);
       for (const item of rows?.items ?? []) {
+        if (!passages(context, item).some(pageOut.matches)) continue;
         const current = await productRead<TodoView>(registry, context, "todos.item.get", { item: item.id });
         if (current && (!input.place || current.list === input.place.id)) pageOut.add(passages(context, current));
       }

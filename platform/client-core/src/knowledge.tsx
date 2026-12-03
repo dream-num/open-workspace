@@ -4,7 +4,7 @@ import { conversationRoute, documentRoute, isInternalRoute } from "@open-workspa
 import { passageFields, type KnowledgeAnswer, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage, type PassageField } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
-import { appById } from "./apps";
+import { appById, appName } from "./apps";
 import { callCapability } from "./capabilities";
 import { useT } from "./i18n";
 import { deviceTimeZone } from "./localization";
@@ -30,7 +30,8 @@ export function PassageLinks({ passages, name, newTab }: { passages: KnowledgePa
   return <ol className="ws-sources">{passages.map(source => {
     const { anchor } = source;
     const href = passageHref(source);
-    const label = name?.(source) ?? source.resource.type;
+    const product = appById(source.resource.type.split(".")[0]);
+    const label = name?.(source) ?? (product ? appName(product) : t("workspace.search.openSource"));
     const position = anchor.kind === "cell" ? columnName(anchor.column) + (anchor.row + 1)
       : anchor.kind === "range" ? columnName(anchor.startColumn) + (anchor.startRow + 1) + "–" + columnName(anchor.endColumn) + (anchor.endRow + 1)
       : anchor.kind === "page" ? t("workspace.search.page", { number: anchor.page })
@@ -50,10 +51,10 @@ type Place = { place?: ResourceRef; module?: string; label: string };
 export function WorkspaceSearch({ initial = "", scope, close, name, newTab, zone = deviceTimeZone() }: {
   initial?: string; scope?: Place; close(): void; name?(source: KnowledgePassage): string | undefined; newTab?: boolean; zone?: string;
 }) {
-  const t = useT(), title = useId(), sourceTypes = useId(), input = useRef<HTMLInputElement>(null);
+  const t = useT(), title = useId(), input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(initial), [local, setLocal] = useState(Boolean(scope));
   const [person, setPerson] = useState(""), [from, setFrom] = useState(""), [to, setTo] = useState("");
-  const [type, setType] = useState(""), [knownTypes, setKnownTypes] = useState<string[]>([]);
+  const [type, setType] = useState(""), [sources, setSources] = useState<{ type: string; module: string }[]>([]);
   const [field, setField] = useState<PassageField | "">("");
   const [results, setResults] = useState<KnowledgeSearchPage>(), [answer, setAnswer] = useState<KnowledgeAnswer>();
   const [busy, setBusy] = useState<"sources" | "answer">(), [error, setError] = useState("");
@@ -76,13 +77,14 @@ export function WorkspaceSearch({ initial = "", scope, close, name, newTab, zone
       const page = await callCapability<KnowledgeSearchPage>("knowledge.search", { ...request(), cursor });
       if (run !== turn.current) return;
       setResults(prior => ({ ...page, passages: cursor ? [...prior?.passages ?? [], ...page.passages] : page.passages }));
-      setKnownTypes(previous => [...new Set([...previous, ...page.passages.map(p => p.resource.type)])].sort());
     } catch (e) { if (run === turn.current) setError(errorText(e)); }
     finally { if (run === turn.current) setBusy(undefined); }
   }
   useEffect(() => {
+    let live = true;
+    void callCapability<{ sources: { type: string; module: string }[] }>("knowledge.source.list").then(page => { if (live) setSources(page.sources); }, () => {});
     if (initial.trim()) void search();
-    return () => { ++turn.current; };
+    return () => { live = false; ++turn.current; };
   }, []);
   async function ask() {
     if (!results?.passages.length) return;
@@ -93,7 +95,7 @@ export function WorkspaceSearch({ initial = "", scope, close, name, newTab, zone
       const result = await callCapability<KnowledgeAnswer>("knowledge.answer", { ...filters, question,
         evidence: results.passages.slice(0, filters.limit).map(({ id, revision }) => ({ id, revision })) });
       if (run === turn.current) setAnswer(result);
-    } catch (e) { if (run === turn.current) { setError(errorText(e)); if ((e as { code?: string }).code === "precondition_failed") setResults(undefined); } }
+    } catch (e) { if (run === turn.current) { setError(errorText(e)); if (["precondition_failed", "not_found", "forbidden"].includes((e as { code?: string }).code ?? "")) setResults(undefined); } }
     finally { if (run === turn.current) setBusy(undefined); }
   }
   return <Modal labelledBy={title} className="ws-knowledge" focus={input} onClose={close}>
@@ -101,10 +103,12 @@ export function WorkspaceSearch({ initial = "", scope, close, name, newTab, zone
     <form onSubmit={search}>
       <div className="ws-query"><Search size={20}/><input type="search" ref={input} value={query} required maxLength={2000} aria-label={t("workspace.search.query")}
         placeholder={t("workspace.search.query")} onChange={e => { invalidate(); setQuery(e.target.value); }}/><button>{t("workspace.search.run")}</button></div>
-      <div className="ws-options">{scope && <label>{t("workspace.search.scope")}<select value={local ? "place" : "workspace"} onChange={e => { invalidate(); setLocal(e.target.value === "place"); }}>
+      <div className="ws-options">{scope && <label>{t("workspace.search.scope")}<select value={local ? "place" : "workspace"} onChange={e => { invalidate(); setType(""); setLocal(e.target.value === "place"); }}>
         <option value="place">{scope.label}</option><option value="workspace">{t("workspace.search.workspace")}</option></select></label>}
         <details><summary>{t("workspace.search.filters")}</summary><div className="ws-filters">
-          <label>{t("workspace.search.source")}<input list={sourceTypes} value={type} onChange={e => { invalidate(); setType(e.target.value); }}/><datalist id={sourceTypes}>{knownTypes.map(v => <option key={v} value={v}/>)}</datalist></label>
+          <label>{t("workspace.search.source")}<select value={type} onChange={e => { invalidate(); setType(e.target.value); }}>
+            <option value="">{t("workspace.search.allSources")}</option>{sources.filter(source => !local || !scope?.module || scope.module === source.module)
+              .map(source => { const app = appById(source.module); return <option key={source.type} value={source.type}>{app ? appName(app) : source.type}</option>; })}</select></label>
           <label>{t("workspace.search.field")}<select value={field} onChange={e => { invalidate(); setField(e.target.value as PassageField | ""); }}>
             <option value="">{t("workspace.search.all")}</option>{passageFields.map(f => <option key={f} value={f}>{t(fieldLabels[f])}</option>)}</select></label>
           <label>{t("workspace.search.person")}<input value={person} onChange={e => { invalidate(); setPerson(e.target.value); }}/></label>
@@ -116,6 +120,7 @@ export function WorkspaceSearch({ initial = "", scope, close, name, newTab, zone
     {error && <p role="alert">{error}</p>}
     {answer && <section aria-live="polite"><p>{answer.found ? answer.answer : t("workspace.search.noAnswer")}</p>
       {answer.found && <PassageLinks passages={answer.sources} name={name} newTab={newTab}/>}</section>}
+    {results?.unavailableModules?.length ? <p role="status">{t("workspace.search.partial", { sources: results.unavailableModules.join(", ") })}</p> : null}
     {results && <section aria-label={t("workspace.search.sources")}><h3>{t("workspace.search.sources")}</h3>
       {results.passages.length ? <>{Identity && Mark && <Identity>{identity => identity?.active && <button type="button" className="ws-ask" disabled={Boolean(busy)} onClick={() => void ask()}>
         <Mark size={24} state={busy === "answer" ? "thinking" : answer ? "done" : "idle"}/>{t("workspace.search.ask", { name: identity.name })}</button>}</Identity>}

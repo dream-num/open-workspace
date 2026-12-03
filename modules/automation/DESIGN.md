@@ -62,6 +62,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Outside connections
 
+An administrator can explicitly offer an existing read-only GET for private questions. The operation remains pinned to the configured path, proof and account. A caller must belong to the allowed audience and the workspace and regional data policies must permit the request. Connections that require flow approvals remain under those rules. This uses the same guarded HTTP transport, timeout and per-connection call limit as a flow.
+
 Built with X6 ([AGF-013 to AGF-015](../../docs/requirements-agent-friendly.md); AGT-10, AGT-11). A flow reaches an outside service only through a connection an administrator of its organization registered; a step names a connection and one of its operations, never an address. Connections for MCP servers, personal connections and their use by Copilot and the agent are X8's ([below](#connections-for-people-and-agents), [decision 0055](../../docs/decisions/0055-connections-to-outside-services.md)).
 
 **A connection** ([`contracts/connections.ts`](contracts/connections.ts)) is an organization's: a name, an https address, a proof, operations (a name, a method and a path under the address, and whether it writes), who may use it (everyone, people, groups, read through the memberships port), the kinds of data it may receive, whether it runs on the company's own machines and in which region, when its use waits for approval, whether callbacks must be signed, a time limit for a call (30 seconds unless set, at most 120) and an optional pace in calls a minute, and whether it is on.

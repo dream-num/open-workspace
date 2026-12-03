@@ -207,6 +207,10 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 - [x] Offer personal proactive mode, skill templates and versioned organization limits. `tests/setup-preferences.spec.ts` covers skipping, retry after a lost response, a higher-level restriction and a stale change.
 - [x] Offer the optional set-up conversation with organization settings and a confirmation for each proposed change. SUT-07 runs through the API on both databases and in Chrome in `tests/setup-conversation.spec.ts`.
 
+## X9: Sources for private questions
+
+The private text and voice paths admit selected connection grants and workspace source types. AGT-27 and AGT-28 cover a CRM record, readable minutes, changed authorization and historical redisplay on both supported databases. The client reuses the Connections settings contribution inside the conversation.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

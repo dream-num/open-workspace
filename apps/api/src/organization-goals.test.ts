@@ -146,6 +146,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     assert.notEqual((await site.capability("chat.agent.ask", { ...question, conversation: other.id }, colleague)).status, 200);
     assert.notEqual((await site.capability("chat.agent.ask", question, service)).status, 200);
     const phrases = async () => JSON.stringify(await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json());
+    await t.test("shared source search uses the same current audience over HTTP and MCP without calling a model", async () => {
+      const before = await phrases();
+      const page = await ok("chat.agent.sources", question, colleague);
+      assert.deepEqual(page.passages.map((p: { resource: { id: string } }) => p.resource.id), [shared]);
+      const reply = (await site.mcp("tools/call", { name: "chat_agent_sources", arguments: question }, colleague)).body.result;
+      assert.deepEqual(JSON.parse(reply.content[0].text), page);
+      assert.equal(await phrases(), before);
+      assert.notEqual((await site.capability("chat.agent.sources", { ...question, conversation: other.id }, colleague)).status, 200);
+    });
     await t.test("an unmatched question skips roster and Drive checks", async t => {
       const members = t.mock.method(chat, "members");
       const access = t.mock.method(documents, "allowed");

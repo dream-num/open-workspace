@@ -229,7 +229,7 @@ export const chat: ServerModule = {
     }
     return {
       capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
-        { ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS)), availability: chatAvailability(settings) } as Capability,
+        ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) }],
       status: () => ({ ready: true }),
       async close() {

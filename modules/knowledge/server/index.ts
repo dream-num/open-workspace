@@ -30,6 +30,7 @@ import { knowledgeGraph } from "./graph.ts";
 import { ontologyOf } from "./ontology.ts";
 import { organizationOntology } from "./organization-ontology.ts";
 import { knowledgeService } from "./service.ts";
+import { workspaceSearch } from "./workspace-search.ts";
 import { passageSources } from "./sources.ts";
 
 const extractionSources = [
@@ -88,7 +89,7 @@ export const knowledge: ServerModule = {
   start(host, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("knowledge", new URL("../skills/", import.meta.url));
-    const { port, types } = passageSources();
+    const { port, types, queries } = passageSources();
     services.provide(PASSAGE_SOURCES, port);
     const store = services.get(KNOWLEDGE_REPOSITORY);
     // The ontology: the core's and what the loaded modules declare in their manifests, checked before anything started.
@@ -124,14 +125,19 @@ export const knowledge: ServerModule = {
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
       await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true);
-    const answers = knowledgeAnswers(index, services.find(MODELS));
-    services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal, persona) {
-      const available = await answers.available(service);
-      if (available.state !== "ready") throw new WorkspaceError("not_enabled", available.reason ?? "Knowledge answers are unavailable.");
-      return answers.answer({ question }, service, signal, async candidates => {
+    const searchSources = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places));
+    const answers = knowledgeAnswers(searchSources, services.find(MODELS));
+    const sharedAccess = (service: ExecutionContext, shared: NonNullable<Parameters<typeof answers.answer>[3]>) =>
+      async (candidates?: readonly string[]) => {
         if (!await host.isOn(service.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
         return shared(candidates);
-      }, persona);
+      };
+    services.provide(SHARED_FILE_ANSWERS, { async search(input, service, shared) {
+      return answers.search(input, service, sharedAccess(service, shared));
+    }, async answer(question, service, shared, signal, persona, options) {
+      const available = await answers.available(service);
+      if (available.state !== "ready") throw new WorkspaceError("not_enabled", available.reason ?? "Knowledge answers are unavailable.");
+      return answers.answer({ ...options, question }, service, signal, sharedAccess(service, shared), persona);
     } });
     const tasks = services.get(TASKS);
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
@@ -198,7 +204,7 @@ export const knowledge: ServerModule = {
         if (page.nextCursor) await backfill(context.workspace, type, version, page.nextCursor);
       },
     });
-    services.provide(INDEXING_CONTROLS, indexingControls(store, types, services.find(MEMBERSHIPS), async (context, target, enabled, version) => {
+    services.provide(INDEXING_CONTROLS, indexingControls(store, () => [...types.values(), ...queries.values()], services.find(MEMBERSHIPS), async (context, target, enabled, version) => {
       await services.get(EVENTS).publish(context, "knowledge.indexing.changed", { ...target, enabled, version });
       if (await services.get(CONFIGURATION).value<boolean>(backendKeys.enabled, { organization: context.workspace })) {
         await tasks.enqueue("knowledge.search.sync", {}, syncContext(context.workspace, "scope:" + version), { idempotencyKey: "scope:" + version });
@@ -305,8 +311,8 @@ export const knowledge: ServerModule = {
         }
       },
     });
-    const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: (input, context) => index.search(input, context) };
-    const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => index.get(id, context) };
+    const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: (input, context) => searchSources.search(input, context) };
+    const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => searchSources.get(id, context) };
     const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => organization.describe(context) };
     const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: organization.get };
     const entities: Capability<EntitySearchInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.search, run: organization.search };

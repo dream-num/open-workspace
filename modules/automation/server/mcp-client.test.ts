@@ -43,6 +43,8 @@ test("record citations use stable external ids and public navigation links", () 
     { id: "41", properties: { dealname: "Renewal" }, url: "https://crm.example/deals/41" },
     { Id: "S-7", Name: "Renewal", recordUrl: "https://crm.example/deals/7?access_token=fixture" },
     { title: "No record identity" },
+    { id: "/temporary/report?sig=fixture", name: "Temporary report" },
+    { webUrl: "https://crm.example/app#/report?access_token=fixture", name: "Short-lived access" },
   ] }, [{ type: "resource_link", uri: "https://crm.example/files/report?X-Amz-Signature=fixture", name: "Temporary download" }]);
   assert.deepEqual(records, [
     { label: "Renewal", recordId: "41", href: "https://crm.example/deals/41" },

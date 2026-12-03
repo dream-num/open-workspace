@@ -122,6 +122,7 @@ export default {
   "flows.connections.everyone": "所有人",
   "flows.connections.everyoneChoice": "组织中的所有人",
   "flows.connections.failing": "故障",
+  "flows.connections.queryFields": "“{name}”必填的查询字段（以逗号分隔）",
   "flows.connections.questionReads": "个人秘书聊天可选的只读操作",
   "flows.connections.questionReadsHint": "选中的操作使用此组织账号。请选择可使用的人员，并允许工作区数据。启用首次审批或工作区数据审批时，操作仅供流程使用。",
   "flows.connections.firstUse": "每个流程首次使用时",

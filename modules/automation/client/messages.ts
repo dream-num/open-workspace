@@ -137,6 +137,7 @@ export default {
   "flows.connections.everyone": "Everyone",
   "flows.connections.everyoneChoice": "Everyone in the organization",
   "flows.connections.failing": "Failing",
+  "flows.connections.queryFields": "Required query fields for {name} (comma-separated)",
   "flows.connections.questionReads": "Reads available in private secretary chat",
   "flows.connections.questionReadsHint": "Selected operations use this organization account. Allow workspace data and choose an audience. First-use approval or approval for workspace data keeps the operation in Flows.",
   "flows.connections.firstUse": "First use of each flow",

@@ -311,7 +311,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const forbidden = await capability("automation.admin.connection.create", { ...config, operations: [{ ...get, method: "POST", secretaryRead: true }] }, hedy);
     assert.equal(forbidden.status, 400);
     const made = await ok<{ id: string; version: number }>("automation.admin.connection.create", { ...config,
-      operations: [{ ...get, secretaryRead: true }, { ...get, name: "reports" }] }, hedy);
+      operations: [{ ...get, secretaryRead: true, queryParameters: ["id"] }, { ...get, name: "reports" }] }, hedy);
     const list = (who: Headers) => done<{ connector: string; connection: string; operation: string; authorization: string }[]>("automation_connection_operations", { forQuestion: true }, who);
     assert.deepEqual(await ok("automation.connection.operations", {}, ada), []);
     assert.deepEqual(await list(bob), []);

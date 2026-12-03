@@ -275,11 +275,14 @@ async function seeded() {
   await knowledge.replace(resource, await knowledge.begin(resource), {
     resource, module: "drive", places: [{ ...resource, id: "folder" }],
     passages: [{ passage: { id: "sheet-cell", resource, anchor: { kind: "cell", sheetId: "budget", row: 1, column: 1 },
-      revision: "12", language: "en", updatedAt: now, text: "Budget" }, words: ["budget"], vector: { model: "small", connection: "c1", values: [1, 0] } }],
+      revision: "12", language: "en", updatedAt: now, text: "Budget", people: ["u-ada"] }, words: ["budget"], vector: { model: "small", connection: "c1", values: [1, 0] } }],
+    checkpoint: "main:12",
     // A fact of the graph taken from the sheet: who made it.
     facts: [{ id: "wrote", type: "authorOf", module: "files", origin: "module", from: { id: "ada", type: "Person", principal: "u-ada" }, to: { id: "budget", type: "Document", resource } }],
   });
   await knowledge.setContribution("default", "u-ada", "ada", "wrote", true, async () => {});
+  await knowledge.claimOcr("default", "invoice", "upload-v1", "recognition-worker", Date.now());
+  assert.equal(await knowledge.recordOcr("default", "invoice", "upload-v1", "recognition-worker", "/analyzeResults/one"), true);
   const searchStart = await knowledge.searchCheckpoint("default", "cluster");
   const [indexed] = await knowledge.searchChanges("default", searchStart, 1);
   assert.ok(indexed);
@@ -359,10 +362,10 @@ function expectedTables() {
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 }, { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
-    { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
+    { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 }, { table: "knowledge_passage_people", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
     { table: "knowledge_expertise_exclusions", rows: 1 }, { table: "knowledge_search_checkpoints", rows: 1 },
-    { table: "knowledge_ontology_versions", rows: 2 },
+    { table: "knowledge_ontology_versions", rows: 2 }, { table: "knowledge_ocr_operations", rows: 1 },
     { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
     { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
@@ -454,9 +457,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const knowledge = postgresKnowledge(target);
   const place = { workspace: "default", type: "drive.file", id: "folder" };
   assert.deepEqual(await knowledge.passage("default", "sheet-cell"), await sqliteKnowledge(source).passage("default", "sheet-cell"));
+  assert.equal(await knowledge.checkpoint({ ...place, id: "sheet" }), "main:12");
+  assert.deepEqual((await knowledge.searchPassages("default", ["sheet-cell"], { place, person: "u-ada" })).map(row => row.passage.id), ["sheet-cell"]);
   assert.deepEqual((await knowledge.search({ workspace: "default", words: ["budget"], place, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.deepEqual((await knowledge.search({ workspace: "default", words: [], vector: { model: "small", connection: "c1", values: [1, 0] }, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.deepEqual(await knowledge.hiddenContributions("default", ["wrote"]), ["wrote"]);
+  assert.equal((await knowledge.claimOcr("default", "invoice", "upload-v1", "resumed-worker", Date.now())).operation, "/analyzeResults/one");
   const checkpoint = await knowledge.searchCheckpoint("default", "cluster");
   assert.deepEqual(checkpoint, await sqliteKnowledge(source).searchCheckpoint("default", "cluster"));
   assert.ok(checkpoint.version > 0);

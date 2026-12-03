@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
+import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
 import type { ChatProvider } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import type { Chat } from "./service.ts";
@@ -24,7 +26,8 @@ const revisionOf = (message: StoredMessage, space: StoredConversation) => create
   .update(JSON.stringify([message.conversation, message.eventId, message.editEvent ?? null, ...(topicsAllowed(space, message) ? ["topics"] : [])])).digest("hex");
 const indexable = (message: StoredMessage | undefined): message is StoredMessage => Boolean(message && !message.removedAt && !message.notice);
 
-export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repository: ChatRepository, provider: ChatProvider): IndexedSource {
+export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repository: ChatRepository, provider: ChatProvider,
+  registry: CapabilityRegistry | undefined, enabled: (workspace: string) => Promise<boolean>): IndexedSource {
   return {
     module: "chat",
     indexingPlace: { type: CONVERSATION, async ancestors(place) {
@@ -71,7 +74,8 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
           anchor: { kind: "message", conversation: conversation.id, ...(message.thread ? { thread: message.thread } : {}) } }] : [],
       };
     },
-    async readableRevisions(context, resources) {
+    async readableRevisions(context, resources, mode) {
+      if (!await enabled(context.workspace)) return resources.map(() => undefined);
       const reader = await chat.currentReader(context);
       if (!reader) return resources.map(() => undefined);
       const memberships = new Map<string, { member: StoredMember; conversation: StoredConversation } | undefined>();
@@ -87,9 +91,11 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
           }));
         }
         const current = memberships.get(message.conversation);
-        revisions.push(current && message.position >= current.member.firstPosition ? revisionOf(message, current.conversation) : undefined);
+        const readable = current && message.position >= current.member.firstPosition && (!needsProductGrant(reader) ||
+          await registry?.admitRead("chat.message.get", { conversation: message.conversation, message: message.id }, reader, mode));
+        revisions.push(readable ? revisionOf(message, current.conversation) : undefined);
       }
-      return revisions;
+      return revisions.some(Boolean) && !await enabled(context.workspace) ? resources.map(() => undefined) : revisions;
     },
   };
 }

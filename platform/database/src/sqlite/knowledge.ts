@@ -1,5 +1,5 @@
 import { load } from "sqlite-vec";
-import { knowledgeRepository, rankedPassages, usableVector, type Argument, type IndexSql, type Row } from "../knowledge.ts";
+import { knowledgeRepository, rankedPassages, resourceRevision, sqliteMatch, usableVector, type Argument, type IndexSql, type Row } from "../knowledge.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteKnowledge(database: SqliteDatabase) {
@@ -20,8 +20,17 @@ export function sqliteKnowledge(database: SqliteDatabase) {
     },
   });
   let vectorsLoaded = false;
-  return knowledgeRepository(sql, (query, store) => {
+  const repository = knowledgeRepository(sql, (query, store) => {
     if (usableVector(query.vector) && !vectorsLoaded) { load(database); vectorsLoaded = true; }
     return rankedPassages(store, query, "sqlite");
   }, "sqlite", (_workspace, write) => sql.atomically(tx => withTransactionReads(database, () => write(tx))));
+  repository.lexicalResources = async query => {
+    const values = [query.workspace, sqliteMatch(query.words)];
+    const module = query.module ? " AND p.module=$" + values.push(query.module) : "";
+    const rows = await sql.rows(`SELECT DISTINCT p.resource_key,m.passage_revision FROM knowledge_fts JOIN knowledge_passages p ON p.rowid=knowledge_fts.rowid
+      JOIN knowledge_resources m ON m.workspace_id=p.workspace_id AND m.resource_key=p.resource_key
+      WHERE p.workspace_id=$1 AND knowledge_fts MATCH $2${module}`, values);
+    return rows.map(row => resourceRevision(query.workspace, row));
+  };
+  return repository;
 }

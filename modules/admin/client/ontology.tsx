@@ -45,7 +45,11 @@ function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
         {relation.sources.map(source => {
           const anchor = source.passage?.anchor;
           if (anchor?.kind === "message") return <span key={source.passage!.id}> · <a href={"#" + conversationRoute(anchor.conversation, anchor.thread, source.resource.id)}>{t("admin.ontology.openMessage")}</a></span>;
-          if (anchor?.kind === "minutes" && anchor.href.startsWith("#/meet/minutes/")) return <span key={source.passage!.id}> · <a href={anchor.href}>{t("admin.ontology.openMinutes")}</a></span>;
+          if (anchor?.kind === "minutes" && anchor.href.startsWith("#/meet/minutes/")) return <span key={source.passage!.id}> · <a href={anchor.href}>{t("admin.ontology.openMinutes")}</a>
+            {source.followThrough?.map(action => <span key={action.todo.resource.id}> · <a href={action.todo.href}>{action.todo.title}</a>
+              {" (" + t(action.todo.state === "done" ? "admin.ontology.completedBy" : "admin.ontology.confirmedBy", { name: action.owner.name }) + ")"}
+              {action.basis === "sharedSpeech" && <> · <a href={action.speech.href}>{t("admin.ontology.sharedSpeech")}</a></>}
+              {action.delivered && <> · <a href={action.delivered.href}>{t("admin.ontology.reviewedReport")}</a></>}</span>)}</span>;
           return null;
         })}</li>;
     })}</ul> : <p role="status">{t("admin.ontology.noRelations")}</p>)}

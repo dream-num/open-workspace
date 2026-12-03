@@ -7,6 +7,10 @@ export function sqliteTranscripts(database: SqliteDatabase): TranscriptRepositor
     return row && JSON.parse(row.body) as TranscriptRecord;
   };
   const store = repositoryOf<TranscriptStore>(database, {
+    ownedIds(workspace, owner) {
+      const rows = database.prepare("SELECT id FROM transcription_transcripts WHERE workspace_id=? AND owner_id=? ORDER BY id").all(workspace, owner) as { id: string }[];
+      return rows.map(row => row.id);
+    },
     get(workspace, id) { return read("SELECT body FROM transcription_transcripts WHERE workspace_id=? AND id=?", workspace, id); },
     forSource(workspace, owner, recording, revision) {
       return read("SELECT body FROM transcription_transcripts WHERE workspace_id=? AND owner_id=? AND recording_id=? AND source_revision=?", workspace, owner, recording, revision);

@@ -533,6 +533,9 @@ importers:
       '@univerjs/themes':
         specifier: 1.6.0
         version: 1.6.0
+      '@univerjs/thread-comment':
+        specifier: 1.6.0
+        version: 1.6.0(react@19.2.4)(rxjs@7.8.2)
       '@univerjs/thread-comment-ui':
         specifier: 1.6.0
         version: 1.6.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)

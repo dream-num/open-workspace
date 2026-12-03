@@ -1,0 +1,17 @@
+.app-dialog.ws-knowledge { width: min(640px, calc(100vw - 32px)); max-height: 80dvh; overflow: auto; padding: 24px; color: var(--text, #202124); background: var(--surface, #fff); }
+.ws-knowledge header, .ws-query, .ws-options, .ws-ask { display: flex; align-items: center; gap: 8px; }
+.ws-knowledge header { justify-content: space-between; margin-bottom: 16px; }
+.ws-knowledge h2, .ws-knowledge h3 { margin: 0; font-weight: 500; }
+.ws-knowledge h3 { margin-top: 18px; margin-bottom: 10px; font-size: 16px; }
+.ws-search-close { display: grid; place-items: center; width: 36px; height: 36px; border: 0; background: none; color: inherit; cursor: pointer; }
+.ws-query { background: var(--surface-container, #f1f3f4); padding-block: 4px; padding-inline: 14px 6px; border-radius: 24px; min-height: 44px; }
+.ws-query input { min-width: 0; flex: 1; border: 0; background: transparent; font: inherit; color: inherit; }
+.ws-query button, .ws-ask { border: 0; border-radius: 18px; padding: 8px 16px; color: var(--primary, #0b57d0); background: var(--primary-container, #d3e3fd); font: inherit; cursor: pointer; }
+.ws-options { margin: 12px 0; align-items: start; flex-wrap: wrap; }
+.ws-options summary { cursor: pointer; padding: 6px; }
+.ws-options label { display: grid; gap: 4px; font-size: 13px; }
+.ws-options select, .ws-options input { font: inherit; padding: 5px; min-width: 0; }
+.ws-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(128px,1fr)); gap: 8px; }
+.ws-sources { padding-inline-start: 24px; }
+.ws-sources li { margin-block: 10px; overflow-wrap: anywhere; }
+.ws-sources blockquote { margin: 3px 0; white-space: pre-wrap; }

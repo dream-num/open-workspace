@@ -6,6 +6,7 @@ import { officeReviewCapabilities, type DocumentReviewSetting } from "@open-work
 import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import type { EditorSession, OfficeMountOptions, ProductModule } from "./session";
+import { watchPassage } from "./knowledge-navigation";
 import { comparisonOf } from "./compare";
 import { agentApp } from "./agent-page";
 
@@ -85,7 +86,13 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
       // agent's page, where the entry is the person's.
       else if (options.collaboration && !(options as OfficeMountOptions).view) void readReview(session, file.id, grown);
       return Object.assign(session, {
-        watch: (events: EditorEvents) => watch(session, file.id, events, grown),
+        watch(events: EditorEvents) {
+          const stop = watch(session, file.id, events, grown);
+          // Temporary import/template editors are mounted too; only the shell's live session is watched.
+          const stopPassage = !file.protected && app === undefined && !(options as OfficeMountOptions).view
+            ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
+          return () => { stopPassage?.(); stop(); };
+        },
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
         // focus once, and a claim that fails against the shell's open menu is never made again: it then takes
         // no typing until the page is loaded again. Held, the SDK waits and claims it when it is let go.

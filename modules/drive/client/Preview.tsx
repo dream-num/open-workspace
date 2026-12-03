@@ -8,6 +8,8 @@ import { download, errorText, FileDialog, filePath, Popover, ProductIcon } from 
 import { createFromUpload, readUpload, updateFile } from "@open-workspace/client-core/storage";
 import { editorsFor, uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import "./drive.css";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { UserText } from "@open-workspace/client-core/text";
 
 // The Markdown renderer is the largest part of the viewer; it loads when a Markdown file opens.
@@ -30,6 +32,18 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
   const [text, setText] = useState<string>();
   const [error, setError] = useState("");
   const [waiting, setWaiting] = useState(false);
+  const [citation, setCitation] = useState<{ page?: number; stale?: boolean }>();
+  const hash = location.hash;
+  useEffect(() => {
+    let live = true;
+    const params = new URLSearchParams(hash.split("?")[1]), id = params.get("passage"), revision = params.get("revision");
+    setCitation(undefined);
+    if (id && revision) void callCapability<KnowledgePassage>("knowledge.passage.get", { id }).then(hit => {
+      if (live) setCitation(hit.resource.id === file.id && hit.revision === revision
+        ? { page: hit.anchor.kind === "page" ? hit.anchor.page : undefined } : { stale: true });
+    }, () => { if (live) setCitation({ stale: true }); });
+    return () => { live = false; };
+  }, [hash, file.id, file.savedAt]);
   const [renaming, setRenaming] = useState(false);
   const viewer = viewerFor(file);
   const editors = editorsFor(file);
@@ -106,13 +120,14 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
         })}><Trash2 size={16}/> {t("drive.moveToTrash2")}</button>
       </Popover>
     </header>
+    {citation?.stale && <p role="status" className="dv-note">{t("drive.citationChanged")}</p>}
     {error && <p className="error dv-error" role="alert">{error}</p>}
     <div className={`dv-stage dv-${viewer}`}>
       {waiting && <p role="status">{t("drive.waitingForFileContent")}</p>}
       {viewer === "image" && url && <img src={url} alt={file.name}/>}
       {viewer === "video" && url && <video src={url} controls/>}
       {viewer === "audio" && url && <div className="dv-card"><Icon size={56} strokeWidth={1.2}/><audio src={url} controls/></div>}
-      {viewer === "pdf" && url && <iframe src={url} title={file.name}/>}
+      {viewer === "pdf" && url && <iframe src={citation?.page ? url + "#page=" + citation.page : url} title={file.name}/>}
       {viewer === "markdown" && text !== undefined && <article className="dv-paper dv-prose">
         <Suspense fallback={null}><Markdown source={text}/></Suspense></article>}
       {viewer === "text" && text !== undefined && <article className="dv-paper"><pre>{text}</pre>

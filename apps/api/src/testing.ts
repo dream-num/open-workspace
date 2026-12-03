@@ -103,8 +103,8 @@ export async function accountsServer(context: TestContext, variables: Record<str
       ...(items.length && { authorization_details: JSON.stringify(items) }) }), { "content-type": "application/x-www-form-urlencoded" })).body;
     if (!started.user_code) throw new Error(started.error_description ?? "No device code was issued.");
     const consent = await approval({ userCode: started.user_code }, who, workspace);
-    const result = await call("POST", "/workspace-api/oauth/consent", { ...consent, ...answer,
-      ...(items.length && { selected: items.map((_item, index) => ({ index, duration: "P7D" })) }) }, who);
+    const result = await call("POST", "/workspace-api/oauth/consent", { ...consent,
+      ...(items.length && { selected: items.map((_item, index) => ({ index, duration: "P7D" })) }), ...answer }, who);
     if (result.status !== 200) throw new Error(result.body.message ?? "Device consent failed.");
     const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;
     return { client, tokens, headers: bearer(tokens.access_token) };

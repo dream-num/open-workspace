@@ -62,6 +62,12 @@ Nothing, unless a private model connection is to be added for embeddings: that i
 3. Enable `setting:knowledge.extractMeetings` in Admin › Apps › Knowledge or use `capability:admin.setting.change` with the current version. The worker indexes existing and edited minutes. Search for a decision in the ontology examples and open its cited point. Check it with an employee who already has access.
 4. Turn `setting:knowledge.extractMeetings` off to withdraw observations. The separate indexing control for Minutes also removes its searchable passages.
 
+## Text in uploaded scans
+
+In Admin › Apps › Knowledge, a deployment administrator enters the Document Intelligence origin in `setting:knowledge.ocrUrl`, its processing region in `setting:knowledge.ocrRegion` and the subscription key in `setting:knowledge.ocrCredential`. The credential stays in the masked Admin field. Clear the old credential before changing origins. Use `capability:knowledge.ocr.test` or **Test OCR connection** to verify that the configured Read model is reachable within the organization's residency policy.
+
+The organization controls the **Index scanned pages and images with OCR** switch, `setting:knowledge.ocrEnabled`. Set `setting:knowledge.uploadTextMaxMiB` to the permitted file size. Its default is 16 MiB. Check a shared sample with selectable text and a scanned page as an employee who can open it. A protected file is searchable by name. Redacted PDF originals stay out of the recognition service. Turning recognition off withdraws its existing excerpts and preserves locally extracted text.
+
 ## Undo
 
 ### Organization mappings

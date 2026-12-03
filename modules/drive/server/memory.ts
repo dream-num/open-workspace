@@ -105,6 +105,10 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return [...files.values()].filter((entry) => entry.workspace === workspace && entry.owner === owner).map((entry) => structuredClone(entry.file));
     },
+    async catalogIds(workspace, after, limit) {
+      await pause();
+      return [...files.values()].filter(entry => entry.workspace === workspace && entry.file.id > after).map(entry => entry.file.id).sort().slice(0, limit);
+    },
     async catalog(workspace, ids) {
       await pause();
       const included = new Set<string>();

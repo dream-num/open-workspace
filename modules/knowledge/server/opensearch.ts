@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { searchBackendSettings as backendKeys } from "@open-workspace/core/knowledge";
+import { knowledgeOcrSettings, searchBackendSettings as backendKeys } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -35,9 +35,11 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
   }
   policy?.declareProviders("knowledge", async workspace => {
     const address = await configuration.value<string>(backendKeys.address, { organization: workspace });
-    if (!address) return [];
-    const region = await configuration.value<string>(backendKeys.region, { organization: workspace });
-    return [{ id: "knowledge.opensearch", name: "OpenSearch", kind: "search", region, stores: true, processes: true }];
+    const region = address && await configuration.value<string>(backendKeys.region, { organization: workspace });
+    const ocr = await configuration.value<string>(knowledgeOcrSettings.address, { organization: workspace });
+    const ocrRegion = ocr && await configuration.value<string>(knowledgeOcrSettings.region, { organization: workspace });
+    return [...address ? [{ id: "knowledge.opensearch", name: "OpenSearch", kind: "search", region, stores: true, processes: true }] : [],
+      ...ocr ? [{ id: "knowledge.ocr", name: "Document Intelligence", kind: "ocr", region: ocrRegion, stores: true, processes: true }] : []];
   });
   async function request(b: Binding, ctx: ExecutionContext, method: string, path: string, body?: string, contentType = "application/json") {
     const password = await configuration.secret(backendKeys.password, { organization: ctx.workspace });
@@ -164,7 +166,7 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
           if (id !== hit._id || !Number.isFinite(score) || after && (score > after.score || score === after.score && id <= after.id)) throw unavailable();
           after = { score, id };
           const row = byId.get(id);
-          if (row && row.passage.revision === hit._source.revision && (!query.type || row.passage.resource.type === query.type) &&
+          if (row && row.passage.field !== "formula" && row.passage.revision === hit._source.revision && (!query.type || row.passage.resource.type === query.type) &&
             (!query.module || row.module === query.module) && row.words.split(" ").some(term => query.words.includes(term))) candidates.push({ cursor: after, passage: row.passage });
           if (candidates.length === query.limit) break;
         }

@@ -7,7 +7,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
 import type { MeetingSummary, RecordingView, Transcript } from "@open-workspace/core/call-artifacts";
 import { useRecordingResult } from "./recording-result";
-import { RecordingPlayback, type CitedMinutes } from "./RecordingPlayback";
+import { RecordingPlayback, type CitedMinutes, type CitedSpeech } from "./RecordingPlayback";
 import "./meet.css";
 
 /*
@@ -31,10 +31,20 @@ export function MinutesSource({ summary, item, revision, evidence }: { summary: 
   if (!point || (evidence !== undefined && !segment) || (revision !== undefined && notes.result.revision !== revision)) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
   return <RecordingReader file={{ id: source.result.recordingRef.id, name: t("meet.minutes.title") }}
     back={point.todo ? `#/calendar/tasks/item/${encodeURIComponent(point.todo)}` : point.kind === "action" ? "#/calendar/tasks" : "#/meet"}
-    targetMinutes={{ transcript: source.result, summary, item, revision, segment }}/>;
+    target={{ transcript: source.result, summary, item, revision, segment }}/>;
 }
 
-function RecordingReader({ file, back, targetMinutes }: { file: { id: string; name: string }; back: string; targetMinutes?: CitedMinutes }) {
+export function TranscriptSource({ transcript, segment, revision }: { transcript: string; segment: string | null; revision: number }) {
+  const t = useT();
+  const source = useRecordingResult<Transcript>("transcription.transcript.get", "transcript", transcript);
+  if (source.problem) return <p role="alert">{t("meet.transcript.citationUnavailable")}</p>;
+  if (!source.result) return <p role="status">{t("meet.recordingFile.loading")}</p>;
+  const passage = source.result.segments.find(item => item.segmentId === segment);
+  if (!passage || source.result.revision !== revision || source.result.state !== "ready") return <p role="alert">{t("meet.transcript.citationUnavailable")}</p>;
+  return <RecordingReader file={{ id: source.result.recordingRef.id, name: t("meet.transcript.title") }} back="#/meet" target={{ passage }}/>;
+}
+
+function RecordingReader({ file, back, target }: { file: { id: string; name: string }; back: string; target?: CitedMinutes | CitedSpeech }) {
   const t = useT();
   const locale = useLocale();
   const [found, setFound] = useState<{ recording?: RecordingView; problem?: string }>();
@@ -58,7 +68,7 @@ function RecordingReader({ file, back, targetMinutes }: { file: { id: string; na
         <p className="mr-when">{new Date(recording.timeline.startedAt).toLocaleString(locale)}</p>
         <p className={`mr-state mr-state-${recording.state}`}>{t(`meet.recording.state.${recording.state}`)}</p>
         {recording.state === "partial" && <p className="mr-note">{t("meet.recording.partial")}</p>}
-        <RecordingPlayback key={recording.id + ":" + recording.revision} recording={recording} target={targetMinutes}/>
+        <RecordingPlayback key={recording.id + ":" + recording.revision} recording={recording} target={target}/>
       </>}
     </main>
   </div>;

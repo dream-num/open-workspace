@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { GraphEntity, GraphFact, KnowledgeRepository, ResourceIndex } from "@open-workspace/knowledge-server/repository";
 import { workspaceMigrations } from "./schema/index.ts";
+import { sourceTermCounts } from "./knowledge-terms.ts";
 import { openPostgres } from "./postgres/database.ts";
 import { postgresKnowledge } from "./postgres/knowledge.ts";
 import { openDatabase } from "./sqlite/database.ts";
@@ -15,12 +16,21 @@ import { startTestPostgres } from "./testing/postgres.ts";
 
 const file: ResourceRef = { workspace: "default", type: "drive.file", id: "f" };
 const folder = { ...file, id: "folder" };
+test("source vocabularies preserve duplicate terms through deletion and leave oversized or unknown content eligible", () => {
+  const first = sourceTermCounts([["ledger", "ledger", "__proto__"], ["ledger", "surname"]]);
+  assert.ok(first);
+  const next = sourceTermCounts([["budget"]], first, ["ledger ledger __proto__"]);
+  assert.deepEqual(JSON.parse(next!), { ledger: 1, surname: 1, budget: 1 });
+  assert.equal(sourceTermCounts([["incoming"]], null, ["unrepresented"]), null);
+  assert.equal(sourceTermCounts([Array.from({ length: 3500 }, (_, index) => "x".repeat(30) + index)]), null);
+});
 const vector = (values: number[]) => ({ connection: "provider", model: "model-a", values });
 const index = (resource: ResourceRef, id: string, text: string, values: number[] = [1, 0], places: ResourceRef[] = [folder]): ResourceIndex => ({
   resource, module: "drive", places, passages: [{ passage: { id, resource, anchor: { kind: "file" }, revision: id, updatedAt: 1, language: "en", text }, words: text.split(" "), vector: vector(values) }],
 });
 
-async function store(context: TestContext, kind: "sqlite" | "postgres") {
+type LegacyWrite = (sql: string, args: string[]) => Promise<void>;
+async function store(context: TestContext, kind: "sqlite" | "postgres", observeWrites?: (write: LegacyWrite) => void) {
   const organization = "INSERT INTO workspaces(id,name,join_policy,created_at,created_by) VALUES('other','Other','anyone',1,'system')";
   if (kind === "sqlite") {
     const dir = mkdtempSync(join(tmpdir(), "knowledge-index-"));
@@ -31,6 +41,7 @@ async function store(context: TestContext, kind: "sqlite" | "postgres") {
       } finally { db.close(); removeTestDirectory(dir); }
     });
     db.exec(organization);
+    observeWrites?.(async (sql, args) => { db.prepare(sql.replace(/\$\d+/g, "?")).run(...args); });
     return sqliteKnowledge(db);
   }
   const server = await startTestPostgres();
@@ -41,6 +52,7 @@ async function store(context: TestContext, kind: "sqlite" | "postgres") {
     assert.equal((await db.pool.query("SELECT '[1,0]'::vector <=> '[1,0]'::vector AS distance")).rows[0].distance, 0);
   }
   await db.pool.query(organization);
+  observeWrites?.(async (sql, args) => { await db.pool.query(sql, args); });
   if (process.env.WORKSPACE_TEST_REQUIRE_PGVECTOR === "1") {
     // Observe the real pool without replacing its implementation. A passing extension probe alone
     // would not catch a repository that silently fell back to comparing JSON values in SQL.
@@ -183,6 +195,74 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await repository.replace(remote, await repository.begin(remote)), true);
     assert.equal(await repository.passage("default", "b"), undefined);
   });
+  test(kind + ": a sparse publication preserves untouched vectors, applies all pinned filters and rejects stale checkpoints", async context => {
+    const repository = await store(context, kind);
+    const original = index(file, "chart", "budget", [1, 0]);
+    const chart = original.passages[0];
+    chart.passage = { ...chart.passage, field: "chart", people: ["Ada@Example.com", "ada@example.com"] };
+    const formula = index(file, "formula", "budget", [0, 1]).passages[0];
+    formula.passage = { ...formula.passage, field: "formula" };
+    const old = index(file, "old", "removed").passages[0];
+    const entity = thing("Document", file);
+    await publish(repository, { ...original, passages: [chart, formula, old], facts: [fact("authorOf", person("ada"), entity)],
+      revision: "r1", updatedAt: 15, checkpoint: "sheet:1" });
+    const scope = { module: "drive", type: file.type, place: folder, person: "ADA@example.com", field: "chart" as const, from: 15, to: 16, about: entity.id };
+    const query = { workspace: file.workspace, words: ["budget"], limit: 10 };
+    const ids = ["chart", "formula", "old"];
+    assert.deepEqual((await repository.search(query)).map(hit => hit.passage.id), ["chart"]);
+    assert.deepEqual((await repository.search({ ...query, field: "formula" })).map(hit => hit.passage.id), ["formula"]);
+    assert.deepEqual((await repository.search({ ...query, ...scope })).map(hit => hit.passage.id), ["chart"]);
+    assert.deepEqual((await repository.searchPassages(file.workspace, ids, scope)).map(row => row.passage.id), ["chart"]);
+    assert.equal((await repository.searchPassages(file.workspace, ids)).length, 3);
+    assert.equal((await repository.searchPassages(file.workspace, ids, {})).length, 2);
+    for (const mismatch of [{ module: "chat" }, { type: "mail.message" }, { place: { ...folder, id: "other" } }, { about: "unknown" },
+      { field: "comment" as const }, { person: "bob" }, { from: 16 }, { to: 15 }]) {
+      assert.deepEqual(await repository.search({ ...query, ...scope, ...mismatch }), []);
+      assert.deepEqual(await repository.searchPassages(file.workspace, ids, { ...scope, ...mismatch }), []);
+    }
+    const delta: ResourceIndex = { module: "drive", resource: file, places: [folder], revision: "r2", updatedAt: 20, checkpoint: "sheet:2",
+      delta: { previous: "sheet:1", ids: ["formula", "old"] }, passages: [] };
+    await publish(repository, delta);
+    assert.equal(await repository.checkpoint(file), "sheet:2");
+    assert.equal(await repository.passage("default", "formula"), undefined);
+    assert.deepEqual(await repository.lexicalResources!({ workspace: file.workspace, words: ["removed"], limit: 1 }), []);
+    assert.deepEqual(await repository.lexicalResources!({ workspace: file.workspace, words: ["budget"], limit: 1 }), [{ resource: file, revision: "r2" }]);
+    assert.deepEqual(await repository.searchPassages(file.workspace, ids, scope), []);
+    const [retained] = await repository.search({ ...query, ...scope, from: 20, to: 21, words: [], vector: vector([1, 0]) });
+    assert.deepEqual([retained.passage.id, retained.passage.revision, retained.passage.updatedAt], ["chart", "r2", 20]);
+    assert.equal((await repository.titles(file.workspace, [file]))[0].revision, "r2");
+    assert.equal(await repository.replace(file, await repository.begin(file), { ...delta, checkpoint: "stale" }), false);
+    assert.equal(await repository.checkpoint(file), "sheet:2");
+    await repository.setEnabled({ workspace: file.workspace, module: "drive", place: folder }, false);
+    assert.equal(await repository.checkpoint(file), undefined);
+    assert.deepEqual(await repository.searchPassages(file.workspace, ids), []);
+  });
+  test(kind + ": a pre-upgrade worker's full publication supersedes a newer worker's checkpoint and dates", async t => {
+    let oldWrite!: LegacyWrite;
+    const repository = await store(t, kind, write => { oldWrite = write; });
+    const entry = index(file, "a", "before");
+    await publish(repository, { ...entry, revision: "main:1", updatedAt: 20, checkpoint: "sparse:1" });
+    assert.equal((await repository.search({ workspace: file.workspace, words: ["before"], limit: 1 }))[0].passage.revision, "main:1");
+    await oldWrite("UPDATE knowledge_epochs SET generation=generation+1 WHERE workspace_id=$1", [file.workspace]);
+    await oldWrite("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND id=$2", [file.workspace, "a"]);
+    await oldWrite("UPDATE knowledge_resources SET search_version=search_version+1 WHERE workspace_id=$1", [file.workspace]);
+    const legacy = { ...entry.passages[0].passage, revision: "main:2", updatedAt: 30, text: "after" };
+    await oldWrite(`INSERT INTO knowledge_passages(workspace_id,resource_key,id,module,resource_type,passage,words)
+      SELECT workspace_id,resource_key,'a',module,'drive.file',$1,$2 FROM knowledge_resources WHERE workspace_id=$3`, [JSON.stringify(legacy), "after", file.workspace]);
+    assert.equal(await repository.checkpoint(file), undefined);
+    assert.deepEqual(await repository.passage(file.workspace, "a"), legacy);
+    assert.deepEqual(await repository.search({ workspace: file.workspace, words: ["before"], limit: 1 }), []);
+    const candidate = { workspace: file.workspace, words: ["after"], module: "drive", limit: 1 };
+    assert.deepEqual(await repository.lexicalResources!(candidate), [{ resource: file, revision: undefined }]);
+    assert.deepEqual(await repository.lexicalResources!({ ...candidate, module: "chat" }), []);
+    assert.deepEqual((await repository.search({ workspace: file.workspace, words: ["after"], from: 30, to: 31, limit: 1 }))[0].passage, legacy);
+    assert.deepEqual(await repository.searchPassages(file.workspace, ["a"], { to: 30 }), []);
+    assert.equal((await repository.searchPassages(file.workspace, ["a"], { from: 30, to: 31 }))[0].passage.revision, "main:2");
+    assert.equal(await repository.replace(file, await repository.begin(file), { ...entry, delta: { previous: "sparse:1", ids: ["a"] } }), false);
+    await publish(repository, { ...entry, revision: "main:3", updatedAt: 40, checkpoint: "sparse:3" });
+    assert.equal(await repository.checkpoint(file), "sparse:3");
+    assert.deepEqual((await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 1 })).map(hit => hit.passage.id), ["a"]);
+  });
   test(kind + ": reservations and place/module switches prevent stale repopulation and remove text and vectors", async context => {
     const repository = await store(context, kind);
     const generations = await Promise.all([repository.begin(file), repository.begin(file)]);
@@ -230,7 +310,7 @@ test("postgres: warm lexical pages observe another server's publications and ind
   const reader = postgresKnowledge(readDb);
   const writer = postgresKnowledge(writeDb);
   const sent = context.mock.method(readDb.pool, "query");
-  const ranks = () => sent.mock.calls.filter(call => String(call.arguments[0]).includes("first_hits AS MATERIALIZED")).length;
+  const ranks = () => sent.mock.calls.filter(call => String(call.arguments[0]).includes("FROM knowledge_lexical_groups CROSS JOIN")).length;
   const query = { workspace: "default", words: ["fox"], limit: 20 };
   await publish(writer, index(file, "a", "fox"));
   const first = await reader.search(query);
@@ -276,7 +356,7 @@ test("postgres: a returning concurrent lexical hit keeps the page cache bounded"
   context.mock.method(db.pool, "query", function (this: typeof db.pool, ...args: unknown[]) {
     const answer = Reflect.apply(original, this, args);
     const sql = String(args[0]);
-    if (sql.includes("first_hits AS MATERIALIZED")) rankCalls++;
+    if (sql.includes("FROM knowledge_lexical_groups CROSS JOIN")) rankCalls++;
     if (pauseNextRead && sql.includes("AS requested(id,position)")) {
       const pause = pauseNextRead;
       pauseNextRead = undefined;
@@ -299,4 +379,54 @@ test("postgres: a returning concurrent lexical hit keeps the page cache bounded"
   // must now evict the next oldest page instead of retaining all 129 entries.
   await search(1);
   assert.equal(rankCalls, 130);
+});
+
+test("postgres: grouped rankings and cursors agree with native rank across unique, repeated and filtered passages", async t => {
+  const pg = await startTestPostgres();
+  const db = await openPostgres(await pg.database(), workspaceMigrations);
+  t.after(async () => { try { await db.close(); } finally { await pg.stop(); } });
+  const repository = postgresKnowledge(db);
+  const entry = index(file, "seed", "seed");
+  entry.passages = Array.from({ length: 360 }, (_, i) => {
+    const id = String(i).padStart(4, "0");
+    const words = (i % 4 === 0 ? "budget delivery budget" : "delivery") + (i % 3 === 0 ? " 東京" : "") + (i % 5 === 0 ? "" : " memo" + i);
+    const row = index(file, id, words, []).passages[0];
+    if (i % 11 === 0) row.passage.field = "formula";
+    if (i % 7 === 0) row.passage.people = ["sam"];
+    return row;
+  });
+  await publish(repository, entry);
+  for (const [words, onlySam] of [[["budget", "delivery"], false], [["東京", "budget"], true]] as const) {
+    const expected = (await db.pool.query(`SELECT p.id,0.5+0.5*ts_rank_cd(to_tsvector('simple',p.words),q,32) AS score
+      FROM knowledge_passages p CROSS JOIN (SELECT to_tsquery('simple',$1) AS q) search
+      WHERE p.workspace_id='default' AND p.field<>'formula' AND to_tsvector('simple',p.words) @@ q
+        AND (NOT $2::boolean OR EXISTS(SELECT 1 FROM knowledge_passage_people a WHERE a.workspace_id=p.workspace_id AND a.passage_id=p.id AND a.person='sam'))
+      ORDER BY score DESC,p.id`, [words.join(" | "), onlySam])).rows;
+    const result: { id: string; score: number }[] = [];
+    do {
+      const page = await repository.search({ workspace: "default", words: [...words], person: onlySam ? "sam" : undefined, limit: 23, after: result.at(-1) });
+      result.push(...page.map(hit => hit.cursor));
+      if (page.length < 23) break;
+      assert.ok(result.length <= expected.length);
+    } while (true);
+    assert.deepEqual(result, expected);
+  }
+});
+
+test("postgres: the last group's lower bound can settle a full lexical page without ranking all groups again", async t => {
+  const pg = await startTestPostgres();
+  const db = await openPostgres(await pg.database(), workspaceMigrations);
+  t.after(async () => { try { await db.close(); } finally { await pg.stop(); } });
+  const repository = postgresKnowledge(db);
+  const entry = index(file, "seed", "seed");
+  entry.passages = Array.from({ length: 64 }, (_, n) =>
+    index(file, String(n).padStart(3, "0"), "shipment account" + n, []).passages[0]);
+  // The first group's smallest ID can outlive the passage. Its only remaining match belongs after this page.
+  entry.passages.push(index(file, "zzz", "shipment account0", []).passages[0]);
+  await publish(repository, { ...entry, checkpoint: "one" });
+  await publish(repository, { ...entry, checkpoint: "two", delta: { previous: "one", ids: ["000"] }, passages: [] });
+  const queries = t.mock.method(db.pool, "query");
+  const hits = await repository.search({ workspace: file.workspace, words: ["shipment"], limit: 10 });
+  assert.deepEqual(hits.map(hit => hit.cursor.id), entry.passages.slice(1, 11).map(row => row.passage.id));
+  assert.equal(queries.mock.calls.filter(call => String(call.arguments[0]).includes("FROM knowledge_lexical_groups CROSS JOIN")).length, 1);
 });

@@ -8,6 +8,7 @@ import type { JoinAnswer } from "@open-workspace/core/call";
 import { CALL_CODECS, SIGNALING_LIMITS, SIGNALING_PROTOCOL } from "@open-workspace/core/call-signaling";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { RTC_REPOSITORY, type RtcRepository } from "@open-workspace/rtc-server/repository";
 import { CALLS, type Calls } from "@open-workspace/server-core/calls";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { device, dtls, h264, mediaStandIn, opus, signalingClient, track, vp8 } from "./rtc-media.testing.ts";
@@ -31,12 +32,13 @@ async function calling(t: TestContext, engine: "sqlite" | "postgres", variables:
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const secret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret);
-  let calls!: Calls;
+  let calls!: Calls, serverRtc!: RtcRepository;
   const roster = new Map<string, Set<string>>();
   const fixture: ServerModule = {
-    manifest: { id: "mediafixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS] },
+    manifest: { id: "mediafixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, RTC_REPOSITORY] },
     start(_ctx, services) {
       calls = services.get(CALLS);
+      serverRtc = services.get(RTC_REPOSITORY);
       // A room admits the people in it; its first person is its host.
       calls.origin({ type: "mediafixture.room", async admit(ctx, origin) {
         const members = roster.get(`${ctx.workspace}/${origin.id}`);
@@ -85,7 +87,7 @@ async function calling(t: TestContext, engine: "sqlite" | "postgres", variables:
       await wait(50);
     }
   }
-  return { app, media, port, who, start, join, enter, eventually, roster, rtc: app.database.rtc, events: (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 }) };
+  return { app, media, port, who, start, join, enter, eventually, roster, serverRtc, rtc: app.database.rtc, events: (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 }) };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: native signaling sessions on versions 1 and 2 share a call with the page (RAT-32)`, async t => {
@@ -217,7 +219,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a lost an
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a forged grant, person, endpoint or call is refused at every way in, and no track is reached from another call or organization (RAT-10)`, async (t) => {
-  const { app, media, port, who, start, join, enter, rtc } = await calling(t, engine);
+  // Keep the periodic watcher from closing Bob's socket before the sync under test can answer.
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { app, media, port, who, start, join, enter, rtc, serverRtc } = await calling(t, engine);
   const call = await start(["ada", "bob", "cho"]), elsewhere = await start(["dee"]);
   const ada = await enter(who.ada, call.id), bob = await enter(who.bob, call.id), dee = await enter(who.dee, elsewhere.id);
   const adaTransports = await ada.client.transports(device(opus, vp8)), bobTransports = await bob.client.transports(device(opus, vp8)), deeTransports = await dee.client.transports(device(opus, vp8));
@@ -315,11 +319,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a forged 
   assert.equal(media.objects(call.id, "producer").length, 1);
   assert.equal(media.refused(), 2);
 
-  // Another API process advanced the endpoint generation. An outstanding sync must observe that change
-  // even before the periodic signaling watch on this process closes the older socket.
-  const endpoint = (await rtc.endpoint("default", bob.endpoint))!;
-  await rtc.putEndpoint({ ...endpoint, connectionEpoch: endpoint.connectionEpoch + 1 });
-  await bob.client.refused("session.sync", { since: 0 }, "forbidden", "stale_session");
+  // Send the sync while the takeover holds the RTC transaction. Its read must see the committed generation.
+  const { refusal } = await serverRtc.atomically(async store => {
+    const endpoint = (await store.endpoint("default", bob.endpoint))!;
+    const refusal = bob.client.refused("session.sync", { since: 0 }, "forbidden", "stale_session");
+    await store.putEndpoint({ ...endpoint, connectionEpoch: endpoint.connectionEpoch + 1 });
+    return { refusal };
+  });
+  await refusal;
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: signaling that is repeated, out of order, cut off, too large or too fast changes nothing it should not, and a session recovers from a snapshot (RAT-13)`, async (t) => {

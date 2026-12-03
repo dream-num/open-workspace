@@ -20,6 +20,8 @@ const sheetCommit = {
 };
 
 export const officeEvents = {
+  committed: { ...documentEvent("office.document.committed", "A collaborative main document accepted this committed revision.", commit), flowSubjectRead: true as const },
+  commentsChanged: { ...documentEvent("office.document.comments.changed", "An anchored thread in a main document changed.", { id: string, revision: string }), flowSubjectRead: true as const },
   rangeEdited: documentEvent("office.sheet.range.edited",
     "A main sheet revision wrote literal cell content. Ranges use zero-based inclusive coordinates in the committed sheet. Named ranges are identified at that revision.", sheetCommit),
   rangeChanged: documentEvent("office.sheet.range.changed",

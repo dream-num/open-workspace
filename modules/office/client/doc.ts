@@ -81,6 +81,17 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
       api: univerAPI, document, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       // A standalone snapshot's catalog timestamp can move while the editor still holds the old text.
+      focusPassage({ anchor, text }) {
+        if (anchor.kind !== "paragraph") return false;
+        const snapshot = document.save();
+        const body = anchor.segmentId ? (snapshot.headers?.[anchor.segmentId] ?? snapshot.footers?.[anchor.segmentId])?.body : snapshot.body;
+        const line = body?.dataStream.slice(anchor.start).split(/[\r\n]/u, 1)[0];
+        if (!line || line.replace(/[\u0000-\u0008\u000b-\u001f]/gu, " ").trim() !== text) return false;
+        const end = anchor.start + line.length;
+        if (anchor.segmentId) selections.replaceDocRanges([{ startOffset: anchor.start, endOffset: end, segmentId: anchor.segmentId }], { unitId: file.id, subUnitId: file.id });
+        else document.setSelection(anchor.start, end);
+        return true;
+      },
       surface: saved => {
         const range = selections.getActiveTextRange();
         const before = range && !range.segmentId && range.startOffset === range.endOffset

@@ -156,6 +156,8 @@ export interface CapabilityRegistry {
    * `check`. What verifying a flow asks of each of its steps (FLW-020).
    */
   check(id: string, input: unknown, context: ExecutionContext): Promise<CheckResult>;
+  /** Admit a program's source-owned projection of a query. Candidates do not spend grants. Rechecks within one call use its exact receipt. */
+  admitRead(id: string, input: Record<string, unknown>, context: ExecutionContext, mode?: "candidate"): Promise<boolean>;
   /**
    * For a plan of an administrator's own agent (section 13.1): takes one of its acts through the pipeline as `check`
    * does, without asking anyone, and answers the act as it would run, with what its capability resolved it to do and
@@ -431,6 +433,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   const validActs = ajv.compile(capabilityActsSchema);
   // `definition` is the capability's as the catalog shows it: a task's input takes a callback as well.
   const entries = new Map<string, { capability: Capability; definition: CapabilityDefinition; input: ValidateFunction; output: ValidateFunction }>();
+  type ReadReceipt = { reach: TaskReach; items?: string[]; confirmation?: string };
+  const sourceReads = new WeakMap<object, Map<string, Promise<ReadReceipt | undefined>>>();
   // The request service asks which acts are administration when an agent asks for a plan of them (section 13.1).
   options.requests?.registerActs?.((id) => entries.get(id)?.definition);
 
@@ -565,6 +569,42 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (error instanceof WorkspaceError) return { refusal: error.toBody(), findings: [] };
         throw error;
       }
+    },
+
+    async admitRead(id, input, caller: GrantContext, mode) {
+      if (!agentCall(caller) || entries.get(id)?.definition.kind !== "query") return false;
+      const call = callOf(caller), { actor, delegation } = caller;
+      const key = JSON.stringify([caller.workspace, actor.kind, actor.id, actor.agent?.id, actor.agent?.onItsOwn, delegation?.client,
+        delegation?.grant, delegation?.task, caller.taskId, caller.channel, fingerprintOf(id, input)]);
+      const reads = call && (sourceReads.get(call) ?? new Map<string, Promise<ReadReceipt | undefined>>());
+      if (call && reads) sourceReads.set(call, reads);
+      const previous = reads?.get(key);
+      async function admit(): Promise<ReadReceipt | undefined> {
+        const receipt = await previous;
+        // Only this exact source query can reuse its operation. Subsequent checks still see current policy, resource
+        // permissions and grant changes, with the same grant items that admitted the first read.
+        const context = receipt ? { ...caller, [admittedReach]: receipt.reach, [itemCeiling]: receipt.items ?? caller[itemCeiling] } : caller;
+        const recording: Recording = { operation: {}, operationId: operationIdOf(context) };
+        try {
+          // Discovery must not open a request for each candidate. An existing approval is claimed once before release.
+          const { context: checked, grantCheck, confirmation } = await admitted(id, input, context, recording, true);
+          if (confirmation && confirmation.id !== receipt?.confirmation) {
+            if (receipt || confirmation.usedAt !== undefined) return;
+            if (!mode && !await options.requests?.used(confirmation.id)) return;
+          }
+          if (!receipt && !mode) {
+            await grantCheck(true);
+            await audit(id, context, "done", recording, false, true);
+          }
+          const reach = checked[admittedReach];
+          if (reach) return { reach, items: recording.grantItems, confirmation: confirmation?.id };
+        } catch (error) {
+          if (!(error instanceof WorkspaceError) || !["not_found", "forbidden", "unauthenticated", "not_enabled", "not_configured"].includes(error.code)) throw error;
+        }
+      }
+      const result = admit();
+      if (!mode) reads?.set(key, result);
+      return Boolean(await result);
     },
 
     async ask(id, input, context) {

@@ -2,11 +2,12 @@ import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
-  indexingTargetProperties, knowledgeAnswerUse, knowledgeBackendCapabilities, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities, ontologySuggestionSetting, searchBackendSettings as backendKeys,
+  indexingTargetProperties, knowledgeAnswerUse, knowledgeBackendCapabilities, knowledgeCapabilities, knowledgeOcrSettings as ocrKeys, knowledgeOcrTest, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities, ontologySuggestionSetting, searchBackendSettings as backendKeys,
   type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { administers } from "@open-workspace/core/organization";
+import { PRIVATE_DATA_SETTING } from "@open-workspace/server-core/data-policy";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
@@ -16,20 +17,22 @@ import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { INDEXING_CONTROLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS } from "@open-workspace/server-core/knowledge";
+import { INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
 import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
 import { expertiseCapabilities, knowledgeProfile } from "./expertise.ts";
 import { openSearch } from "./opensearch.ts";
-import { knowledgeAnswers } from "./answer.ts";
+import { knowledgeAnswers, sharedRead } from "./answer.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
 import { knowledgeGraph } from "./graph.ts";
 import { ontologyOf } from "./ontology.ts";
 import { organizationOntology } from "./organization-ontology.ts";
+import { ocrOrigin, ocrSettings, uploadText } from "./upload-text.ts";
 import { knowledgeService } from "./service.ts";
+import { workspaceSearch } from "./workspace-search.ts";
 import { passageSources } from "./sources.ts";
 
 const extractionSources = [
@@ -40,13 +43,13 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, IDENTITY, REGION_POLICY], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, IDENTITY, REGION_POLICY, PDF_PASSAGES], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
     } }, { type: "knowledge.ontology.changed", version: 1, description: "The organization saved, published or restored a set of knowledge mappings.",
       data: { type: "object", required: ["revision", "published", "action"], properties: { revision: { type: "integer" }, published: { type: "integer" }, action: { enum: ["draft", "publish", "restore"] } } } }],
-    configuration: [{ key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
+    configuration: [...ocrSettings, { key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." },
       { key: "knowledge.extractMeetings", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
         label: "Extract decisions and actions from meeting minutes", description: "Use the configured knowledge extraction model to index cited observations from meeting minutes. Turning this off removes its observations." },
@@ -72,7 +75,7 @@ export const knowledge: ServerModule = {
       { privateConnectionSetting: "knowledge.privateEmbeddings", id: knowledgeEmbeddingUse, kind: "embedding", label: "Knowledge embeddings", description: "Represents indexed passages for search by meaning.", priority: "batch", sends: ["files"] },
       { privateConnectionSetting: "knowledge.privateExtraction", id: knowledgeExtractionUse, kind: "chat", needs: ["structured-output"], priority: "batch",
         label: "Knowledge extraction", description: "Identifies cited decisions and actions in meeting minutes and named subjects in authorized Chat messages.", sends: ["recordings", "documents", "messages"] },
-      { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on.", sends: ["typed", "documents", "messages"] },
+      { id: knowledgeAnswerUse, kind: "chat", needs: ["structured-output"], label: "Knowledge answers", description: "Answers a person's question from the passages they may read, and names the passages the answer rests on.", sends: ["typed", "documents", "messages", "recordings"] },
     ],
     // Decision 0054. Indexing runs by itself on every change, so the quick set-up never proposes it ticked; the
     // organization's `knowledge.privateEmbeddings` still keeps its text on private connections once it is on.
@@ -88,7 +91,7 @@ export const knowledge: ServerModule = {
   start(host, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("knowledge", new URL("../skills/", import.meta.url));
-    const { port, types } = passageSources();
+    const { port, types, queries } = passageSources();
     services.provide(PASSAGE_SOURCES, port);
     const store = services.get(KNOWLEDGE_REPOSITORY);
     // The ontology: the core's and what the loaded modules declare in their manifests, checked before anything started.
@@ -101,6 +104,15 @@ export const knowledge: ServerModule = {
       new Set((await services.get(CONFIGURATION).value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
     const key = () => secretKey(host.config.secretKey, join(host.config.data, "secret.key"));
     const backend = openSearch(store, services.get(CONFIGURATION), key, workspace => host.isOn(workspace, { fresh: true }), services.find(REGION_POLICY));
+    const uploads = uploadText(services.get(CONFIGURATION), services.find(REGION_POLICY), () => services.find(PDF_PASSAGES)?.read, store,
+      async (workspace, places) => await host.isOn(workspace, { fresh: true }) && await store.enabled(workspace, "drive", places),
+      async (resource, version, pending) => {
+        const runAfter = Date.now() + (pending ? 30_000 : 60_000);
+        // A pending operation has a durable provider receipt. An outage schedules only one extra attempt per source revision.
+        const id = JSON.stringify(["ocr.retry", resource.id, version, pending ? Math.floor(runAfter / 30_000) : "outage"]);
+        await services.get(TASKS).enqueue("knowledge.resource.index", resource, syncContext(resource.workspace, id), { idempotencyKey: id, runAfter });
+      });
+    services.provide(UPLOAD_PASSAGES, uploads.port);
     const index = knowledgeService(store, types, key, services.find(MODELS), (id, context) => graph.require(id, context), backend);
     async function extractionEnabled(workspace: string, type: string) {
       const source = extractionSources.find(entry => entry.type === type);
@@ -124,16 +136,32 @@ export const knowledge: ServerModule = {
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
       await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true);
-    const answers = knowledgeAnswers(index, services.find(MODELS));
-    services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal, persona) {
-      const available = await answers.available(service);
-      if (available.state !== "ready") throw new WorkspaceError("not_enabled", available.reason ?? "Knowledge answers are unavailable.");
-      return answers.answer({ question }, service, signal, async candidates => {
+    const searchSources = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places),
+      async (ids, { entity, ...filters }, context, shared) => {
+        if (!ids.length) return [];
+        if (entity) await graph.require(entity, context);
+        const rows = await store.searchPassages(context.workspace, ids, { ...filters, about: entity });
+        const passages = rows.map(row => row.passage);
+        const allowed = await index.visible(context, passages, shared?.passages);
+        const result = [];
+        for (const hit of passages) if (allowed.has(hit.id) && (!shared || await sharedRead(shared, hit.resource))) result.push(hit);
+        return result;
+      });
+    const answers = knowledgeAnswers(searchSources, services.find(MODELS));
+    const sharedAccess = (service: ExecutionContext, shared: NonNullable<Parameters<typeof answers.answer>[3]>) =>
+      async (candidates?: readonly string[]) => {
         if (!await host.isOn(service.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
         return shared(candidates);
-      }, persona);
+      };
+    services.provide(SHARED_FILE_ANSWERS, { async search(input, service, shared) {
+      return answers.search(input, service, sharedAccess(service, shared));
+    }, async answer(question, service, shared, signal, persona, options) {
+      const available = await answers.available(service);
+      if (available.state !== "ready") throw new WorkspaceError("not_enabled", available.reason ?? "Knowledge answers are unavailable.");
+      return answers.answer({ ...options, question }, service, signal, sharedAccess(service, shared), persona);
     } });
     const tasks = services.get(TASKS);
+    const timings = { index_jobs: 0, index_queue_ms: 0, index_run_ms: 0 };
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.defineQueue({ name: "knowledge.search-sync", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 10 });
     const syncContext = (workspace: string, requestId: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId });
@@ -155,8 +183,8 @@ export const knowledge: ServerModule = {
     tasks.defineQueue({ name: "knowledge.extract", concurrency: 2, organizationShare: 1, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50 });
     tasks.define({ kind: "knowledge.resource.extract", queue: "knowledge.extract", description: "Index cited observations from the current source revision.",
       run: (input: ExtractionJob, { context, signal }) => extract(input, context, signal) });
-    async function indexResource(resource: ResourceRef, context: ExecutionContext, signal: AbortSignal, facts?: GraphFact[]) {
-      const job = await index.index(resource, context, signal, facts);
+    async function indexResource(resource: ResourceRef, context: ExecutionContext, signal: AbortSignal, facts: GraphFact[], incremental: boolean) {
+      const job = await index.index(resource, context, signal, facts, incremental);
       await scheduleSearch(resource.workspace);
       if (!job || !models || !await extractionEnabled(resource.workspace, resource.type)) return;
       const generation = await store.extractionGeneration(resource, job.revision);
@@ -166,15 +194,20 @@ export const knowledge: ServerModule = {
     }
     tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", description: "Update the passages of a changed resource.",
       // `facts`: what the event that asked for this said for certain, with this resource as its source (KG2).
-      async run({ facts = [], ...resource }: ResourceRef & { facts?: GraphFact[] }, { context, signal }) {
+      async run({ facts = [], rebuild, ...resource }: ResourceRef & { facts?: GraphFact[]; rebuild?: boolean }, { context, signal, task }) {
         if (context.actor.kind !== "system" || resource.workspace !== context.workspace) throw new Error("The indexing task does not own this resource.");
+        const start = performance.now();
+        timings.index_jobs++;
+        if (task.attempts === 1 && task.startedAt !== undefined) timings.index_queue_ms += Math.max(0, task.startedAt - task.createdAt);
         try {
-          await indexResource(resource, context, signal, facts);
+          await indexResource(resource, context, signal, facts, !rebuild);
         } catch (error) {
           // A source that changed under the indexing ends this attempt for good where only text is at stake, since the
           // newer change brings its own task. That task does not carry these facts, so they are handed over again.
           if (facts.length && isWorkspaceError(error) && error.code === "precondition_failed") throw new RetryLater(error.message, 250);
           throw error;
+        } finally {
+          timings.index_run_ms += Math.round(performance.now() - start);
         }
       },
     });
@@ -193,12 +226,14 @@ export const knowledge: ServerModule = {
         for (const resource of page.resources) {
           signal.throwIfAborted();
           if (resource.workspace !== context.workspace || resource.type !== type) throw new Error("The source listed a resource outside its workspace.");
-          await indexResource(resource, context, signal);
+          const idempotencyKey = JSON.stringify(["knowledge.backfill.resource", version, resource]);
+          const task = await tasks.enqueue("knowledge.resource.index", { ...resource, rebuild: true }, context, { idempotencyKey, priority: "batch" });
+          if (task.state === "failed") await tasks.retry(task.id);
         }
         if (page.nextCursor) await backfill(context.workspace, type, version, page.nextCursor);
       },
     });
-    services.provide(INDEXING_CONTROLS, indexingControls(store, types, services.find(MEMBERSHIPS), async (context, target, enabled, version) => {
+    services.provide(INDEXING_CONTROLS, indexingControls(store, () => [...types.values(), ...queries.values()], services.find(MEMBERSHIPS), async (context, target, enabled, version) => {
       await services.get(EVENTS).publish(context, "knowledge.indexing.changed", { ...target, enabled, version });
       if (await services.get(CONFIGURATION).value<boolean>(backendKeys.enabled, { organization: context.workspace })) {
         await tasks.enqueue("knowledge.search.sync", {}, syncContext(context.workspace, "scope:" + version), { idempotencyKey: "scope:" + version });
@@ -218,6 +253,17 @@ export const knowledge: ServerModule = {
     });
     services.get(CONFIGURATION).onChange("knowledge", async (scope, at, changes, reader, context) => {
       if (scope !== "organization" || !at.organization) return;
+      const ocrChanges = changes.filter(change => Object.values(ocrKeys).includes(change.key));
+      if (ocrChanges.length) {
+        if (ocrChanges.some(change => [ocrKeys.credential, ocrKeys.region, ocrKeys.address].includes(change.key)) &&
+          (context?.actor.kind !== "person" || context.actor.agent || context.delegation || !context.scopes.includes("admin")))
+          throw new WorkspaceError("forbidden", "Only a deployment administrator configures an OCR connection.");
+        for (const change of ocrChanges) if (change.key === ocrKeys.address && change.state.value) {
+          ocrOrigin(change.state.value);
+          if ((await reader.resolve(ocrKeys.credential, at)).set) throw new WorkspaceError("conflict", "Clear the old OCR credential before changing the endpoint.");
+        }
+        if (types.has("drive.file")) await backfill(at.organization, "drive.file", "ocr:" + ocrChanges.map(change => change.key + "." + change.state.version).join(","));
+      }
       const expertise = changes.find(change => change.key === "knowledge.expertise");
       if (expertise && types.has("minutes.summary")) await backfill(at.organization, "minutes.summary", "expertise:" + expertise.state.version);
       const endpointChanges = changes.filter(change => Object.values(backendKeys).includes(change.key));
@@ -251,7 +297,8 @@ export const knowledge: ServerModule = {
       for (const workspace of await store.workspaceIds()) {
         await scheduleSearch(workspace);
         for (const [type, source] of types) {
-          if ((await source.existing(workspace, undefined, 1)).resources.length) await backfill(workspace, type, "install");
+          if ((await source.existing(workspace, undefined, 1)).resources.length)
+            await backfill(workspace, type, source.projectionVersion ? "install:322:" + source.projectionVersion : "install:322");
         }
       }
     });
@@ -265,14 +312,15 @@ export const knowledge: ServerModule = {
           : data.change === "removed" || Boolean(data.fields?.some(field => ["private", "address", "enabled", "models"].includes(field)));
       },
       async handle(event) {
-        const data = event.data as { use?: string; kind?: string };
+        const data = event.data as { use?: string; kind?: string; settings?: string[] };
+        const uploadPolicy = event.type === "models.policy.changed" && data.settings?.includes(PRIVATE_DATA_SETTING);
         const connection = event.type === "models.connection.changed";
         const shared = connection || Boolean(data.kind);
         const embeddings = connection || data.kind === "embedding" || data.use === knowledgeEmbeddingUse;
         for (const workspace of shared ? await store.workspaceIds() : [event.workspace]) {
           const extraction = connection || event.type === "models.feature.changed" || event.type === "models.policy.changed" || data.kind === "chat" || data.use === knowledgeExtractionUse;
           for (const [type, source] of types) {
-            if ((embeddings || extraction && await extractionEnabled(workspace, type)) && (await source.existing(workspace, undefined, 1)).resources.length)
+            if ((embeddings || uploadPolicy && source.module === "drive" || extraction && await extractionEnabled(workspace, type)) && (await source.existing(workspace, undefined, 1)).resources.length)
               await backfill(workspace, type, event.id);
           }
         }
@@ -292,7 +340,7 @@ export const knowledge: ServerModule = {
         const withFacts = new Set<string>();
         for (const { resource, facts } of stated) {
           withFacts.add(JSON.stringify(resource));
-          await tasks.enqueue("knowledge.resource.index", { ...resource, facts }, context, { idempotencyKey: JSON.stringify([event.id, resource]) });
+          await tasks.enqueue("knowledge.resource.index", { ...resource, facts }, context, { idempotencyKey: JSON.stringify([event.id, resource]), priority: "interactive" });
         }
         for (const [type, source] of types) {
           if (!source.events.includes(event.type)) continue;
@@ -300,13 +348,21 @@ export const knowledge: ServerModule = {
             if (ref.workspace !== event.workspace || ref.type !== type) throw new Error("The index event named a resource outside its source.");
             // The task that carries a resource's facts indexes it too.
             if (withFacts.has(JSON.stringify(ref))) continue;
-            await tasks.enqueue("knowledge.resource.index", ref, context, { idempotencyKey: JSON.stringify([event.id, ref]) });
+            await tasks.enqueue("knowledge.resource.index", ref, context, { idempotencyKey: JSON.stringify([event.id, ref]), priority: "interactive" });
           }
         }
       },
     });
-    const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: (input, context) => index.search(input, context) };
-    const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => index.get(id, context) };
+    const sourceList: Capability = { definition: knowledgeCapabilities.sources, async run(_input, context) {
+      const disabled = await off(context.workspace);
+      const sources: { module: string; type: string }[] = [];
+      for (const [type, { module }] of [...types, ...queries]) {
+        if (!disabled.has(module) && await store.enabled(context.workspace, module, [])) sources.push({ type, module });
+      }
+      return { sources: sources.sort((a, b) => a.type.localeCompare(b.type)) };
+    } };
+    const search: Capability<KnowledgeSearchInput & Record<string, unknown>> = { definition: knowledgeCapabilities.search, run: (input, context) => searchSources.search(input, context) };
+    const get: Capability<{ id: string }> = { definition: knowledgeCapabilities.get, run: ({ id }, context) => searchSources.get(id, context) };
     const describe: Capability = { definition: knowledgeGraphCapabilities.describe, run: (_input, context) => organization.describe(context) };
     const entity: Capability<EntityReference & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.entity, run: organization.get };
     const entities: Capability<EntitySearchInput & Record<string, unknown>> = { definition: knowledgeGraphCapabilities.search, run: organization.search };
@@ -316,6 +372,11 @@ export const knowledge: ServerModule = {
       definition: knowledgeGraphCapabilities.answer, availability: answers.available, run: answers.answer,
     };
     const searchAdministration: Capability[] = [
+      { definition: knowledgeOcrTest, async run(_input, context) {
+        if (context.actor.kind !== "person" || context.actor.agent || context.delegation || !context.scopes.includes("admin"))
+          throw new WorkspaceError("forbidden", "Only a deployment administrator tests the OCR connection.");
+        return uploads.test(context);
+      } },
       { definition: knowledgeBackendCapabilities.status, async run(_input, context) {
         if (!context.scopes.includes("admin") && !administers(context.role)) throw new WorkspaceError("forbidden", "Only organization administrators inspect their index.");
         return backend.state(context.workspace);
@@ -327,6 +388,6 @@ export const knowledge: ServerModule = {
         return result;
       } },
     ];
-    return { capabilities: [search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
+    return { measures: () => ({ ...timings, ...index.measures() }), capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
   },
 };

@@ -7,7 +7,7 @@ import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
 import { startModelStub } from "./support/model-stub.mjs";
 
 test("a recording owner requests a private transcript and jumps to the recorded microphone on its timeline", async ({ page }) => {
-  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models", "embedded",
+  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models,knowledge", "embedded",
     { WORKSPACE_RECORDING_URL: "http://127.0.0.1:1/", WORKSPACE_RECORDING_SECRET: randomBytes(32).toString("hex") });
   const stub = await startModelStub();
   const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
@@ -122,6 +122,16 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await find("meeting");
     await expect(panel.getByText("A short meeting.")).toBeVisible();
     expect(await requests()).toHaveLength(1);
+
+    const found = await page.request.post(server.origin + "/workspace-api/capabilities/knowledge.search", {
+      headers: { origin: server.origin }, data: { query: "resume", module: "transcription", ranking: "keyword" },
+    });
+    expect(found.ok()).toBe(true);
+    const [citation] = (await found.json()).passages;
+    await page.goto(server.origin + "/" + citation.anchor.href);
+    await expect(page.getByText("Revised résumé.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Listen to original microphone" }).click();
+    await expect.poll(() => page.getByLabel("Play the recording").evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.009);
 
     const partial = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id);
     const saved = await db.recordings.get(principal.workspace.id, partial.id);

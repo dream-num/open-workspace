@@ -21,6 +21,7 @@ export const tokenOrigin = "https://oauth2.googleapis.com";
 export const tokenUrl = tokenOrigin + "/token";
 /** The scope for calling the Chat API as the Chat app ("Authenticate as a Google Chat app"). */
 export const chatBotScope = "https://www.googleapis.com/auth/chat.bot";
+export const privateSpaceScopes = ["chat.app.messages.readonly", "chat.app.spaces"].map(scope => "https://www.googleapis.com/auth/" + scope);
 /** Google's own limit on an assertion: at most an hour after it was issued. */
 export const assertionLife = 3600;
 

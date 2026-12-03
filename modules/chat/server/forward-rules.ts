@@ -104,6 +104,8 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     const known = await repo.forwardingRule(context.workspace, id);
     if (known) return publicView(existing(known));
     const dest = await place(context, conversation, recipient, Boolean(original.encrypted));
+    const receiveOnly = dest.target?.can.post === false;
+    if (receiveOnly && !receivePrivateText) throw new WorkspaceError("invalid_input", "Choose to receive text from this read-only source.");
     const incoming = receivePrivateText && recipient.kind === "target" && dest.routingVersion
       ? await forward.targets()?.privateChannel?.(context, recipient.id, dest.routingVersion, async () => { await manager(repo, context, conversation); }) : undefined;
     if (receivePrivateText && !incoming) throw new WorkspaceError("forbidden", "Only an opted-in private channel can bring text into this space.");
@@ -116,7 +118,7 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       const at = now();
       const made: StoredForwardRule = { ...(incoming && { incoming }), workspace: context.workspace, sourceName: source.name, version: 1,
         position: await store.nextPosition(context.workspace), activeSince: at, ...(dest.routingVersion && { routingVersion: dest.routingVersion }),
-        rule: { id, source: { conversation }, recipients: [recipient], direction: "one-way", state: "active", fields: ["text", "files"],
+        rule: { id, source: { conversation }, recipients: [recipient], direction: receiveOnly ? "incoming" : "one-way", state: "active", fields: receiveOnly ? ["text"] : ["text", "files"],
           createdBy: context.actor.id, createdAt: at, changedAt: at }, destinations: [{ recipient, name: dest.name }] };
       await store.putForwardingRule(made);
       await changed(context, made);

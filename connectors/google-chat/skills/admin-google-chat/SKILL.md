@@ -8,6 +8,15 @@ metadata:
 
 # Google Chat for an organization
 
+## Ordinary messages from one private space
+
+1. In the company's Google Cloud project, enable the Chat API. Configure the service account for [Google Workspace administrator approval](https://developers.google.com/workspace/chat/authenticate-authorize-chat-app). Approve `https://www.googleapis.com/auth/chat.app.messages.readonly` to read space events and messages, and `https://www.googleapis.com/auth/chat.app.spaces` to read the privacy setting. Google includes space management in that second grant. OWS uses its event credential for GET requests only. Membership checks and ordinary app delivery use the existing `chat.bot` grant.
+2. Add the Chat app to the named, invite-only Google space. Ensure external users are disallowed. Enter the owning customer and domain in the Google Chat installation. In Admin, enable private channel messages for that installation, add the Google space link under Chat targets, then select **Check read access**. The result reports consent, access and configuration problems without showing any messages.
+3. An OWS space manager opens forwarding rules and pairs that one target, selecting **Also receive new text from this private Google Chat channel in this space**. A member can choose the rule as an incoming Chat Flow source. The worker reads new messages from the later of these two consents. The normal check runs about once a minute, overlaps five minutes, and reconciles the preceding 27 days daily within Google's 28-day retention. Pausing the rule or removing the app's access stops delivery.
+4. Confirm in the operator's tenant with one current human member posting ordinary text, editing it and removing it. Check that the matching private OWS space reflects the changes. A reply to a root stays in its thread. Personal app responses, bots and files are excluded. A change requested through an interaction still goes to the person for confirmation.
+
+## Chat app setup
+
 Open Workspace {{version}}. Use this when an administrator wants people to mention the workspace's Chat app in a Google Chat space or group chat, or write to it in a direct message, and be answered in the conversation as their own Workspace Agent working with their own access. One Chat app, configured in one Google Cloud project of the company, is one installation of one organization, and the project's number is the installation's id. Google Chat sends each message to the workspace with a token that Google Chat's own service account signs; the workspace checks it against the certificates Google publishes and answers as the app, with a service account of the same project. Nothing in Google Chat grants access here: a Google account counts only once its person linked it to their workspace account.
 
 ## Rules

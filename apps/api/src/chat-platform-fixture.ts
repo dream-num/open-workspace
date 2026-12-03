@@ -4,6 +4,8 @@ import { slackConnector, slackSupport } from "@open-workspace/connector-slack";
 import type { ChatPlatform } from "@open-workspace/server-core/chat-platforms";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 
+import { teamsGraphFixture } from "./testing-teams-channel.ts";
+
 const address = "https://chat-platform.invalid/api";
 const request = (body: object = {}): PlatformRequest => ({ kind: "request", method: "POST", url: address, authorization: "bearer", headers: {}, body: JSON.stringify(body) });
 
@@ -52,8 +54,10 @@ export const fixtureWebhooks = {
 };
 
 export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedOutsideTransport {
-  const privatePosts = new Set<string>();
+  const privatePosts = new Set<string>(), teams = teamsGraphFixture();
   return incoming => {
+    const graph = teams.transport(incoming);
+    if (graph) return Promise.resolve(graph);
     // Only the synthetic Discord installation can reach these read-only fixture endpoints.
     if (incoming.headers.authorization === "Bot " + botToken && incoming.url.startsWith("https://discord.com/api/v10/")) {
       const path = new URL(incoming.url).pathname.slice("/api/v10".length);

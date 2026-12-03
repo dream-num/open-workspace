@@ -14,6 +14,7 @@ export const keysKeepFor = 24 * 60 * 60;
 
 /** A single-tenant bot asks its own tenant for the token it presents to the Bot Connector service. */
 export const entraLogin = "https://login.microsoftonline.com";
+export const graphOrigin = "https://graph.microsoft.com";
 export const botFrameworkScope = "https://api.botframework.com/.default";
 
 /** The hosts of Teams' service addresses that this connector sends to: the public cloud and GCC, which share the

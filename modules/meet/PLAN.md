@@ -43,7 +43,7 @@ Needs: R4's TURN credentials and `transport.restartIce` answer in `modules/rtc`.
 3. `Room.tsx`: the settings halves and their device menus, the speakers, and a person reconnecting on their tile
 4. [Microphone processing](client/call/noise.ts) uses the browser's reported noise-suppression setting. The desktop lobby and in-call audio menu share the choice. A change that needs a fresh capture keeps the same device and producer. See the [native media browser scenario](../../tests/meet-noise.spec.ts).
 
-Proves: RAT-06 and the page's part of RAT-17 in the unit tests; [calls-network.spec.ts](../../tests/calls-network.spec.ts) is written and has not run.
+[The browser scenarios](../../tests/calls-network.spec.ts) passed on SQLite and PostgreSQL. With Chromium's simulated microphones and native mediasoup, the host changes the active track on the same producer, sees an unplugged microphone stop, and sees the other person reconnect after a real signaling interruption. A successful rejoin request keeps the interruption visible until the replacement socket opens. RAT-06 and RAT-17 also have local media and session unit coverage.
 
 ## R8: Calls turned off
 

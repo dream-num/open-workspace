@@ -112,7 +112,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
     admin<{ id: string; state?: "on" | "off"; privateChannelMessages?: boolean; credentials?: Record<string, string>; botUserId?: string }>(ops.update, async (input, as) => {
       const before = await existing(repository, as, input.id);
       const connector = sender.connector(before);
-      if (input.privateChannelMessages !== undefined && !connector.privateMessage) throw new WorkspaceError("unsupported", "This installation cannot receive ordinary private-channel messages.");
+      if (input.privateChannelMessages !== undefined && !connector.privateMessage && !platforms.get(before.platform)?.conversations?.privateEvents) throw new WorkspaceError("unsupported", "This installation cannot receive ordinary private-channel messages.");
       if (input.botUserId !== undefined) checkManualId(connector, input.botUserId);
       const entered = input.credentials ?? {};
       const fields = new Map(connector.credentials.map(field => [field.id, field]));

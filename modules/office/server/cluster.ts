@@ -97,16 +97,15 @@ export function collaborationNodes(service: UniverCollabService, bus: Bus | unde
   const ticketStore: ISessionTicketStore = shared ? busTickets(bus!) : new MemorySessionTicketStore();
   let endpoint: UniverCollabEndpoint;
   let mode: CollaborationNodes["mode"] = shared ? "several" : "one";
-  let refusedBecause: string | undefined;
   if (pubSub) {
     try {
       endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
-    } catch (error) {
-      refusedBecause = error instanceof Error ? error.message : String(error);
+    } catch {
+      if (service.license.nodesLimit !== 1) throw new Error("The Univer SDK could not initialize shared collaboration on this node.");
       mode = "refused";
       // Tickets on the bus still let a session open on whichever machine the WebSocket reaches.
       endpoint = new UniverCollabEndpoint(service, { ticketStore });
-      options.log(`Collaboration runs without the bus between machines: the Univer license is for one node (${refusedBecause}).`);
+      options.log("Collaboration runs without the bus between machines: the Univer license is for one node.");
     }
   } else endpoint = new UniverCollabEndpoint(service, { ticketStore });
 
@@ -136,7 +135,7 @@ export function collaborationNodes(service: UniverCollabService, bus: Bus | unde
     notes(): string[] {
       const limit = service.license.nodesLimit;
       if (mode === "refused") {
-        return [`Collaboration on several machines needs a Univer license for several nodes; the one in use is for one${refusedBecause ? ` (${refusedBecause})` : ""}, so the free tier's limits apply: each document is edited on one collab machine, and changes made on another reach open editors late. Set one with \`open-workspace license set\` and start the machines again.`];
+        return [`Collaboration on several machines needs a Univer license for several nodes; the one in use is for one, so the free tier's limits apply: each document is edited on one collab machine, and changes made on another reach open editors late. Set one in Admin › Apps › Office import and export or with \`open-workspace license set\` and start the machines again.`];
       }
       if (mode === "several" && endpoint.license.nodes.status !== "normal") {
         return [`This collab machine is beyond the ${limit ?? ""} nodes the Univer license allows (${endpoint.license.nodes.status}): new collaboration sessions will be refused once it goes offline. Set a license for more nodes with \`open-workspace license set\`.`];

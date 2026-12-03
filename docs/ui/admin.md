@@ -107,6 +107,10 @@ Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opene
 
 What differs, besides the media and the checks Google has no need of: no left card to choose a group or a unit, since settings here are the organization's; nothing of Gemini, dial-in, eCDN or interoperability tokens.
 
+## Office license setup
+
+**Apps › Office import and export** keeps the license form beside the live collaboration summary. Its file field accepts the same JSON as the installer's CLI. The blue 36 px save button and the separate refresh control use the console's existing button styles. The machine table uses its 12 px/24 px cell spacing and two columns for machine and reported status. Each row shows the running SDK's entitlement and source, or explains why the report is unavailable. Google's licensing settings use an administrator-only workflow for subscriptions and users. OWS uses this page for its self-hosted SDK endpoints. [Google Admin licensing](https://support.google.com/a/answer/1727173?hl=en)
+
 ## Cluster (N2)
 
 Account › Cluster was built with N2 on 2026-11-25, for the deployment's administrators alone (`console.cluster`, `modules/admin/client/cluster.tsx`). Google's console has no page for the machines a deployment runs on, so there is no Google screen to follow, and none was opened: the agent that built it had no browser. It follows the console's own sections, fact tables, data tables, status chips, buttons and dialogs, already measured ([below](#measured-on-2026-11-23)), and adds no measure of its own. It was not put side by side with the console's other pages at 1440×900 or 390×844; whoever reviews the pull request does that and records here what differs.

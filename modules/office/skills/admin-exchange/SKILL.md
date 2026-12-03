@@ -8,7 +8,7 @@ metadata:
 
 # Office import, export and collaboration
 
-Open Workspace {{version}}. Use this when opening, importing or exporting documents is slow or fails, when the server runs out of memory under many open documents, or before the deployment runs on more than one machine. The collaboration service applies people's changes to open documents and reads them for exports and conversions; it is the Univer server SDK, run inside the workspace's server. Everything here is the deployment's: its settings are `WORKSPACE_` variables read at the next start, and its page is Admin › Apps › Office import and export, shown to the deployment's administrators only. An organization has nothing to set here.
+Open Workspace {{version}}. Use this when opening, importing or exporting documents is slow or fails, when the server runs out of memory under many open documents, or before the deployment runs on more than one machine. The collaboration service applies people's changes to open documents and reads them for exports and conversions; it is the Univer server SDK, run inside the workspace's server. Runtime settings take effect at the next start. The deployment's page is Admin › Apps › Office import and export, shown to the deployment's administrators only. An organization has nothing to set here.
 
 ## Rules
 
@@ -22,6 +22,7 @@ Open Workspace {{version}}. Use this when opening, importing or exporting docume
 
 - `capability:exchange.collaboration.get` on the machine that answers: `mode` `one` (one machine alone), `several` (machines sharing their sessions through the bus) or `refused` (several machines, a license for one: the free tier's limits apply), `nodesLimit` (the nodes the Univer license allows; null for no limit) and `nodesStatus` (`normal`, or how far over the limit the deployment is).
 - `capability:admin.setting.list` with scope `deployment` shows `setting:exchange.unitRuntime` and `setting:exchange.unitWorkers` with the values the environment set and that they take effect at the next start.
+- `capability:exchange.license.status` reports each enrolled Office machine and its last heartbeat's license source, validity, node standing and loaded generation. An unreachable or unreported machine has unknown status.
 - For several machines, read the cluster's state first (skill `admin-cluster`).
 
 ## Steps
@@ -29,12 +30,12 @@ Open Workspace {{version}}. Use this when opening, importing or exporting docume
 1. **Where documents are worked on**, `setting:exchange.unitRuntime`, the variable `WORKSPACE_EXCHANGE_UNIT_RUNTIME`: `worker` (the default), each document worked on in a thread of its own so that a heavy one does not hold up the server; or `in-process`, in the server's own thread, which starts at once and uses less memory, for a small deployment.
 2. **How many threads**, `setting:exchange.unitWorkers`, the variable `WORKSPACE_EXCHANGE_UNIT_WORKERS`: 0 (the default) lets the collaboration service choose from the processors and memory there are; a number up to 64 fixes it. Lower it on a machine short of memory.
 3. The administrator of the server sets the variable on every machine and restarts them one at a time. You propose the value and why; you do not restart anything.
-4. **More than one machine**: collaboration is shared through the bus only where the Univer license allows that many nodes. The deployment's own license pair is set on the server's machine, as the installation guide says (`docs/guides/installation.md`, the license variables): it is a secret, and is never typed into this conversation or into Admin.
+4. **More than one machine.** A signed-in deployment administrator chooses the JSON issued by Univer under **Admin › Apps › Office import and export › Office server license**, then selects **Verify and save license**. The page runs `capability:exchange.license.configure` for `setting:exchange.clusterLicense`. A program never supplies these credentials. The encrypted pair is loaded at the next restart, after explicit host credentials.
 
 ## Outside the workspace
 
 - On the server's machines: the two variables above, and the restart. You have only the administrator's word that they were set.
-- A license for more nodes comes from Univer; whoever holds the deployment's contract obtains it and puts it on the machines.
+- The deployment's contract holder obtains an appropriate license from Univer. Only the administrator uploads it or supplies it through the host CLI.
 
 ## Verify
 
@@ -54,4 +55,4 @@ Open Workspace {{version}}. Use this when opening, importing or exporting docume
 
 ## Undo
 
-Set the variable back, or remove it for the default, and restart. Nothing is stored by these settings: no document changes with them.
+Restore the previous runtime variable and restart the affected processes. To roll back a managed license, the administrator uploads the previously issued license file, restarts each process and refreshes the node reports.

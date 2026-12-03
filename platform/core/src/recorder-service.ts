@@ -33,12 +33,21 @@ export const RECORDER_RPC = {
 
 export const recorderServiceRoutes = {
   ready: "health/ready",
+  speech: "speech/prepare",
   rpc: (method: RecorderRpcMethod) => `rpc/${method}`,
   /** A finished object of a session, by the name the manifest gives it. Signed as the method `object.read`. */
   object: (recordingId: string, name: string) => `objects/${encodeURIComponent(recordingId)}/${encodeURIComponent(name)}`,
 } as const;
 /** What a signed `GET` of an object is signed as. */
 export const RECORDER_OBJECT_METHOD = "object.read";
+export const RECORDER_SPEECH_METHOD = "speech.prepare";
+export const RECORDER_SPEECH_INPUT = "x-workspace-recorder-input";
+/** Signed metadata for a streamed original. The response signs its window manifest with the same request nonce. */
+export interface RecorderSpeechInput {
+  workspace: string; recording: string; revision: number; track: string;
+  size: number; sha256: string; durationMs: number;
+}
+export type RecorderSpeechWindows = NonNullable<RecorderTrackResult["speechWindows"]>;
 
 /** The text both sides sign: the same shape as the media service's, with its own prefix so that neither is replayed to the other. */
 export const recorderRpcSigningText = (part: { direction: "request" | "response"; method: string; timestamp: string; nonce: string; bodySha256: string }) =>

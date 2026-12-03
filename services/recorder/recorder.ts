@@ -1,16 +1,18 @@
 import type { Writable } from "node:stream";
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { createInterface } from "node:readline";
 import { fenceWriter, type CaptureWriter } from "./writers.ts";
 import { prepareSpeechWindows } from "./speech-windows.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { recorderObjects } from "./objects.ts";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { MediaRtpCodec, MediaRtpParameters, MediaSrtpParameters } from "@open-workspace/core/media-service";
 import {
   RECORDER_RPC, recorderRpcMethods,
-  type RecorderFinal, type RecorderManifest, type RecorderObject, type RecorderRpc, type RecorderRpcErrorCode, type RecorderRpcMethod, type RecorderSegment, type RecorderSession, type RecorderTrack,
+  type RecorderFinal, type RecorderManifest, type RecorderObject, type RecorderRpc, type RecorderRpcErrorCode, type RecorderRpcMethod, type RecorderSegment, type RecorderSpeechInput, type RecorderSpeechWindows, type RecorderSession, type RecorderTrack,
 } from "@open-workspace/core/recorder-service";
 
 /*
@@ -78,6 +80,7 @@ export function createRecorder(options: RecorderOptions) {
   const prepare = options.prepareSpeechWindows ?? prepareSpeechWindows;
   const bootId = randomUUID();
   const sessions = new Map<string, Session>();
+  const preparations = new Set<Promise<void>>();
   const operations = new Map<string, { method: string; answer: unknown }>();
   const elapsed = (session: Session) => now() - session.openedAt;
   const log = options.log ?? (() => undefined);
@@ -105,6 +108,10 @@ export function createRecorder(options: RecorderOptions) {
   async function restore() {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (entry.isDirectory() && /^\.speech-[A-Za-z0-9]{6}$/.test(entry.name)) {
+        await rm(join(directory, entry.name), { recursive: true, force: true });
+        continue;
+      }
       if (!entry.isDirectory() || !ID.test(entry.name)) continue;
       const folder = join(directory, entry.name);
       try {
@@ -391,7 +398,7 @@ export function createRecorder(options: RecorderOptions) {
         await known.opening;
         return view(known);
       }
-      if (sessions.size >= options.capacity.sessions) throw new RecorderRefusal("capacity", "This recorder records as many sessions as it may.");
+      if (sessions.size + preparations.size >= options.capacity.sessions) throw new RecorderRefusal("capacity", "This recorder records as many sessions as it may.");
       const folder = join(directory, recordingId);
       const session: Session = { recordingId, workspace: String(request.workspace ?? ""), mode: String(request.mode ?? "audio"), openedAt: now(), state: "open", tracks: new Map(), folder };
       sessions.set(recordingId, session);
@@ -495,6 +502,30 @@ export function createRecorder(options: RecorderOptions) {
       await load();
       return handlers[method](request as Record<string, unknown>);
     },
+    /** The request alone owns its temporary directory. It cannot be opened through the playback/object endpoint. */
+    async prepareStored(input: RecorderSpeechInput, bytes: AsyncIterable<Uint8Array>, requestSignal: AbortSignal,
+      send: (folder: string, windows: RecorderSpeechWindows, signal: AbortSignal) => Promise<void>) {
+      await load();
+      const signal = AbortSignal.any([requestSignal, shutdown.signal, AbortSignal.timeout(10 * 60_000)]);
+      signal.throwIfAborted();
+      if (sessions.size + preparations.size >= options.capacity.sessions) throw new RecorderRefusal("capacity", "The recorder has no free preparation slot.");
+      const work = (async () => {
+        const folder = await mkdtemp(join(directory, ".speech-"));
+        try {
+          const name = "microphone.ogg";
+          await pipeline(bytes, createWriteStream(join(folder, name), { flags: "wx", mode: 0o600 }), { signal });
+          const source = await objectOf(folder, name, "audio/ogg");
+          if (source.size !== input.size || source.sha256 !== input.sha256) throw new RecorderRefusal("conflict", "The microphone bytes do not match the original recording.");
+          if (!source.playable || Math.abs(source.durationMs - input.durationMs) > 120) throw new RecorderRefusal("unsupported", "The original microphone duration cannot be verified.");
+          const windows = await prepare(options.ffmpeg, folder, { ...source, durationMs: input.durationMs }, objectOf, signal);
+          if (!windows?.entries.length) throw new RecorderRefusal("unsupported", "The historical Opus microphone could not be decoded into complete speech windows.");
+          signal.throwIfAborted();
+          await send(folder, windows, signal);
+        } finally { await rm(folder, { recursive: true, force: true }); }
+      })();
+      preparations.add(work);
+      try { await work; } finally { preparations.delete(work); }
+    },
     /** Where a finished object of a session is, when it is one the manifest names. */
     async objectPath(recordingId: string, name: string): Promise<string | undefined> {
       await load();
@@ -507,6 +538,7 @@ export function createRecorder(options: RecorderOptions) {
     async close() {
       shutdown.abort();
       await loading;
+      await Promise.allSettled([...preparations]);
       for (const session of sessions.values()) {
         await stopAll(session);
         await session.final?.catch(() => undefined);

@@ -10,6 +10,7 @@ test("the 500-person media profiles keep the normal consumer limit and leave roo
 
 test("the smallest media rehearsal can place a receiver on every configured worker", () => {
   assert.deepEqual(roomCapacity(4, "two-cameras"), { workerCount: 4, singleRouterReceivers: 1, directConsumers: 10 });
+  assert.deepEqual(roomCapacity(2, "audio"), { workerCount: 1, singleRouterReceivers: 1, directConsumers: 1 });
   assert.deepEqual(roomCapacity(4, "audio"), { workerCount: 2, singleRouterReceivers: 2, directConsumers: 3 });
   assert.deepEqual(roomCapacity(4, "camera"), { workerCount: 2, singleRouterReceivers: 2, directConsumers: 6 });
 });

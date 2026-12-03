@@ -212,6 +212,30 @@ Both examples open the port on the machine itself only. A workspace without acco
 
 To run Chat alongside this deployment, use the [private Chat Compose profile](../../tests/verification/chat/README.md#start-the-optional-container-service). It starts the released Tuwunel image on a separate internal network and stores its data in a dedicated volume.
 
+### Meet media and recording
+
+The default Compose stack starts the workspace and PostgreSQL. To carry calls, put the following values in the deployment's private Compose environment file. Give each secret its own persistent random value of at least 32 bytes, for example the output of `openssl rand -hex 32`. Keep the file readable only by the deployment operator.
+
+| Setting | Value for the included services |
+| --- | --- |
+| `WORKSPACE_RTC_MEDIA_URL` | `http://media:3030`, the private signed media endpoint |
+| `WORKSPACE_RTC_MEDIA_SECRET` | Secret shared by the workspace and media service |
+| `WORKSPACE_RTC_GRANT_KEY` | Separate workspace key for joining media |
+| `WORKSPACE_RTC_ANNOUNCED_ADDRESS` | Host IP reachable by participants, or `127.0.0.1` for browsers on the host |
+
+Run `docker compose --profile media up -d`. The profile uses one media worker and publishes TCP and UDP port 44000 for participants. Set up accounts and a trusted HTTPS origin for browsers on other machines. The workspace can start independently of the optional services.
+
+To add recording, keep those settings and add the following to the same private environment file.
+
+| Setting | Value for the included recorder |
+| --- | --- |
+| `WORKSPACE_RECORDING_URL` | `http://media:3040`, the private endpoint in the media service's network namespace |
+| `WORKSPACE_RECORDING_SECRET` | Separate secret shared by the workspace and recorder |
+| `WORKSPACE_RECORDING_ALLOWED` | `true` permits authorized hosts to start recording, subject to organization rules |
+| `FFMPEG_URL`, `FFMPEG_SHA256` | Operator-chosen archive URL and SHA-256 for the static LGPL FFmpeg/ffprobe build with libopus and libvpx described in the [recorder build instructions](../../services/recorder/README.md) |
+
+Run `docker compose --profile recorder up -d --build`. This also enables the media service. The recorder uses a persistent `recorder-data` volume for in-progress capture. Only the media worker's participant port is published. Recorder RTP stays on loopback between the two services. Use `docker compose --profile recorder ps` to check both services. Configure and enable the speech and meeting-minutes models in Administration to transcribe finished recordings and generate cited minutes.
+
 ## Health and request ids
 
 Whatever runs the server asks it, without signing in:

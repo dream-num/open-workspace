@@ -9,7 +9,7 @@ import { join as pathJoin } from "node:path";
 import { availableParallelism, cpus, freemem, loadavg, networkInterfaces, tmpdir, totalmem } from "node:os";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import { build } from "vite";
 import { accountsServer } from "../../apps/api/src/testing.ts";
 import { permittedProtocol } from "./meet-network-path.ts";
@@ -55,11 +55,18 @@ function microphoneWav() {
   return file;
 }
 
-test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: 25 * 60_000 }, async t => {
+test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: process.env.MEET_RECORDS ? 3 * 60_000 : 25 * 60_000 }, async t => {
   const people = Number(process.env.MEET_PEOPLE ?? "8");
-  assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
+  const records = process.env.MEET_RECORDS;
+  assert.ok(Number.isInteger(people) && (people >= 4 || (records && people === 2)) && people <= 500);
   const selection = process.env.MEET_MEDIA_PROFILE ?? "audio";
   assert.ok(["audio", "camera", "two-cameras"].includes(selection), "Select an audio, camera or two-camera capacity profile");
+  if (records) {
+    assert.ok(["configured", "absent"].includes(records), "Select configured or absent recording");
+    assert.ok([2, 4, 8, 16].includes(people) && selection === "audio", "The recording qualification uses 2, 4, 8 or 16 people and one microphone");
+  }
+  const nativeSpeech = process.env.MEET_SPEECH_MODEL_DIRECTORY;
+  if (nativeSpeech) assert.ok(records === "configured" && people === 4, "Native CPU speech uses one four-person configured profile");
   const camera = selection !== "audio";
   const senders = selection === "two-cameras" ? 2 : 1;
   const { workerCount, singleRouterReceivers, directConsumers } = roomCapacity(people, selection);
@@ -84,7 +91,8 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const receiverBrowsers = [], pages = [];
   const directory = await mkdtemp(pathJoin(tmpdir(), "meet-pattern-"));
   const microphone = pathJoin(directory, "microphone.wav");
-  await writeFile(microphone, microphoneWav());
+  if (nativeSpeech) (await import("./meet-room-speech.mts")).synthesizeMicrophone(microphone);
+  else await writeFile(microphone, microphoneWav());
   t.after(async () => {
     for (const client of clients.values()) client.close();
     try {
@@ -100,8 +108,10 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const service = serveMedia({ service: media, secret });
   const mediaPort = await service.listen(0, "127.0.0.1");
   t.after(() => service.close());
+  const artifacts = records ? await (await import("./meet-room-recording.mts")).recordingProfile(t, records, people) : undefined;
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,rtc,meet",
-    WORKSPACE_RTC_MEETING_PARTICIPANTS: String(people), WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"), WORKSPACE_RTC_MEDIA_URL: `http://127.0.0.1:${mediaPort}` });
+    WORKSPACE_RTC_MEETING_PARTICIPANTS: String(people), WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"), WORKSPACE_RTC_MEDIA_URL: `http://127.0.0.1:${mediaPort}`,
+    ...artifacts?.settings }).finally(() => artifacts?.releaseDatabaseAfterServer());
   const address = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
   const members = [];
   for (let i = 0; i <= people; i++) members.push(await app.person(`bench-${i}`, i === 0 ? "owner" : "member", "default", 40 * 60_000));
@@ -120,10 +130,11 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const compiled = await build({ configFile: false, logLevel: "error", build: { write: false, lib: { entry: "tests/perf/meet-room-device.ts", name: "meetingFixture", formats: ["iife"] } } });
   const script = compiled[0].output.find(item => item.type === "chunk").code;
   const flags = ["--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
-  sourceBrowser = await chromium.launch({ channel: "chrome", args: [...flags, "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + microphone] });
+  const chrome = { channel: "chrome", executablePath: process.env.MEET_CHROME };
+  sourceBrowser = await chromium.launch({ ...chrome, args: [...flags, "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + microphone] });
   if (controls.length) {
     for (const port of controls) receiverBrowsers.push(await chromium.connectOverCDP("http://127.0.0.1:" + port));
-  } else receiverBrowsers.push(await chromium.launch({ channel: "chrome", args: flags }));
+  } else receiverBrowsers.push(await chromium.launch({ ...chrome, args: flags }));
   const endpoints = new Set(), entered = [];
   const groupOf = person => layout.pageByPerson[person];
   const hostOf = person => layout.browserByPage[groupOf(person)];
@@ -189,11 +200,16 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const joinMs = Math.round(performance.now() - starting), describe = await media.handle("node.describe", {});
   assert.equal(describe.rooms, 1);
   assert.deepEqual(describe.capacity, { workers: workerCount, consumersPerWorker: 500 });
-  if (senders === 1) assert.equal(describe.consumers, directConsumers + (camera ? 2 : 1), "each source has one consumer per listener and one sender-side pipe");
+  if (senders === 1) {
+    const pipedSources = workerCount > 1 ? (camera ? 2 : 1) : 0;
+    assert.equal(describe.consumers, directConsumers + pipedSources, "count each listener and any sender-side pipes");
+  }
   else assert.ok(describe.consumers >= directConsumers, "listeners subscribe to a microphone and both cameras, and presenters subscribe to each other");
   const full = await request(people, "meet.session.join", { code: meeting.code });
   assert.equal(full.status, 409);
   assert.match(full.body.message, /meeting is full/i);
+  const finishRecording = artifacts && await artifacts.begin(app, request, capability, callId, meeting.id,
+    path => fetch(new URL(path, address), { headers: members[0] }));
   progress.phase = "measuring";
   const sample = async () => (await Promise.all(pages.map(page => page.evaluate(() => meetingFixture.sample())))).flat();
   const pathsAt = async boundary => (await Promise.all(pages.map(page => page.evaluate(
@@ -206,7 +222,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const sourcesBefore = await sampleSources();
   const firstWorkers = workers(), measured = performance.now();
   assert.equal(firstWorkers.length, workerCount);
-  await pause(5000);
+  await pause(nativeSpeech ? 10_000 : 5000);
   const after = await sample(), elapsed = performance.now() - measured, endWorkers = workers();
   assert.deepEqual(new Set(endWorkers.map(w => w.pid)), new Set(firstWorkers.map(w => w.pid)), "the same native workers survived the sample");
   const sourcesAfter = await sampleSources();
@@ -238,6 +254,25 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones,
       ...(video && { camera: video }), ...(secondCamera && { secondCamera }) };
   });
+  const recording = finishRecording && await finishRecording(async (windowMs = 1000) => {
+    const start = performance.now();
+    const before = new Map((await sample()).map(row => [row.person, row]));
+    await pause(windowMs);
+    const listeners = (await sample()).map(row => {
+      const previous = before.get(row.person);
+      const packets = row.packets - previous.packets, bytes = row.bytes - previous.bytes;
+      assert.ok(row.connection === "connected" && row.twoTones && packets > 0 && bytes > 0, "every listener receives the two tones during recording and speech processing");
+      return { person: row.person, packets, bytes };
+    });
+    assert.equal(listeners.length, people - 1);
+    const end = performance.now();
+    return { start, end, ms: Math.round(end - start), listeners };
+  });
+  if (recording) {
+    await expect.poll(async () => (await sample()).filter(receiver => receiver.connection === "connected" &&
+      receiver.packets > after.find(row => row.person === receiver.person).packets).length,
+    { timeout: 5000, message: "Every receiver continues to receive RTP after the recording operation" }).toBe(after.length);
+  }
   progress.phase = "leaving";
   const stopped = performance.now();
   for (let person = people - 1; person >= 0; person--) {
@@ -255,7 +290,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     : camera ? "One microphone and camera publisher, both tracks selected by every receiver, " : "One two-tone Opus publisher, one selected audio track per receiver, ";
   const receiverCounts = receiverBrowsers.map((_, host) => receipts.filter(receipt => hostOf(receipt.person) === host).length);
   const report = { people, extraJoinStatus: full.status, senders, receivers: receipts.length, callEpoch: epoch, left: progress.leave, joinMs, leaveMs: Math.round(performance.now() - stopped),
-    publisher: publishers[0], ...(senders > 1 && { publishers }), routeProfile: route,
+    publisher: publishers[0], ...(senders > 1 && { publishers }), routeProfile: route, ...(recording && { recording }),
     profile: profile + (controls.length ? "private LAN" : "loopback") + (route === "service" ? " service offer (UDP preferred, TCP fallback)" : " UDP"),
     ...(camera && { cameraReceivers: receipts.filter(row => [row.camera, row.secondCamera].filter(Boolean).every(tile => tile.continuous && tile.framesDecoded > 0 && tile.playing)).length,
       cameraTiles: tiles.length, cameraRtpBitsPerSecond: tiles.every(tile => tile.bytes !== null)

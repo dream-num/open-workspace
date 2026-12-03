@@ -25,7 +25,7 @@ Set `WORKSPACE_RECORDING_SECRET` to the secret configured in the workspace befor
 ## What it needs
 
 - Node.js 22 or later, and nothing from npm but the workspace's own `@open-workspace/core`, linked.
-- `ffmpeg` and `ffprobe` on the path, or named by `WORKSPACE_FFMPEG` and `WORKSPACE_FFPROBE`, with libopus and libvpx, and an RTP input with SRTP. The image ships an **LGPL** build: configured without `--enable-gpl` and `--enable-nonfree` (RTC-054, [decision 0019](../../docs/decisions/0019-licenses.md)). The Dockerfile takes the build's address and SHA-256 as build arguments and refuses to build without them, or with a GPL build; the build chosen is recorded in [licenses.md](../../docs/licenses.md).
+- `ffmpeg` and `ffprobe` on the path, or named by `WORKSPACE_FFMPEG` and `WORKSPACE_FFPROBE`, with libopus and libvpx, and an RTP input with SRTP. The image ships an **LGPL** build: configured without `--enable-gpl` and `--enable-nonfree` (RTC-054, [decision 0019](../../docs/decisions/0019-licenses.md)). The Dockerfile takes the build's address and SHA-256 as build arguments and checks that both tools report their version and build configuration, and refuses missing tools and GPL or nonfree builds; the build chosen is recorded in [licenses.md](../../docs/licenses.md).
 - UDP ports the media service can reach: two a track, from `WORKSPACE_RECORDING_PORTS`.
 - Disk for the segments of the sessions it records at once, until the workspace has copied and discarded them.
 
@@ -56,7 +56,7 @@ WORKSPACE_RECORDING_URL=http://127.0.0.1:3040 WORKSPACE_RECORDING_SECRET=… WOR
 | `WORKSPACE_RECORDING_SESSIONS`, `WORKSPACE_RECORDING_TRACKS` | The most sessions and tracks at once | `16`, `256` |
 | `WORKSPACE_FFMPEG`, `WORKSPACE_FFPROBE` | The programs | `ffmpeg`, `ffprobe` |
 
-In a container, from the repository root: `docker build -f services/recorder/Dockerfile --build-arg FFMPEG_URL=… --build-arg FFMPEG_SHA256=… -t open-workspace-recorder .`, then run it with the secret, the control port on the private network and the RTP ports reachable from the media service only.
+In a container, from the repository root: `docker build -f services/recorder/Dockerfile --build-arg FFMPEG_URL=… --build-arg FFMPEG_SHA256=… -t open-workspace-recorder .`, then run it with the secret, the control port on the private network and the RTP ports reachable from the media service only. The [single-host Compose recorder profile](../../docs/guides/installation.md#meet-media-and-recording) uses this Dockerfile, a dedicated volume and the media service's loopback for RTP.
 
 ## Protocol
 
@@ -75,10 +75,12 @@ The contract is [`platform/core/src/recorder-service.ts`](../../platform/core/sr
 ## Tests
 
 ```sh
-node --experimental-strip-types --test recorder.test.ts
+node --experimental-strip-types --test recorder.test.ts check-ffmpeg.test.mjs
 ```
 
 It sends three seconds of Opus over RTP, lets the sender go quiet, then stops the recording. Both one-second segments and the default ten-minute segment must preserve all three seconds in the signed file. Repeated start and stop requests share one capture, and its ports become available after FFmpeg finishes writing. The test requires FFmpeg with libopus. The workspace's API tests use [a recorder fixture](../../tests/support/recorder.ts).
+
+The image check runs with `node check-ffmpeg.mjs` and the candidate archive's binaries on `PATH`. Its Linux test exercises a permitted configuration, a missing ffprobe, a failed tool query and independently disallowed flags on either executable.
 
 ## Interrupted capture and private network recording
 
@@ -99,3 +101,5 @@ The workspace operator can install the matching recorder tarball with [the serve
 ## Long microphone transcription
 
 When the workspace requests speech preparation, the optional recorder decodes a continuous oversized Opus microphone once at 48 kHz. It writes losslessly compressed FLAC windows covering up to ten minutes each, with thirty seconds of common audio. An encoded window exceeding 25 MB is shortened before submission. The temporary PCM holds at most one ten-minute window, about 82.4 MiB for mono or 164.8 MiB for stereo. The joined microphone and original parts remain playable. A failed preparation or managed service shutdown removes its unfinished windows and PCM before the process exits.
+
+For older recordings the worker streams the verified source to `POST /speech/prepare` using the same private address, secret and placement policy. The HMAC covers the workspace, recording, revision, track, length, SHA-256 and duration in the base64url JSON header `x-workspace-recorder-input`. The recorder verifies its local copy and uses the capture window encoder. A successful reply starts with a four-byte big-endian manifest length and the UTF-8 JSON window manifest. Its HMAC binds this manifest to the request nonce. Raw FLAC objects follow in the signed order and lengths. Both ends bound the manifest to the existing 512 KiB limit. Each request uses a recorder session slot and a ten-minute deadline. Its temporary directory is private for the duration of the exchange. Disconnect, cancellation or shutdown cleans it up, and the next recorder startup removes scratch left by a crash.

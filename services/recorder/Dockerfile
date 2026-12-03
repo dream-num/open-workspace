@@ -10,10 +10,11 @@ ARG FFMPEG_URL
 ARG FFMPEG_SHA256
 RUN test -n "$FFMPEG_URL" && test -n "$FFMPEG_SHA256" || { echo "Give FFMPEG_URL and FFMPEG_SHA256 of an LGPL build of FFmpeg." >&2; exit 1; }
 ADD --checksum=sha256:${FFMPEG_SHA256} ${FFMPEG_URL} /tmp/ffmpeg.tar.xz
+COPY services/recorder/check-ffmpeg.mjs /usr/local/libexec/check-recorder-ffmpeg.mjs
 RUN apt-get update && apt-get install -y --no-install-recommends xz-utils && rm -rf /var/lib/apt/lists/* \
     && mkdir /opt/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /opt/ffmpeg --strip-components=1 && rm /tmp/ffmpeg.tar.xz \
     && ln -s /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg && ln -s /opt/ffmpeg/bin/ffprobe /usr/local/bin/ffprobe \
-    && ! ffmpeg -hide_banner -buildconf | grep -q -- "--enable-gpl" && ! ffmpeg -hide_banner -buildconf | grep -q -- "--enable-nonfree"
+    && node /usr/local/libexec/check-recorder-ffmpeg.mjs
 RUN corepack enable
 WORKDIR /workspace/services/recorder
 COPY platform/core /workspace/platform/core

@@ -22,6 +22,7 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { driveFiling, stableId } from "./drive.ts";
+import { discardAbandonedWindows } from "./historical-speech.ts";
 import { RecorderError, recorderClient, type RecorderClient } from "./recorder-client.ts";
 import { inProgress, type DriveFiling, type RecordingCursor, type RecordingRecord, type RecordingRepository, type StoredObject, type TrackRecord } from "./repository.ts";
 import type { RecordingResidency } from "./residency.ts";
@@ -81,6 +82,7 @@ export interface RecordingServiceOptions {
   events: Pick<Events, "publish">;
   tasks?: Tasks;
   blobs?: BlobStorage;
+  historicalWindows?: BlobStorage;
   /** Drive's files: where it is there, a finished recording is filed in its organizer's Drive. */
   documents?: Documents;
   memberships?: Memberships;
@@ -757,7 +759,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       });
       if (!saved) continue;
       // The bytes go once the row no longer names them; one left by a failure here is a key nothing names.
-      for (const stored of fresh.objects) await blobs?.remove(stored.key).catch((error) => log(error, "Removing a deleted recording's bytes failed"));
+      for (const stored of fresh.objects) await (stored.speech?.historical ? options.historicalWindows : blobs)?.remove(stored.key).catch((error) => log(error, "Removing a deleted recording's bytes failed"));
       return;
     }
   }
@@ -801,7 +803,12 @@ export function createRecordings(options: RecordingServiceOptions) {
   }
 
   /** Removes what passed the organization's retention (RTC-042): `recording.retentionDays`, unset keeps everything. */
+  let nextWindowCleanup = 0;
   async function retain() {
+    if (options.historicalWindows && now() >= nextWindowCleanup) {
+      await discardAbandonedWindows(options.historicalWindows, repository, now() - 86_400_000);
+      nextWindowCleanup = now() + 86_400_000;
+    }
     for (const workspace of await repository.workspaces()) {
       const days = await configuration.value<number>("recording.retentionDays", placesOf(workspace));
       if (!days) continue;
@@ -839,7 +846,7 @@ export function createRecordings(options: RecordingServiceOptions) {
 
   return {
     status, start, stop, get, list, object, export: exportOf, share, delete: deleteOne, finalize, finalizerFailed, sweep, recover, retain, follow,
-    automatic,
+    automatic, recorder,
     /** Follows the recordings of a call whose media may have changed, at once. */
     async changed(workspace: string, call: string) {
       const current = await repository.current(workspace, call);

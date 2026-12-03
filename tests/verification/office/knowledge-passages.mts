@@ -53,12 +53,20 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
   const page = await context.newPage();
   const captures = process.env.WORKSPACE_CAPTURE_DIR;
   if (captures) await mkdir(captures, { recursive: true });
-  async function select(p: KnowledgePassage) {
+  async function select(p: KnowledgePassage, query: string) {
+    await page.goto(origin + "/#/drive");
+    const input = page.getByRole("searchbox", { name: "Search in Drive" });
+    await input.fill(query);
+    await input.press("Enter");
+    const results = page.getByRole("dialog", { name: "Search workspace content" });
+    const href = "#" + documentRoute(p.resource.id) + "?" + new URLSearchParams({ passage: p.id, revision: p.revision });
+    const citation = results.locator('a[href="' + href + '"]');
+    await expect(citation).toBeVisible();
+    if (captures) await results.screenshot({ path: join(captures, engine + "-drive-" + p.anchor.kind + ".png") });
     const opened = page.waitForResponse(r => r.url().endsWith("/capabilities/" + knowledgeCapabilities.get.id) && r.ok());
-    await page.goto(origin + "/#" + documentRoute(p.resource.id) + "?" + new URLSearchParams({ passage: p.id, revision: p.revision }));
+    await citation.click();
     await opened;
     await expect(page.locator(".univer-host canvas:visible").first()).toBeVisible({ timeout: 15_000 });
-    if (captures) await page.screenshot({ path: join(captures, engine + "-native-" + p.anchor.kind + ".png") });
     const panel = page.locator('button[data-panel="copilot"]');
     await expect(panel).toBeVisible();
     const resolved = page.waitForResponse(r => r.url().endsWith("/capabilities/copilot.context.resolve") && r.ok());
@@ -66,18 +74,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
     await panel.click();
     const current = await (await resolved).json();
     await panel.click();
+    if (captures) await page.screenshot({ path: join(captures, engine + "-native-" + p.anchor.kind + ".png") });
     return current.selection;
   }
   assert.equal(sheetHit.anchor.kind, "range");
-  const selected = await select(sheetHit);
+  const selected = await select(sheetHit, "NovemberForecast");
   assert.equal(selected.sheet, "Forecast");
   assert.equal(selected.range, "G24:G25");
   assert.equal(docHit.anchor.kind, "paragraph");
-  assert.deepEqual(await select(docHit), { start: docHit.anchor.start, end: docHit.anchor.start + docHit.text.length });
+  assert.deepEqual(await select(docHit, "Renewal decision"), { start: docHit.anchor.start, end: docHit.anchor.start + docHit.text.length });
   assert.equal(slideHit.anchor.kind, "slide");
-  assert.deepEqual(await select(slideHit), { slide: slideHit.anchor.slideId, element: slideHit.anchor.elementId });
+  assert.deepEqual(await select(slideHit, "November milestones"), { slide: slideHit.anchor.slideId, element: slideHit.anchor.elementId });
   const current = new URL(page.url());
   current.hash = "#" + documentRoute(deck) + "?" + new URLSearchParams({ passage: slideHit.id, revision: "expired" });
   await page.goto(current.href);
-  await expect(page.locator(".editor-toast[role=status]")).toBeVisible();
+  await expect(page.locator(".editor-toast[role=status]")).toHaveText("This source location is unavailable. Search again to find its current location.");
 });

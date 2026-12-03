@@ -39,7 +39,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   t.after(() => new Promise<void>(done => endpoint.close(() => done())));
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    WORKSPACE_MODULES: "organization,authorization,admin,region,files,drive,office,exchange,knowledge", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+    WORKSPACE_MODULES: "organization,authorization,admin,region,files,drive,office,exchange,knowledge,models", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const owner = await site.person("ada", "owner"), bob = await site.person("bob", "member"), admin = await site.person("carol", "admin");
   await site.database.accounts.addAdministrator("ada@example.com", Date.now()); await site.database.accounts.claimAdministrator("ada@example.com", "ada");
@@ -149,4 +149,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   await refresh();
   await t.waitFor(async () => assert.ok((await search("Amberite")).some((p: { resource: { id: string } }) => p.resource.id === plain)), { timeout: 20000 });
   assert.equal(submitted, submissions + 1, "only the terminal operation is replaced");
+
+  const protectedCount = submitted;
+  await ok("admin.setting.change", { key: "models.policy.privateData", value: ["files"], expectedVersion: 0 });
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "unavailable" });
+  assert.deepEqual(await search("Amberite"), []);
+  const local = await uploadPdf("Private policy scan.pdf", knowledgePdf());
+  await t.waitFor(async () => assert.ok((await search("February")).some((p: { resource: { id: string } }) => p.resource.id === local)), { timeout: 20000 });
+  assert.equal(submitted, protectedCount, "selectable PDF text stays available without sending the original");
+  await ok("admin.setting.change", { key: "models.policy.privateData", value: [], expectedVersion: 1 });
+  await t.waitFor(async () => assert.ok((await search("Amberite")).some((p: { resource: { id: string } }) => p.resource.id === local)), { timeout: 20000 });
 });

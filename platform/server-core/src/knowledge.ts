@@ -10,6 +10,8 @@ export type LinkedSourceAllowed = (module: string, place?: ResourceRef) => Promi
 
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
+  /** Changes when an installation must rebuild completed projections of pre-existing resources. */
+  projectionVersion?: string;
   /** Check the indexing revision and location without reading or projecting file content again. */
   metadata?(resource: ResourceRef): Promise<Pick<PassageSnapshot, "revision" | "places"> | undefined>;
   /** Resolve accepted work for the visible citations of one resource. The map is keyed by passage ID. */

@@ -4,6 +4,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { TestContext } from "node:test";
 import { kindOfSource, type TrackSource } from "@open-workspace/core/call";
+import { CALL_AGENT_BOUNDS } from "@open-workspace/core/call-agent";
 import {
   SIGNALING_PROTOCOL, SIGNALING_ROUTE, SIGNALING_VERSION,
   type SignalingChange, type SignalingClosed, type SignalingError, type SignalingEvent, type SignalingMethod, type SignalingPayloads, type SignalingResponse, type SignalingServerMessage,
@@ -47,7 +48,7 @@ class Refusal extends Error {
 const missing = (subject: NonNullable<MediaRpcErrorBody["error"]["subject"]>) => new Refusal("not_found", `There is no such ${subject}.`, subject);
 
 interface Entry { kind: "transport" | "producer" | "consumer" | "exit"; handle: string; endpointId: string; direction?: "send" | "recv"; connected?: boolean; transport?: string; producer?: string; source?: TrackSource; sent?: MediaRtpParameters; paused?: boolean; target?: MediaExitTarget; srtp?: boolean }
-interface Room { callId: string; workspace: string; epoch: number; handle: string; objects: Map<string, Entry>; leaseMs?: number; leases: Map<string, number> }
+interface Room { callId: string; workspace: string; epoch: number; handle: string; objects: Map<string, Entry>; leaseMs?: number; leases: Map<string, number>; agents: Set<string> }
 /**
  * `slow-answer`: done, and answered after the workspace's time limit of the tests. `lose-answer`: done, and the
  * connection cut instead of an answer. `lose-request`: never done. Each applies to the next request of its method.
@@ -125,7 +126,7 @@ export async function mediaStandIn(context: TestContext, secret: string, network
       const callId = String(request.callId), epoch = Number(request.epoch), current = rooms.get(callId);
       if (current && epoch < current.epoch) throw new Refusal("stale_epoch", "This call's room is at a newer epoch.");
       const room = current && current.epoch === epoch ? current : { callId, workspace: String(request.workspace), epoch, handle: randomUUID(), objects: new Map<string, Entry>(),
-        leases: new Map<string, number>(), ...(request.leaseSeconds ? { leaseMs: Number(request.leaseSeconds) * 1000 } : {}) };
+        leases: new Map<string, number>(), agents: new Set<string>(), ...(request.leaseSeconds ? { leaseMs: Number(request.leaseSeconds) * 1000 } : {}) };
       rooms.set(callId, room);
       return { roomHandle: room.handle, nodeId: "stand-in", bootId, epoch, routerRtpCapabilities: device(opus, vp8, h264) };
     }),
@@ -195,16 +196,25 @@ export async function mediaStandIn(context: TestContext, secret: string, network
       const room = roomOf(request);
       let closed = 0;
       for (const entry of [...room.objects.values()]) if (entry.endpointId === request.endpointId) closed += drop(room, entry);
+      room.leases.delete(String(request.endpointId));
+      room.agents.delete(String(request.endpointId));
       return { closed };
     },
     "lease.renew": (request) => {
       const missingRooms: { callId: string; epoch: number }[] = [];
       let renewed = 0;
-      for (const lease of request.rooms as { callId: string; epoch: number; endpoints: string[] }[]) {
+      // An agent's endpoint is leased in every room and for the agent's bound at most, as services/media does it.
+      const agentMs = Math.min(Number(request.seconds), CALL_AGENT_BOUNDS.agentMediaLeaseSeconds) * 1000;
+      for (const lease of request.rooms as { callId: string; epoch: number; endpoints: string[]; agents?: string[] }[]) {
         const room = rooms.get(lease.callId);
         if (!room || room.epoch !== lease.epoch) { missingRooms.push({ callId: lease.callId, epoch: lease.epoch }); continue; }
-        if (!room.leaseMs) continue;
-        for (const endpoint of lease.endpoints) { room.leases.set(endpoint, Date.now() + Number(request.seconds) * 1000); renewed++; }
+        for (const endpoint of lease.agents ?? []) { room.agents.add(endpoint); room.leases.set(endpoint, Date.now() + agentMs); renewed++; }
+        for (const endpoint of lease.endpoints) {
+          if (room.agents.has(endpoint)) room.leases.set(endpoint, Date.now() + agentMs);
+          else if (room.leaseMs) room.leases.set(endpoint, Date.now() + Number(request.seconds) * 1000);
+          else continue;
+          renewed++;
+        }
       }
       return { renewed, missing: missingRooms };
     },
@@ -296,6 +306,8 @@ export async function mediaStandIn(context: TestContext, secret: string, network
     },
     /** What the service holds of a room's leases: by endpoint, until when. */
     leases: (callId: string) => Object.fromEntries(rooms.get(callId)?.leases ?? []),
+    /** The endpoints of a room the workspace said are agents'. */
+    agents: (callId: string) => [...rooms.get(callId)?.agents ?? []],
     /** Ends, as services/media does every second, the media of every endpoint whose lease ran out, and says so. */
     expire() {
       let ended = 0;

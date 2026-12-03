@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { authorizationDetailType, type AuthorizationDetail, type GrantItem } from "@open-workspace/core/grant";
-import { knowledgePdf } from "../../../tests/support/knowledge-pdf.ts";
+import { knowledgePdf } from "./knowledge-pdf.testing.ts";
 import type { KnowledgePassage, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { PASSAGE_SOURCES, PDF_PASSAGES, type PassageSources } from "@open-workspace/server-core/knowledge";
 import type { DocumentReviewSetting, DocumentWorktree, WorktreePreview } from "@open-workspace/core/office-review";

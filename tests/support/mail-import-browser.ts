@@ -8,6 +8,7 @@ export async function checkCloudImport(section: Locator, personal: boolean, targ
   const scope = personal ? "https://outlook.office.com/IMAP.AccessAsUser.All" : "https://mail.google.com/";
   const provider = section.getByLabel("Source mail service");
   await provider.selectOption(service);
+  await expect(section).toContainText("Your organization must allow IMAP connections to " + expectedHost);
   await expect(section.getByLabel("IMAP host")).toHaveValue(expectedHost);
   await expect(section.getByLabel("IMAP host")).not.toBeEditable();
   await expect(section.getByLabel("IMAP port")).toHaveValue("993");

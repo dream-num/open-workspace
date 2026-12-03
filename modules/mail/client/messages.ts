@@ -6,6 +6,7 @@ export default {
   "mail.import.personalUnavailable": "Your organization does not allow new personal imports for this mailbox.",
   "mail.import.imapProvider": "Source mail service",
   "mail.import.customImap": "Other IMAP server",
+  "mail.import.allowedHost": "Your organization must allow IMAP connections to {host} in its Mail settings.",
   "mail.import.providerToken": "Use an access token for {host} with the IMAP permission {scope}. The source mailbox must allow IMAP.",
   "mail.import.imapGuide": "Provider authorization guide",
   "mail.import.separate": "Use a sign-in for this import only",

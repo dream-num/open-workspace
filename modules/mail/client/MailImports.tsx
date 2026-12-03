@@ -103,6 +103,7 @@ export function MailImports({ overview, members, mailbox }: ImportProps) {
         <label className="ad-field">{t("mail.import.imapProvider")}<select value={imapProvider} onChange={event => setImapProvider(event.target.value as ImportImapProvider | "")}>
           <option value="">{t("mail.import.customImap")}</option><option value="gmail">{t("mail.add.gmail")}</option><option value="microsoft">{t("mail.add.microsoft")}</option>
         </select></label>
+        {preset && <p className="ad-hint">{t("mail.import.allowedHost", { host: preset.host })}</p>}
         <label className="ad-field">{t("mail.import.host")}<input required readOnly={Boolean(preset)} value={preset?.host ?? host} onChange={event => setHost(event.target.value)}/></label>
         <label className="ad-field">{t("mail.import.transport")}<select disabled={Boolean(preset)} value={sourceServer.security} onChange={event => {
           setSecurity(event.target.value); setPort(event.target.value === "tls" ? "993" : "143");

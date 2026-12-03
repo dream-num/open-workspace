@@ -6,6 +6,7 @@ export default {
   "mail.import.personalUnavailable": "组织未允许为此邮箱开始个人导入。",
   "mail.import.imapProvider": "来源邮件服务",
   "mail.import.customImap": "其他 IMAP 服务器",
+  "mail.import.allowedHost": "组织的邮件设置须允许通过 IMAP 连接到 {host}。",
   "mail.import.providerToken": "请使用为 {host} 签发、含 IMAP 权限 {scope} 的访问令牌。来源邮箱须已开启 IMAP。",
   "mail.import.imapGuide": "查看服务商授权说明",
   "mail.import.separate": "仅为此次导入提供登录凭据",

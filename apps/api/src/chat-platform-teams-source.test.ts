@@ -115,6 +115,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a Teams R
   reply.lastModifiedDateTime = reply.deletedDateTime = new Date(clock).toISOString();
   clock += 300_001; await flush();
   assert.ok((await list(original.id)).every(entry => !entry.text || entry.removed));
+  fixture.state.lastMember = false;
+  const former = graphMessage("1200000000003", clock, "No longer a channel member");
+  fixture.messages.set(former.id, former);
+  clock += 61_000; await flush();
+  assert.ok(!(await list()).some(entry => entry.text === former.body.content));
+  fixture.state.lastMember = true;
+  clock += 61_000; await flush();
+  assert.ok(!(await list()).some(entry => entry.text === former.body.content), "restoring membership cannot replay an unaccepted old post");
   const active = (await ok("chat.forwardrule.list", { conversation: room.id })).rules[0];
   assert.equal(active.rule.state, "active");
   await ok("chat.forwardrule.pause", { rule: rule.id, expectedVersion: active.version });

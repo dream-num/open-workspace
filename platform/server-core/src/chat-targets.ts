@@ -65,6 +65,8 @@ export interface ChatTargetQuery extends ChatTargetUse {
 export interface PrivateChannelAddress { installation: string; conversation: string }
 export interface PrivateChannelRule { rule: string; version: number }
 export interface ChatPrivateInbox {
+  /** The current rule and start of consent. Provider reads additionally recheck the named private space. */
+  pollAuthority?(workspace: string, address: PrivateChannelAddress, checkProvider?: boolean): Promise<(PrivateChannelRule & { since: number }) | undefined>;
   /** Whether the app can still resolve the outside author and read this previously projected message. */
   mayRefresh?(workspace: string, address: PrivateChannelAddress, grant: PrivateChannelRule & { installationRevision: number }, original: PlatformPrivateMessage, native: string): Promise<boolean>;
   binding(workspace: string, address: PrivateChannelAddress, sentAt: number, textLength: number): Promise<PrivateChannelRule | undefined>;
@@ -82,7 +84,7 @@ export interface ChatTargets {
     revision: { rule: string; native: string; event: string; at: number; text?: string }, authorize: () => Promise<void>): Promise<void>;
   /** Verify the exact installed private channel and, for a received post, its named speaker. */
   privateChannel?(context: ExecutionContext, target: string, route: string, authorize: () => Promise<void>,
-    post?: { installationRevision: number; speaker?: never } | { installationRevision: number; speaker: string; text: string; textLimit: number }):
+    post?: { installationRevision: number; speaker?: never } | { installationRevision: number; speaker: string; message?: string; text: string; textLimit: number }):
     Promise<(PrivateChannelAddress & { name?: string; text?: string }) | undefined>;
   /** A webhook can impose a smaller text or encoded byte limit than native Chat. */
   /** Read one page for a stored standing rule after the caller and its exact source are authorized. */

@@ -1,43 +1,67 @@
-import { agentDelegationSchema, delegationListsSchema, type DelegationLists } from "./agent-delegation.ts";
-import { listeningStateSchema, participantViewSchema, type ListeningState, type Transitions } from "./call.ts";
+import { agentDelegationSchema, delegationListsSchema, type DelegatedAct, type DelegationRole } from "./agent-delegation.ts";
+import { listeningStateSchema, participantViewSchema, type CallOrigin, type ListeningState, type Transitions } from "./call.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
+import { resourceRefSchema } from "./resource.ts";
 
 /*
  * The agent in a call (MA1 to MA3; requirements-agent-host, AGH-100 to AGH-125 and AGH-300 to AGH-305;
  * docs/design/agent-host.md, sections 2, 4, 7, 8 and 11): what Meet, the RTC module, the transcription module, the
  * Copilot module, the page, the native apps and programs say to each other about a Workspace Agent that joined a call
- * as a participant, hears the room and speaks. The participant kind and the listening state are in call.ts, the
- * appointment is an agent delegation (agent-delegation.ts), and the service that carries the audio has its protocol
- * in call-voice-service.ts. Nothing here is registered by a module yet.
+ * as a participant, hears the room and speaks. The participant kind, the endpoint's kind and the listening state are
+ * in call.ts, the appointment is an agent delegation (agent-delegation.ts), and the service that carries the audio
+ * has its protocol in call-voice-service.ts. Nothing here is registered by a module yet.
  *
  * - The host appoints their own agent to one call (`meet.agent.appoint`), lets it hear the room
  *   (`meet.listening.set`), holds it, and stops it (`meet.agent.stop`). Everyone in the call sees each of these.
  * - Captions and the agent's state are live messages of the call's signaling connection, to the endpoints admitted
  *   to the call and nobody else. A caption carries what a person said, so it is never an event: it is not on the
  *   outbox, reaches no flow and no outside subscriber, and is not in the audit (AGH-046).
+ * - Captions are read by a person, for themselves (AGH-113): the capabilities that turn them on and list them are not
+ *   tools, refuse an agent and an app, and give nothing said before the caller was admitted (AGH-011, AGH-026).
  * - What the agent says is a capability call like its other acts (`meet.agent.say`), so that the rules, its person's
  *   access, the appointment and the audit hold for speech as for a mute. It is not offered over MCP (AGH-045).
  */
 
-/** The client kind of the agent's endpoint, which the server holds (AGH-100, AGH-104). MA1 adds it to an endpoint's kinds. */
-export const AGENT_CLIENT_KIND = "agent";
-
 /**
- * The lists a hosting appointment starts with. Free is what the owner named on 2026-12-04 (AGH-170): speaking, muting,
- * admitting, lowering hands and in-call messages. Asked about first is the lead's reading (AGH-171): removing a
- * person, ending the call for everyone and recording. The host moves each to a stricter list within the
- * organization's policy (AGH-030); later packages add their acts through HOST_ACTS.
+ * The acts each role in a call is offered, with the list a new appointment puts each on and the laxest it may be
+ * moved to (agent-delegation.ts). Later packages add theirs through HOST_ACTS, by role.
+ *
+ * - `host`. Free is what the owner named on 2026-12-04 (AGH-170): speaking, muting, lowering hands, in-call messages.
+ *   Admitting is the owner's too, but only by the host's rule (AGH-172), which MA8 builds as a guard: until then it
+ *   asks. Asked first, and free where the host sets it so (AGH-171): removing a person, ending the call, starting a
+ *   recording. A recording the appointment started is stopped without asking; a person's asks (the owner). Never:
+ *   naming co-hosts or changing the host, and anything on its own appointment or hearing (AGH-103, AGH-013).
+ * - `attendee`. Nothing: an attending agent hears and notes. Reading its person's update out is MA10's act (AGH-192).
  */
-export const HOSTING_LISTS: DelegationLists = {
-  free: ["meet.agent.say", "rtc.participant.restrict", "rtc.participant.admit", "rtc.hand.lower", "meet.message.post"],
-  ask: ["rtc.participant.remove", "rtc.call.end", "recording.recording.start", "recording.recording.stop"],
-  never: [],
-};
+export const CALL_ROLE_ACTS = {
+  host: [
+    { capability: "meet.agent.say", starts: "free", most: "free" },
+    { capability: "rtc.participant.restrict", starts: "free", most: "free" },
+    { capability: "rtc.hand.lower", starts: "free", most: "free" },
+    { capability: "meet.message.post", starts: "free", most: "free" },
+    { capability: "rtc.participant.admit", starts: "ask", most: "free", guarded: "The host's admission rule names the person; anyone else stays waiting and the host is told (AGH-172)." },
+    { capability: "rtc.participant.remove", starts: "ask", most: "free" },
+    { capability: "rtc.call.end", starts: "ask", most: "free" },
+    { capability: "recording.recording.start", starts: "ask", most: "free" },
+    { capability: "recording.recording.stop", starts: "ask", most: "free", guarded: "This appointment started the recording; one a person started asks (AGH-171)." },
+    { capability: "meet.meeting.update", starts: "never", most: "never" },
+    { capability: "meet.agent.appoint", starts: "never", most: "never" },
+    { capability: "meet.agent.update", starts: "never", most: "never" },
+    { capability: "meet.agent.resume", starts: "never", most: "never" },
+    { capability: "meet.listening.set", starts: "never", most: "never" },
+  ],
+  attendee: [],
+} as const satisfies Partial<Record<DelegationRole, readonly DelegatedAct[]>>;
+
+/** Capabilities that refuse a caller that names an agent (`namesAgent`): no agent appoints itself, widens its lists, lifts its hold or turns hearing on. */
+export const CALL_REFUSES_AGENTS = ["meet.agent.appoint", "meet.agent.update", "meet.agent.resume", "meet.listening.set"] as const;
+/** Capabilities only a person calls for themselves (`personInPerson`): no agent and no app reads the room through captions. */
+export const CALL_PERSON_ONLY = ["meet.captions.set", "meet.captions.list"] as const;
 
 /**
  * The numbers of the agent in a call, from the requirements' settings and defaults (section 8). Each is a setting
- * administrators change, but the stop's bound. The lease and its renewal are this design's, sized for AGH-305.
+ * administrators change. The lease and its renewal are this design's, sized for AGH-305.
  */
 export const CALL_AGENT_DEFAULTS = {
   /** The longest a hosting appointment lasts: 24 hours, Google Meet's longest meeting (AGH-003). */
@@ -50,7 +74,7 @@ export const CALL_AGENT_DEFAULTS = {
   bargeInMs: 200,
   /** The agent's share of the speaking time outside presenting, in percent (AGH-123). */
   speakingShare: 25,
-  /** The lease of a call's voice session and how often its holder renews it, in seconds. */
+  /** The lease of a call's voice session and how often its holder renews it, in seconds. At each renewal the holder reads the delegation and the hold again. */
   leaseSeconds: 6,
   renewSeconds: 2,
   /** The longest text one `meet.agent.say` takes, in characters. */
@@ -61,7 +85,7 @@ export const CALL_AGENT_DEFAULTS = {
 export const CALL_AGENT_BOUNDS = {
   /** From the end of a person's question to the agent's first sound, at the 95th percentile, with streaming engines (AGH-300). */
   turnP95Ms: 2500,
-  /** The workspace's own share of that, everything but the engines and the pause that ends a turn (AGH-300). */
+  /** The workspace's own share of that: everything but the engines and the wait for the turn's end (AGH-300). */
   ownShareP95Ms: 300,
   /** From a person's speech being detected to the agent's audio stopping, at the 95th percentile (AGH-301). */
   bargeP95Ms: 300,
@@ -70,6 +94,12 @@ export const CALL_AGENT_BOUNDS = {
   captionFinalMs: 1000,
   /** Take over, hold, stop and revocation (AGH-302, AGH-004). */
   stopSeconds: 5,
+  /**
+   * The longest the media service lets the agent's endpoint go on without a renewal, whatever `rtc.mediaLeaseSeconds`
+   * says: with the service's check once a second and a renewal in flight, a stop nobody delivered still lands within
+   * `stopSeconds`.
+   */
+  agentMediaLeaseSeconds: 3,
   /** Another worker takes the agent's endpoint over as the same participant (AGH-104, AGH-305). */
   takeoverSeconds: 10,
 } as const;
@@ -85,7 +115,7 @@ export interface Caption {
   /** The participant whose track was heard: the speaker is the track's, never a guess from the voice (AGH-112). */
   participant: string;
   /** Set for what an agent said: marked as AI wherever it is shown, and no request to any agent (AGH-027, AGH-120). */
-  agent?: true;
+  byAgent?: true;
   /** The position of a final caption in the call, rising by one: what `meet.captions.list` is paged by. Absent until final. */
   position?: number;
   text: string;
@@ -110,6 +140,30 @@ export function applyCaption(captions: readonly Caption[], next: Caption): Capti
   return captions.map((caption, index) => index === at ? next : caption);
 }
 
+/** The captions someone admitted at `admittedAt` may be given: what was said from then on, never what came before (AGH-011). */
+export const captionsSince = (captions: readonly Caption[], admittedAt: number) => captions.filter((caption) => caption.startAt >= admittedAt);
+
+/*
+ * The live transcript that is kept (AGH-114; the owner, 2026-12-04): while the hosting agent takes notes, the final
+ * captions become a transcript of the meeting that the host owns, so that the minutes can cite it. It has no
+ * recording. A transcript today names its recording and takes its access from it (call-artifacts.ts,
+ * `Transcript.recordingRef`), so MA2 widens that contract with everyone who uses it: a transcript names either its
+ * recording or this source, and one from a call has its owner and its own grants as its access (RTC-027).
+ */
+export const transcriptSources = ["recording", "live"] as const;
+export interface LiveTranscriptSource {
+  /** The call it was heard in, and what the call was held from. */
+  call: string;
+  origin: CallOrigin;
+  /** The host who owns it, by user id. */
+  owner: string;
+  /** The appointment under which notes were taken. */
+  delegation: string;
+  /** When notes started and ended, in milliseconds since 1970: nothing said outside is in it. */
+  startedAt: number;
+  endedAt?: number;
+}
+
 /*
  * The agent's state, which its tile shows on its face (AGH-101). `waiting`: it asked the host and waits for the
  * answer. `held`: the host took over, and it hears and notes but neither speaks nor acts (AGH-175). `blocked`: it or
@@ -132,17 +186,22 @@ export const agentTransitions: Transitions<AgentState> = {
 };
 /** Whether the agent may speak and act in this state: in none but `held` and `blocked`. */
 export const agentWorks = (state: AgentState) => working.includes(state);
+/** Why an agent is blocked, as a code a client has a message for: never free text, which could name what it was reading. */
+export const agentBlocks = ["no_media", "no_voice_service", "no_recognition", "no_speech", "no_model", "no_capacity", "budget_spent", "policy", "failed"] as const;
+export type AgentBlock = (typeof agentBlocks)[number];
 
 /*
  * Live messages: what the server tells every endpoint admitted to a call about listening, captions and the agent's
  * state, on the signaling connection, beside the `changes` of call-signaling.ts. They are hints, delivered at most
- * once and in order per connection; a client that reconnects reads the call's snapshot and `meet.captions.list`.
+ * once and in order per connection; a client that reconnects reads the call again. They carry states and captions,
+ * never something that must not be lost: a presented file is followed through the editor's own operations (AGH-130).
  */
 export type CallLiveMessage =
-  /** Hearing the room was turned on, or off (`listening` absent). */
-  | { type: "listening"; listening?: ListeningState }
+  /** Who hears the room now: everyone is told when it changes. Empty when nobody does. */
+  | { type: "listening"; listening: ListeningState[] }
+  /** Sent only to the endpoints of those who turned captions on. */
   | { type: "caption"; caption: Caption }
-  | { type: "agent.state"; participant: string; state: AgentState; utterance?: string; reason?: string };
+  | { type: "agent.state"; participant: string; state: AgentState; utterance?: string; blocked?: AgentBlock };
 
 /** Server to client: live messages of one call, in order. A client ignores a `type` it does not know. */
 export interface SignalingLive { version: number; event: "live"; callId: string; messages: CallLiveMessage[] }
@@ -155,7 +214,7 @@ export const captionSchema = {
   properties: {
     id: { ...id, description: "Unique in the call; the same for every text of one segment." },
     participant: { ...id, description: "The participant whose track was heard." },
-    agent: { const: true, description: "Present for what an agent said." },
+    byAgent: { const: true, description: "Present for what an agent said." },
     position: { type: "integer", minimum: 1, description: "The position of a final caption in the call: what meet.captions.list is paged by." },
     text: { type: "string", maxLength: CAPTION_LIMITS.textLength }, final: { type: "boolean" },
     language: { type: "string", minLength: 2, maxLength: 35, description: "A language tag, where the engine says." },
@@ -163,13 +222,23 @@ export const captionSchema = {
   },
 } as const satisfies JsonSchema;
 
+export const liveTranscriptSourceSchema = {
+  type: "object", required: ["call", "origin", "owner", "delegation", "startedAt"], additionalProperties: false,
+  properties: {
+    call: id, origin: { type: "object", required: ["type", "id"], additionalProperties: false, properties: { type: id, id } },
+    owner: { ...id, description: "The host who owns the transcript, by user id." },
+    delegation: { type: "string", minLength: 1, maxLength: 200, description: "The appointment under which notes were taken." },
+    startedAt: time, endedAt: time,
+  },
+} as const satisfies JsonSchema;
+
 export const callLiveMessageSchema = {
   oneOf: [
-    { type: "object", required: ["type"], additionalProperties: false, properties: { type: { const: "listening" }, listening: listeningStateSchema } },
+    { type: "object", required: ["type", "listening"], additionalProperties: false, properties: { type: { const: "listening" }, listening: { type: "array", items: listeningStateSchema } } },
     { type: "object", required: ["type", "caption"], additionalProperties: false, properties: { type: { const: "caption" }, caption: captionSchema } },
     {
       type: "object", required: ["type", "participant", "state"], additionalProperties: false,
-      properties: { type: { const: "agent.state" }, participant: id, state: { enum: [...agentStates] }, utterance: id, reason: { type: "string", maxLength: 200 } },
+      properties: { type: { const: "agent.state" }, participant: id, state: { enum: [...agentStates] }, utterance: id, blocked: { enum: [...agentBlocks] } },
     },
   ],
 } as const satisfies JsonSchema;
@@ -186,10 +255,10 @@ export const signalingLiveSchema = {
  */
 export const callAgentStages = ["receive", "endpoint", "recognize", "think", "synthesize", "play", "turn", "barge"] as const;
 export type CallAgentStage = (typeof callAgentStages)[number];
-/** Milliseconds at the 50th and the 95th percentile. */
+/** Milliseconds at the 50th and the 95th percentile. A turn is decided once its pause has passed and its final text is there, so `endpoint` is never under `recognize`. */
 export const CALL_AGENT_TARGETS: Record<CallAgentStage, { p50: number; p95: number }> = {
-  receive: { p50: 60, p95: 150 }, endpoint: { p50: 720, p95: 800 }, recognize: { p50: 300, p95: 1000 }, think: { p50: 600, p95: 1100 },
-  synthesize: { p50: 250, p95: 500 }, play: { p50: 20, p95: 60 },
+  receive: { p50: 60, p95: 150 }, recognize: { p50: 300, p95: 900 }, endpoint: { p50: 720, p95: 950 }, think: { p50: 600, p95: 1000 },
+  synthesize: { p50: 250, p95: 450 }, play: { p50: 20, p95: 60 },
   turn: { p50: 1700, p95: CALL_AGENT_BOUNDS.turnP95Ms }, barge: { p50: 80, p95: CALL_AGENT_BOUNDS.bargeP95Ms },
 };
 /** One turn as it was timed: the stages that happened, in milliseconds. */
@@ -203,17 +272,20 @@ export const callAgentTurnSchema = {
 } as const satisfies JsonSchema;
 
 /**
- * The workspace's own share of a turn (AGH-300): what is left of it once the pause that ended the person's turn and
- * the engines' own time are taken away. `undefined` for a turn without its whole time.
+ * The workspace's own share of a turn (AGH-300; the lead's reading, 2026-12-04): what is left of it once the engines'
+ * time and the wait for the turn's end are taken away. The pause and the recognition run at the same time, both from
+ * the person's last word, so the wait is the larger of the two, never their sum: taking both away would hide up to a
+ * pause of the workspace's own time. `undefined` for a turn without its whole time.
  */
 export function ownShareMs(turn: Pick<CallAgentTurn, "stages">, engines: { recognizeMs: number; thinkMs: number; synthesizeMs: number }, pauseMs: number = CALL_AGENT_DEFAULTS.turnPauseMs): number | undefined {
   const whole = turn.stages.turn;
-  return whole === undefined ? undefined : Math.max(0, whole - pauseMs - engines.recognizeMs - engines.thinkMs - engines.synthesizeMs);
+  return whole === undefined ? undefined : Math.max(0, whole - Math.max(pauseMs, engines.recognizeMs) - engines.thinkMs - engines.synthesizeMs);
 }
 
 /*
  * Capabilities (AGH-045). Meet registers them with its implementation: MA1 appoint, get, update, hold, resume and
- * stop; MA2 listening and captions; MA3 say. The ids are the requirements' proposals.
+ * stop; MA2 listening and captions; MA3 say. The ids are the requirements' proposals, with `meet.agent.say` and
+ * `meet.captions.list` added.
  */
 
 const all = { channels: ["http", "mcp", "cli", "automation"], openWorld: false, module: "meet", version: 1, execution: "inline" } as const;
@@ -221,20 +293,22 @@ const call = { type: "string", minLength: 1, maxLength: 64, description: "The ca
 const appointment = { type: "object", required: ["delegation"], properties: { delegation: agentDelegationSchema } } as const;
 const hosts: CapabilityAct[] = [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"] }];
 const only = { type: "object", required: ["call"], additionalProperties: false, properties: { call } } as const;
-const noDevice = "A flow is not in a call: it has no device that hears or shows what a participant is given.";
+const notes = { type: "boolean", description: "True to have the agent take notes: the live transcript is then kept as your transcript of the meeting, and the listening notice says so." } as const;
+const noTool = "Captions are read by a person in the call, for themselves: a tool would let an outside agent read the whole room with nobody told (AGH-026, AGH-113).";
+const noDevice = "A flow is not in a call: it has no device that shows a participant captions.";
 
 export const callAgentCapabilities = {
   appoint: {
     ...all, id: "meet.agent.appoint", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "host", resource: "rtc.call", target: "call", reaches: ["people"], when: "call" }, { act: "host", resource: "meet.meeting", target: "meeting", reaches: ["people"], when: "meeting" }, { act: "enable", resource: "copilot.agent" }],
-    description: "Appoints your own Workspace Agent to host a meeting you host: name a running call, or a meeting, whose next call then gets the appointment when it starts. The agent joins as a co-host marked as an agent and stays when you close the page. It calls the capabilities on its free list without asking, asks you about those on its ask list and never calls those on its never list. Answers the appointment; appointing again answers the one in force.",
+    description: "Appoints your own Workspace Agent to host a meeting you host: name a running call, or a meeting, whose next call then gets the appointment in your name when it starts, whoever starts it. The agent joins as a co-host marked as an agent and stays when you close the page. It calls the capabilities on its free list without asking, asks you about those on its ask list and never calls those on its never list. Refused for a caller that names an agent, and while another person's agent hosts the call. Answers the appointment; appointing again answers the one in force.",
     input: {
       type: "object", additionalProperties: false, anyOf: [{ required: ["call"] }, { required: ["meeting"] }],
       properties: {
         call, meeting: { type: "string", minLength: 1, maxLength: 64, description: "The meeting's id, to appoint before its call starts." },
         series: { type: "boolean", description: "For a recurring meeting: appoint for every occurrence, each getting an appointment of its own when its call starts." },
-        hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." },
-        lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; the organization's lists when left out. Only stricter lists are taken." },
+        hear: { type: "boolean", description: "True to let the agent hear the room from the start, as meet.listening.set does." }, notes,
+        lists: { ...delegationListsSchema, description: "The acts it does without asking, asks about and never does; each act's starting list when left out. An act is taken on no laxer list than the organization lets it be moved to." },
       },
     },
     output: appointment,
@@ -242,17 +316,17 @@ export const callAgentCapabilities = {
   get: {
     ...all, id: "meet.agent.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "rtc.call", target: "call" }],
-    description: "Answers the agent appointed to a call you take part in: the appointment with its lists and its end, the agent's participant, its state and whether it hears the room. Answers nothing under delegation when no agent is appointed.",
+    description: "Answers the agent appointed to host a call you take part in or are invited to: the appointment with its lists and its end, the agent's participant, its state and who hears the room. Answers nothing under delegation when no agent is appointed.",
     input: only,
-    output: { type: "object", properties: { delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: listeningStateSchema } },
+    output: { type: "object", properties: { delegation: agentDelegationSchema, participant: participantViewSchema, state: { enum: [...agentStates] }, listening: { type: "array", items: listeningStateSchema } } },
   },
   update: {
     ...all, id: "meet.agent.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Changes the appointed agent's lists, voice, language or whether it speaks only when named, as the one who appointed it. An act may be moved to a stricter list, never to a laxer one than the organization's. Name the revision read; a changed appointment is a conflict. Answers the appointment.",
+    description: "Changes the appointed agent's lists, notes, voice, language or whether it speaks only when named, as the one who appointed it. An act is taken on no laxer list than the organization lets it be moved to. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the appointment.",
     input: {
       type: "object", required: ["call", "revision"], additionalProperties: false,
       properties: {
-        call, revision: { type: "integer", minimum: 1, description: "The appointment's revision as read with meet.agent.get." }, lists: delegationListsSchema,
+        call, revision: { type: "integer", minimum: 1, description: "The appointment's revision as read with meet.agent.get." }, lists: delegationListsSchema, notes,
         voice: { type: "string", minLength: 1, maxLength: 100, description: "A voice of the organization's speech model, by its name." },
         language: { type: "string", minLength: 2, maxLength: 35, description: "The language it speaks, as a tag; the meeting's when left out." },
         quiet: { type: "boolean", description: "True to have it speak only when named." },
@@ -267,7 +341,7 @@ export const callAgentCapabilities = {
   },
   resume: {
     ...all, id: "meet.agent.resume", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, acts: hosts,
-    description: "Lets the agent appointed to a call host again after it was held, as the one who appointed it. Answers the agent's state.",
+    description: "Lets the agent appointed to a call host again after it was held, as the one who appointed it. Refused for a caller that names an agent. Answers the agent's state.",
     input: only, output: { type: "object", required: ["state"], properties: { state: { enum: [...agentStates] } } },
   },
   stop: {
@@ -276,44 +350,47 @@ export const callAgentCapabilities = {
     input: only, output: appointment,
   },
   listen: {
-    ...all, id: "meet.listening.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
-    acts: [...hosts, { act: "transcribe", resource: "rtc.call", target: "call", reaches: ["people"] }],
-    description: "Turns the appointed agent's hearing of the whole room on or off, as the host of the call. While it is on, every unmuted track in the call is transcribed as a stream and everyone in the call is shown that the agent is listening. Refused where the organization forbids it. Answers the listening state, absent when off.",
+    ...all, openWorld: true, id: "meet.listening.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [...hosts, { act: "transcribe", resource: "rtc.call", target: "call", reaches: ["people", "outside"] }, { act: "spend", resource: "models.use" }],
+    description: "Turns the appointed agent's hearing of the whole room on or off, as the host of the call. While it is on, every unmuted track in the call is sent to the organization's speech recognition model as a stream, and everyone in the call is shown that the agent is listening. Refused for a caller that names an agent, and where the organization forbids it. Answers who hears the room now.",
     input: { type: "object", required: ["call", "on"], additionalProperties: false, properties: { call, on: { type: "boolean", description: "True to turn hearing on, false to turn it off." } } },
-    output: { type: "object", properties: { listening: listeningStateSchema } },
+    output: { type: "object", required: ["listening"], properties: { listening: { type: "array", items: listeningStateSchema } } },
   },
   captions: {
-    ...all, channels: ["http", "mcp", "cli"], id: "meet.captions.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
-    acts: [{ act: "participate", resource: "rtc.call", target: "call" }], leftOut: { automation: noDevice },
-    description: "Turns live captions on or off for yourself in a call you are admitted to, where the organization turned captions on: your devices are then sent who said what as it is said. Nobody else is told. Answers whether captions are on for you.",
+    ...all, openWorld: true, channels: ["http", "cli"], id: "meet.captions.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "transcribe", resource: "rtc.call", target: "call", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+    leftOut: { mcp: noTool, automation: noDevice },
+    description: "Turns live captions on or off for yourself in a call you are admitted to, where the organization turned captions on: the call's unmuted tracks are then sent to its speech recognition model, and your devices are sent who said what as it is said. Nobody else is told. Only a person calls it for themselves: an agent and an app are refused. Answers whether captions are on for you.",
     input: { type: "object", required: ["call", "on"], additionalProperties: false, properties: { call, on: { type: "boolean", description: "True to receive captions, false to stop." } } },
     output: { type: "object", required: ["on"], properties: { on: { type: "boolean" } } },
   },
   captionList: {
-    ...all, channels: ["http", "mcp", "cli"], id: "meet.captions.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-    acts: [{ act: "read", resource: "rtc.call", target: "call" }], leftOut: { automation: noDevice },
-    description: "Lists the final captions of a call you are admitted to, oldest first, after a position: who spoke, by participant, the text and when. Captions exist while the room is heard or captions are on, and end with the call. Answers the captions and the position to ask after next.",
+    ...all, channels: ["http", "cli"], id: "meet.captions.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "transcribe", resource: "rtc.call", target: "call" }], leftOut: { mcp: noTool, automation: noDevice },
+    description: "Lists the final captions of a call you are admitted to and have captions on in, oldest first, after a position: who spoke, by participant, the text and when. Nothing said before you were admitted is given. Only a person calls it for themselves: an agent and an app are refused. Answers the captions and the position to ask after next.",
     input: {
       type: "object", required: ["call"], additionalProperties: false,
       properties: {
-        call, after: { type: "integer", minimum: 0, description: "The position of the last caption already read; 0 or left out for the start." },
+        call, after: { type: "integer", minimum: 0, description: "The position of the last caption already read; left out, the list starts where you were admitted." },
         limit: { type: "integer", minimum: 1, maximum: CAPTION_LIMITS.page, description: "How many, 50 when left out." },
       },
     },
     output: { type: "object", required: ["captions", "position"], properties: { captions: { type: "array", items: captionSchema }, position: { type: "integer", minimum: 0 } } },
   },
   say: {
-    ...all, channels: ["http", "cli"], id: "meet.agent.say", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
-    acts: [{ act: "participate", resource: "rtc.call", target: "call", reaches: ["people"] }, { act: "spend", resource: "models.use" }],
+    ...all, openWorld: true, channels: ["http", "cli"], id: "meet.agent.say", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "participate", resource: "rtc.call", target: "call", reaches: ["people", "outside"] }, { act: "spend", resource: "models.use" }],
     leftOut: {
       mcp: "No tool makes audio in a call: the capability that carries the agent's own voice is kept from outside agents, as starting a voice session is (VOI-042).",
       automation: "Not a step of flows: a flow has no place in a running call, and an appointed agent speaks by its own run.",
     },
-    description: "Says a text aloud in a call as the agent appointed to it: the organization's speech model reads it and everyone in the call hears it, captioned and marked as AI. Only the appointed agent's own run, or its person, may. Answers the utterance's id once it is queued; the agent's state says when it speaks and when it was interrupted.",
+    description: "Says a text aloud in a call as the agent appointed to it: the text is sent to the organization's speech model, and everyone in the call hears it, captioned and marked as AI. Name the sources the text was made from: it is said only if everyone present may read each of them now. Only the appointed agent's own run, or its person, may. Answers the utterance's id once it is queued; the agent's state says when it speaks and when it was interrupted.",
     input: {
       type: "object", required: ["call", "text"], additionalProperties: false,
       properties: {
         call, text: { type: "string", minLength: 1, maxLength: CALL_AGENT_DEFAULTS.sayCharacters, description: "What to say, as plain text everyone in the call may hear." },
+        sources: { type: "array", maxItems: 40, items: resourceRefSchema, description: "What the text was made from, beside what was said in the call. Each is checked again against everyone present before anything is said (AGH-011)." },
+        audience: { type: "string", minLength: 1, maxLength: 200, description: "The audience's revision the sources were checked for; when it has changed the check is made anew." },
         language: { type: "string", minLength: 2, maxLength: 35, description: "The text's language as a tag; the appointment's when left out." },
         interrupt: { type: "boolean", description: "True to end what the agent is saying now and say this instead; otherwise it is said after." },
       },
@@ -327,24 +404,25 @@ const user = { type: "string", description: "The person's user id." } as const;
 const event = (type: string, description: string, properties: Record<string, unknown>): EventDefinition =>
   ({ type, version: 1, description, resource: "rtc.call", data: { type: "object", required: ["call"], properties: { call: ref, ...properties } } });
 const delegation = { type: "string", description: "The appointment's id; read it with meet.agent.get." } as const;
-const agent = { type: "string", description: "The agent's account id." } as const;
+const account = { type: "string", description: "The agent's account id." } as const;
 
 /** Events refer to what changed and never carry speech: no caption and no text of what the agent said (AGH-046). */
 export const callAgentEvents: EventDefinition[] = [
   event("meet.agent.appointed", "A host appointed their Workspace Agent to host a call, and it joined as a co-host marked as an agent.", {
-    delegation, agent, by: user, expiresAt: { type: "integer", description: "When the appointment ends at the latest, in milliseconds since 1970." },
+    delegation, account, by: user, expiresAt: { type: "integer", description: "When the appointment ends at the latest, in milliseconds since 1970." },
   }),
-  event("meet.agent.updated", "The lists, the voice or the language of the agent appointed to a call were changed by the one who appointed it.", {
-    delegation, agent, revision: { type: "integer", description: "The appointment's revision now." },
+  event("meet.agent.updated", "The lists, the notes, the voice or the language of the agent appointed to a call were changed by the one who appointed it.", {
+    delegation, account, revision: { type: "integer", description: "The appointment's revision now." },
   }),
   event("meet.agent.held", "A host took over from the agent appointed to a call, or let it host again.", {
-    delegation, agent, by: user, held: { type: "boolean", description: "True when it was held, false when it was resumed." },
+    delegation, account, by: user, held: { type: "boolean", description: "True when it was held, false when it was resumed." },
   }),
   event("meet.agent.stopped", "The agent appointed to a call was stopped or its appointment ended: it acts and speaks no more and leaves the call.", {
-    delegation, agent, by: user,
+    delegation, account, by: user,
     reason: { type: "string", enum: ["stopped", "expired", "place_ended", "appointer_left", "agent_paused", "removed", "replaced"], description: "Why the appointment ended." },
   }),
-  event("meet.listening.changed", "The host turned an agent's hearing of the whole room on or off; everyone in the call is shown it.", {
-    on: { type: "boolean" }, agent: { type: "string", description: "The listening agent's participant id in the call." }, by: user,
+  event("meet.listening.changed", "An agent's hearing of the whole room was turned on or off; everyone in the call is shown it.", {
+    on: { type: "boolean" }, participant: { type: "string", description: "The listening agent's participant id in the call." }, by: user,
+    notes: { type: "boolean", description: "Whether notes are taken, so that the live transcript is kept as the host's." },
   }),
 ];

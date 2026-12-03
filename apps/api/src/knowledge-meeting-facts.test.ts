@@ -4,7 +4,7 @@ import { toolName } from "@open-workspace/core/capability";
 import type { EntityNeighbourhood, KnowledgeEntity } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { configureMinutes } from "./minutes.testing.ts";
-import { accountsServer, turnOnWithDefaults } from "./testing.ts";
+import { accountsServer, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited meeting decisions and actions follow the current minutes and the reader's grants (KAT-07)", async t => {
   const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
@@ -20,7 +20,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   const ada = await app.person("ada", "owner", "default", 180_000), bob = await app.person("bob", "member", "default", 180_000), grace = await app.person("grace", "member", "default", 180_000);
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
-  const ok = async (name: string, input: object, who = ada) => {
+  const ok = async (name: string, input: object, who: Headers = ada) => {
     const reply = await app.capability(name, input, who);
     assert.equal(reply.status, 200, name + " " + JSON.stringify(reply.body));
     return reply.body;
@@ -109,6 +109,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": cited mee
   assert.deepEqual([source.origin, source.confidence, source.resource.id, source.passage?.revision], ["model", 0.91, summary, String(notes.revision)]);
   const passage = await ok("knowledge.passage.get", { id: source.passage!.id });
   assert.deepEqual([passage.text, passage.anchor.segmentId, passage.anchor.href], [decision, "mic-1:2", "#/meet/minutes/" + summary + "/2/" + notes.revision]);
+  const knowledgeItems = [kindGrant("knowledge.source", "search"), kindGrant("models.use", "spend"), kindGrant("knowledge.passage", "read")];
+  const restricted = await app.app("Meeting search without Minutes", ada, { scope: "read", items: knowledgeItems });
+  const restrictedQuery = { query: "noon", module: "minutes", ranking: "keyword" };
+  assert.deepEqual((await ok("knowledge.search", restrictedQuery, restricted.headers)).passages, []);
+  assert.equal((await app.capability("knowledge.passage.get", { id: passage.id }, restricted.headers)).status, 404);
+  const allowed = await app.app("Read these minutes", ada, { scope: "read", items: [...knowledgeItems,
+    { ...kindGrant("minutes.summary", "read"), resource: { kind: "minutes.summary", id: summary } }] });
+  assert.equal((await ok("minutes.summary.get", { summary }, allowed.headers)).revision, notes.revision);
+  assert.deepEqual(await ok("knowledge.passage.get", { id: passage.id }, allowed.headers), passage);
   assert.deepEqual(await search("Decision", "noon", bob), []);
   const statements = async (word: string, who = ada) => (await ok("knowledge.expertise.search", { query: word }, who)).entries.filter((entry: { role: string }) => entry.role === "minutes.speakerOf");
   assert.deepEqual(await statements("weekly"), []);

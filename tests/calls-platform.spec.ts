@@ -72,6 +72,7 @@ test("the deployment operator changes the call relay in Admin and restores the h
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await page.getByRole("button", { name: "Open the workspace" }).click();
     await expect.poll(async () => (await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.workspace?.id).toBe("default");
     await page.goto(server.origin + "/#/admin/p/rtc.settings");
     const form = page.getByRole("region", { name: "Call relays" });

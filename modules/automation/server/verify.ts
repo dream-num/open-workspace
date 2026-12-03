@@ -8,7 +8,7 @@ import { expressionBody, isExpression, parse, references, type Node } from "@ope
 import {
   errorVariables, isAvailable, kindOf, readFlow, schemaOfValue, slotOf, stepCount, variablesAt, walk, type FlowNode, type FunctionShape, type Variable,
 } from "@open-workspace/automation-contracts/tree";
-import type { CatalogEntry } from "@open-workspace/core/capability";
+import { CAPABILITY_ID, type CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { ITimeService } from "@open-workspace/intl/time";
@@ -55,8 +55,8 @@ export type StepVerifier = (context: ExecutionContext, definition: FlowDocument,
 
 /** A function's name parsed: `office.document.create:1@default`. */
 export function parseFunction(name: string): { id: string; version: number } | undefined {
-  const match = /^([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,}):([1-9]\d*)@default$/.exec(name);
-  return match ? { id: match[1], version: Number(match[2]) } : undefined;
+  const match = /^([^:]+):([1-9]\d*)@default$/.exec(name);
+  return match && CAPABILITY_ID.test(match[1]) ? { id: match[1], version: Number(match[2]) } : undefined;
 }
 
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;

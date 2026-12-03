@@ -3,7 +3,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { createHmac } from "node:crypto";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { COMPANY_HOME, COMPANY_HOME_PATH, HOME_LOGO_KILOBYTES } from "@open-workspace/sites-contracts";
+import { COMPANY_HOME, COMPANY_HOME_PATH, HOME_LOGO_KILOBYTES, PUBLISHED_SITE } from "@open-workspace/sites-contracts";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
@@ -12,6 +12,7 @@ import { secretKey } from "@open-workspace/server-core/config/secrets";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -23,6 +24,7 @@ import { bindings as makeBindings } from "./bindings.ts";
 import { fromProgram, siteCapabilities, siteEvents } from "./capabilities.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
 import { homeCapabilities, homeEvents } from "./home.ts";
+import { siteKnowledge } from "./knowledge.ts";
 import { originOf, serveOrigin } from "./origin.ts";
 import { SITES_REPOSITORY } from "./repository.ts";
 import { tickets as makeTickets } from "./tickets.ts";
@@ -64,7 +66,7 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS],
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS],
     configuration: settings, events: [...siteEvents, ...bindingEvents, ...homeEvents],
   },
   async start(context, services) {
@@ -115,6 +117,7 @@ export const sites: ServerModule = {
     };
     // Bound to sheets (S2): the spreadsheet is reached through the catalog's pipeline, as whoever is looking.
     const registry = services.find(CAPABILITIES);
+    if (registry && origin) services.find(PASSAGE_SOURCES)?.registerQuery(PUBLISHED_SITE, siteKnowledge(registry, repository, access, drafts, authorization));
     const bindings = makeBindings({ repository, drafts, access, documents, registry, memberships: services.find(MEMBERSHIPS), events, limits });
     const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry });
     const capabilities = siteCapabilities({

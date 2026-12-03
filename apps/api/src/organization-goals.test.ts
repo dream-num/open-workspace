@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import type { FlowDecision, FlowDiscover, FlowDocument, FlowRunView } from "@open-workspace/automation-server/flows";
+import type { FlowDecision, FlowDiscover, FlowDocument, FlowFunction, FlowRunView } from "@open-workspace/automation-server/flows";
 import { CHAT_REPOSITORY, type ChatRepository } from "@open-workspace/chat-server/repository";
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import { fileRef } from "@open-workspace/core/files";
-import type { KnowledgeAnswer } from "@open-workspace/core/knowledge";
+import type { KnowledgeAnswer, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { KNOWLEDGE_REPOSITORY, type KnowledgeRepository } from "@open-workspace/knowledge-server/repository";
+import type { AuditRecord } from "@open-workspace/server-core/audit";
 import { DOCUMENTS, type Documents } from "@open-workspace/server-core/documents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, bearer, turnOnWithDefaults } from "./testing.ts";
+import { accountsServer, bearer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employee addresses one signed message to the organization agent for review", async t => {
   const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
@@ -30,11 +31,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
       return {};
     },
   };
-  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,exchange,knowledge,chat,notifications,automation,models,copilot,answerobserver",
+  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,exchange,knowledge,calendar,todos,chat,notifications,automation,models,copilot,answerobserver",
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, observer]).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await site.person("ada", "owner"), reviewer = await site.person("bob", "member"), colleague = await site.person("carol", "member");
-  const ok = async (id: string, input: object, who = admin) => {
+  const ok = async (id: string, input: object, who: Headers = admin) => {
     const out = await site.capability(id, input, who);
     assert.equal(out.status, 200, id + ": " + JSON.stringify(out.body));
     return out.body;
@@ -146,6 +147,35 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     assert.notEqual((await site.capability("chat.agent.ask", { ...question, conversation: other.id }, colleague)).status, 200);
     assert.notEqual((await site.capability("chat.agent.ask", question, service)).status, 200);
     const phrases = async () => JSON.stringify(await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json());
+    await t.test("shared source search uses the same current audience over HTTP and MCP without calling a model", async () => {
+      const before = await phrases();
+      const page = await ok("chat.agent.sources", question, colleague);
+      assert.deepEqual(page.passages.map((p: { resource: { id: string } }) => p.resource.id), [shared]);
+      const reply = (await site.mcp("tools/call", { name: "chat_agent_sources", arguments: question }, colleague)).body.result;
+      assert.deepEqual(JSON.parse(reply.content[0].text), page);
+      assert.equal(await phrases(), before);
+      assert.notEqual((await site.capability("chat.agent.sources", { ...question, conversation: other.id }, colleague)).status, 200);
+    });
+    await t.test("removing a member while their source lookup runs withdraws the result", async t => {
+      const rank = knowledge.search.bind(knowledge);
+      let reportRanked!: () => void, continueLookup!: () => void;
+      const ranked = new Promise<void>(resolve => { reportRanked = resolve; });
+      const resume = new Promise<void>(resolve => { continueLookup = resolve; });
+      t.mock.method(knowledge, "search", async (...args: Parameters<typeof rank>) => {
+        const rows = await rank(...args);
+        reportRanked();
+        await resume;
+        return rows;
+      });
+      const lookup = site.capability("chat.agent.sources", question, colleague);
+      await ranked;
+      try { await ok("chat.member.remove", { conversation: room.id, user: "carol" }); }
+      finally { continueLookup(); }
+      const response = await lookup;
+      assert.ok(response.status !== 200 || response.body.passages.length === 0);
+      assert.ok(!JSON.stringify(response.body).includes("Lodestar reports are due Friday."));
+      await ok("chat.member.add", { conversation: room.id, people: ["carol"], history: { mode: "all" } });
+    });
     await t.test("an unmatched question skips roster and Drive checks", async t => {
       const members = t.mock.method(chat, "members");
       const access = t.mock.method(documents, "allowed");
@@ -225,12 +255,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     };
     await waitForText(message.id, message.text);
     await waitForText(secret.id, secret.text);
+    const privateTask = await ok("todos.item.create", { title: word + " private pricing is violet" }, colleague);
+    assert.ok((await ok("knowledge.search", { query: word, module: "todos" }, colleague)).passages.some((p: KnowledgeAnswer["sources"][number]) => p.resource.id === privateTask.id));
     const opt = (agentMessageAnswers: boolean) => ({ conversation: room.id, settings: { agentMessageAnswers } });
     const empty = { found: false, sources: [] };
     const ask = (who = colleague) => ok("chat.agent.ask", question, who);
     assert.deepEqual(await ask(), empty);
     assert.equal((await site.capability("chat.conversation.update", opt(true), colleague)).status, 403);
     await ok("chat.conversation.update", opt(true));
+    const shared = await ok("chat.agent.sources", question, colleague);
+    assert.deepEqual(shared.passages.map((p: KnowledgeAnswer["sources"][number]) => p.resource.id), [message.id]);
     async function reply() {
       const request = await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ found: true, answer: "The cited message.", used: [1] }) }] }) });
@@ -243,7 +277,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     assert.deepEqual(cited.sources.map(p => [p.resource.id, p.anchor, p.text]), [[message.id, { kind: "message", conversation: room.id, thread: started.id }, message.text]]);
     assert.equal((await ok("chat.message.get", { conversation: room.id, message: message.id }, colleague)).text, cited.sources[0].text);
     const prompts = JSON.stringify(await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json());
-    for (const hidden of [secret.text, word + " other team is amber."]) assert.ok(!prompts.includes(hidden), hidden);
+    for (const hidden of [secret.text, privateTask.title, word + " other team is amber."]) assert.ok(!prompts.includes(hidden), hidden);
     assert.notEqual((await site.capability("chat.message.list", { conversation: room.id }, service)).status, 200);
     assert.notEqual((await site.capability("chat.agent.ask", { ...question, conversation: dm.id }, colleague)).status, 200);
     assert.notEqual((await site.capability("chat.agent.ask", question, member)).status, 200);
@@ -328,6 +362,44 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     } while (Date.now() < until);
     assert.fail("The addressed goal did not finish.");
   }
+  await t.test("a service account's search and organization Flow respect source permissions", async t => {
+    const query = { query: "Canopyprobe", module: "drive", ranking: "keyword" };
+    const team = await ok("drive.drive.create", { name: "Program research" });
+    await ok("drive.drive.member.add", { id: team.id, userId: account.id, role: "viewer" });
+    const shared = await ok("office.document.create", { kind: "doc", folder: team.id, name: "Shared report", text: "Canopyprobe shared observations." });
+    const privateFile = await ok("office.document.create", { kind: "doc", name: "Private report", text: "Canopyprobe private observations." });
+    const employeeSearch = async (): Promise<KnowledgeSearchPage> => ok("knowledge.search", query);
+    await t.waitFor(async () => assert.equal((await employeeSearch()).passages.length, 2), { timeout: 15_000 });
+    const { passages } = await employeeSearch();
+    const sharedHit = passages.find(p => p.resource.id === shared.id)!, privateHit = passages.find(p => p.resource.id === privateFile.id)!;
+    const functions: FlowFunction[] = await ok("automation.function.list", {});
+    const open = functions.find(f => f.id === "knowledge.passage.get");
+    assert.ok(open);
+    const flow = await create({ document: { dsl: template!.document.dsl, namespace: "test", name: "read-indexed-source", version: "1.0.0" },
+      input: { schema: { format: "json", document: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } } },
+      do: [{ open: { call: open.name, with: { id: "${ $workflow.input.id }" } } }] });
+    await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision, serviceAccount: account.id });
+    async function run(id: string) {
+      const started = await ok("automation.flow.run", { id: flow.id, mode: "live", input: { id } });
+      await ended(started.run);
+      const view: FlowRunView = await ok("automation.run.get", { id: started.run }, service);
+      assert.equal(view.actor?.id, account.id);
+      return view;
+    }
+    const opened = await run(sharedHit.id);
+    assert.deepEqual([opened.state, opened.answer], ["done", sharedHit]);
+    const reads: AuditRecord[] = await ok("admin.audit.list", { actor: account.id, capability: "drive.file.read" });
+    assert.equal(reads.filter(read => read.channel === "automation" && read.outcome === "done" && read.operation?.resource?.id === shared.id).length, 1);
+    assert.deepEqual((await ok("knowledge.search", query, service)).passages, [sharedHit]);
+    const outside = await run(privateHit.id);
+    assert.equal(outside.steps[0].state, "failed");
+    await ok("drive.drive.update", { id: team.id, settings: { allowViewerCopies: false }, expectedVersion: 0 });
+    assert.equal((await site.capability("drive.file.read", { id: shared.id }, service)).status, 403);
+    const withdrawn = await run(sharedHit.id);
+    assert.equal(withdrawn.steps[0].state, "failed");
+    assert.deepEqual((await ok("knowledge.search", query, service)).passages, []);
+    assert.deepEqual(await ok("knowledge.passage.get", { id: sharedHit.id }), sharedHit);
+  });
   const original = selected("employee-goal-1");
   const posted = await ok("chat.message.send", original, colleague);
   assert.deepEqual([posted.sender.kind, posted.sender.id], ["person", "carol"]);

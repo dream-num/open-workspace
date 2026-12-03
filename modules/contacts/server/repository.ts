@@ -6,6 +6,7 @@ export interface ContactsRepository {
   atomically<T>(work: (store: ContactsRepository) => Promise<T>): Promise<T>;
   list(workspace: string, owner: string): Promise<Contact[]>;
   get(workspace: string, owner: string, id: string): Promise<Contact | undefined>;
+  modified(workspace: string, owner: string, id: string): Promise<number | undefined>;
   save(workspace: string, owner: string, contact: Contact): Promise<void>;
   remove(workspace: string, owner: string, id: string): Promise<void>;
 }

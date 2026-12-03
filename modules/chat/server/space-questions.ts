@@ -1,16 +1,16 @@
 import { CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
-import { knowledgeGraphCapabilities } from "@open-workspace/core/knowledge";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { knowledgeCapabilities, knowledgeGraphCapabilities, type KnowledgeAnswerInput } from "@open-workspace/core/knowledge";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { OrganizationGoals } from "@open-workspace/server-core/chat-posts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
+import { sharedSpaceReader } from "@open-workspace/server-core/knowledge-query";
 import type { ChatRepository } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
-type Question = { conversation: string; address: string; question: string };
+type Question = KnowledgeAnswerInput & Record<string, unknown> & { conversation: string; address: string };
 
 export function spaceAgentHome(chat: Pick<Chat, "within">, accounts: ServiceAccounts | undefined, goals: () => OrganizationGoals | undefined): Capability {
   const text = { type: "string" };
@@ -40,18 +40,22 @@ export function spaceAgentHome(chat: Pick<Chat, "within">, accounts: ServiceAcco
 }
 
 export function spaceQuestions(chat: Pick<Chat, "within" | "appAudience">, repository: ChatRepository,
-  goals: () => OrganizationGoals | undefined, answers: () => SharedFileAnswers | undefined): Capability<Question> {
+  goals: () => OrganizationGoals | undefined, answers: () => SharedFileAnswers | undefined, sourcesOnly = false): Capability<Question> {
+  const definition = sourcesOnly ? knowledgeCapabilities.search : knowledgeGraphCapabilities.answer;
+  const options = knowledgeGraphCapabilities.answer.input.properties;
   return {
     definition: {
-      ...knowledgeGraphCapabilities.answer, id: "chat.agent.ask", module: "chat",
-      description: "Ask the selected organization agent a private question inside its shared Chat space. Cites readable shared files and, when the space permits it, messages visible to every current member.",
-      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }, { act: "read", resource: MESSAGE }, { act: "read", resource: "drive.file", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
+      ...definition, id: sourcesOnly ? "chat.agent.sources" : "chat.agent.ask", module: "chat",
+      description: sourcesOnly ? "Search the sources currently shared with this Chat space and its agent. Returns source locations without a model call." : "Ask the selected organization agent a private question inside its shared Chat space. Cites readable shared files and, when the space permits it, messages visible to every current member.",
+      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }, { act: "read", resource: MESSAGE }, { act: "read", resource: "drive.file", reaches: ["outside"] }, ...sourcesOnly ? [] : [{ act: "spend", resource: "models.use" }]],
       input: { type: "object", additionalProperties: false, required: ["conversation", "address", "question"], properties: {
+        module: options.module, type: options.type, person: options.person, field: options.field, from: options.from, to: options.to, limit: options.limit,
+        ...(sourcesOnly ? {} : { evidence: options.evidence, ranking: options.ranking }),
         conversation: { type: "string", minLength: 1 }, address: { type: "string", minLength: 1 },
         question: { type: "string", minLength: 1, maxLength: 4096 },
       } },
     },
-    async run({ conversation, address, question }, context, signal) {
+    async run({ conversation, address, question, ...filters }, context, signal) {
       if (context.actor.kind !== "person" || context.actor.agent || context.delegation) throw new WorkspaceError("forbidden", "An employee in this space must ask the question.");
       if (!question.trim()) throw new WorkspaceError("invalid_input", "Enter a question.");
       const knowledge = answers();
@@ -63,9 +67,9 @@ export function spaceQuestions(chat: Pick<Chat, "within" | "appAudience">, repos
         return { ...space, service };
       }
       const { service } = await access();
-      const reader: ExecutionContext = { workspace: context.workspace, actor: { id: service.id, name: service.name, kind: "service" },
-        scopes: ["read"], channel: context.channel, requestId: context.requestId, localization: context.localization };
-      return knowledge.answer(question.trim(), reader, async candidates => {
+      const reader = sharedSpaceReader({ workspace: context.workspace, actor: { id: service.id, name: service.name, kind: "service" },
+        scopes: ["read"], channel: context.channel, requestId: context.requestId, localization: context.localization });
+      const shared: Parameters<SharedFileAnswers["answer"]>[2] = async candidates => {
         const current = await access();
         if (current.service.id !== service.id) throw new WorkspaceError("forbidden", "The space agent changed.");
         const wanted = candidates && new Set(candidates);
@@ -101,7 +105,12 @@ export function spaceQuestions(chat: Pick<Chat, "within" | "appAudience">, repos
           checked.set(id, allowed);
           return allowed;
         } };
-      }, signal, service.persona);
+      };
+      if (sourcesOnly) {
+        if (!knowledge.search) throw new WorkspaceError("not_enabled", "Shared source search is unavailable.");
+        return knowledge.search({ ...filters, query: question.trim(), ranking: "keyword" }, reader, shared);
+      }
+      return knowledge.answer(question.trim(), reader, shared, signal, service.persona, filters);
     },
   };
 }

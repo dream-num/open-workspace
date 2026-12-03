@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createHash } from "node:crypto";
+import { fileRef } from "@open-workspace/core/files";
+import { SYSTEM_ACTOR } from "@open-workspace/core/context";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { installed } from "./modules.ts";
+import { accountsServer } from "./testing.ts";
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": live indexing in two organizations gets the next slots ahead of a large backfill", async t => {
+  let events!: Events, tasks!: Tasks;
+  const probe: ServerModule = {
+    manifest: { id: "indexfixture", version: "1.0.0", platform: 1, testing: true, requires: [TASKS, EVENTS] },
+    start(_host, services) { tasks = services.get(TASKS); events = services.get(EVENTS); return {}; },
+  };
+  let clock = Date.now();
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,knowledge,indexfixture",
+    WORKSPACE_METRICS: "127.0.0.1:0", WORKSPACE_WORKER: "off", ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) },
+  [...installed, probe], { taskClock: () => clock }).catch(async error => { await pg?.stop(); throw error; });
+  if (pg) t.after(pg.stop);
+  await app.organization("other", "Other");
+  const member = await app.person("ada", "member"), other = await app.person("bob", "member", "other");
+  for (let i = 0; i < 40; i++) await app.database.files.put("default", "ada", {
+    id: "archive-" + i, name: "Archive " + i, kind: "folder", parentId: null, createdAt: 1, modifiedAt: 1,
+  });
+  await app.server.app.ready();
+  await tasks.tick();
+  await tasks.idle();
+  const jobs = (workspace: string) => app.database.work.tasks.list({ workspace, queue: "knowledge.index", limit: 100 });
+  const batch = (await jobs("default")).filter(job => job.kind === "knowledge.resource.index" && job.priority === "batch");
+  assert.equal(batch.length, 32);
+  assert.ok(batch.every(job => job.state === "queued"));
+  const first = await app.capability("drive.folder.create", { name: "LiveIndexOne" }, member);
+  const second = await app.capability("drive.folder.create", { name: "LiveIndexTwo" }, other);
+  assert.deepEqual([first.status, second.status], [200, 200]);
+  clock += 100;
+  await events.dispatch();
+  const urgent = async (workspace: string, id: string) => (await jobs(workspace)).find(job =>
+    job.kind === "knowledge.resource.index" && (job.input as { id?: string }).id === id && job.priority === "interactive");
+  // The real outbox delivery is itself a W14 task. One older resource may enter service during delivery.
+  await tasks.tick();
+  await tasks.idle();
+  assert.ok(await urgent("default", first.body.id));
+  assert.ok(await urgent("other", second.body.id));
+  clock += 100;
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal((await urgent("default", first.body.id))?.state, "done");
+  assert.equal((await urgent("other", second.body.id))?.state, "done");
+  const defaultJobs = await jobs("default");
+  assert.ok(defaultJobs.filter(job => batch.some(prior => prior.id === job.id) && job.state === "queued").length >= batch.length - 2);
+  const found = await app.capability("knowledge.search", { query: "LiveIndexTwo", ranking: "keyword" }, other);
+  assert.equal(found.body.passages[0].resource.id, second.body.id);
+  const url = (await app.server.notes()).map(note => /Metrics for Prometheus at (http:\S+\/metrics)\./.exec(note)?.[1]).find(Boolean);
+  assert.ok(url);
+  // The two live jobs may have used their slots immediately. Let one waiting backfill job finish to measure its delay.
+  clock += 100;
+  await tasks.tick();
+  await tasks.idle();
+  const metrics = await (await fetch(url)).text();
+  const completed = [...await jobs("default"), ...await jobs("other")].filter(job => job.kind === "knowledge.resource.index" && job.state === "done");
+  const queued = completed.reduce((total, job) => total + job.startedAt! - job.createdAt, 0);
+  assert.ok(queued > 0);
+  assert.ok(metrics.includes(`workspace_module_measure{module="knowledge",measure="index_jobs"} ${completed.length}\n`));
+  assert.ok(metrics.includes(`workspace_module_measure{module="knowledge",measure="index_queue_ms"} ${queued}\n`));
+  assert.match(metrics, /workspace_module_measure\{module="knowledge",measure="search_calls"\} 1\b/);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an upgrade withdraws legacy passages and rebuilds an unchanged sheet once", async t => {
+  let tasks!: Tasks;
+  const probe: ServerModule = {
+    manifest: { id: "indexfixture", version: "1.0.0", platform: 1, testing: true, requires: [TASKS] },
+    start(_host, services) { tasks = services.get(TASKS); return {}; },
+  };
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const env = { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,office,exchange,knowledge,indexfixture",
+    WORKSPACE_WORKER: "off", ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) };
+  const site = await accountsServer(t, env, [...installed, probe]).catch(async error => { await pg?.stop(); throw error; });
+  if (pg) t.after(pg.stop);
+  const ada = await site.person("ada", "owner");
+  const file = { id: "old-sheet", kind: "sheet", name: "Unchanged archive", parentId: null, createdAt: 1, modifiedAt: 1 };
+  const resource = fileRef("default", file.id), store = site.database.knowledge;
+  await site.database.files.put("default", "ada", file);
+  await site.database.files.putContent("default", file.id, { kind: "snapshot", body: JSON.stringify({
+    id: file.id, sheetOrder: ["open", "hidden"], sheets: {
+      open: { cellData: { 0: { 0: { v: "Cedarpublic" } } } }, hidden: { hidden: 1, cellData: { 0: { 0: { v: "Cedarhidden" } } } },
+    },
+  }) });
+  const revision = createHash("sha256").update(JSON.stringify(["sheet", file.name, 1, []])).digest("hex");
+  const id = "a".repeat(64);
+  await store.replace(resource, await store.begin(resource), { module: "drive", resource, places: [], revision, updatedAt: 1,
+    passages: [{ passage: { id, resource, revision, updatedAt: 1, text: "Cedarhidden", language: "en",
+      anchor: { kind: "cell", sheetId: "hidden", row: 0, column: 0 } }, words: ["cedarhidden"] }] });
+  const jobs = site.database.work.tasks;
+  for (const [kind, key] of [
+    ["knowledge.source.backfill", ["knowledge.backfill.v1", resource.type, "install", null]],
+    ["knowledge.resource.index", ["knowledge.backfill.resource", "install", resource]],
+  ] as const) {
+    await jobs.add({ id: kind, workspace: "default", kind, queue: "knowledge.index", input: {}, state: "done", priority: "batch",
+      attempts: 1, maxAttempts: 3, runAfter: 1, actor: SYSTEM_ACTOR, scopes: ["read"], requestId: kind, correlationId: kind,
+      cancelRequested: false, createdAt: 1, endedAt: 2, idempotencyKey: JSON.stringify(key) });
+  }
+  // A first HTTP request runs the new install hook with the worker paused.
+  assert.equal((await site.capability("knowledge.passage.get", { id }, ada)).status, 404);
+  const search = async (query: string) => {
+    const result = await site.capability("knowledge.search", { query, ranking: "keyword" }, ada);
+    assert.equal(result.status, 200); return result.body.passages;
+  };
+  assert.deepEqual(await search("Cedarhidden"), []);
+  for (let tick = 0; tick < 6 && !(await search("Cedarpublic")).length; tick++) { await tasks.tick(); await tasks.idle(); }
+  const [hit] = await search("Cedarpublic");
+  assert.deepEqual(hit?.anchor, { kind: "cell", sheetId: "open", row: 0, column: 0 });
+  assert.notEqual(hit.revision, revision);
+  assert.deepEqual(await search("Cedarhidden"), []);
+  await t.test("a second server sees the completed upgrade", async next => {
+    const restarted = await accountsServer(next, { ...env, WORKSPACE_DATA: site.data }, [...installed, probe]);
+    await restarted.server.app.ready();
+  });
+  const completed = (await jobs.list({ workspace: "default", queue: "knowledge.index", limit: 50 }))
+    .filter(job => job.kind === "knowledge.source.backfill" || job.kind === "knowledge.resource.index");
+  assert.equal(completed.length, 4, "a second start keeps the completed legacy and current jobs exactly once");
+  assert.ok(completed.every(job => job.state === "done"));
+});

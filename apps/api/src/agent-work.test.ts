@@ -130,7 +130,8 @@ copilotScenario("a product declares who should see an assignment and the secreta
 });
 
 copilotScenario("wakes with nothing new make no model call; the Agent page reads proactive mode, its state and budget, and the mode turned off says so (WAT-11, WAT-19, WSA-016)", async (context, db) => {
-  const server = await workspace(context, db);
+  const server = await workspace(context, db, MODULES + ",knowledge");
+  const search = context.mock.method(server.database.knowledge, "search");
   const { ok, ada } = server;
   const status = await ok<Status>("copilot.agent.status", {}, ada);
   assert.deepEqual([status.proactive.on, status.budget.used, status.budget.limit, status.waiting], [true, 0, 250, 0]);
@@ -139,6 +140,7 @@ copilotScenario("wakes with nothing new make no model call; the Agent page reads
   for (let wake = 0; wake < 3; wake++) await ok("copilot.agent.wake", {}, ada);
   await new Promise((resolve) => setTimeout(resolve, 600));
   assert.equal(await completions(), before, "no model was called for wakes with nothing new");
+  assert.equal(search.mock.callCount(), 0, "an empty wake never queries indexed content");
   assert.equal((await ok<Status>("copilot.agent.status", {}, ada)).budget.used, 0);
   // Proactive mode off: the page says so, and the entry in the launcher goes (its `offered` reads this).
   const rule = (await ok<{ key: string; version: number }[]>("copilot.policy.get", {}, ada)).find((entry) => entry.key === "copilot.agentProactive")!;

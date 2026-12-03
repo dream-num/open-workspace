@@ -203,7 +203,8 @@ export const chat: ServerModule = {
     });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
     // Where the content index is installed, messages are a source of it (KG1); without it nothing changes.
-    services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider));
+    services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider, services.find(CAPABILITIES),
+      workspace => isOn(workspace, { fresh: true })));
     const log = (error: unknown) => app.log.error(error);
     // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
     const working = config.worker !== "off";
@@ -229,7 +230,7 @@ export const chat: ServerModule = {
     }
     return {
       capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
-        { ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS)), availability: chatAvailability(settings) } as Capability,
+        ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) }],
       status: () => ({ ready: true }),
       async close() {

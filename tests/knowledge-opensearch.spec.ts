@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
 import { searchCluster } from "../apps/api/src/testing-opensearch.ts";
@@ -6,6 +8,12 @@ test("an administrator verifies the search connection, watches synchronization a
   test.setTimeout(120_000);
   const cluster = await searchCluster();
   const site = await freshServer(CORE + ",files,drive,office,exchange,knowledge", "embedded");
+  const recognition = createServer((req, res) => {
+    const configured = req.method === "GET" && req.url?.startsWith("/documentintelligence/documentModels/prebuilt-read?") &&
+      req.headers["ocp-apim-subscription-key"] === "fixture-recognition-key";
+    res.writeHead(configured ? 200 : 403, { "Content-Type": "application/json" }).end(JSON.stringify({ modelId: configured ? "prebuilt-read" : undefined }));
+  });
+  await new Promise<void>(resolve => recognition.listen(0, "127.0.0.1", resolve));
   const region = (name: string) => page.getByRole("region", { name, exact: true });
   async function setting(name: string, value: string | boolean) {
     const control = region(name);
@@ -24,6 +32,15 @@ test("an administrator verifies the search connection, watches synchronization a
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toHaveCount(0);
     await page.goto(site.origin + "/#/admin/knowledge");
+    const ocr = region("Scan and image recognition");
+    await ocr.getByRole("button", { name: "Test OCR connection" }).click();
+    await expect(ocr.getByRole("status")).toHaveText("Configure the endpoint and credential first.");
+    await setting("Document Intelligence endpoint", "http://127.0.0.1:" + (recognition.address() as AddressInfo).port);
+    await setting("OCR subscription key", "fixture-recognition-key");
+    await expect(page.getByText("fixture-recognition-key", { exact: true })).toHaveCount(0);
+    await ocr.getByRole("button", { name: "Test OCR connection" }).click();
+    await expect(ocr.getByRole("status")).toHaveText("The Read model is reachable.");
+    await test.info().attach("configured-OCR", { body: await ocr.screenshot(), contentType: "image/png" });
     const connection = region("Search index connection");
     await expect(connection).toContainText("Keyword searches use the workspace database.");
     await connection.getByRole("button", { name: "Test OpenSearch connection" }).click();
@@ -46,5 +63,17 @@ test("an administrator verifies the search connection, watches synchronization a
     await setting("Use OpenSearch for keyword searches", false);
     await connection.getByRole("button", { name: "Refresh index status" }).click();
     await expect(connection).toContainText("Keyword searches use the workspace database.");
-  } finally { await site.stop(); await cluster.close(); }
+    await page.goto(site.origin + "/#/drive");
+    const drive = page.getByRole("searchbox", { name: "Search in Drive" });
+    await drive.fill("Jasperite");
+    await drive.press("Enter");
+    const sources = page.getByRole("dialog", { name: "Search workspace content" });
+    await expect(sources.getByLabel("Search in")).toHaveValue("place");
+    await expect(sources.getByText("Jasperite warehouse route", { exact: true })).toBeVisible();
+    const citation = sources.getByRole("link", { name: "Routing briefing" });
+    await expect(citation).toHaveAttribute("href", new RegExp("#/file/" + file.id + "\\?passage="));
+    await test.info().attach("drive-content-search", { body: await sources.screenshot(), contentType: "image/png" });
+    await citation.click();
+    await expect(page).toHaveURL(new RegExp("#/file/" + file.id));
+  } finally { await site.stop(); await cluster.close(); await new Promise<void>(done => recognition.close(() => done())); }
 });

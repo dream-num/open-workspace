@@ -8,10 +8,8 @@ import { parsedReference, savedDefinedNames } from "./tools/ranges.ts";
 
 const addChart = "sheet.mutation.insert-chart";
 const removeChart = "sheet.mutation.remove-chart";
-const observed = new Set([SetRangeValuesMutation.id, addChart, AddSlidePageMutation.id, RichTextEditingMutation.id]);
 const structure = new Set([InsertRowMutation.id, InsertColMutation.id, RemoveRowMutation.id, RemoveColMutation.id, RemoveSheetMutation.id,
   MoveRowsMutation.id, MoveColsMutation.id]);
-export const hasCommitEvent = (mutations: readonly { id: string }[]) => mutations.some(({ id }) => observed.has(id));
 
 type Rows = Map<number, Set<number>>;
 type Rectangle = { startRow: number; endRow: number; startColumn: number; endColumn: number };

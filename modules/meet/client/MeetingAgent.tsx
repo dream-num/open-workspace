@@ -1,6 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { appById, type AppIdentity, type AppMarkProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useSession } from "@open-workspace/client-core/account";
+import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
+import { Search } from "@open-workspace/client-core/ui/icons";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { listen } from "@open-workspace/client-core/voice";
@@ -20,7 +23,9 @@ export function MeetingAgent(props: Microphone) {
 }
 
 function Listener({ call, endpoint, track, identity, Mark }: Microphone & { identity?: AppIdentity; Mark: ComponentType<AppMarkProps> }) {
-  const t = useT();
+  const t = useT(), session = useSession();
+  const workspace = session?.principal?.workspace?.id;
+  const [searchOpen, setSearchOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("off");
   const name = identity?.name;
   const listeningName = useRef<string>(undefined);
@@ -89,6 +94,10 @@ function Listener({ call, endpoint, track, identity, Mark }: Microphone & { iden
     <button type="button" className={`mc-button${enabled ? " on" : ""}`} aria-label={action} aria-pressed={enabled}
       aria-description={t("meet.agent.disclosure")}
       title={hint} disabled={!track || !identity?.active} onClick={() => enabled ? stop() : void start()}><Mark size={22} state={problem ? "blocked" : waiting ? "waiting" : phase === "transcribing" ? "thinking" : "idle"}/></button>
+    {name && identity?.active && workspace && <><button type="button" className="mc-button" aria-label={t("workspace.search.meetingAction", { name })} title={t("workspace.search.meetingAction", { name })}
+      onClick={() => setSearchOpen(true)}><Search size={20}/></button>
+      {searchOpen && <WorkspaceSearch key={workspace + call + identity.id} scope={{ place: { workspace, type: "rtc.call", id: call }, label: t("workspace.search.meeting") }}
+        newTab close={() => setSearchOpen(false)}/>}</>}
     {(enabled || problem || submitted) && <div className="mc-agent-status">
       {enabled && <span role="status">{status}</span>}
       {problem && <span role="alert">{problem}</span>}

@@ -9,6 +9,7 @@ export const officeReviewCapabilities = {
   update: "office.review.update",
   list: "office.worktree.list",
   read: "office.worktree.get",
+  search: "office.worktree.search",
   open: "office.worktree.open",
   preview: "office.worktree.preview",
   submit: "office.worktree.submit",

@@ -8,7 +8,7 @@ import { UniverBoardsTablePlugin } from "@univerjs-pro/boards-table";
 import { UniverBoardsPrintPlugin } from "@univerjs-pro/boards-print";
 import { UniverBoardsTableUIPlugin } from "@univerjs-pro/boards-table-ui";
 import { UniverBoardsThreadCommentUIPlugin } from "@univerjs-pro/boards-thread-comment-ui";
-import { UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
+import { IBoardElementStateService, UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
 import { UniverDocsLatexPlugin } from "@univerjs-pro/docs-latex";
 import { UniverDocsLatexUIPlugin } from "@univerjs-pro/docs-latex-ui";
 import { UniverInkPlugin } from "@univerjs-pro/ink";
@@ -194,6 +194,13 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      focusPassage({ anchor }) {
+        if (anchor.kind !== "boardElement") return false;
+        const data = board.getData(), pageId = data.activePageId ?? data.pageOrder[0];
+        if ((anchor.pageId && anchor.pageId !== pageId) || !board.getElement(anchor.elementId)) return false;
+        univer.__getInjector().get(IBoardElementStateService).selectElements({ unitId: file.id, subUnitId: pageId }, [anchor.elementId], anchor.elementId);
+        return true;
+      },
       save: () => board.save(), dispose: () => univer.dispose(),
       // The Server SDK's Exchange Service rejects boards, so the workspace server converts this one with exchange-node.
       exchange: { imports: [], exports: { pptx: async () => {

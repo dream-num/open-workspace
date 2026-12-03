@@ -9,9 +9,10 @@ import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { FLOW_TASK_REVIEWERS, ORGANIZATION_SENDERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
-import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -20,6 +21,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { mailKnowledge } from "./knowledge.ts";
 import { createAccounts, importStatePrefix, OAUTH_CALLBACK } from "./accounts.ts";
 import { welcomeNewMailboxes } from "./welcome.ts";
 import { mailImportOAuthStart, mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, mailImportPrivateSourceSchema, mailImportViewSchema, type PrivateImportLogin } from "@open-workspace/core/mail-import";
@@ -55,7 +57,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
     models: [{ id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
       description: "Proposes email wording from the writer’s instructions or proofreads the draft body they submit." }],
     aiFeatures: [{ id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
@@ -90,6 +92,7 @@ export const mail = {
     imap = imapProvider(accounts.credentials);
     microsoft = microsoftProvider(accounts.credentials);
     const registry = services.find(CAPABILITIES);
+    if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("mail.message", mailKnowledge(registry, services.find(ACCOUNT_ADDRESSES), services.find(MEMBERSHIPS)));
     const service = createMail({
       memberships, serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
       settings, provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,

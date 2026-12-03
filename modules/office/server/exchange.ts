@@ -1,5 +1,7 @@
-import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
-import { officePassages } from "./knowledge.ts";
+import { PASSAGE_SOURCES, PDF_PASSAGES } from "@open-workspace/server-core/knowledge";
+import { indexPdf } from "./knowledge-pdf.ts";
+import { addPassage, officePassages } from "./knowledge.ts";
+import { officeCanonicalPassages } from "./knowledge-canonical.ts";
 import { mkdir } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { resolve } from "node:path";
@@ -16,7 +18,7 @@ import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
 import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
 import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
-import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
+import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota, importBuffer } from "@univerjs-pro/exchange-node";
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
@@ -29,6 +31,7 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
+import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
 import { registerCommitDelivery } from "./commit-delivery.ts";
 import { OFFICE_REPOSITORY } from "./locale/repository.ts";
 import { WORKTREE_ENGINE } from "./review/engine.ts";
@@ -78,7 +81,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
 export const exchange: ServerModule = {
   manifest: {
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS],
-    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE], configuration: settings,
+    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -194,14 +197,23 @@ export const exchange: ServerModule = {
       runtime, log: (error) => app.log.error(error),
       reviewHolds: reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration)), ...(pipeline ? { pipeline } : {}),
     });
-    services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide"], officePassages);
+    const canonical = officeCanonicalPassages(service, storage.comments, collaborating.dataOf);
+    services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide", "base", "board", "pdf"], officePassages, canonical);
+    services.provide(PDF_PASSAGES, { async read(bytes) {
+      const pdf = await importBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { type: UniverInstanceType.UNIVER_PDF, fileName: "source.pdf" });
+      const passages: import("@open-workspace/core/knowledge").SourcePassage[] = [];
+      return { passages, ...indexPdf(pdf, addPassage(passages, "und")) };
+    } });
     if (storage.commitChecklist) collaborating.collaboration.submitChecklist = checklistSubmission(collaborating.collaboration);
     services.provide(COLLABORATION, collaborating.collaboration);
     // Worktrees (AP5): the SDK's Worktree service on the main one, its drafts in the same database, asked the
     // workspace's rules on every way in (review/sdk.ts). The document tools reach it as WORKTREE_ENGINE.
     const worktreeService = new UniverCollabWorktreeService({ trunk: { service, dbAdapter: storage.database }, dbAdapter: storage.worktrees, runtime });
     const worktreeGuard = guardWorktrees(worktreeService, { repository: reviews, documents, ...(pipeline ? { pipeline } : {}) });
-    if (events && tasks) registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error));
+    if (events && tasks) {
+      registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error));
+      registerCommentDelivery(commentService, canonical, events, tasks);
+    }
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
     services.provide(EDITOR_SNAPSHOTS, {
       async download(caller, id) {

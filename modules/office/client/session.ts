@@ -1,3 +1,4 @@
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { FUniver } from "@univerjs/core/facade";
 import type { IUniverCollaborationClientConfig } from "@univerjs-pro/collaboration-client";
 import type { DocumentReviewSetting } from "@open-workspace/core/office-review";
@@ -14,6 +15,7 @@ export type { AppActions, Exchange, MountOptions, SelectionFormat } from "@open-
 export interface CommandBridge {
   has(id: string): boolean;
   execute(id: string, params?: object): Promise<boolean>;
+  openComment?(kind: string, unitId: string, subUnitId: string, threadId: string): Promise<boolean>;
   /** Sets one of the SDK's context values, the switches its features read. */
   setContext(key: string, value: boolean): void;
 }
@@ -25,6 +27,7 @@ export interface CommandBridge {
 export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
   api: FUniver;
   commands: CommandBridge;
+  focusPassage?(passage: KnowledgePassage): boolean | Promise<boolean>;
   /**
    * The document's "Agent changes need review" as the editor read it from the server once it opened (AP5), which File ›
    * Agent changes follows: disabled with the reason where it cannot be turned on and is off. Absent until it is read,

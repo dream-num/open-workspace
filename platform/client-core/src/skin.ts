@@ -53,6 +53,7 @@ export const skinClasses: readonly string[] = [
   "sign-in-card", "sign-in-check", "sign-in-chip", "sign-in-error", "sign-in-field", "sign-in-foot",
   "sign-in-invitation", "sign-in-or", "sign-in-out", "sign-in-person", "sign-in-text", "sign-in-ways", "small",
   "sr-only", "starred", "styled", "text-button", "toast", "univer-host", "univer-mount", "whole", "with-arrow",
+  "ws-ask", "ws-filters", "ws-knowledge", "ws-options", "ws-query", "ws-search-close", "ws-sources",
 ];
 
 /**

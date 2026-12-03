@@ -219,6 +219,7 @@ export default {
   "meet.minutes.evidenceGranted": "已与{name}共享会议原文和录音。",
   "meet.minutes.evidenceRemoved": "已移除直接授予{name}的查看权限。",
   "meet.minutes.tasksProposed": "已处理 {count} 条行动项。",
+  "meet.transcript.citationUnavailable": "无法打开这段发言，或其内容已更新。",
   "meet.minutes.unavailable": "无法打开引用的会议纪要条目。",
   "meet.minutes.download": "下载 Markdown",
   "meet.minutes.title": "会议纪要",

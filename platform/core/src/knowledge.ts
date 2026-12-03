@@ -14,7 +14,7 @@ export type PassageAnchor =
   | { kind: "chart"; sheetId: string; chartId: string }
   | { kind: "comment"; subUnitId: string; threadId: string; commentId: string }
   | { kind: "baseRecord"; tableId: string; recordId: string }
-  | { kind: "boardElement"; elementId: string }
+  | { kind: "boardElement"; pageId?: string; elementId: string }
   | { kind: "page"; page: number }
   | { kind: "source"; href: string }
   | { kind: "slide"; slideId: string; elementId?: string }
@@ -51,9 +51,9 @@ export interface PassageSource {
   /** Reads the current indexable revision of a resource; absent, trashed or deleted resources return undefined. */
   read(resource: ResourceRef): Promise<PassageSnapshot | undefined>;
   /** Rechecks these resources for the real caller. Each position contains its current readable revision or undefined.
-   * A caller may receive stored text only when its revision still matches.
+   * Candidate checks do not spend grants. A caller may receive stored text only after a full check of its revision.
    */
-  readableRevisions(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<readonly (string | undefined)[]>;
+  readableRevisions(context: ExecutionContext, resources: readonly ResourceRef[], mode?: "candidate"): Promise<readonly (string | undefined)[]>;
 }
 
 export interface KnowledgePassage extends Omit<SourcePassage, "key"> {
@@ -84,7 +84,12 @@ export interface KnowledgeSearchInput extends KnowledgeFilters {
   limit?: number;
 }
 
-export interface KnowledgeSearchPage { passages: KnowledgePassage[]; nextCursor?: string }
+export interface KnowledgeSearchPage {
+  passages: KnowledgePassage[];
+  nextCursor?: string;
+  /** A transiently unavailable installed product can be retried. Private or unconfigured sources are never listed. */
+  unavailableModules?: string[];
+}
 export interface PassageGetInput { id: string }
 
 const nonempty = { type: "string", minLength: 1 } as const;
@@ -103,7 +108,7 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "chart" }, sheetId: nonempty, chartId: nonempty }),
   object({ kind: { const: "comment" }, subUnitId: nonempty, threadId: nonempty, commentId: nonempty }),
   object({ kind: { const: "baseRecord" }, tableId: nonempty, recordId: nonempty }),
-  object({ kind: { const: "boardElement" }, elementId: nonempty }),
+  object({ kind: { const: "boardElement" }, pageId: nonempty, elementId: nonempty }, ["kind", "elementId"]),
   object({ kind: { const: "page" }, page: { type: "integer", minimum: 1 } }),
   object({ kind: { const: "source" }, href: { type: "string", pattern: "^#/[a-zA-Z0-9]" } }),
   object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),
@@ -129,6 +134,11 @@ const filters = {
 const answerEvidence = { type: "array", minItems: 1, maxItems: 20, items: object({ id: nonempty, revision: nonempty }) } as const;
 
 export const knowledgeCapabilities = {
+  sources: {
+    ...query, id: "knowledge.source.list", openWorld: false, acts: [{ act: "read", resource: "knowledge.source" }],
+    description: "List the installed source types enabled for search in the caller's workspace. Exposes no resources, content, counts or credentials.",
+    input: object({}), output: object({ sources: { type: "array", items: object({ module: nonempty, type: nonempty }) } }),
+  },
   search: {
     ...query, id: "knowledge.search", openWorld: true,
     acts: [
@@ -138,7 +148,8 @@ export const knowledgeCapabilities = {
     description: "Searches the caller’s organization for currently readable passages and returns their source revisions and locations. An allowed embedding model can contribute to ranking.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, ...filters,
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: nonempty }, ["query"]),
-    output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty }, ["passages"]),
+    output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty,
+      unavailableModules: { type: "array", items: nonempty } }, ["passages"]),
   },
   get: {
     ...query, id: "knowledge.passage.get", openWorld: false,
@@ -155,6 +166,17 @@ export const knowledgeCapabilities = {
  * caller may read and two ends the caller may see, and an entity only through such a source.
  */
 
+/** User-confirmed work connected to the original statement and readable at the time of the query. */
+export interface KnowledgeFollowThrough {
+  /** An action itself, or an action in the same human-attributed passage as a decision. */
+  basis: "action" | "sharedSpeech";
+  speech: Extract<PassageAnchor, { kind: "minutes" }>;
+  owner: { id: string; name: string };
+  todo: { resource: ResourceRef; title: string; version: number; state: "open" | "done"; href: string };
+  /** The current file must still match the UTF-8 document digest the employee reviewed. */
+  delivered?: { resource: ResourceRef; digest: string; href: string };
+}
+
 /** A module declaration or a model observation with a quoted passage of the source revision. */
 export interface KnowledgeSource {
   resource: ResourceRef;
@@ -162,6 +184,8 @@ export interface KnowledgeSource {
   confidence?: number;
   /** The passage that is the source as a whole, its name or its text, to read with `knowledge.passage.get`. */
   passage?: { id: string; anchor: PassageAnchor; revision?: string };
+  /** Read live by the module on an entity or neighbourhood lookup. */
+  followThrough?: KnowledgeFollowThrough[];
 }
 
 export interface KnowledgeEntity {
@@ -265,6 +289,11 @@ export interface KnowledgeAnswer {
 const sourceSchema = object({
   resource, origin: { type: "string", enum: ["module", "model"] }, confidence: { type: "number", minimum: 0, maximum: 1 },
   passage: object({ id: nonempty, anchor: passageAnchorSchema, revision: nonempty }, ["id", "anchor"]),
+  followThrough: { type: "array", items: object({
+    basis: { enum: ["action", "sharedSpeech"] }, speech: passageAnchorSchema, owner: object({ id: nonempty, name: nonempty }),
+    todo: object({ resource, title: nonempty, version: offset, state: { enum: ["open", "done"] }, href: { type: "string", pattern: "^#/calendar/tasks/item/" } }),
+    delivered: object({ resource, digest: { type: "string", pattern: "^[a-f0-9]{64}$" }, href: { type: "string", pattern: "^/d/" } }),
+  }, ["basis", "speech", "owner", "todo"]) },
 }, ["resource", "origin"]);
 export const knowledgeEntitySchema = object({
   id: nonempty, type: nonempty, name: { type: "string" }, resource, principal: nonempty, sources: { type: "array", items: sourceSchema },
@@ -400,6 +429,13 @@ export const knowledgeExpertiseCapabilities = {
     input: object({ relation: nonempty, hidden: { type: "boolean" } }), output: object({ hidden: { type: "boolean" } }) },
 } satisfies Record<string, CapabilityDefinition>;
 
+export const knowledgeOcrSettings = { enabled: "knowledge.ocrEnabled", address: "knowledge.ocrUrl", region: "knowledge.ocrRegion",
+  credential: "knowledge.ocrCredential", maxMiB: "knowledge.uploadTextMaxMiB" };
+export const knowledgeOcrTest = { ...query, id: "knowledge.ocr.test", kind: "query", openWorld: true, administrative: true,
+  channels: ["http", "cli"], leftOut: administrationLeftOut, acts: [{ act: "read", resource: "knowledge.source", reaches: ["outside"] }],
+  description: "Test the deployment-configured Document Intelligence Read model for this organization without sending a workspace file.",
+  input: object({}), output: object({ state: { enum: ["ready", "not_configured", "unavailable"] } }),
+} satisfies CapabilityDefinition;
 export const searchBackendSettings = { enabled: "knowledge.openSearchEnabled", address: "knowledge.openSearchUrl", region: "knowledge.openSearchRegion",
   user: "knowledge.openSearchUser", password: "knowledge.openSearchCredential" };
 export interface KnowledgeSearchBackend { enabled: boolean; configured: boolean; current: boolean }

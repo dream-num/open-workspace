@@ -5,7 +5,7 @@ import { getPdfsEmptySnapshot, PdfEditorToolMode, UniverPdfsPlugin } from "@univ
 import { UniverPdfEditorPlugin } from "@univerjs-pro/pdfs-editor";
 import { UniverPdfsPrintPlugin } from "@univerjs-pro/pdfs-print";
 import {
-  PdfInsertDividerCommand, PdfInsertListCommand, PdfInsertPageCommand, PdfInsertParagraphCommand, PdfInsertTableCommand,
+  IPdfEditorRuntimeService, PdfInsertDividerCommand, PdfInsertListCommand, PdfInsertPageCommand, PdfInsertParagraphCommand, PdfInsertTableCommand,
   PdfInsertTextBoxCommand, UniverPdfsUIPlugin,
 } from "@univerjs-pro/pdfs-ui";
 import { UniverDocsPlugin } from "@univerjs/docs";
@@ -104,6 +104,11 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, undefined) } : {}),
+      focusPassage({ anchor }) {
+        if (anchor.kind !== "page") return false;
+        const page = pdf.getPageByIndex(anchor.page - 1);
+        return !!page && !!univer.__getInjector().get(IPdfEditorRuntimeService).navigateToPage(file.id, page.getId());
+      },
       save: () => pdf.save(), dispose: () => univer.dispose(),
       exchange: {
         imports: ["pdf"],

@@ -30,7 +30,7 @@ import { flowProposal } from "./flow-proposal.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
-import { currentCitations, newSelection, rememberConnection, rememberPassages, requireSelected, scopedQuery, selectedSources, sourceSearch, sourceUnavailable, workspaceTypes } from "./selected-sources.ts";
+import { currentCitations, newSelection, rememberConnection, rememberPassages, requireSelected, scopedQuery, selectedAccount, selectedSources, sourceSearch, sourceUnavailable, workspaceTypes } from "./selected-sources.ts";
 import { ordinaryDocumentContext, referencedDocuments, selectedDocument, selectedDriveDocument, selectedInlineDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
@@ -413,7 +413,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (!request.mayDecide || request.state !== "waiting") continue;
         result.ask = live?.asks.get(request.id)?.ask ?? {
           id: request.id, call: step.call, capability: step.capability, effect: step.effect,
-          question: request.message || request.description || step.title, link: request.link,
+          question: sources ? step.title : request.message || request.description || step.title, link: request.link,
         };
         break;
       } catch (error) {
@@ -456,6 +456,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const caller: ExecutionContext = { ...context, role: membership?.role ?? context.role, actor: self ? { ...context.actor, agent: self } : context.actor,
       channel: "mcp", requestId: randomUUID(), correlationId: `copilot.run:${record.id}`, causationId: context.requestId };
     delete caller.idempotencyKey;
+    delete caller.privateSource;
     if (self) await options.agents?.prepare(caller);
     return talksWithItsPerson(context) ? inOwnConversation(caller) : caller;
   }
@@ -526,7 +527,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           // A call of the run is one operation, by its id: what its person confirms is that call, made again once
           // approved, and not the same act in another run (AGP-031).
           const key = entry.id === live.flowProposal?.save ? "save-flow-draft" : call;
-          const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${key}` };
+          const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${key}`,
+            ...(sources && as?.selected && { privateSource: selectedAccount(sources, as.selected) }) };
           const input = sources && entry.id === sourceSearch ? scopedQuery(sources, supplied)
             : live.flowProposal?.input(entry.id) ?? (live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied);
           if (live.setup) checkSetupCall(entry.id, input as Record<string, unknown>, live.setup);
@@ -548,7 +550,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           };
           await ready();
           const started = now();
-          const output = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: sources ? as?.title ?? entry.id : as?.description ?? entry.description, ...(as?.title ? { title: as.title } : {}), ...(sources ? {} : { shown: input }) }, input, context, signal, async () => {
+          const output = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: sources ? entry.id : as?.description ?? entry.description, ...(!sources && as?.title ? { title: as.title } : {}), ...(sources ? {} : { shown: input }) }, input, context, signal, async () => {
             await ready();
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
             if (refusal && !refusal.allow) {
@@ -564,8 +566,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           });
           if (sources) {
             if (as?.selected) {
-              rememberConnection(sources, as.selected, as.operation, given, output);
-              return { text: clip(JSON.stringify(output), TOOL_TEXT), isError: false };
+              const evidence = rememberConnection(sources, as.selected, as.operation, given, output);
+              return { text: clip(JSON.stringify(evidence), TOOL_TEXT), isError: false };
             }
             const page = rememberPassages(sources, context.workspace, (input as { type: string }).type, output);
             return { text: clip(JSON.stringify(page), TOOL_TEXT), isError: false };
@@ -976,7 +978,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           emit(live, { type: "text.done", message: event.message, text: event.text });
         } else if (event.type === "tool.started") {
           const step: RunStep = {
-            call: event.call, capability: event.tool.capability, effect: event.tool.effect, title: sources ? event.tool.title ?? event.tool.capability : firstSentence(event.tool.description),
+            call: event.call, capability: event.tool.capability, effect: event.tool.effect, title: sources ? event.tool.capability : firstSentence(event.tool.description),
             target: namesTarget(live.record.target, event.input), outcome: "running", at: now(),
           };
           live.record.steps.push(step);
@@ -1198,6 +1200,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
+      if (sources) await requireSelected(sources, registry, await sourceCaller(record, context), input.sourceSelection);
       const earlier = await repository.atomically(async (store) => {
         if (recording && (await store.work(context.workspace, context.actor.id))?.voiceClaim?.token !== recording.token)
           throw new WorkspaceError("conflict", "The conversation changed before the recording was sent.");

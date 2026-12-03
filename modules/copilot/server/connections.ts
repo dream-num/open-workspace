@@ -25,7 +25,7 @@ export const CALLS = new Set(["automation.connection.read", "automation.connecti
 
 export interface UsableOperation {
   connector: string; connectorName: string; connection: string; kind: "personal" | "organization";
-  operation: string; title?: string; description?: string; input: JsonSchema; reads: boolean;
+  operation: string; title?: string; description?: string; input: JsonSchema; reads: boolean; authorization?: string;
 }
 
 /** The connector must still be offered in Chat, including after the author answers a question. */
@@ -68,7 +68,7 @@ export async function outsideTools(registry: CapabilityRegistry, catalog: Catalo
   if (!listing) return [];
   let usable: UsableOperation[];
   try {
-    usable = await registry.execute(OPERATIONS, {}, context) as UsableOperation[];
+    usable = await registry.execute(OPERATIONS, selection ? { forQuestion: true } : {}, context) as UsableOperation[];
   } catch {
     return [];
   }

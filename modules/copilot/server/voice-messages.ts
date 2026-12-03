@@ -10,7 +10,7 @@ import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { personalAgentSession, personalWork, requirePrivateChat, updatePersonalWork } from "./conversation.ts";
 import type { CopilotRepository } from "./repository.ts";
 import { mayChooseSources, type Runs } from "./runs.ts";
-import { sameSelection, selectedSources } from "./selected-sources.ts";
+import { newSelection, requireSelected, sameSelection, selectedAccount, selectedSources } from "./selected-sources.ts";
 
 export interface RecordedMessage { session: string; generation?: number; id: string; audio: string; mediaType: "audio/wav"; language?: string; sourceSelection?: RunSourceSelection[] }
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -68,7 +68,7 @@ export function voiceFiles(repository: CopilotRepository, blobs: BlobStorage) {
         const kept = await store.run(context.workspace, run);
         if (kept) {
           if (kept.session !== input.session || kept.user !== context.actor.id || !kept.voiceBlob?.endsWith("." + fingerprint) ||
-              !sameSelection(selectedSources(kept)?.sourceSelection, input.sourceSelection))
+              !sameSelection(selectedSources(kept), input.sourceSelection))
             throw new WorkspaceError("conflict", "This voice message id already names a different recording.");
           return true;
         }
@@ -84,6 +84,13 @@ export function voiceFiles(repository: CopilotRepository, blobs: BlobStorage) {
       const key = [workspacePrefix(context.workspace), run, randomUUID(), fingerprint].join(".");
       let committed = false;
       try {
+        // Dictation may wait in a queue. Carry the account authorized when the employee sent the recording.
+        let sourceSelection = input.sourceSelection;
+        if (sourceSelection) {
+          const scope = newSelection(sourceSelection);
+          await requireSelected(scope, registry, { ...context, channel: "mcp" }, sourceSelection);
+          sourceSelection = scope.sourceSelection.map(item => item.kind === "connection" ? { ...item, authorization: selectedAccount(scope, item).authorization } : item);
+        }
         if (!voice || Date.now() >= deadline) throw new WorkspaceError("conflict", "The voice message changed before transcription. Retry from the conversation.");
         const language = input.language ?? voice.language;
         const heard = await models.transcribe({ use: COPILOT_VOICE_USE, audio: { bytes, mediaType: input.mediaType }, language, priority: "interactive", signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) }, context);
@@ -97,7 +104,7 @@ export function voiceFiles(repository: CopilotRepository, blobs: BlobStorage) {
           await pending.abort().catch(() => undefined);
           throw error;
         }
-        return await runs.start({ session: input.session, prompt: heard.text, input: "voice", language, ...(input.sourceSelection && { sourceSelection: input.sourceSelection }) }, context, undefined, undefined, { run, key, token });
+        return await runs.start({ session: input.session, prompt: heard.text, input: "voice", language, ...(sourceSelection && { sourceSelection }) }, context, undefined, undefined, { run, key, token });
       } finally {
         await repository.atomically(async store => {
           const work = await store.work(context.workspace, context.actor.id);

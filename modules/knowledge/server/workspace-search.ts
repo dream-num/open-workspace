@@ -40,6 +40,13 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     return hit.resource.workspace === workspace && hit.resource.type === type && hit.key && hit.revision && hit.text &&
       (hit.anchor.kind !== "source" || /^#\/[a-zA-Z0-9]/.test(hit.anchor.href)) && !hit.places?.some(p => p.workspace !== workspace);
   }
+  function inScope(hit: NativeKnowledgeHit, module: string, scope: KnowledgeFilters) {
+    if (scope.module && scope.module !== module || scope.type && scope.type !== hit.resource.type) return false;
+    if (scope.field ? scope.field !== (hit.field ?? "body") : hit.field === "formula") return false;
+    if (scope.from !== undefined && hit.updatedAt < scope.from || scope.to !== undefined && hit.updatedAt >= scope.to) return false;
+    if (scope.person && !hit.people?.some(p => p.toLowerCase() === scope.person!.trim().toLowerCase())) return false;
+    return !scope.place || !!hit.places?.some(p => samePlace(p, scope.place!));
+  }
   async function native(id: string, context: ExecutionContext) {
     const [resource, key] = unpack("knowledge.source", id.slice(7), missing) as [ResourceRef, string];
     const provider = queries.get(resource.type);
@@ -61,13 +68,14 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     for (const ref of refs) {
       if (!ref.id.startsWith("source.")) continue;
       if (shared || filters.entity) throw changed();
-      const { hit, provider } = await native(ref.id, context);
-      if (filters.module && provider.module !== filters.module || filters.type && filters.type !== hit.resource.type ||
-        (filters.field ? filters.field !== (hit.field ?? "body") : hit.field === "formula") ||
-        filters.person && !hit.people?.some(p => p.toLowerCase() === filters.person!.toLowerCase()) ||
-        filters.from !== undefined && hit.updatedAt < filters.from || filters.to !== undefined && hit.updatedAt >= filters.to ||
-        filters.place && !hit.places?.some(p => samePlace(p, filters.place!))) throw changed();
-      current.set(ref.id, { ...passage(hit), id: ref.id });
+      try {
+        const { hit, provider } = await native(ref.id, context);
+        if (!inScope(hit, provider.module, filters)) throw changed();
+        current.set(ref.id, { ...passage(hit), id: ref.id });
+      } catch (error) {
+        if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled"].includes(error.code)) throw changed();
+        throw error;
+      }
     }
     return refs.map(ref => {
       const hit = current.get(ref.id);
@@ -114,7 +122,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
         if (page.hits.length > count || page.nextCursor !== undefined && page.nextCursor === after) throw new Error("A native source returned an invalid page.");
         const accepted: KnowledgePassage[] = [];
         for (const hit of page.hits) {
-          if (!valid(hit, workspace, type) || input.place && !hit.places?.some(p => samePlace(p, input.place!))) continue;
+          if (!valid(hit, workspace, type) || !inScope(hit, provider.module, input)) continue;
           if (!await enabled(workspace, provider.module, hit.places ?? [])) continue;
           accepted.push(passage(hit));
         }
@@ -140,12 +148,18 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
       pages.forEach((page, i) => { if (page.nextCursor) pending.push([group[i][0], page.nextCursor]); });
     }
     // Another product can still be listing its matches when an earlier result is edited or its share ends.
+    const localIds = passages.filter(hit => !hit.id.startsWith("source.")).map(hit => hit.id);
+    const currentLocal = new Map((await indexedEvidence(localIds, input, context)).map(hit => [hit.id, hit]));
     const reopened: KnowledgePassage[] = [];
     for (let i = 0; i < passages.length; i += 4) {
       const batch = await Promise.all(passages.slice(i, i + 4).map(async hit => {
         try {
-          const fresh = await get(hit.id, context);
-          return fresh.revision === hit.revision ? fresh : undefined;
+          if (!hit.id.startsWith("source.")) {
+            const fresh = currentLocal.get(hit.id);
+            return fresh?.revision === hit.revision ? fresh : undefined;
+          }
+          const { hit: fresh, provider } = await native(hit.id, context);
+          return fresh.revision === hit.revision && inScope(fresh, provider.module, input) ? passage(fresh) : undefined;
         } catch (error) {
           if (isWorkspaceError(error) && ["forbidden", "not_found", "not_enabled"].includes(error.code)) return undefined;
           if (!input.type && !input.module && hit.id.startsWith("source.") && isWorkspaceError(error) && ["unavailable", "rate_limited", "timeout"].includes(error.code)) {

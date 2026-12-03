@@ -84,22 +84,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   await t.waitFor(async () => assert.ok((await search("scan")).some((p: { revision: string }) => p.revision.endsWith(":protected"))), { timeout: 15000 });
   assert.deepEqual(await search("Jasperite"), []);
   assert.equal(submitted, 1);
-  async function uploadPdf(name: string, redacted: boolean) {
-    const pdf = Buffer.from(knowledgePdf(redacted));
+  async function uploadPdf(name: string, data: Uint8Array) {
+    const pdf = Buffer.from(data);
     const created = await site.call("POST", routes.files, { name, kind: "upload", parentId: null, size: pdf.length, mediaType: "application/pdf" }, owner);
     assert.equal(created.status, 201);
     assert.equal((await site.call("PUT", routes.fileBytes(created.body.id), pdf, { ...owner, "content-type": "application/octet-stream" })).status, 200);
     return created.body.id;
   }
-  const plain = await uploadPdf("Three-page source.pdf", false);
+  const plain = await uploadPdf("Three-page source.pdf", knowledgePdf());
   await t.waitFor(async () => assert.ok((await search("Amberite")).length), { timeout: 25000 });
   const [pdfPage] = await search("February"), [scan] = await search("Amberite");
   assert.deepEqual([pdfPage.resource.id, pdfPage.anchor, scan.resource.id, scan.anchor], [plain, { kind: "page", page: 2 }, plain, { kind: "page", page: 3 }]);
   assert.deepEqual(await search("Unrequested"), []);
   assert.deepEqual(postedPages, [null, "3"]);
-  const masked = await uploadPdf("Redacted source.pdf", true);
+  const masked = await uploadPdf("Redacted source.pdf", knowledgePdf(true));
   await t.waitFor(async () => assert.ok((await search("January")).some((p: { resource: { id: string } }) => p.resource.id === masked)), { timeout: 15000 });
   assert.deepEqual((await search("February")).map((p: { resource: { id: string } }) => p.resource.id), [plain]);
+  assert.deepEqual(postedPages, [null, "3"]);
+  const damaged = await uploadPdf("Truncated source.pdf", Buffer.from("%PDF-1.7\n1 0 obj"));
+  await t.waitFor(async () => assert.ok((await search("Truncated")).some((p: { resource: { id: string } }) => p.resource.id === damaged)), { timeout: 15000 });
   assert.deepEqual(postedPages, [null, "3"]);
   await configure("ocrEnabled", false, 5);
   await t.waitFor(async () => assert.ok((await search("February")).length), { timeout: 15000 });

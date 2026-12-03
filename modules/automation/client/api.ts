@@ -38,7 +38,7 @@ export const api = {
     const people = await callCapability<ChatParticipant[]>("chat.member.list", { conversation });
     return { ...room, people };
   },
-  async pairedSlackChannels(conversation: string) {
+  async pairedChannels(conversation: string) {
     const channels: ChatParticipant[] = [];
     let after: string | undefined;
     do {

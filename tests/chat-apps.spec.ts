@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { FlowDiscover } from "../modules/automation/contracts/ai.ts";
-import type { ChatMessage, ConversationView } from "../modules/chat/contracts/index.ts";
+import { chatRoute, type ChatMessage, type ConversationView } from "../modules/chat/contracts/index.ts";
 import { mentionTaskCapabilities } from "../platform/core/src/mention.ts";
 
 let origin: string, directory: string, child: ChildProcess, exited: Promise<unknown>, tool: string;
@@ -463,6 +463,29 @@ test("WAT-28: a member addresses the organization's agent in its approved space 
     await question.getByRole("button", { name: "Ask", exact: true }).click();
     await expect(question.getByText("I couldn’t find an answer in the shared files I can read.")).toBeVisible();
     await expect(question.getByRole("link")).toHaveCount(0);
+
+    await admin.goto(origin + "/#" + chatRoute({ conversation: room.id }));
+    await admin.getByRole("button", { name: "More options", exact: true }).first().click();
+    await admin.getByRole("button", { name: "Space settings", exact: true }).click();
+    const spaceSettings = admin.getByRole("dialog", { name: "Space settings" });
+    await spaceSettings.getByRole("checkbox", { name: "Allow the organization agent to cite messages that all current space members can read" }).check();
+    await spaceSettings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(spaceSettings).toHaveCount(0);
+    const discussion = await call<ChatMessage>(admin, "chat.message.send", { conversation: room.id, text: "Shipment plan" });
+    const receipt = await call<ChatMessage>(admin, "chat.message.send", { conversation: room.id, thread: discussion.id, text: "Jasperite leaves from Pier Nine." });
+    await expect.poll(async () => (await call<{ passages: unknown[] }>(admin, "knowledge.search", { query: "Jasperite", type: "chat.message" })).passages.length).toBe(1);
+    await shared.reload();
+    const sharedQuestion = shared.getByRole("dialog", { name: "Ask Atlas about this space" });
+    await command({ sharedAnswer: "Pier Nine." });
+    await sharedQuestion.getByRole("textbox", { name: "Your question" }).fill("Jasperite");
+    await sharedQuestion.getByRole("button", { name: "Ask", exact: true }).click();
+    const original = sharedQuestion.getByRole("link", { name: "Open original message" });
+    await expect(sharedQuestion).toContainText(receipt.text);
+    await expect(original).toHaveAttribute("href", "#" + chatRoute({ conversation: room.id, thread: discussion.id, message: receipt.id }));
+    await test.info().attach("shared-space-message-citation", { body: await sharedQuestion.screenshot(), contentType: "image/png" });
+    await original.click();
+    await expect(shared.locator(`[data-message="${receipt.id}"]`)).toBeVisible();
+    await expect(shared.getByRole("dialog")).toHaveCount(0);
     await admin.goto(origin + "/#/admin/p/copilot.agents");
     await chooseAccount.selectOption(account.id);
     await expect(profile.getByRole("combobox", { name: "Persona" })).toHaveValue("warm");

@@ -1,5 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
-import type { PlatformCredentials, PlatformFailure, PlatformRequest, PlatformResponse } from "./chat-platform.ts";
+import type { PlatformCredentials, PlatformFailure, PlatformPrivateMessage, PlatformRequest, PlatformResponse } from "./chat-platform.ts";
 import type { EventDefinition } from "./event.ts";
 import { chatTargetSchema, targetAbilitiesSchema, type ChatTarget, type TargetAbilities } from "./recipient.ts";
 
@@ -116,6 +116,8 @@ export interface DescribedConversation {
   internalRoster?: boolean;
   /** Exact named private channel the bot is a member of in a single team; absence cannot authorize ingestion. */
   privateChannel?: string;
+  /** Tenant authenticated by the connector's app credential, when its installation ID identifies the app rather than the tenant. */
+  privateTenant?: string;
 }
 export type PlatformConversations = { conversations: PlatformConversation[]; next?: string };
 
@@ -142,12 +144,20 @@ export interface ChatConversations {
   files?: ConversationFiles;
   /** Read back an ambiguous paired post using a marker chosen before the single write. */
   pairedText?: {
+    acceptsMessage(id: string): boolean;
     post(conversation: string, text: string, marker: string, thread?: string): PlatformRequest;
     revise(conversation: string, message: string, text?: string): PlatformRequest;
     /** An edit to an already removed copy is final and has no successful delivery receipt. */
     revised(response: PlatformResponse, conversation: string, message: string, removed: boolean): { sent: boolean } | PlatformFailure;
-    history(conversation: string, thread?: string, cursor?: string): PlatformRequest;
-    receipt(response: PlatformResponse, bot: string, marker: string, thread?: string): { message?: string; next?: string } | PlatformFailure;
+    history?(conversation: string, thread?: string, cursor?: string): PlatformRequest;
+    receipt?(response: PlatformResponse, bot: string, marker: string, thread?: string): { message?: string; next?: string } | PlatformFailure;
+    /** The provider guarantees that repeating the same operation key within this interval cannot create a second message. */
+    deduplicationMs?: number;
+    /** An installed app whose provider omits an edit event may re-read one accepted human post by its original ID. */
+    current?: {
+      get(message: string): PlatformRequest;
+      read(response: PlatformResponse, original: PlatformPrivateMessage): { change?: PlatformPrivateMessage } | PlatformFailure;
+    };
   };
   /** Presentation of the speaker and literal person references from a private conversation. */
   privateSpeaker?: {
@@ -155,9 +165,11 @@ export interface ChatConversations {
     get(user: string): PlatformRequest;
     read(response: PlatformResponse, user: string, team: string): { name: string } | PlatformFailure;
   };
+  /** Private channel member pages contain both stable user IDs and authoritative display names. */
+  privateRosterNames?: boolean;
   members?: {
     list(conversation: string, cursor?: string): PlatformRequest;
-    read(response: PlatformResponse): { members: string[]; next?: string } | PlatformFailure;
+    read(response: PlatformResponse): { members: string[]; next?: string; people?: { id: string; name: string }[] } | PlatformFailure;
   };
   /** The platform's name, as people know it. */
   readonly name: string;

@@ -71,6 +71,7 @@ test("a temporary directory outage can retry without exposing Slack's response",
 
 test("a paired receipt belongs to the marked bot post in the requested thread", () => {
   const { receipt } = slackConversations.pairedText!;
+  assert.ok(receipt);
   const parent = "1700000000.000001", ts = "1700000000.000002", marker = "one-post";
   const post = { type: "message", ts, user: "UBOT", blocks: [{ type: "rich_text", block_id: marker }] };
   const read = (item: object, thread?: string) => receipt({ status: 200, body: JSON.stringify({ ok: true, messages: [item] }) }, "UBOT", marker, thread);

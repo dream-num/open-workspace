@@ -82,6 +82,10 @@ Leave them as they are unless a check or the administrator's measurements say ot
 3. **The recorder**, with `ffmpeg` and `ffprobe`, started with the same `WORKSPACE_RECORDING_SECRET`; its receiving address in the workspace's `setting:recording.exitAddresses` and in the media service's `WORKSPACE_RTC_EXIT_ADDRESSES`; its UDP ports reachable from the media service only.
 4. **On each machine**: the variables and the restarts. The secrets are made there, for example with `openssl rand -base64 32`, and never shown here.
 
+## Configure an installed TURN service
+
+A deployment administrator can open **Admin › Apps › Calls › Call relays**, enter one STUN or TURN URL per line, supply the shared TURN key and choose its lifetime in seconds. Save and check tests the configured endpoints. A new TURN host requires its key. An organization administrator can read the existing deployment checks. The administrative capabilities are `rtc.relay.get` and `rtc.relay.update`. Read the saved versions before changing the profile. **Use host settings** restores the deployment file or environment. Devices receive short-lived credentials.
+
 ## Verify
 
 - `capability:rtc.deployment.check`: read every check to the administrator with its state and its sentence. `degraded` on `turn` alone means calls work except from networks that block UDP.

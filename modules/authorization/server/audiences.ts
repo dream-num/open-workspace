@@ -14,6 +14,9 @@ import type { AudienceReads } from "./service.ts";
  * the authorization service's own, asked for many people at once: it imports no domain, the module that owns a place
  * says who is present, and the module that owns a kind of source says who may read it.
  *
+ * - Who decides: the reader the source's module registered for its kind, by that module's own rules, and for a kind
+ *   without one the authorization service, where a module registered how the kind is placed. Where both are there,
+ *   as for Drive's files, the placement says once what is gone or protected and the reader answers for each person.
  * - Everything that cannot be answered is a refusal: a place nobody answers for has no audience, and a source of a
  *   kind nobody checks, of another organization, asked for an audience this service did not read, for someone present
  *   who is no member now, or for more people than the bound, is not readable. A verdict carries the kind of reason and
@@ -118,8 +121,25 @@ export function createAudiences(options: AudiencesOptions): Audiences {
       return answers;
     }
     let open = resources;
-    let first = true;
-    for (const principal of audience.principals) {
+    /** What the first person present was found to read where this service decides, so that it is asked once. */
+    let first: Set<string> | undefined;
+    if (options.authorization.resolves(type) && audience.principals.length) {
+      // Where a resource is placed says whether it is there at all and whether it is protected. That is so for
+      // everyone, so it is said once, by its kind, before any person is asked about it.
+      const found = await options.authorization.readableAmong(contextOf(audience.workspace, audience.principals[0]), type, open.filter((resource) => !resource.source).map((resource) => resource.id)).catch((error: unknown) => {
+        if (!isWorkspaceError(error)) throw error;
+        return undefined;
+      });
+      const shielded = found ? await options.authorization.protectedAmong?.(audience.workspace, type, found.placements) ?? new Set<string>() : new Set<string>();
+      for (const resource of open) {
+        if (!found) answers.set(keyOf(resource), "unreadable");
+        else if (resource.source || !found.placements.has(resource.id)) answers.set(keyOf(resource), "gone");
+        else if (shielded.has(resource.id)) answers.set(keyOf(resource), "protected");
+      }
+      open = open.filter((resource) => !answers.has(keyOf(resource)));
+      first = new Set(found ? open.filter((resource) => found.readable.has(resource.id)).map(keyOf) : []);
+    }
+    for (const [position, principal] of audience.principals.entries()) {
       if (!open.length) break;
       const context = contextOf(audience.workspace, principal);
       let allowed: Set<string>;
@@ -132,24 +152,16 @@ export function createAudiences(options: AudiencesOptions): Audiences {
           answered = open.map(() => false);
         }
         if (answered.length !== open.length) throw new Error(`The reader of ${type} answered for ${answered.length} of ${open.length} resources.`);
-        allowed = new Set(open.filter((_resource, position) => answered[position] === true).map(keyOf));
+        allowed = new Set(open.filter((_resource, at) => answered[at] === true).map(keyOf));
+      } else if (position === 0 && first) {
+        allowed = first;
       } else {
-        const found = await options.authorization.readableAmong(context, type, open.filter((resource) => !resource.source).map((resource) => resource.id)).catch((error: unknown) => {
+        const found = await options.authorization.readableAmong(context, type, open.map((resource) => resource.id)).catch((error: unknown) => {
           if (!isWorkspaceError(error)) throw error;
           return undefined;
         });
-        if (first && found) {
-          // What is gone or protected is so for everyone: it is said once, by its kind, and no person is asked about it.
-          const shielded = await options.authorization.protectedAmong?.(audience.workspace, type, found.placements) ?? new Set<string>();
-          for (const resource of open) {
-            if (resource.source || !found.placements.has(resource.id)) answers.set(keyOf(resource), "gone");
-            else if (shielded.has(resource.id)) answers.set(keyOf(resource), "protected");
-          }
-          open = open.filter((resource) => !answers.has(keyOf(resource)));
-        }
         allowed = new Set(found ? open.filter((resource) => found.readable.has(resource.id)).map(keyOf) : []);
       }
-      first = false;
       // Whoever cannot read ends the question for that source: the others are not asked, and nobody is named.
       const still: ResourceRef[] = [];
       for (const resource of open) {

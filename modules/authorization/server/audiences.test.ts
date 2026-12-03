@@ -184,6 +184,25 @@ test("what is gone, protected, of another organization or of a kind nobody decid
   assert.equal(await world.audiences.of({ ...call(), source: { connection: "zoom", id: "1" } }), undefined);
 });
 
+test("where a module registered a reader for a kind this service places, the placement says what is gone or protected and the reader answers for each person", async () => {
+  const world = await setup();
+  await world.authorization.grant(as("ada", "owner"), file("figures"), { kind: "members" }, "viewer");
+  await world.authorization.grant(as("ada", "owner"), file("agenda"), { kind: "members" }, "viewer");
+  // Drive's reader, as the module that owns files answers: what the person reaches, of a file that is not in the trash.
+  const trashed = new Set(["agenda"]);
+  const read: string[] = [];
+  world.audiences.registerReader({ type: "drive.file", async reads(context, resources) {
+    read.push(`${context.actor.id}:${resources.map((resource) => resource.id)}`);
+    const reached = await world.authorization.readableAmong(context, "drive.file", resources.map((resource) => resource.id));
+    return resources.map((resource) => Boolean(reached?.readable.has(resource.id)) && !trashed.has(resource.id));
+  } });
+  world.join("ada"); world.join("bob");
+  const verdicts = await world.audiences.readable(await world.now(call()), [file("figures"), file("agenda"), file("deleted"), file("vault")]);
+  assert.deepEqual(verdicts.map((verdict) => [verdict.readable, verdict.reason]), [[true, undefined], [false, "unreadable"], [false, "gone"], [false, "protected"]]);
+  // The reader is asked only about what is there and not protected, and no further once someone could not read.
+  assert.deepEqual(read, ["ada:figures,agenda", "bob:figures"]);
+});
+
 test("someone present who is no member now, a reader that refuses and more people than the bound leave nothing readable", async () => {
   const world = await setup({ principals: 3 });
   world.join("ada");

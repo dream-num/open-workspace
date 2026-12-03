@@ -58,7 +58,15 @@ How people sign in is the **deployment's**: variables of the server, read when i
 
 ### How long a session lasts
 
-`setting:identity.sessionMaxHours`: hours after signing in that a person signs in again in this organization, 336 (14 days) unless changed, between an hour and 30 days.
+The page is Admin › Security › Session control. Both settings hold from each caller's next call: shortening one signs out, or refuses, everyone whose sign-in is older than the new length. Say so, and ask first.
+
+- `setting:identity.sessionMaxHours`: hours after signing in that a person signs in again in a browser, in this organization: 336 (14 days) unless changed, between an hour and 30 days.
+- `setting:identity.appSessionMaxHours`: hours after a person signed an app, an assistant or the command line in that they must sign it in again: 16 unless changed, between an hour and 30 days. Past it the app's tokens are refused and its refresh answers `invalid_grant`; what the person allowed the app stands. It also bounds the token you are calling with: a shorter value may end this conversation's own access until the administrator signs you in again. Service accounts are not affected.
+- `setting:identity.appSessionTrustedExempt`: on lets the apps the organization marked Trusted in App access control go on until their grant ends. Off unless changed.
+
+### Signing a member out
+
+For a lost device or an account someone else may be using. `capability:identity.session.list` with the member's `user` id (from `capability:organization.member.list`) answers where they are signed in: each browser session with its browser and system, when it began and was last used, and how many apps they connected here. `capability:identity.session.end` with `session` ends that one; with `all: true` it ends every session of the member and the tokens of their apps in this organization. Neither can be undone, and the member may sign in again at once: to keep someone out, suspend or remove them with `capability:organization.member.update` or `capability:organization.member.remove`. Ask first, and name the member and what will end.
 
 ### Failed attempts, recovery links and signing keys, the deployment's
 
@@ -82,7 +90,7 @@ Each is a `WORKSPACE_` variable of the server, read at the next start, and holds
 
 - `capability:admin.setting.list` with scope `deployment`: the values in effect after the restart, and the client secret reported as set.
 - The administrator signs in once in a private window, as a person who should get in and, where domains are limited, as one who should not. A sign-in that fails comes back with `?sign-in-error=`: `denied` (cancelled at the provider), `not-allowed` (outside the admitted domains), `failed` (anything else; the reason is in the server's log).
-- `capability:organization.member.list` shows who joined and how. `capability:admin.audit.list` with `kind` `identity.` shows what the audit log holds of accounts, such as sessions the provider ended (`identity.session.end`).
+- `capability:organization.member.list` shows who joined and how. `capability:admin.audit.list` with `kind` `identity.` shows what the audit log holds of accounts, such as sessions the provider or an administrator ended (`capability:identity.session.end`).
 - You cannot sign in as someone else or read the provider's console: say which of these the administrator confirmed.
 
 ## When it fails

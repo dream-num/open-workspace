@@ -48,7 +48,8 @@ function pageThread(pages: ReadonlyMap<string, Page>, kind: "slide" | "board") {
     if (anchor?.kind === position) return true;
     if (anchor && (anchor.kind !== element || !("elementId" in anchor))) return false;
     const target = anchor && "elementId" in anchor ? anchor.elementId : ref;
-    return !!target && !!page.elementOrder?.includes(target) && !!page.elements && Object.hasOwn(page.elements, target) && shown(page.elements[target]);
+    const entry = page.elements?.[target];
+    return !!entry && Object.hasOwn(page.elements, target) && !!page.elementOrder?.includes(target) && shown(entry);
   };
 }
 
@@ -59,10 +60,12 @@ function commentVisible(kind: string, snapshot: unknown): (id: string, ref: stri
   if (kind === "base") {
     const base = snapshot as IBaseSnapshot;
     return (id, ref) => {
-      if (!base.tableOrder?.includes(id) || !base.tables || !Object.hasOwn(base.tables, id)) return false;
+      const records = base.tables?.[id]?.records;
+      if (!records || !base.tableOrder?.includes(id) || !Object.hasOwn(base.tables, id)) return false;
       const anchor = deserializeThreadCommentAnchor(ref);
       if (anchor && (anchor.kind !== ThreadCommentAnchorKind.BASE_RECORD || anchor.tableId !== id)) return false;
-      return Object.hasOwn(base.tables[id].records ?? {}, anchor?.recordId ?? ref);
+      const recordId = anchor?.recordId ?? ref;
+      return Object.hasOwn(records, recordId) && Boolean(records[recordId]);
     };
   }
   return () => true;

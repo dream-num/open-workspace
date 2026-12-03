@@ -44,6 +44,7 @@ function indexBase(base: IBaseSnapshot, add: AddPassage) {
     const table = base.tables?.[tableId];
     if (!table) continue;
     for (const [recordId, record] of Object.entries(table.records ?? {})) {
+      if (!record) continue;
       const parts: string[] = [];
       for (const fieldId of table.fieldOrder ?? []) {
         const field = table.fields?.[fieldId];

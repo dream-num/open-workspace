@@ -37,13 +37,13 @@ test("Saved comment roots and replies stay on visible, ordered native sheets, sl
   assert.deepEqual(texts("sheet", { sheetOrder: ["visible", "hidden", "missing"], sheets: { visible: {}, hidden: { hidden: 2 }, removed: {} },
     resources: resource("SHEET_UNIVER_THREAD_COMMENT_PLUGIN", positions("A1")) }), ["visible", "visible-reply"]);
   for (const kind of ["slide", "board"] as const) {
-    const page = { elementOrder: ["available", "hidden"], elements: { available: {}, hidden: { visible: false }, removed: {} } };
+    const page = { elementOrder: ["available", "hidden", "empty"], elements: { available: {}, hidden: { visible: false }, removed: {}, empty: null } };
     const pages = { visible: page, hidden: { ...page, visible: false }, removed: page };
     const order = ["visible", "hidden", "missing"];
     const position = kind === "slide" ? ThreadCommentAnchorKind.SLIDE_POSITION : ThreadCommentAnchorKind.BOARD_POSITION;
     const element = kind === "slide" ? ThreadCommentAnchorKind.SLIDE_ELEMENT : ThreadCommentAnchorKind.BOARD_ELEMENT;
     const locations = positions(serializeThreadCommentAnchor({ kind: position, x: 0, y: 0 }));
-    for (const elementId of ["available", "hidden", "removed", "missing"]) locations.visible.push(thread("target-" + elementId,
+    for (const elementId of ["available", "hidden", "removed", "missing", "empty"]) locations.visible.push(thread("target-" + elementId,
       serializeThreadCommentAnchor({ kind: element, elementId, pageId: "visible" })));
     locations.visible.push(thread("wrong-page", serializeThreadCommentAnchor({ kind: element, elementId: "available", pageId: "hidden" })));
     const resources = resource(kind.toUpperCase() + "_UNIVER_THREAD_COMMENT_PLUGIN", locations);
@@ -52,9 +52,10 @@ test("Saved comment roots and replies stay on visible, ordered native sheets, sl
     if (kind === "board") assert.deepEqual(texts(kind, { pageOrder: order, pages, resources }), expected);
   }
   const forRecord = (id: string) => thread(id, serializeThreadCommentAnchor({ kind: ThreadCommentAnchorKind.BASE_RECORD, recordId: id, tableId: "people" }));
-  const table = { records: { visible: { values: {} } } };
-  assert.deepEqual(texts("base", { tableOrder: ["people"], tables: { people: table, removed: table },
-    resources: resource("BASE_UNIVER_THREAD_COMMENT_PLUGIN", { people: [forRecord("visible"), forRecord("missing")], removed: [forRecord("visible")] }) }), ["visible", "visible-reply"]);
+  const table = { fieldOrder: ["name"], fields: { name: { name: "Name", type: BaseFieldType.Text } }, records: { visible: { values: {} }, empty: null } };
+  assert.deepEqual(texts("base", { tableOrder: ["people", "empty", "uninitialized"], tables: { people: table, removed: table, empty: null, uninitialized: {} },
+    resources: resource("BASE_UNIVER_THREAD_COMMENT_PLUGIN", { people: [forRecord("visible"), forRecord("missing"), forRecord("empty")],
+      removed: [forRecord("visible")], empty: [forRecord("visible")], uninitialized: [forRecord("visible")] }) }), ["visible", "visible-reply"]);
 });
 
 test("Office projects same-workbook charts and named ranges, comments, records and whiteboard elements by native identity", () => {

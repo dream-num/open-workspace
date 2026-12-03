@@ -190,14 +190,18 @@ export function startConnections(options: ConnectionsOptions) {
       const operation = connection?.operations.find(op => op.name === name && questionRead(op));
       if (!connection || !operation || context.privateSource?.authorization !== questionAuthorization(connection) || !await mayAnswer(connection, context)) throw new WorkspaceError("forbidden", "This API read is unavailable for your private secretary questions.");
       if (Object.values(args).some(value => !["string", "number", "boolean"].includes(typeof value))) throw new WorkspaceError("invalid_input", "GET query parameters must be strings, numbers or booleans.");
+      const authorize = async () => {
+        const current = await repository.connection(context.workspace, id);
+        if (!current || context.privateSource?.authorization !== questionAuthorization(current) || !await mayAnswer(current, context)) {
+          throw new WorkspaceError("forbidden", "This API account changed while the request was in progress.");
+        }
+        await beforeSend(current);
+      };
       await beforeSend(connection);
-      const response = await outside.call(connection, operation, await opened(connection), { id: context.requestId, body: args });
+      const response = await outside.call(connection, operation, await opened(connection), { id: context.requestId, body: args, authorize });
       const error = refusalOf(connection, operation, response);
       if (error) throw error;
-      const current = await repository.connection(context.workspace, id);
-      if (!current || context.privateSource.authorization !== questionAuthorization(current) || !await mayAnswer(current, context)) {
-        throw new WorkspaceError("forbidden", "This API account changed while the request was in progress.");
-      }
+      await authorize();
       if (response.truncated) throw new WorkspaceError("invalid_input", "The API response exceeded the connection limit. Narrow the query and try again.");
       return { name: connection.name, data: answerBody(response) };
     },

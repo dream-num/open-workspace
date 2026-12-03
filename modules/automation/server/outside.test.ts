@@ -95,6 +95,27 @@ test("an answer that is not a success stops the step with what to do, or waits t
   assert.deepEqual([down instanceof RetryLater, down.afterMs, down.unavailable], [true, 30_000, true]);
 });
 
+test("a changed source grant stops a private query before dispatch after OAuth", async () => {
+  const acquiring = Promise.withResolvers<void>();
+  const grant = Promise.withResolvers<void>();
+  const urls: string[] = [];
+  const outside = createOutside({ rules, transport: async request => {
+    urls.push(request.url);
+    acquiring.resolve();
+    await grant.promise;
+    return { status: 200, headers: {}, truncated: false, text: JSON.stringify({ access_token: "fixture" }) };
+  } });
+  let allowed = true;
+  const config = connection({ proof: { kind: "oauth", clientId: "test", tokenUrl: "https://erp.example.com/token" } });
+  const answer = outside.call(config, list, { signing, secret: "fixture" }, { id: "selected-question", body: { id: 7 },
+    authorize: async () => { assert.ok(allowed, "Source grant changed"); } });
+  await acquiring.promise;
+  allowed = false;
+  grant.resolve();
+  await assert.rejects(answer, /Source grant changed/);
+  assert.deepEqual(urls, ["https://erp.example.com/token"]);
+});
+
 test("an answer's body is JSON as it is, other text as a string, nothing as null", () => {
   const answer = (text: string, type = "application/json", truncated = false): OutsideAnswer => ({ status: 200, headers: { "content-type": type }, text, truncated });
   assert.deepEqual(answerBody(answer("{\"order\":7}")), { order: 7 });

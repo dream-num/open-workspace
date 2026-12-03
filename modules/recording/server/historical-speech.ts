@@ -124,4 +124,3 @@ export async function discardAbandonedWindows(windows: BlobStorage, repository: 
     if (!row?.objects.some(o => o.speech?.historical && o.key === blob.key)) await windows.remove(blob.key);
   }
 }
-

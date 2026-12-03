@@ -129,7 +129,7 @@ test(engine + ": an intact historical microphone uses the private recorder and t
   await wrong.write([changed], { final: true }); await wrong.commit();
   await ok("admin.task.retry", { id: lost }, admin);
   assert.equal((await failure(lost)).detail.reason, "historical_microphone_incomplete");
-  assert.ok(await api.database.recordings.put({ ...old, revision: old.revision + 1, gaps: [{ startMs: 1200, endMs: 1300 }] }, old.revision));
+  assert.ok(await api.database.recordings.atomically(store => store.put({ ...old, revision: old.revision + 1, gaps: [{ startMs: 1200, endMs: 1300 }] }, old.revision)));
   const gap = await api.capability("transcription.transcript.create", { recording: damaged.id }, admin);
   assert.equal(gap.body.code, "unsupported");
   assert.match(gap.body.message, /continuous timestamps/);
@@ -151,7 +151,7 @@ async function concurrentWindows(api: Awaited<ReturnType<typeof accountsServer>>
   const data = Buffer.from("fixture bytes"), fixture = await finishedRecording(api.database, api.data, "ada", "default", { audio: data, durationMs });
   const db = api.database.recordings, read = async () => (await db.get("default", fixture.id))!;
   const original = await read(), mic = original.tracks[0], second = { ...original.objects[0], track: "mic-2", name: "second.ogg" };
-  await db.put({ ...original, revision: original.revision + 1, objects: [...original.objects, second], tracks: [...original.tracks, { ...mic, id: "mic-2", object: second.name }] }, original.revision);
+  await db.atomically(store => store.put({ ...original, revision: original.revision + 1, objects: [...original.objects, second], tracks: [...original.tracks, { ...mic, id: "mic-2", object: second.name }] }, original.revision));
   const snapshot = await read();
   const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const payload = Buffer.from("private window");
@@ -179,11 +179,10 @@ async function concurrentWindows(api: Awaited<ReturnType<typeof accountsServer>>
   assert.equal(new Set(attached.map(o => o.key)).size, 4);
   assert.deepEqual(attached.map(o => o.track).sort(), ["mic-1", "mic-1", "mic-2", "mic-2"]);
   assert.deepEqual((await Array.fromAsync(windows.list())).map(o => o.key).sort(), attached.map(o => o.key).sort());
-  assert.ok(await db.put({ ...stale, title: "Renamed after preparation", revision: stale.revision + 1 }, stale.revision));
+  assert.ok(await db.atomically(store => store.put({ ...stale, title: "Renamed after preparation", revision: stale.revision + 1 }, stale.revision)));
   const after = await read();
   assert.equal(after.title, "Renamed after preparation");
   assert.deepEqual(after.objects.filter(o => o.speech?.historical), attached);
   assert.equal(await db.publishSpeechWindows(after.workspace, after.id, stale.revision, attached, []), false);
   assert.equal(await db.publishSpeechWindows(after.workspace, after.id, after.revision, [], []), false);
 }
-

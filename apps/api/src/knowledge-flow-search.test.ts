@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { FlowFunction } from "@open-workspace/automation-contracts";
-import type { KnowledgePassage, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import type { FlowFunction } from "@open-workspace/automation-server/flows";
+import type { KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
@@ -57,7 +57,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an organi
   const tool = await api.mcp("tools/call", { name: "knowledge_search", arguments: args }, service);
   assert.ok(!tool.body.result?.isError, JSON.stringify(tool.body));
   assert.deepEqual((JSON.parse(tool.body.result.content[0].text) as KnowledgeSearchPage).passages, [citation]);
-  assert.deepEqual(await ok("knowledge.passage.get", { id: citation.id }, service) as KnowledgePassage, citation);
+  assert.deepEqual(await ok("knowledge.passage.get", { id: citation.id }, service), citation);
   await ok("drive.access.revoke", grant);
   assert.deepEqual(await run(), []);
   assert.equal((await api.capability("knowledge.passage.get", { id: citation.id }, service)).status, 404);

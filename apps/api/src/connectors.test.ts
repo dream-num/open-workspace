@@ -396,6 +396,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await toolCalls()).map(call => call.user), ["ada", "bob"]);
   });
 
+  test(`${engine}: X9 a member removed from the selected audience during the tool handshake sends no CRM query`, async context => {
+    const w = await workspace(context, engine);
+    const connector = await w.addSales();
+    await w.signIn(w.ada, connector.id, "ada", "page");
+    const [account] = await w.ok<{ connection: string; authorization: string }[]>("automation.connection.operations", { forQuestion: true }, w.ada);
+    const source = { kind: "connection", connector: connector.id, connection: account.connection, authorization: account.authorization };
+    await script([{ toolCalls: [{ name: "sales_cloud__get_opportunity", arguments: { id: "op-1" } }] }, { text: "Finished." }]);
+    // The first handshake obtains the current tool catalog. Hold the second, which precedes the actual read.
+    await stub("/stub/catalog-gate", { user: "ada", method: "initialize", skip: 1 });
+    const run = await w.ok<{ id: string }>("copilot.run.start", { prompt: "Read the opportunity", sourceSelection: [source] }, w.ada);
+    try {
+      await until(() => stub<{ waiting: boolean }>("/stub/catalog-gate"), gate => gate.waiting, "the tool handshake reached the provider");
+      await w.ok("organization.group.remove", { id: w.salesGroup, kind: "user", member: "ada" }, w.hedy);
+    } finally { await stub("/stub/catalog-gate", {}); }
+    const ended = await until(() => w.ok<{ run: PersonalRun }>("copilot.run.read", { id: run.id }, w.ada),
+      view => view.run.state !== "running", "the read settles after the audience changed");
+    assert.deepEqual([ended.run.state, ended.run.answer], ["failed", ""]);
+    assert.deepEqual(await toolCalls(), []);
+  });
+
   test(`${engine}: X9 a private OAuth catalog elects the first read tools once, returns to the original thread and uses only the selected account`, async context => {
     const w = await workspace(context, engine);
     const { ok, capability, hedy, ada, bob } = w;

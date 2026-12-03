@@ -467,7 +467,7 @@ export function startConnectors(options: ConnectorsOptions) {
       else await sending(connector, context, kinds, args);
       let answer;
       try {
-        answer = await mcp.call(connector.address, shown, operation.name, args);
+        answer = await mcp.call(connector.address, shown, operation.name, args, selected ? recheckSelection : undefined);
       } catch (error) {
         if (error instanceof SignInNeeded && link) throw new Lapsed(`${connector.name} did not take the sign-in: it ended or was taken back.`, link);
         throw error;

@@ -50,7 +50,7 @@ export function fingerprint(tool: Pick<ListedTool, "description" | "input" | "re
  * A fetch over the guarded transport. A GET that asks for a stream of events is answered 405 here: the workspace
  * calls a tool and reads its answer, and never keeps a stream open to a server.
  */
-export function guardedFetch(options: { rules(): Promise<AddressRules>; transport?: OutsideTransport; timeoutMs: number; seen?(status: number): void }): FetchLike {
+export function guardedFetch(options: { rules(): Promise<AddressRules>; transport?: OutsideTransport; timeoutMs: number; seen?(status: number): void; authorize?(): Promise<void> }): FetchLike {
   const transport = options.transport ?? send;
   return async (input, init = {}) => {
     const request = typeof input === "string" || input instanceof URL ? undefined : input as unknown as Request;
@@ -61,10 +61,14 @@ export function guardedFetch(options: { rules(): Promise<AddressRules>; transpor
     if (method === "GET" && /text\/event-stream/i.test(headers.accept ?? "")) return new Response(null, { status: 405 });
     const given = init.body;
     const body = given === undefined || given === null ? undefined : typeof given === "string" ? given : given instanceof URLSearchParams ? given.toString() : String(given);
+    const authorize = options.authorize;
     let answer;
     try {
-      answer = await transport({ method: method as OutsideRequest["method"], url, headers, ...(body !== undefined ? { body } : {}), timeoutMs: options.timeoutMs, rules: await options.rules(), ...(init.signal ? { signal: init.signal } : {}) });
+      const rules = await options.rules();
+      if (authorize) await authorize();
+      answer = await transport({ method: method as OutsideRequest["method"], url, headers, ...(body !== undefined ? { body } : {}), timeoutMs: options.timeoutMs, rules, ...(init.signal ? { signal: init.signal } : {}) });
     } catch (error) {
+      if (authorize && error instanceof WorkspaceError) throw error;
       throw error instanceof Unreachable ? error : new Unreachable(error instanceof Error ? error.message : String(error));
     }
     options.seen?.(answer.status);
@@ -109,16 +113,18 @@ export function createMcpClient(options: McpClientOptions) {
   const timeoutMs = options.timeoutMs ?? 30_000;
 
   /** Connects, does one thing and closes. A 401, or a 403 that asks for a sign-in, is `SignInNeeded`. */
-  async function session<T>(address: string, presented: Presented, work: (client: InstanceType<Awaited<ReturnType<typeof sdk>>[0]["Client"]>) => Promise<T>): Promise<T> {
+  async function session<T>(address: string, presented: Presented, work: (client: InstanceType<Awaited<ReturnType<typeof sdk>>[0]["Client"]>) => Promise<T>, authorize?: () => Promise<void>): Promise<T> {
     const [{ Client }, { StreamableHTTPClientTransport }] = await sdk();
     let refused = 0;
-    const fetch = guardedFetch({ rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } });
+    const network: Parameters<typeof guardedFetch>[0] = { rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } };
     const transport = new StreamableHTTPClientTransport(new URL(address), {
-      fetch, redirect: "error", ...(presented ? { requestInit: { headers: { [presented.header]: presented.value } } } : {}),
+      fetch: guardedFetch(network), redirect: "error", ...(presented ? { requestInit: { headers: { [presented.header]: presented.value } } } : {}),
     } as ConstructorParameters<typeof StreamableHTTPClientTransport>[1]);
     const client = new Client({ name: "open-workspace", version: "1.0.0" }, { capabilities: {} });
     try {
       await client.connect(transport);
+      // Only the operation following initialization carries the person's question or resource URI.
+      if (authorize) network.authorize = authorize;
       return await work(client);
     } catch (error) {
       if (refused) throw new SignInNeeded(refused === 401 ? "The service did not take the sign-in: it ended or was never given." : "The service refused the sign-in for this.", refused);
@@ -126,6 +132,7 @@ export function createMcpClient(options: McpClientOptions) {
       if (error instanceof WorkspaceError || error instanceof RetryLater) throw error;
       throw new WorkspaceError("unavailable", `The MCP server failed: ${error instanceof Error ? error.message : String(error)}`, { retryable: true });
     } finally {
+      delete network.authorize;
       await client.close().catch(() => undefined);
     }
   }
@@ -152,7 +159,7 @@ export function createMcpClient(options: McpClientOptions) {
     }),
 
     /** Calls one tool and answers what it said, as data. */
-    call: (address: string, presented: Presented, name: string, args: Record<string, unknown>): Promise<ToolAnswer> => session(address, presented, async (client) => {
+    call: (address: string, presented: Presented, name: string, args: Record<string, unknown>, authorize?: () => Promise<void>): Promise<ToolAnswer> => session(address, presented, async (client) => {
       if (name === listResources) {
         const page = await client.listResources(typeof args.cursor === "string" ? { cursor: args.cursor } : undefined);
         const records = outsideRecords(undefined, page.resources.map(resource => ({ ...resource, type: "resource_link" })));
@@ -174,7 +181,7 @@ export function createMcpClient(options: McpClientOptions) {
       }
       const records = result.isError ? [] : outsideRecords(data, result.content);
       return { data, isError: result.isError === true, ...(records.length ? { records } : {}) };
-    }),
+    }, authorize),
 
     /** A fetch for the OAuth requests, over the same guarded transport. */
     fetch: (): FetchLike => guardedFetch({ rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs }),

@@ -38,9 +38,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Office li
   const registry = await ws.capability("workspace.cluster.get", {}, admin);
   assert.equal(registry.status, 200);
   const now = Date.now();
-  const remoteMeasures = { "exchange.license.mode.refused": 1, "exchange.license.source.host": 1, "exchange.license.standing.normal": 1, "exchange.license.status.valid": 1, "exchange.license.nodesLimit": 1, "exchange.license.revision": 0 };
+  const remoteMeasures = { "exchange.license.role.collab": 1, "exchange.license.mode.refused": 1, "exchange.license.source.host": 1, "exchange.license.standing.normal": 1, "exchange.license.status.valid": 1, "exchange.license.nodesLimit": 1, "exchange.license.revision": 0 };
   for (const [id, heartbeatAt, load] of [["remote", now, remoteMeasures], ["old", now - 90_000, remoteMeasures], ["legacy", now, {}]] as const) {
-    await ws.database.cluster.addNode(nodeRecord(id, { heartbeatAt, expiresAt: now + 60_000, roles: ["collab"], load }));
+    await ws.database.cluster.addNode(nodeRecord(id, { heartbeatAt, expiresAt: now + 60_000, roles: ["collab", "worker"], load }));
   }
   await ws.database.cluster.addNode(nodeRecord("media", { roles: ["media"], heartbeatAt: now }));
   const view = await ws.capability(status, {}, admin);
@@ -51,6 +51,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Office li
   assert.equal(byId.local.running.nodesLimit, 1);
   assert.equal(byId.local.running.source, "development");
   assert.equal(byId.remote.running.source, "host");
+  assert.deepEqual(byId.remote.partialRoles, ["collab"]);
   assert.equal(byId.old.reachable, false);
   assert.equal(byId.old.running, undefined);
   assert.equal(byId.legacy.reachable, true);

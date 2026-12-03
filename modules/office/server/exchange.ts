@@ -351,7 +351,7 @@ export const exchange: ServerModule = {
 
     return {
       capabilities: [...collaborationCapabilities(nodes), ...managedOfficeLicense({
-        configuration, registry, node: config.node, running: () => ({ ...nodes.state(), licenseStatus: service.license.status, revision: loaded.revision, source }),
+        configuration, registry, node: config.node, roles: config.roles, running: () => ({ ...nodes.state(), licenseStatus: service.license.status, revision: loaded.revision, source }),
         async check(pair) {
           // Per-call credentials; the live Exchange runtime and its current quotas are untouched.
           await getExportQuota(pair);
@@ -362,7 +362,7 @@ export const exchange: ServerModule = {
           } finally { await probe.dispose(); }
         },
       })],
-      measures: () => licenseMeasures({ ...nodes.state(), licenseStatus: service.license.status, revision: loaded.revision, source }),
+      measures: () => licenseMeasures({ ...nodes.state(), licenseStatus: service.license.status, revision: loaded.revision, source }, config.roles),
       // The editors ask this before they offer import and export. The license itself never leaves the server.
       async status(): Promise<ModuleStatus["exchange"]> {
         const quota = await getExportQuota().catch(() => undefined);

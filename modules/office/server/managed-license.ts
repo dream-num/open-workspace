@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import { holdsStores, type ClusterView, type NodeLoad } from "@open-workspace/core/cluster";
+import { holdsStores, storeRoles, type ClusterRole, type ClusterView, type NodeLoad } from "@open-workspace/core/cluster";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -41,8 +41,9 @@ export async function officeLicense(configuration: ConfigurationService, host: C
 }
 
 /** The ordinary node heartbeat accepts numeric module measures and never carries credential material. */
-export function licenseMeasures(report: NodeLicense): Record<string, number> {
+export function licenseMeasures(report: NodeLicense, roles: readonly ClusterRole[]): Record<string, number> {
   return {
+    ...Object.fromEntries(roles.filter(role => holdsStores([role])).map(role => [`license.role.${role}`, 1])),
     [`license.mode.${report.mode}`]: 1, [`license.source.${report.source}`]: 1, [`license.standing.${report.nodesStatus}`]: 1,
     [`license.status.${report.licenseStatus}`]: 1, "license.revision": report.revision, "license.nodesLimit": report.nodesLimit ?? -1,
   };
@@ -67,7 +68,7 @@ const status: CapabilityDefinition = { ...base, id: "exchange.license.status",
   description: "Reads the Office license generation and the latest SDK report from each enrolled store-holding machine. Offline and unreported machines are identified. Credentials never appear.",
   output: { type: "object", additionalProperties: false, required: ["revision", "machines"], properties: {
     revision: { type: "integer" }, machines: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "id", "reachable"],
-      properties: { name: { type: "string" }, id: { type: "string" }, reachable: { type: "boolean" }, heartbeatAt: { type: "string" }, running: publicState } } },
+      properties: { name: { type: "string" }, id: { type: "string" }, reachable: { type: "boolean" }, heartbeatAt: { type: "string" }, partialRoles: { type: "array", items: { enum: storeRoles } }, running: publicState } } },
   } },
 };
 const configure: CapabilityDefinition = { ...base, id: "exchange.license.configure", kind: "command", effect: "write", idempotent: false,
@@ -78,18 +79,20 @@ const configure: CapabilityDefinition = { ...base, id: "exchange.license.configu
   output: { type: "object", required: ["revision", "nodesLimit"], additionalProperties: false, properties: { revision: { type: "integer" }, nodesLimit: { type: ["integer", "null"] } } },
 };
 
-export function managedOfficeLicense(options: { configuration: ConfigurationService; node?: Config["node"]; registry?: CapabilityRegistry;
+export function managedOfficeLicense(options: { configuration: ConfigurationService; node?: Config["node"]; roles: readonly ClusterRole[]; registry?: CapabilityRegistry;
   running(): NodeLicense; check(pair: LicensePair): Promise<number | null> }): Capability[] {
   const { configuration, node } = options;
   return [{
     definition: status,
     async run(_input, context) {
       const stored = await configuration.stored(officeLicenseSetting.key, "installation", installation);
-      const local = { id: node?.node ?? "local", name: node?.name ?? hostname(), reachable: true, running: options.running() };
+      const partial = (assigned: readonly ClusterRole[], reported: readonly ClusterRole[]) => assigned.some(role => holdsStores([role]) && !reported.includes(role)) ? reported : undefined;
+      const local = { id: node?.node ?? "local", name: node?.name ?? hostname(), reachable: true, running: options.running(), partialRoles: partial(node?.roles ?? options.roles, options.roles.filter(role => holdsStores([role]))) };
       const cluster = options.registry && await options.registry.execute("workspace.cluster.get", {}, context) as ClusterView | undefined;
       const others = cluster?.nodes.filter(machine => machine.id !== local.id && holdsStores(machine.roles) && (machine.state === "active" || machine.state === "draining")) ?? [];
       return { revision: stored.version, machines: [local, ...others.map(machine => ({
         id: machine.id, name: machine.name, reachable: machine.reachable, heartbeatAt: machine.heartbeatAt, running: machine.reachable ? readMeasures(machine.load) : undefined,
+        partialRoles: partial(machine.roles, storeRoles.filter(role => machine.load[`exchange.license.role.${role}`] === 1)),
       }))] };
     },
   }, {

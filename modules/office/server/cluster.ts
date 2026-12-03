@@ -101,11 +101,10 @@ export function collaborationNodes(service: UniverCollabService, bus: Bus | unde
     try {
       endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
     } catch {
-      if (service.license.nodesLimit !== 1) throw new Error("The Univer SDK could not initialize shared collaboration on this node.");
       mode = "refused";
       // Tickets on the bus still let a session open on whichever machine the WebSocket reaches.
       endpoint = new UniverCollabEndpoint(service, { ticketStore });
-      options.log("Collaboration runs without the bus between machines: the Univer license is for one node.");
+      options.log(service.license.nodesLimit === 1 ? "Collaboration runs without the bus between machines: the Univer license is for one node." : "The Univer SDK refused shared collaboration on this node. Local editing remains available.");
     }
   } else endpoint = new UniverCollabEndpoint(service, { ticketStore });
 
@@ -135,6 +134,7 @@ export function collaborationNodes(service: UniverCollabService, bus: Bus | unde
     notes(): string[] {
       const limit = service.license.nodesLimit;
       if (mode === "refused") {
+        if (limit !== 1) return ["The Univer SDK refused shared collaboration on this machine. Check the shared bus and the SDK license report in Admin › Apps › Office import and export."];
         return [`Collaboration on several machines needs a Univer license for several nodes; the one in use is for one, so the free tier's limits apply: each document is edited on one collab machine, and changes made on another reach open editors late. Set one in Admin › Apps › Office import and export or with \`open-workspace license set\` and start the machines again.`];
       }
       if (mode === "several" && endpoint.license.nodes.status !== "normal") {

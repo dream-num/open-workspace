@@ -276,6 +276,8 @@ export default {
   "meet.transcript.state.running": "Transcribing recording",
   "meet.transcript.state.ready": "Transcription complete",
   "meet.transcript.state.partial": "Only some microphone tracks could be transcribed.",
+  "meet.transcript.historicalIncomplete": "The original microphone is missing or its audio does not match the recording timeline. Restore the intact original to transcribe it.",
+  "meet.transcript.historicalRecorder": "This historical microphone needs the private recorder. Check the recorder connection in deployment settings.",
   "meet.transcript.state.failed": "Transcription failed. Check the speech model and source permissions.",
   "meet.transcript.state.cancelled": "Transcription cancelled",
   "meet.recordingFile.back": "Back",

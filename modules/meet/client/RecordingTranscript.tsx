@@ -12,9 +12,9 @@ import { TranscriptPassages } from "./TranscriptPassages";
 import { useRecordingResult } from "./recording-result";
 import type { ReplayClocks } from "./recording-timeline";
 
-function PendingTranscriptStatus({ id, state }: { id: string; state: "queued" | "running" }) {
+function TranscriptStatus({ id, state }: { id: string; state: Transcript["state"] }) {
   const t = useT();
-  const [task, setTask] = useState<Pick<TaskView, "state" | "position" | "runAfter">>();
+  const [task, setTask] = useState<Pick<TaskView, "state" | "position" | "runAfter" | "error">>();
   useEffect(() => {
     let live = true, timer: ReturnType<typeof setTimeout>;
     async function read() {
@@ -24,7 +24,7 @@ function PendingTranscriptStatus({ id, state }: { id: string; state: "queued" | 
         if (!live) return;
         // A decision wait can be woken early; its expiration is not a speech retry deadline.
         const timedRetry = task.state === "retrying" || task.error?.code === "rate_limited" || task.error?.code === "unavailable";
-        setTask({ state: task.state, position: task.position, runAfter: timedRetry ? task.runAfter : undefined });
+        setTask({ state: task.state, error: task.error, position: task.position, runAfter: timedRetry ? task.runAfter : undefined });
         if (finished(task.state)) return;
       } catch (error) {
         if (!live) return;
@@ -36,6 +36,11 @@ function PendingTranscriptStatus({ id, state }: { id: string; state: "queued" | 
     void read();
     return () => { live = false; clearTimeout(timer); };
   }, [id]);
+  const detail = task?.error?.detail;
+  if (task?.state === "failed" && typeof detail === "object") {
+    if (detail.reason === "historical_microphone_incomplete") return t("meet.transcript.historicalIncomplete");
+    if (detail.reason === "historical_microphone_recorder") return t("meet.transcript.historicalRecorder");
+  }
   if (task?.state === "queued" && task.position !== undefined) return t("meet.transcript.queuePosition", { count: task.position });
   if ((task?.state === "waiting" || task?.state === "retrying") && task.runAfter !== undefined) {
     return t("meet.transcript.retryTime", { time: task.runAfter });
@@ -93,8 +98,8 @@ export function RecordingTranscript({ recording, clocks, media, play, compact }:
     </>}
     {(problem || readProblem) && <p role="alert">{problem || readProblem}</p>}
     {result && <>
-      <p role="status">{result.state === "queued" || result.state === "running"
-        ? <PendingTranscriptStatus key={result.id} id={result.id} state={result.state}/>
+      <p role="status">{["queued", "running", "failed", "partial"].includes(result.state)
+        ? <TranscriptStatus key={result.id} id={result.id} state={result.state}/>
         : t(`meet.transcript.state.${result.state}`)}</p>
       {result.state === "ready" && result.originalRevision !== undefined && result.latestRevision !== undefined && <>
         <p>{result.revision === result.originalRevision ? t("meet.transcript.original") : t("meet.transcript.version", { revision: result.revision })}

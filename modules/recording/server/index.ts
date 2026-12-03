@@ -62,7 +62,7 @@ export const recording: ServerModule = {
     region?.declareProviders("recording", async () => residency.placements(Boolean(await configuration.value<string>("recording.recorderUrl"))));
     const recordings = createRecordings({
       repository: services.get(RECORDING_REPOSITORY), configuration, permissions, calls: services.find(CALLS), exits, authorization,
-      events: services.get(EVENTS), tasks, ...(stores ? { blobs: stores.area("recording") } : {}),
+      events: services.get(EVENTS), tasks, ...(stores ? { blobs: stores.area("recording"), historicalWindows: stores.area("recording-speech") } : {}),
       ...(documents ? { documents } : {}), ...(notifications ? { notifications } : {}), memberships, schedule: schedules.of,
       // With the calendar installed, a recording filed in Drive is attached to its meeting's event (R5).
       ...(calendar ? { calendar } : {}), residency,
@@ -75,7 +75,9 @@ export const recording: ServerModule = {
         { ...context, idempotencyKey: undefined });
     } });
     services.provide(RECORDING_SPEECH_SOURCE, {
-      ...recordingSpeechSource(services.get(RECORDING_REPOSITORY), permissions, stores?.area("recording")), automatic: recordings.automatic,
+      ...recordingSpeechSource(services.get(RECORDING_REPOSITORY), permissions, stores?.area("recording"), stores && {
+        originals: stores.area("recording"), windows: stores.area("recording-speech"), recorder: recordings.recorder, residency,
+      }), automatic: recordings.automatic,
       async organizer(context, id) {
         await permissions.artifact(context, { workspace: context.workspace, type: "recording.recording", id }, "recording.read");
         const row = await services.get(RECORDING_REPOSITORY).get(context.workspace, id);

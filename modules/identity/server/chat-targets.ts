@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import { publicPlatformSettings } from "./chat-platform-repository.ts";
 import type { PlatformResponse } from "@open-workspace/core/chat-platform";
 import { mentionSourceCapabilities } from "./chat-mention-sources.ts";
 import {
@@ -19,7 +18,7 @@ import type { GuardedOutsideTransport } from "@open-workspace/server-core/outsid
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
-import { knownInstallation, inAppWorkspace, type StoredInstallation, type PlatformMessagePair } from "./chat-platform-repository.ts";
+import { knownInstallation, inAppWorkspace, publicPlatformSettings, type StoredInstallation, type PlatformMessagePair } from "./chat-platform-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
 import english from "./messages.ts";
@@ -434,7 +433,7 @@ export function chatTargets(chat: ChatTargetServices) {
       const receipt: TargetSent = result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
       let accepted: PairReceipt | undefined;
       if (result.sent && pair && review?.rule) {
-        if (!result.remote || !pairedApi?.acceptsMessage(result.remote)) return finish(failure("unknown"));
+        if (!result.remote || !pairedApi?.acceptsMessage(result.remote, pair.conversation)) return finish(failure("unknown"));
         accepted = { ids: { installation: pair.installation, conversation: pair.conversation, rule: review.rule.id,
           outside: result.remote, native: review.message } };
       }
@@ -490,7 +489,7 @@ export function chatTargets(chat: ChatTargetServices) {
         if (input.link !== undefined) {
           const link = conversations.link(input.link);
           if (!link) throw new WorkspaceError("invalid_input", `This is not a link to a ${conversations.name} conversation the app can reach. Copy the conversation's link on ${conversations.name}, or find it by name.`);
-          if (!inAppWorkspace(conversations, installation, link.workspace)) throw elsewhere();
+          if (link.workspace !== undefined && !inAppWorkspace(conversations, installation, link.workspace)) throw elsewhere();
           linkedWorkspace = link.workspace;
           conversation = link.conversation;
         }
@@ -556,16 +555,18 @@ export function chatTargets(chat: ChatTargetServices) {
       };
       try {
         const space = await sender.ask(app, connector.describe(channel), response => connector.described(response, channel), authorized, "privateChannel");
-        if ("failed" in space) return { ready: false, why: space.failed === "missing_permission" ? "missing_permission" : "not_allowed" };
+        if ("failed" in space) return { ready: false, why: targetFailureOf(space.failed) };
         if ("kind" in space || space.privateChannel !== channel || !space.workspace || !inAppWorkspace(connector, app, space.workspace)) return { ready: false, why: "not_allowed" };
         if (connector.members) {
           const roster = connector.members;
           const page = await sender.ask(app, roster.list(channel), r => roster.read(r, publicPlatformSettings(app)), authorized, roster.usesAppBearer ? undefined : "privateChannel");
-          if ("failed" in page || "kind" in page) return { ready: false, why: "missing_permission" };
+          if ("failed" in page) return { ready: false, why: targetFailureOf(page.failed) };
+          if ("kind" in page) return { ready: false, why: "not_allowed" };
         }
         const end = now();
         const result = await sender.ask(app, source.list(channel, end - 1, end), response => source.read(response, channel, app.installation, publicPlatformSettings(app), { start: end - 1, end }), authorized, "privateChannel");
-        return "failed" in result || "kind" in result ? { ready: false, why: "missing_permission" } : { ready: true };
+        if ("failed" in result) return { ready: false, why: targetFailureOf(result.failed) };
+        return "kind" in result ? { ready: false, why: "not_allowed" } : { ready: true };
       } catch (error) {
         if (error instanceof RetryLater || isWorkspaceError(error) && error.code === "rate_limited") return { ready: false, why: "rate_limited" };
         if (isWorkspaceError(error)) return { ready: false, why: error.code === "forbidden" ? "not_allowed" : "unreachable" };
@@ -714,7 +715,14 @@ export function chatTargets(chat: ChatTargetServices) {
       let text = post.text;
       const people = connector.privateSpeaker, roster = connector.members, access = connector.mentionAccess;
       if (!roster && !access) return;
-      const references = people?.personReferences?.(text) ?? [];
+      const currentText = connector.privateEvents?.currentText;
+      if (post.message && currentText) {
+        const id = post.message;
+        const answer = await sender.ask(connection, currentText.get(conversation, id), response => currentText.read(response, conversation, id, speaker, publicPlatformSettings(connection)), authorize, "privateChannel");
+        if ("failed" in answer || "kind" in answer || answer.text === undefined || answer.text.length > post.textLimit) return;
+        text = answer.text;
+      }
+      const references = people?.personReferences?.(text) ?? roster?.personReferences?.(text) ?? [];
       const requested = new Set([speaker, ...references.map(ref => ref.user)]);
       const visiblePeople = async () => {
         const visible = new Map<string, string>(), visited = new Set<string>();
@@ -739,13 +747,6 @@ export function chatTargets(chat: ChatTargetServices) {
       };
       const visible = await visiblePeople();
       if (!visible?.has(speaker)) return;
-      const currentText = connector.privateEvents?.currentText;
-      if (post.message && currentText) {
-        const id = post.message;
-        const answer = await sender.ask(connection, currentText.get(conversation, id), response => currentText.read(response, conversation, id, speaker, publicPlatformSettings(connection)), authorize, "privateChannel");
-        if ("failed" in answer || "kind" in answer || answer.text === undefined || answer.text.length > post.textLimit) return;
-        text = answer.text;
-      }
       const names = new Map(visible);
       if (people) for (const user of visible.keys()) {
         const profile = await sender.ask(connection, people.get(user), response => people.read(response, user, connection.installation), authorize);

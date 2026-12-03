@@ -7,7 +7,7 @@ import { Send } from "@open-workspace/client-core/ui/icons";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import {
   chatTargetCapabilities as ops, targetAudiences, WEBHOOK_ADDRESS,
-  type AdministeredTarget, type TargetAudience, type TargetAudienceKind, type TargetSent, type TargetTest,
+  type AdministeredTarget, type SourceAccess, type TargetAudience, type TargetAudienceKind, type TargetSent, type TargetTest,
 } from "@open-workspace/core/chat-platform-targets";
 import { targetAbilities, targetName, type TargetAbility } from "@open-workspace/core/recipient";
 
@@ -241,7 +241,7 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<TargetSent>();
-  const [source, setSource] = useState<{ ready: boolean; why?: "connection_off" | "not_allowed" | "missing_permission" | "unreachable" | "rate_limited" }>();
+  const [source, setSource] = useState<SourceAccess>();
   async function checkSource() {
     setBusy(true); setError(""); setSource(undefined);
     try { setSource(await callCapability(ops.sourceCheck.id, { id: target.id })); }
@@ -250,6 +250,7 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
   }
   const [removing, setRemoving] = useState(false);
   const name = targetName(target.display);
+  const scopeNote = target.sourceScopes && `identity.platformTarget.scopeNote.${target.platform}`;
   const webhook = webhooks.find(entry => entry.platform === target.platform);
   async function change(input: object) {
     setBusy(true);
@@ -295,7 +296,9 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
     {target.sourceScopes && <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.sourceTitle")}</h2>
       <button className="ad-button" disabled={busy} onClick={() => void checkSource()}>{t("identity.platformTarget.sourceCheck")}</button></div>
       <p>{t("identity.platformTarget.sourceScopes")}</p><ul>{target.sourceScopes.map(scope => <li key={scope}><code>{scope}</code></li>)}</ul>
-      {source && <p role="status">{source.ready ? t("identity.platformTarget.sourceReady") : t(`identity.platformTarget.why.${source.why!}`)}</p>}
+      {scopeNote && t(scopeNote) !== scopeNote && <p>{t(scopeNote)}</p>}
+      {source && <p role="status">{source.ready ? t("identity.platformTarget.sourceReady") :
+        t(source.why === "not_allowed" || source.why === "unknown" ? `identity.platformTarget.sourceWhy.${source.why}` : `identity.platformTarget.why.${source.why}`)}</p>}
     </section>}
     {target.can.post && <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformTarget.test")}</h2>
       <button className="ad-button primary" onClick={() => void test()} disabled={busy}><Send size={16}/>{t("identity.platformTarget.sendTest")}</button></div>
@@ -306,7 +309,8 @@ export function TargetDetail({ target, webhooks, onChange, onRemove }: {
     <section className="ad-card"><h2>{t("identity.platformTarget.canTitle")}</h2>
       <p>{t(target.connection === "webhook" ? "identity.platformTarget.webhookCan" : "identity.platformTarget.appCan")}</p>
       <dl className="id-abilities" aria-label={t("identity.platformTarget.canTitle")}>{targetAbilities.map(ability => <div key={ability}>
-        <dt>{t(abilityLabels[ability])}</dt><dd>{t(target.can[ability] ? "identity.platformSetup.supported" : "identity.platformSetup.unsupported")}</dd>
+        {ability === "ordinaryMessages" && target.sourceScopes ? <><dt>{t("identity.platformTarget.privateText")}</dt><dd>{t("identity.platformTarget.requiresPairing")}</dd></> :
+          <><dt>{t(abilityLabels[ability])}</dt><dd>{t(target.can[ability] ? "identity.platformSetup.supported" : "identity.platformSetup.unsupported")}</dd></>}
       </div>)}</dl>
     </section>
     <form className="ad-card id-form" onSubmit={saveNames} key={`names-${target.updatedAt}`}><h2>{t("identity.platformTarget.names")}</h2>

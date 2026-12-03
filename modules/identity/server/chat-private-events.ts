@@ -93,7 +93,8 @@ export function privateConversationWorkers(chat: ChatPlatformServices, targets: 
             if (!api.root || !api.rootOf) continue;
             const thread = item.threadName;
             const parent = await sender.ask(row, api.root(input.conversation, thread), response => api.rootOf!(response, input.conversation, thread), check, "privateChannel");
-            if ("kind" in parent || "failed" in parent || !parent.message) continue;
+            if ("failed" in parent) throw new WorkspaceError("unavailable", "The provider could not verify the thread root.");
+            if ("kind" in parent || !parent.message) continue;
             msg.thread = parent.message;
           }
           await check();

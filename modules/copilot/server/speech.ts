@@ -63,9 +63,14 @@ export function createReadAloud({ runs, models, configuration }: ReadAloudParts)
       if (view.state === "running" || view.state === "waiting") throw new WorkspaceError("conflict", "Copilot is still writing this answer. It can be read aloud once it has ended.");
       const text = spokenText(view.answer);
       if (!text) throw new WorkspaceError("invalid_input", "This run has no answer a voice could read: it gave no text, or only code.");
-      const spoken = await models.speak({ use: COPILOT_SPEECH_USE, text, priority: "interactive", ...(signal ? { signal } : {}) }, context);
+      const authorize = view.sourceSelection && (async () => {
+        const current = await runs.read(run, context);
+        if (current.state !== "done" || current.answer !== view.answer) throw new WorkspaceError("forbidden", "The sources of this answer are no longer available.");
+      });
+      const spoken = await models.speak({ use: COPILOT_SPEECH_USE, text, priority: "interactive", ...(authorize && { authorize }), ...(signal ? { signal } : {}) }, context);
       // The source conversation or file can become private while the speech model works.
-      if (view.session.startsWith("mention-")) await runs.read(run, context);
+      if (authorize) await authorize();
+      else if (view.session.startsWith("mention-")) await runs.read(run, context);
       return {
         run: view.id, audio: Buffer.from(spoken.bytes).toString("base64"), mediaType: spoken.mediaType, size: spoken.bytes.byteLength,
         characters: spoken.characters, complete: spoken.complete,

@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import { flowDslVersion, type FlowDocument, type FlowRunView, type FlowView } from "@open-workspace/automation-server/flows";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import type { RunEvent, RunSourceSelection, RunView as PersonalRun, SessionView } from "@open-workspace/copilot-server/testing";
+import { configureMinutes } from "./minutes.testing.ts";
+import { wav } from "./testing-voice-recording.ts";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 /*
@@ -589,5 +592,124 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await stub<object[]>("/stub/tasks")).length, 0);
     // The same through the agent's way in: Copilot gets the refusal as the tool's answer, with the rule.
     assert.equal((await capability("automation.connection.write", { connector: archive.id, operation: "create_task" }, ada)).status, 404, "not served over HTTP");
+  });
+}
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  test(engine + ": X9 personal runs use only selected CRM accounts and meeting minutes and reopen every citation", async t => {
+    const w = await workspace(t, engine, { WORKSPACE_MODULES: "organization,authorization,admin,localization,models,files,drive,automation,copilot,rtc,meet,recording,transcription,minutes,todos,calendar,knowledge",
+      WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed" });
+    const { ada, bob, hedy, ok } = w;
+    const { weeklyReportActions } = await import(new URL("../../../tests/support/weekly-report-actions.ts", import.meta.url).href);
+    // The minutes arrive through the normal transcript and summary workers with a source passage pointing into the recording.
+    await configureMinutes((id, input) => w.capability(id, input, hedy), { url: model.base + "/v1", key: KEY });
+    const { recording } = await weeklyReportActions(w.database, w.data, "ada", "default", model.port);
+    const { transcript } = await ok<{ transcript: string }>("transcription.transcript.create", { recording }, ada);
+    await until(() => ok<{ state: string }>("transcription.transcript.get", { transcript }, ada), value => value.state === "ready", "transcript");
+    const { summary } = await ok<{ summary: string }>("minutes.summary.generate", { transcript }, ada);
+    const notes = await until(() => ok<{ state: string }>("minutes.summary.get", { summary }, ada), value => ["ready", "failed"].includes(value.state), "minutes");
+    assert.equal(notes.state, "ready", JSON.stringify((await w.database.work.tasks.get(summary))?.error));
+    const minutes = { kind: "workspace", type: "minutes.summary" } as const;
+    await until(() => ok<{ passages: object[] }>("knowledge.search", { query: "staffing", type: minutes.type, ranking: "keyword" }, ada), page => page.passages.length > 0, "indexed minute");
+
+    const salesCloud = await w.addSales();
+    await w.signIn(ada, salesCloud.id, "ada", "page");
+    const team = await ok<Connection>("automation.admin.connector.connection.create", { connector: salesCloud.id, name: "Other account", users: { people: ["ada"] } }, hedy);
+    await w.signIn(hedy, salesCloud.id, "teambot", "page", team.id);
+    const catalog = () => w.done<{ connection: string; kind: string; authorization?: string }[]>("automation_connection_operations", { forQuestion: true }, ada);
+    const usable = await catalog();
+    const own = usable.find(op => op.kind === "personal")!, shared = usable.find(op => op.connection === team.id)!;
+    assert.ok(own.authorization && shared.authorization);
+    const personal = { kind: "connection", connector: salesCloud.id, connection: own.connection } as const;
+    const chosen = { ...personal, authorization: own.authorization };
+    const selected = [chosen, minutes];
+    const read = async (id: string) => (await ok<{ run: PersonalRun; events: RunEvent[] }>("copilot.run.read", { id, after: 0 }, ada));
+    const ended = (id: string) => until(() => read(id), view => ["done", "failed", "cancelled"].includes(view.run.state), "selected run ends");
+    const start = (sourceSelection: RunSourceSelection[], session?: string) =>
+      ok<PersonalRun>("copilot.run.start", { prompt: "Which records support my next steps?", sourceSelection, session }, ada);
+    const lookup = (name: string, args: object) => ({ toolCalls: [{ name, arguments: args }] });
+    const reply = "Acme renewal and the staffing forecast need review.";
+    await script([lookup("sales_cloud__list_opportunities", {}), lookup("sales_cloud__get_opportunity", { id: "op-1" }),
+      lookup("knowledge_search", { query: "staffing", type: minutes.type }), { text: reply }]);
+    const before = (await modelRequests()).length;
+    const started = await start(selected);
+    const { run, events } = await ended(started.id);
+    assert.deepEqual([run.state, run.answer, run.sourceSelection], ["done", reply, [personal, minutes]], JSON.stringify(run));
+    assert.ok(!JSON.stringify(run).includes(own.authorization));
+    assert.ok(run.sourceCitations?.some(hit => hit.kind === "connection" && hit.connection === personal.connection && hit.recordId === "op-1"));
+    assert.ok(run.sourceCitations?.some(hit => hit.kind === "workspace" && hit.passage.resource.id === summary && hit.passage.anchor.kind === "minutes"));
+    assert.ok(events.every(event => event.type !== "text.delta" && event.type !== "text.done" && (event.type !== "tool.ended" || event.summary === undefined)));
+    const requests = (await modelRequests()).slice(before);
+    assert.deepEqual(requests[0].tools?.toSorted(), ["sales_cloud__list_opportunities", "sales_cloud__get_opportunity", "knowledge_search"].toSorted());
+    assert.match(JSON.stringify(requests.at(-1)?.messages.filter(message => message.role === "tool")), /Acme renewal/);
+    assert.match(JSON.stringify(requests.at(-1)?.messages.filter(message => message.role === "tool")), /staffing forecast/i);
+    assert.ok((await toolCalls()).every(call => call.user === "ada" && ["list_opportunities", "get_opportunity"].includes(call.tool)));
+    const readsBeforeHistory = (await toolCalls()).length;
+    const [turn] = (await w.done<SessionView>("copilot_session_read", { id: run.session, deferSourceAnswers: true }, ada)).turns;
+    assert.deepEqual([turn.id, turn.sourceSelection, turn.answer, turn.sourceCitations, turn.steps], [run.id, [personal, minutes], "", undefined, []]);
+    assert.equal((await toolCalls()).length, readsBeforeHistory, "opening just the history never contacts the CRM");
+    assert.equal((await w.done<{ run: PersonalRun }>("copilot_run_read", { id: run.id }, ada)).run.answer, reply);
+    assert.equal((await w.tool("copilot_run_read", { id: run.id }, w.assistant.headers)).isError, true);
+    assert.equal((await w.capability("copilot.run.read", { id: run.id }, bob)).status, 404);
+
+    // The model tries both a different source type and the MCP command behind the wrapper. Neither may return records.
+    await script([lookup("knowledge_search", { query: "staffing", type: "drive.file" }),
+      lookup("automation_connection_read", { connector: salesCloud.id, connection: team.id, operation: "list_opportunities" }), { text: "Unsupported claim" }]);
+    const rejected = await w.done<PersonalRun>("copilot_run_start", { prompt: "Switch to the other account", sourceSelection: [minutes], session: run.session }, ada);
+    assert.deepEqual([(await ended(rejected.id)).run.state, (await read(rejected.id)).run.answer], ["failed", ""]);
+    assert.equal((await toolCalls()).some(call => call.user === "teambot"), false);
+
+    // Let a model request receive the selected record, then disconnect before it finishes writing. The organization
+    // has another live account for Ada on the same connector. It cannot stand in for the selected personal connection.
+    await script([lookup("sales_cloud__get_opportunity", { id: "op-1" }), { text: reply, delayMs: 1000 }]);
+    const prior = (await modelRequests()).length;
+    const active = await start([personal]);
+    await until(modelRequests, rows => rows.length >= prior + 2, "provider has the selected record");
+    assert.equal((await read(active.id)).run.answer, "");
+    await ok("automation.connector.disconnect", { connector: salesCloud.id }, ada);
+    assert.deepEqual([(await ended(active.id)).run.state, (await read(active.id)).run.answer], ["failed", ""]);
+    const revoked = await read(run.id);
+    assert.deepEqual([revoked.run.answer, revoked.run.sourceCitations], ["", []]);
+    assert.doesNotMatch(JSON.stringify(revoked.events), /Acme renewal|Globex pilot|staffing forecast/i);
+    const session = await ok<SessionView>("copilot.session.read", { id: run.session }, ada);
+    assert.equal(session.turns.find(turn => turn.id === run.id)?.answer, "");
+    assert.equal((await toolCalls()).some(call => call.user === "teambot"), false);
+    await script([{ text: "A new conversation turn." }]);
+    const next = await ok<PersonalRun>("copilot.run.start", { session: run.session, prompt: "What did we discuss?" }, ada);
+    await ended(next.id);
+    const ordinary = (await modelRequests()).at(-1)!;
+    assert.doesNotMatch(JSON.stringify(ordinary.messages), /Acme renewal|staffing forecast|Unsupported claim/i);
+
+    // Organization integrations keep a logical ID for published flows. Replacing the remote account must still
+    // invalidate a question (here both accounts return the exact same empty list).
+    const organization = { kind: "connection", connector: salesCloud.id, connection: team.id, authorization: shared.authorization } as const;
+    const noSales = [lookup("sales_cloud__list_opportunities", {}), { text: "The account has no opportunities." }];
+    await script(noSales);
+    const teamRun = await start([organization]);
+    assert.equal((await ended(teamRun.id)).run.answer, "The account has no opportunities.");
+    const callsBeforeRelink = (await toolCalls()).length;
+    await w.signIn(hedy, salesCloud.id, "secondteam", "page", team.id);
+    assert.notEqual((await catalog()).find(op => op.connection === team.id)?.authorization, organization.authorization);
+    assert.equal((await read(teamRun.id)).run.answer, "");
+    assert.equal((await w.capability("copilot.run.start", { prompt: "Read the old account", sourceSelection: [organization] }, ada)).status, 403);
+    assert.equal((await toolCalls()).length, callsBeforeRelink, "no old question may contact the replacement account");
+    await w.signIn(ada, salesCloud.id, "ada", "page");
+    const again = (await catalog()).find(op => op.kind === "personal")!;
+    const previous = { ...personal, connection: again.connection, authorization: again.authorization };
+    await w.signIn(ada, salesCloud.id, "bob", "page");
+    const switched = (await catalog()).find(op => op.kind === "personal")!;
+    assert.equal(switched.connection, previous.connection);
+    assert.notEqual(switched.authorization, previous.authorization);
+    assert.equal((await w.capability("copilot.run.start", { prompt: "Read the selected account", sourceSelection: [previous] }, ada)).status, 403);
+    assert.equal((await toolCalls()).some(call => call.user === "bob"), false);
+    await turnOnWithDefaults((name, input) => w.capability(name, input, hedy), ["copilot.dictation"]);
+    const privateChat = await ok<{ session: string }>("copilot.agent.conversation.get", {}, ada);
+    const note = { id: "selected-voice-01", session: privateChat.session, audio: wav(1).toString("base64"), mediaType: "audio/wav",
+      sourceSelection: [{ ...previous, authorization: switched.authorization }] };
+    await script([lookup("sales_cloud__get_opportunity", { id: "op-3" }), { text: "Initech expansion." }]);
+    const spoken = await ok<PersonalRun>("copilot.agent.voice.send", note, ada);
+    assert.deepEqual([(await ended(spoken.id)).run.answer, spoken.input], ["Initech expansion.", "voice"]);
+    assert.equal((await w.done<PersonalRun>("copilot_agent_voice_send", note, ada)).id, spoken.id);
+    assert.equal((await w.capability("copilot.agent.voice.send", { ...note, sourceSelection: [previous] }, ada)).status, 409);
   });
 }

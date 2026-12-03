@@ -68,7 +68,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "maxTurns">): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns">): StreamFn {
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
@@ -156,7 +156,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           messages = [{ role: "system", content: system }];
           messages.push({ role: "user", content: original });
         }
-        const request = { use: task.use, messages, ...(source && { authorize: () => source.authorize(checkedReads) }),
+        const request = { use: task.use, messages, ...(source && { authorize: () => source.authorize(checkedReads) }), ...(task.authorizeSources && { authorize: task.authorizeSources }),
           priority: "interactive" as const, ...(options?.signal ? { signal: options.signal } : {}) };
         const budget = task.maxTurns - modelCalls;
         if (conversationSummary && budget < 1) throw new Error("The model call limit was reached before the conversation could be summarized.");
@@ -365,6 +365,11 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };
         if (last?.stopReason === "error") return { answer: answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
+        if (task.authorizeSources) {
+          // Text written while choosing tools may predate every read. Only the final answer can cite their results.
+          const final = last?.stopReason === "stop" && textOf(last.content).trim();
+          return final ? { state: "done" as const, answer: final } : { state: "failed" as const, answer: "" };
+        }
         if (task.sourceRead && limited && !texts.length) return { answer: "", state: "failed" as const, error: "The assistant could not finish using the selected content." };
         return { answer: answer(), state: "done" as const, ...(limited ? { error: `It stopped after ${task.maxTurns} model calls. Ask it to go on.` } : {}) };
       }, (error: unknown) => ({ answer: answer(), state: aborted ? "cancelled" as const : "failed" as const, error: error instanceof Error ? error.message : String(error) }));

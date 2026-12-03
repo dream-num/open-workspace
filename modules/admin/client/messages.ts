@@ -23,6 +23,7 @@ export default {
   "admin.ontology.example": "Example",
   "admin.ontology.choose": "Choose an example",
   "admin.ontology.empty": "No accessible examples match this search.",
+  "admin.ontology.openMessage": "Open cited message",
   "admin.ontology.openMinutes": "Open cited minutes",
   "admin.ontology.noRelations": "No accessible relations match this example.",
   "admin.mappings.title": "Organization ontology mappings",

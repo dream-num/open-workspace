@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
 import type { ChatProvider } from "./provider.ts";
-import type { ChatRepository, StoredMember, StoredMessage } from "./repository.ts";
+import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
 /*
@@ -18,8 +18,10 @@ import type { Chat } from "./service.ts";
 const ref = (workspace: string, type: string, id: string): ResourceRef => ({ workspace, type, id });
 const own = (resource: ResourceRef, type: string) => resource.type === type && resource.source === undefined;
 /** The text in effect is the last edit's, or the message's own; a move to another conversation never happens. */
-const revisionOf = (message: StoredMessage) => createHash("sha256")
-  .update(JSON.stringify([message.conversation, message.eventId, message.editEvent ?? null])).digest("hex");
+const topicsAllowed = (space: StoredConversation, message: StoredMessage) => space.kind === "space" && !space.encrypted &&
+  !space.allowsGuests && space.settings.knowledgeTopics === true && !message.app;
+const revisionOf = (message: StoredMessage, space: StoredConversation) => createHash("sha256")
+  .update(JSON.stringify([message.conversation, message.eventId, message.editEvent ?? null, ...(topicsAllowed(space, message) ? ["topics"] : [])])).digest("hex");
 const indexable = (message: StoredMessage | undefined): message is StoredMessage => Boolean(message && !message.removedAt && !message.notice);
 
 export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repository: ChatRepository, provider: ChatProvider): IndexedSource {
@@ -31,7 +33,7 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
       return conversation && !conversation.deletedAt ? [] : undefined;
     } },
     // A voice message's passage is its transcript, which arrives after the message (VOI-033).
-    events: ["chat.message.created", "chat.message.edited", "chat.message.transcribed", "chat.message.removed", "chat.conversation.deleted"],
+    events: ["chat.message.created", "chat.message.edited", "chat.message.transcribed", "chat.message.removed", "chat.conversation.deleted", "chat.conversation.changed"],
     async existing(workspace, after, limit) {
       // Notices and removed messages are listed too: the cursor is the organization's order, and `read` leaves them out.
       const found = await repository.messagesAfter(workspace, after ? Number(after) : 0, limit + 1);
@@ -39,8 +41,9 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
       return { resources: page.map(message => ref(workspace, MESSAGE, message.id)), ...(found.length > limit ? { nextCursor: String(page[page.length - 1].position) } : {}) };
     },
     async affected(event) {
-      const data = event.data as { conversation?: string; message?: string };
-      if (event.type !== "chat.conversation.deleted") return data.message ? [ref(event.workspace, MESSAGE, data.message)] : [];
+      const data = event.data as { conversation?: string; message?: string; fields?: string[] };
+      if (event.type === "chat.conversation.changed" && !data.fields?.includes("knowledgeTopics")) return [];
+      if (event.type !== "chat.conversation.deleted" && event.type !== "chat.conversation.changed") return data.message ? [ref(event.workspace, MESSAGE, data.message)] : [];
       if (!data.conversation) return [];
       const gone: ResourceRef[] = [];
       for (let position = 0;;) {
@@ -62,7 +65,8 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
       if (!content || (content.type !== "message" && content.type !== "edit" && content.type !== "transcript")) throw new Error("The message server did not give this message's text.");
       const text = content.message.text.trim();
       return {
-        resource, places: [ref(resource.workspace, CONVERSATION, conversation.id)], revision: revisionOf(message), updatedAt: message.editedAt ?? message.sentAt,
+        resource, places: [ref(resource.workspace, CONVERSATION, conversation.id)], revision: revisionOf(message, conversation), updatedAt: message.editedAt ?? message.sentAt,
+        ...(topicsAllowed(conversation, message) && { extraction: { subject: { type: "Message", resource }, points: new Map([["text", { kind: "Topic" as const }]]) } }),
         passages: text ? [{ key: "text", language: "und", text,
           anchor: { kind: "message", conversation: conversation.id, ...(message.thread ? { thread: message.thread } : {}) } }] : [],
       };
@@ -70,20 +74,20 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
     async readableRevisions(context, resources) {
       const reader = await chat.currentReader(context);
       if (!reader) return resources.map(() => undefined);
-      const memberships = new Map<string, StoredMember | undefined>();
+      const memberships = new Map<string, { member: StoredMember; conversation: StoredConversation } | undefined>();
       const revisions: (string | undefined)[] = [];
       for (const resource of resources) {
         const message = resource.workspace === context.workspace && own(resource, MESSAGE) ? await repository.message(context.workspace, resource.id) : undefined;
         if (!indexable(message)) { revisions.push(undefined); continue; }
         if (!memberships.has(message.conversation)) {
           // The rule Chat's own reads use: an active member, in a conversation that still exists and admits them.
-          memberships.set(message.conversation, await chat.within(reader, message.conversation).then(found => found.conversation.encrypted ? undefined : found.member, (error: unknown) => {
+          memberships.set(message.conversation, await chat.within(reader, message.conversation).then(found => found.conversation.encrypted ? undefined : found, (error: unknown) => {
             if (error instanceof WorkspaceError) return undefined;
             throw error;
           }));
         }
-        const member = memberships.get(message.conversation);
-        revisions.push(member && message.position >= member.firstPosition ? revisionOf(message) : undefined);
+        const current = memberships.get(message.conversation);
+        revisions.push(current && message.position >= current.member.firstPosition ? revisionOf(message, current.conversation) : undefined);
       }
       return revisions;
     },

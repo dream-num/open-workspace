@@ -855,7 +855,9 @@ export function createChat(deps: ChatDeps) {
       }
       if (input.settings) {
         must(may.changeSettings);
+        if (input.settings.knowledgeTopics && (conversation.allowsGuests || conversation.encrypted)) throw new WorkspaceError("forbidden", "Knowledge extraction requires an internal space.");
         next.settings = { ...conversation.settings, ...input.settings };
+        if (Boolean(next.settings.knowledgeTopics) !== Boolean(conversation.settings.knowledgeTopics)) fields.push("knowledgeTopics");
         fields.push("settings");
       }
       if (input.discoverable !== undefined) {

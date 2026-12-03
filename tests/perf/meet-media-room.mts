@@ -57,13 +57,13 @@ function microphoneWav() {
 
 test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: process.env.MEET_RECORDS ? 3 * 60_000 : 25 * 60_000 }, async t => {
   const people = Number(process.env.MEET_PEOPLE ?? "8");
-  assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
+  const records = process.env.MEET_RECORDS;
+  assert.ok(Number.isInteger(people) && (people >= 4 || (records && people === 2)) && people <= 500);
   const selection = process.env.MEET_MEDIA_PROFILE ?? "audio";
   assert.ok(["audio", "camera", "two-cameras"].includes(selection), "Select an audio, camera or two-camera capacity profile");
-  const records = process.env.MEET_RECORDS;
   if (records) {
     assert.ok(["configured", "absent"].includes(records), "Select configured or absent recording");
-    assert.ok(people === 4 && selection === "audio", "The recording qualification uses four people and one microphone");
+    assert.ok([2, 4, 8, 16].includes(people) && selection === "audio", "The recording qualification uses 2, 4, 8 or 16 people and one microphone");
   }
   const camera = selection !== "audio";
   const senders = selection === "two-cameras" ? 2 : 1;
@@ -105,7 +105,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const service = serveMedia({ service: media, secret });
   const mediaPort = await service.listen(0, "127.0.0.1");
   t.after(() => service.close());
-  const artifacts = records ? await (await import("./meet-room-recording.mts")).recordingProfile(t, directory, records) : undefined;
+  const artifacts = records ? await (await import("./meet-room-recording.mts")).recordingProfile(t, records, people) : undefined;
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,rtc,meet",
     WORKSPACE_RTC_MEETING_PARTICIPANTS: String(people), WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"), WORKSPACE_RTC_MEDIA_URL: `http://127.0.0.1:${mediaPort}`,
     ...artifacts?.settings }).finally(() => artifacts?.releaseDatabaseAfterServer());
@@ -197,7 +197,10 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const joinMs = Math.round(performance.now() - starting), describe = await media.handle("node.describe", {});
   assert.equal(describe.rooms, 1);
   assert.deepEqual(describe.capacity, { workers: workerCount, consumersPerWorker: 500 });
-  if (senders === 1) assert.equal(describe.consumers, directConsumers + (camera ? 2 : 1), "each source has one consumer per listener and one sender-side pipe");
+  if (senders === 1) {
+    const pipedSources = workerCount > 1 ? (camera ? 2 : 1) : 0;
+    assert.equal(describe.consumers, directConsumers + pipedSources, "count each listener and any sender-side pipes");
+  }
   else assert.ok(describe.consumers >= directConsumers, "listeners subscribe to a microphone and both cameras, and presenters subscribe to each other");
   const full = await request(people, "meet.session.join", { code: meeting.code });
   assert.equal(full.status, 409);
@@ -248,7 +251,19 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones,
       ...(video && { camera: video }), ...(secondCamera && { secondCamera }) };
   });
-  const recording = finishRecording && await finishRecording();
+  const recording = finishRecording && await finishRecording(async () => {
+    const before = new Map((await sample()).map(row => [row.person, row]));
+    const start = performance.now();
+    await pause(1000);
+    const listeners = (await sample()).map(row => {
+      const previous = before.get(row.person);
+      const packets = row.packets - previous.packets, bytes = row.bytes - previous.bytes;
+      assert.ok(row.connection === "connected" && row.twoTones && packets > 0 && bytes > 0, "every listener receives the two tones during recording and speech processing");
+      return { person: row.person, packets, bytes };
+    });
+    assert.equal(listeners.length, people - 1);
+    return { ms: Math.round(performance.now() - start), listeners };
+  });
   if (recording) {
     await expect.poll(async () => (await sample()).filter(receiver => receiver.connection === "connected" &&
       receiver.packets > after.find(row => row.person === receiver.person).packets).length,

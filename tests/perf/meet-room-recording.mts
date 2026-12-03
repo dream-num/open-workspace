@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { configureMinutes } from "../../apps/api/src/minutes.testing.ts";
@@ -8,25 +10,31 @@ import { startModelStub } from "../support/model-stub.mjs";
 
 // The same real room stays joined while the recorder captures RTP and the workspace processes its bytes.
 // The model is a controlled HTTP service. Its response verifies delivery and citations, not recognition quality.
-export async function recordingProfile(t, directory, mode) {
+export async function recordingProfile(t, mode, people) {
   const engine = process.env.MEET_DATABASE ?? "sqlite";
   assert.ok(engine === "sqlite" || engine === "postgres", "Select sqlite or postgres for the recording profile");
   const settings = { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,rtc,meet,recording,models,transcription,minutes",
     WORKSPACE_RECORDING_ALLOWED: "true", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "100" };
   let recorder, model;
+  let speechReceived = false;
+  const speechReply = Promise.withResolvers<void>();
   if (mode === "configured") {
     const { createRecorder } = await import("../../services/recorder/recorder.ts");
     const { serveRecorder } = await import("../../services/recorder/server.ts");
     const recorderSecret = randomBytes(32).toString("hex");
-    const first = 52000 + 2 * Math.floor(Math.random() * 1000);
-    recorder = createRecorder({ directory: join(directory, "recordings"), receiveIp: "127.0.0.1", ports: [first, first + 15],
+    // Chrome already has UDP sockets when capture starts. Use a range below the Linux ephemeral ports.
+    const first = 22000 + 2 * Math.floor(Math.random() * 1000);
+    const directory = await mkdtemp(join(tmpdir(), "meet-recorder-"));
+    recorder = createRecorder({ directory, receiveIp: "127.0.0.1", ports: [first, first + 15],
       segmentSeconds: 600, ffmpeg: process.env.WORKSPACE_FFMPEG || "ffmpeg", ffprobe: process.env.WORKSPACE_FFPROBE || "ffprobe", capacity: { sessions: 1, tracks: 4 } });
     const service = serveRecorder({ recorder, secret: recorderSecret });
     const port = await service.listen(0, "127.0.0.1");
-    t.after(() => service.close());
+    t.after(async () => {
+      try { await service.close(); } finally { await rm(directory, { recursive: true, force: true }); }
+    });
     Object.assign(settings, { WORKSPACE_RECORDING_URL: `http://127.0.0.1:${port}`, WORKSPACE_RECORDING_SECRET: recorderSecret });
-    model = await startModelStub();
-    t.after(() => model.close());
+    model = await startModelStub({ onTranscription: async () => { speechReceived = true; await speechReply.promise; } });
+    t.after(async () => { speechReply.resolve(); await model.close(); });
   }
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) Object.assign(settings, { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() });
@@ -46,15 +54,23 @@ export async function recordingProfile(t, directory, mode) {
       await app.database.accounts.addAdministrator("bench-0@example.com", Date.now());
       await app.database.accounts.claimAdministrator("bench-0@example.com", "bench-0");
       await configureMinutes((id, input) => request(0, id, input), model);
-      const recording = (await ok("recording.recording.start", { call })).recording.id;
-      const view = () => ok("recording.recording.get", { recording });
       const waits = { timeout: 60_000, intervals: [150, 300, 500] };
-      await expect.poll(async () => (await view()).tracks.some(track => track.source === "microphone" && track.state === "receiving"), waits).toBe(true);
-      for (let i = 1; i < 4; i++) assert.equal((await capability(i, "recording.call.get", { call })).recording.id, recording);
-      return async () => {
+      const view = recording => ok("recording.recording.get", { recording });
+      async function start() {
+        const id = (await ok("recording.recording.start", { call })).recording.id;
+        await expect.poll(async () => {
+          const mic = (await view(id)).tracks.find(track => track.source === "microphone");
+          if (mic?.state === "failed") throw new Error(mic.reason);
+          return mic?.state;
+        }, waits).toBe("receiving");
+        return id;
+      }
+      const recording = await start();
+      for (let i = 1; i < people; i++) assert.equal((await capability(i, "recording.call.get", { call })).recording.id, recording);
+      return async measureWhileProcessing => {
         await ok("recording.recording.stop", { call });
-        await expect.poll(async () => (await view()).drive?.file, waits).toBe(recording);
-        const filed = await view();
+        await expect.poll(async () => (await view(recording)).drive?.file, waits).toBe(recording);
+        const filed = await view(recording);
         assert.equal(filed.state, "ready");
         assert.equal(filed.callId, call);
         assert.deepEqual(filed.origin, { type: "meet.meeting", id: meeting });
@@ -70,7 +86,16 @@ export async function recordingProfile(t, directory, mode) {
         const bytes = Buffer.from(await response.arrayBuffer());
         assert.equal(bytes.toString("ascii", 0, 4), "OggS");
         assert.equal(createHash("sha256").update(bytes).digest("hex"), source.sha256);
+        const next = await start();
+        assert.notEqual(next, recording);
         const { transcript } = await ok("transcription.transcript.create", { recording });
+        let overlap;
+        try {
+          await expect.poll(() => speechReceived, waits).toBe(true);
+          assert.equal((await view(next)).state, "recording");
+          overlap = await measureWhileProcessing();
+          assert.equal((await view(next)).state, "recording");
+        } finally { speechReply.resolve(); }
         const speech = () => ok("transcription.transcript.get", { transcript });
         await expect.poll(async () => (await speech()).state, waits).toBe("ready");
         const spoken = await speech();
@@ -94,6 +119,13 @@ export async function recordingProfile(t, directory, mode) {
         assert.equal(uploads.length, 1);
         assert.ok(uploads[0].keyed && filed.objects.some(object => object.sha256 === uploads[0].digest));
         assert.equal(calls.filter(row => row.path === "/v1/chat/completions" && row.keyed).length, 1);
+        await ok("recording.recording.stop", { call });
+        await expect.poll(async () => (await view(next)).drive?.file, waits).toBe(next);
+        const second = await view(next);
+        assert.equal(second.state, "ready");
+        const joined = second.objects.find(object => object.name === second.tracks[0].object);
+        assert.ok(joined.durationMs >= overlap.ms, "the second microphone capture covers the measured overlap");
+        assert.deepEqual(await ok("recording.recording.delete", { recording: next }), { deleted: true });
         // The output and its derivatives become inaccessible after deletion, including a previously issued export URL.
         assert.deepEqual(await ok("recording.recording.delete", { recording }), { deleted: true });
         assert.equal((await download(source.url)).status, 404);
@@ -103,7 +135,7 @@ export async function recordingProfile(t, directory, mode) {
         const node = await recorder.handle("node.describe", {});
         assert.equal(node.sessions, 0);
         assert.equal(node.tracks, 0);
-        return { engine, recorder: node.engine.version, microphoneMs: source.durationMs, microphoneBytes: bytes.length,
+        return { engine, recorder: node.engine.version, microphoneMs: source.durationMs, microphoneBytes: bytes.length, overlap, nextMicrophoneMs: joined.durationMs,
           transcriptPassages: spoken.segments.length, citedItems: 1, verifiedSpeechUploads: uploads.length, liveRecorderSessionsAfterFiling: node.sessions,
           deletedExportStatus: 404, model: "controlled HTTP speech and chat" };
       };

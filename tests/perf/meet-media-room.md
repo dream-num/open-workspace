@@ -28,6 +28,21 @@ Listeners are assigned in turn to the available browsers. Each keeps its own aut
 
 The [eight-person rehearsal](https://github.com/dream-num/open-workspace/actions/runs/46215582980/job/141198814528) used one disposable Ubuntu VM with two separate receiver network namespaces, each without a default route. An authenticated SSH tunnel reached each dedicated Chrome on loopback. Four receivers on the first private interface and three on the second passed the actual UDP path, fresh RTP and two-tone assertions. All eight left, and the ninth was refused. This verified the distributed wiring on one physical host.
 
+## Recording and concurrent model requests
+
+Use a disposable workspace with desktop Chrome, Node 24, the optional media service and, for the configured case, the recorder's FFmpeg and ffprobe. `MEET_CHROME`, `WORKSPACE_FFMPEG` and `WORKSPACE_FFPROBE` can name local executables. Set `MEET_DATABASE` to `sqlite` or `postgres`; PostgreSQL uses the repository's isolated test database. Start one run at a time.
+
+```sh
+MEET_PEOPLE=4 MEET_RECORDS=configured MEET_DATABASE=sqlite MEET_REPORT=/tmp/meeting-records.json node --test tests/perf/meet-media-room.mts
+MEET_PEOPLE=4 MEET_RECORDS=absent MEET_DATABASE=postgres MEET_REPORT=/tmp/meeting-without-recorder.json node --test tests/perf/meet-media-room.mts
+```
+
+The configured profile accepts 2, 4, 8 or 16 people. Each person has their own account, endpoint and native transport. One microphone publishes an identifiable two-tone signal. The host records it, everyone sees the recording indicator and the extra join must be refused. After filing the original in Drive, the host starts a second recording of the same call and requests a transcript of the first. The controlled speech endpoint holds its reply after receiving the first recording's actual audio. Every listener must receive fresh RTP and decode both tones during a measured interval with the second microphone recording. The JSON report records the sampled duration, per-listener packet and byte counts, microphone duration and upload verification.
+
+Once released, the speech endpoint returns a fixed passage. A controlled chat response cites its real segment ID. The saved minutes must cite the transcript revision and exact passage interval. A different participant cannot read the host's private minutes. Deleting the recording invalidates its prior export URL and the derived transcript and minutes. The recorder must release its temporary sessions and tracks. In the absent-recorder case, the host sees which service is missing, starting recording returns 503 and all listeners continue to receive RTP.
+
+The [32-person native LAN reference](https://github.com/dream-num/open-workspace/actions/runs/46227157659) exercises network transport separately. The controlled endpoints exercise the speech and chat protocols. Real inference quality and throughput, target hardware and network behavior, active-speaker selection, bandwidth adaptation and a multi-node drain remain separate acceptance cases in [R9](https://github.com/dream-num/open-workspace/issues/49).
+
 ## Physical two-host recording of the capacity drill
 
 The [private preflight](https://github.com/dream-num/open-workspace/actions/runs/46226505102) verified an authenticated loopback-only browser control tunnel between the Mac and a second physical Windows host running WSL. Media traveled directly over the private LAN to the two native worker ports. The [first 32-person reference](https://github.com/dream-num/open-workspace/actions/runs/46226891905) delivered both tones and fresh RTP to 31/31 listeners but failed the route assertion. Two WSL selected pairs still reported an in-progress consent check when sampled. The 500-person stage did not run.

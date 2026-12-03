@@ -10,7 +10,8 @@ import type { SourcePassage } from "@open-workspace/core/knowledge";
 import type { CanonicalPassages } from "@open-workspace/server-core/knowledge";
 import { addPassage, officePassages, sourceLanguage } from "./knowledge.ts";
 import { commentLocations } from "./knowledge-comments.ts";
-import { indexCell, sheetCharts } from "./knowledge-sheet.ts";
+import { sheetBlockIndex, type Position } from "./knowledge-sheet-blocks.ts";
+import { indexCell } from "./knowledge-sheet.ts";
 import { officeEvents } from "./tools/events.ts";
 
 const db = { userID: "workspace", request: {}, customData: { trusted: true } };
@@ -34,9 +35,11 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
   dataOf: (type: UniverType, loaded: UnitLoadDataWithBlocks) => Promise<unknown>): CanonicalPassages & { threadRevision(workspace: string, file: string, thread: string): Promise<string | undefined> } {
   // Keep only the committed thread locations, keyed by native revision. A full search page can share the same files.
   const cached = new Map<string, { head: number; threads: Map<string, string> }>();
+  const sheets = sheetBlockIndex();
   async function load(unit: UnitRecord) {
     const at = await service.getUnitLoadDataWithBlocks({ unitID: unit.unitID, type: unit.type, revision: unit.headRevision }, db);
     if (at.targetRevision !== unit.headRevision) throw stale();
+    if (unit.type === UniverType.UNIVER_SHEET) sheets.loaded(String(unit.metadata.workspace), unit.unitID, at);
     return dataOf(unit.type, at);
   }
   async function state(workspace: string, id: string) {
@@ -80,6 +83,7 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
     async read(resource, expected) {
       const { kind, snapshot, threads, rows } = await current(resource, expected);
       const passages = officePassages(kind, snapshot, false);
+      if (kind === "sheet") sheets.projected(resource.workspace, resource.id, expected, passages);
       const add = addPassage(passages, sourceLanguage((snapshot as IWorkbookData).locale));
       for (const row of rows) {
         const subUnitId = threads?.get(row.threadID);
@@ -89,12 +93,12 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
     },
     async changes(resource, from, to) {
       const [start, beforeComments] = from.split(":"), [end, afterComments] = to.split(":");
-      if (!/^\d+$/.test(start) || !/^\d+$/.test(end) || beforeComments !== afterComments || +end <= +start || +end - +start > 100) return;
+      if (!/^\d+$/.test(start) || !/^\d+$/.test(end) || beforeComments || afterComments || +end <= +start || +end - +start > 100) return;
       const unit = await service.dbAdapter.getUnit(db, resource.id);
       if (!unit || unit.type !== UniverType.UNIVER_SHEET || unit.metadata.workspace !== resource.workspace || unit.metadata.file !== true || unit.headRevision !== +end) return;
       const records = await service.dbAdapter.getChangesets(db, resource.id, { from: +start, to: +end });
       if (!records || records.length !== +end - +start) return;
-      const cells = new Map<string, { sheetId: string; row: number; column: number }>();
+      const cells = new Map<string, Position>();
       for (let i = 0; i < records.length; i++) {
         if (records[i].revision !== +start + i + 1) return;
         for (const change of parseProtocolChangeset(records[i]).mutations) {
@@ -110,9 +114,12 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
           }
         }
       }
-      const { snapshot } = await current(resource, to), book = snapshot as IWorkbookData;
-      // A chart's series caption can come from another cell. Rebuild its projection with the sheet when one exists.
-      if (Object.values(sheetCharts(book)).some(charts => Array.isArray(charts) && charts.length)) return;
+      const latest = await service.getUnitLoadData({ unitID: resource.id, type: unit.type, revision: +end }, db);
+      if (latest.targetRevision !== +end || (await state(resource.workspace, resource.id))?.version !== to) return;
+      const selected = await sheets.select(resource.workspace, resource.id, from, latest, cells.values(),
+        block => service.dbAdapter.getSheetBlock(db, resource.id, block));
+      if (!selected) return;
+      const book = await dataOf(unit.type, selected) as IWorkbookData;
       const passages: SourcePassage[] = [], keys: string[] = [];
       const add = addPassage(passages, sourceLanguage(book.locale));
       for (const cell of cells.values()) {
@@ -121,6 +128,7 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
         const sheet = book.sheets?.[cell.sheetId];
         if (sheet && !sheet.hidden) indexCell(cell.sheetId, cell.row, cell.column, sheet.cellData?.[cell.row]?.[cell.column], add);
       }
+      sheets.projected(resource.workspace, resource.id, to, passages);
       return { keys, passages };
     },
   };

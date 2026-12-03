@@ -10,6 +10,13 @@ export function commandBridge(univer: Univer): CommandBridge {
   return {
     has: (id) => service.hasCommand(id),
     execute: (id, params) => service.executeCommand(id, params),
+    async openComment(unitId, subUnitId, commentId) {
+      const { ThreadCommentPanelService } = await import("@univerjs/thread-comment-ui");
+      const panel = injector.get(ThreadCommentPanelService);
+      panel.setPanelVisible(true);
+      panel.setActiveComment({ unitId, subUnitId, commentId });
+      return true;
+    },
     setContext: (key, value) => injector.get(IContextService).setContextValue(key, value),
   };
 }

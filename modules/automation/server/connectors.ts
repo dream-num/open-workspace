@@ -293,6 +293,11 @@ export function startConnectors(options: ConnectorsOptions) {
     return current;
   }
 
+  function grantOf(connector: Connector, link?: ConnectorLink) {
+    // A new sign-in gets a fresh secret reference. Refresh writes to the same reference. Only its digest leaves here.
+    return sha256(JSON.stringify([connector.workspace, connector.id, connector.address, connector.signIn.kind, link?.id || "", link?.secretRef ?? ""]));
+  }
+
   /** Which connection a call goes through, and with whom it is checked (AGF-027). */
   async function route(connector: Connector, context: ExecutionContext, given: string | undefined, flow?: string): Promise<ConnectorLink | undefined> {
     if (connector.kind === "agent") throw new WorkspaceError("invalid_input", "An agent connector has no MCP operations.");
@@ -418,6 +423,14 @@ export function startConnectors(options: ConnectorsOptions) {
       connector = await found(context.workspace, input.connector);
       if (!connector.enabled) throw new WorkspaceError("not_enabled", `The connector ${connector.name} is turned off.`, { hint: ADMIN_HINT });
       link = await route(connector, context, input.connection, "flow" in maker ? maker.flow : undefined);
+      const selected = context.privateSource;
+      function checkGrant(current: Connector, through?: ConnectorLink) {
+        if (selected && (kind !== "read" || !("assistant" in maker) || selected.connector !== current.id || selected.connection !== input.connection ||
+          !("authorization" in selected) || selected.authorization !== grantOf(current, through))) {
+          throw new WorkspaceError("forbidden", "This source account changed. Select it again for a new question.");
+        }
+      }
+      checkGrant(connector, link);
       const shown = await presented(connector, link, context);
       // The server is read before each call, so that what it says of the tool now is what was allowed (AGF-022).
       let listed: ListedTool[];
@@ -440,7 +453,18 @@ export function startConnectors(options: ConnectorsOptions) {
         throw new WorkspaceError("invalid_input", operation.reads ? `${operation.name} only reads: call it with automation.connection.read.` : `${operation.name} writes: call it with automation.connection.write, which asks first where the rules say so.`, { hintCapabilities: [operation.reads ? connectorCalls.read.id : connectorCalls.write.id] });
       }
       const args = input.arguments ?? {};
-      await sending(connector, context, kinds, args);
+      const selectedOperation = selected && fingerprint(operation);
+      async function recheckSelection() {
+        const current = await found(context.workspace, input.connector);
+        const allowed = current.operations.find(entry => entry.name === input.operation);
+        if (!current.enabled || allowed?.state !== "allowed" || !allowed.reads || fingerprint(allowed) !== selectedOperation) {
+          throw new WorkspaceError("forbidden", "This source operation changed. Select it again for a new question.");
+        }
+        checkGrant(current, await route(current, context, input.connection));
+        await sending(current, context, kinds, args);
+      }
+      if (selected) await recheckSelection();
+      else await sending(connector, context, kinds, args);
       let answer;
       try {
         answer = await mcp.call(connector.address, shown, operation.name, args);
@@ -448,6 +472,7 @@ export function startConnectors(options: ConnectorsOptions) {
         if (error instanceof SignInNeeded && link) throw new Lapsed(`${connector.name} did not take the sign-in: it ended or was taken back.`, link);
         throw error;
       }
+      if (selected) await recheckSelection();
       if (link) await used(link, maker);
       await record(context, capability, "done", { connector: connector.id, ...(link ? { link: link.id } : {}), operation: operation.name, maker, ending: answer.isError ? "tool_error" : "answered" });
       return {
@@ -806,7 +831,8 @@ export function startConnectors(options: ConnectorsOptions) {
     const connector = await found(context.workspace, link.connector);
     const verifier = await secrets.read(pending.verifierRef);
     await forget(pending.verifierRef);
-    if (!connector.enabled || link.state === "off" || link.kind === "personal" && !await offeredTo(connector, context.actor.id)) {
+    if (!connector.enabled || link.state === "off" || link.kind === "personal" && !await offeredTo(connector, context.actor.id) ||
+      link.kind === "organization" && !administers(context.role)) {
       throw new WorkspaceError("forbidden", "This connection is unavailable.", { detail });
     }
     if (pending.until < now() || !verifier) {
@@ -846,7 +872,8 @@ export function startConnectors(options: ConnectorsOptions) {
       const latest = await store.connectorLink(context.workspace, link.id);
       const service = await store.connector(context.workspace, connector.id);
       if (!service?.enabled || !latest?.pending || latest.state === "off" || latest.pending.stateHash !== pending.stateHash || service.address !== connector.address ||
-        !isDeepStrictEqual(service.signIn, connector.signIn) || service.clientSecretRef !== connector.clientSecretRef || !isDeepStrictEqual(service.audience, connector.audience)) {
+        !isDeepStrictEqual(service.signIn, connector.signIn) || service.clientSecretRef !== connector.clientSecretRef || !isDeepStrictEqual(service.audience, connector.audience) ||
+        latest.kind === "personal" && !await offeredTo(service, context.actor.id)) {
         throw new WorkspaceError("conflict", "The connection changed during sign-in.", { detail });
       }
       const { pending: _pending, account: _previousAccount, reason: _reason, serviceApproval: _approval, ...rest } = latest;
@@ -893,7 +920,7 @@ export function startConnectors(options: ConnectorsOptions) {
         for (const operation of connector.operations) {
           if (operation.state !== "allowed") continue;
           offered.push({
-            connector: connector.id, connectorName: connector.name, connection: link.id || connector.id, kind: link.kind, operation: operation.name,
+            connector: connector.id, connectorName: connector.name, connection: link.id || connector.id, authorization: grantOf(connector, link), kind: link.kind, operation: operation.name,
             ...(operation.title ? { title: operation.title } : {}), ...(operation.description ? { description: operation.description } : {}), input: operation.input, reads: operation.reads,
           });
         }

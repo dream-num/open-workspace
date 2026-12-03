@@ -7,6 +7,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Link, Plus } from "@open-workspace/client-core/ui/icons";
+import "./flows.css";
 import "./connectors.css";
 
 /*
@@ -46,6 +47,7 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
   useEffect(load, [load]);
   const act = async (work: () => Promise<unknown>) => {
     setProblem("");
+    setChecked({});
     try { await work(); manager?.onChanged(); } catch (error) { setProblem(errorText(error)); }
     load();
   };
@@ -62,7 +64,6 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
     await act(() => authorize(connector.id));
   };
   const check = (connector: string, connection: string) => act(async () => {
-    setChecked(previous => ({ ...previous, [connector]: "" }));
     const result = await callCapability<{ checkedAt: number; reads: number }>("automation.connector.check", { connector, connection });
     setChecked(previous => ({ ...previous, [connector]: t("flows.connectors.checked", { reads: result.reads, at: formatWhen(result.checkedAt, locale) }) }));
   });

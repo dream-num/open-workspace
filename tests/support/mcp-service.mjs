@@ -112,8 +112,11 @@ export function createMcpService() {
     try { body = raw ? JSON.parse(raw) : undefined; } catch { return json(response, 400, { error: "not JSON" }); }
     const user = userOf(request);
     const messages = Array.isArray(body) ? body : [body];
-    // Listing is open to anyone, as a catalog; calling a tool needs a person's token.
-    if (!user && messages.some((message) => message?.method === "tools/call")) {
+    if (user && user === state.holdCatalog && messages.some(message => message?.method === "tools/list")) {
+      await new Promise(resolve => { state.resumeCatalog = resolve; });
+    }
+    // Some services also protect the very first catalog read.
+    if (!user && messages.some((message) => message?.method === "tools/call" || state.privateCatalog && message?.method === "tools/list")) {
       return json(response, 401, { error: "invalid_token" }, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"` });
     }
     if (request.headers.authorization && !user) {
@@ -201,6 +204,19 @@ export function createMcpService() {
       for (const map of [state.access, state.refresh]) for (const [key, value] of map) if (key === given || value.user === user) map.delete(key);
       response.writeHead(200).end();
       return;
+    }
+    if (path === "/stub/private-catalog" && request.method === "POST") {
+      state.privateCatalog = Boolean(JSON.parse(await readText(request)).required);
+      return json(response, 200, { required: state.privateCatalog });
+    }
+    if (path === "/stub/catalog-gate") {
+      if (request.method === "POST") {
+        const { user } = JSON.parse(await readText(request));
+        state.holdCatalog = user;
+        state.resumeCatalog?.();
+        delete state.resumeCatalog;
+      }
+      return json(response, 200, { waiting: Boolean(state.resumeCatalog) });
     }
     if (path === "/stub/tool" && request.method === "POST") {
       const given = JSON.parse(await readText(request));

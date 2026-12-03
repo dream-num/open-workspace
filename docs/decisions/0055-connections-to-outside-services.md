@@ -34,6 +34,12 @@ On 2026-11-23 the owner set out the rule: the third party decides what an accoun
 - A flow shared as a copy does not carry a personal connection: whoever turns the copy on connects their own.
 - A tool that an outside server adds or changes is off until an administrator allows it, so a server cannot change what was approved.
 
+## Selected sources for a private question
+
+A person may explicitly select multiple accounts and qualified workspace source types for one private secretary turn. Copilot asks Automation to discover operations and execute the selected reads. The account grant is pinned when the person selects it or starts the run. The provider continues to decide which records that grant may read. Approved HTTP GET operations can be offered under the same boundary by the owner of an organization connection.
+
+The query goes to the remote provider on demand. Persisting a second CRM index under an organization account would couple the workspace to each provider's record ACLs, change feed and deletion semantics. Instead, source-scoped answers are private to the run and each disclosure verifies the evidence again. This trades extra read calls and sensitivity to provider availability for revocation on a subsequent read. Operation results supply the record IDs and optional navigation links.
+
 ## Open
 
 - Which sign-ins an MCP connector supports at first. Proposed: OAuth as the MCP specification describes it, and a key.

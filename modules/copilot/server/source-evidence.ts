@@ -11,6 +11,7 @@ type ExternalCitation = Extract<RunSourceCitation, { kind: "connection" }>;
 /** Private run state. Store the read needed to check the evidence again, never the external response body. */
 export interface SelectedReadProof {
   selection: ConnectionSelection;
+  authorization: string;
   operation: string;
   arguments: Record<string, unknown>;
   digest: string;
@@ -31,9 +32,9 @@ function resultDigest(data: unknown) {
 }
 
 /** Accept only the response produced by the read capability, never URLs or record IDs proposed by the model. */
-export function captureSourceRead(selection: ConnectionSelection, operation: string, args: Record<string, unknown>, output: unknown): SelectedReadProof | undefined {
+export function captureSourceRead(selection: ConnectionSelection, operation: string, args: Record<string, unknown>, output: unknown, authorization: string): SelectedReadProof | undefined {
   const answer = object(output);
-  if (!answer || answer.failed || answer.operation !== operation || typeof answer.connector !== "string" || !("data" in answer) || typeof answer.note !== "string") return;
+  if (!authorization || !answer || answer.failed || answer.operation !== operation || typeof answer.connector !== "string" || !("data" in answer) || typeof answer.note !== "string") return;
   const citations: ExternalCitation[] = [];
   if (Array.isArray(answer.records)) {
     for (const entry of answer.records.slice(0, CONTEXT_MAX_RESOURCES)) {
@@ -45,16 +46,17 @@ export function captureSourceRead(selection: ConnectionSelection, operation: str
     }
   }
   if (!citations.length) citations.push({ ...selection, operation, label: answer.connector + " · " + operation });
-  return { selection, operation, arguments: structuredClone(args), digest: resultDigest([answer.data, citations]), citations };
+  return { selection, authorization, operation, arguments: structuredClone(args), digest: resultDigest([answer.data, citations]), citations };
 }
 
 /** Re-enter the ordinary capability as the same caller. A refusal or different response invalidates the whole proof. */
 export async function verifySourceRead(proof: SelectedReadProof, registry: CapabilityRegistry, context: ExecutionContext): Promise<boolean> {
   try {
-    const { selection, operation } = proof;
+    const { selection, authorization, operation } = proof;
+    if (!authorization) return false;
     const response = await registry.execute("automation.connection.read", {
       connector: selection.connector, connection: selection.connection, operation, arguments: proof.arguments,
-    }, { ...context, privateSource: selection });
-    return captureSourceRead(selection, operation, proof.arguments, response)?.digest === proof.digest;
+    }, { ...context, privateSource: { connector: selection.connector, connection: selection.connection, authorization } });
+    return captureSourceRead(selection, operation, proof.arguments, response, authorization)?.digest === proof.digest;
   } catch { return false; }
 }

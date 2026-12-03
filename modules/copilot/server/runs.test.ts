@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { TaskView } from "@open-workspace/core/task";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
+import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ProfileInEffect, RunEvent } from "@open-workspace/copilot-contracts";
 import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
@@ -502,6 +503,81 @@ function catalogTool(id: string, module: string, kind: "query" | "command" = "qu
   return { id, module, kind, description: "Does something.", input: { type: "object" }, effect: kind === "query" ? "none" : "write", channels: ["mcp"], availability: { state: "ready" } };
 }
 
+test("selected passages are checked before each model disclosure, after restart and on both sides of reading aloud", async t => {
+  const catalog = createRegistry();
+  let readable = true, changeInQueue = false, requests = 0;
+  let passageReads = 0, reading = 0, concurrentReads = 0;
+  const passage: KnowledgePassage = { id: "p1", revision: "r1", resource: { workspace: ada.workspace, id: "m1", type: "minutes.summary" },
+    anchor: { kind: "source", href: "#/meet/one" }, text: "Private review at noon.", language: "en", updatedAt: 1 };
+  catalog.register([
+    { definition: knowledgeCapabilities.sources, run: () => ({ sources: [{ module: "minutes", type: passage.resource.type }] }) },
+    { definition: knowledgeCapabilities.search, run: () => ({ passages: readable ? [passage] : [] }) },
+    { definition: knowledgeCapabilities.get, async run() {
+      passageReads++;
+      concurrentReads = Math.max(concurrentReads, ++reading);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      reading--;
+      if (!readable) throw new WorkspaceError("not_found", "Hidden");
+      return passage;
+    } },
+  ]);
+  const repository = memoryCopilot();
+  const provider = piProvider({ async generate(input) {
+    const answer = input.messages.some(message => message.role === "tool");
+    if (answer && changeInQueue) readable = false;
+    await input.authorize?.();
+    requests++;
+    return answer ? { text: passage.text, finish: "stop", toolCalls: [], usage: {} }
+      : { text: "", finish: "tool-calls", toolCalls: [{ id: "selected-read", name: "knowledge_search", input: { query: "noon" } }], usage: {} };
+  } });
+  const options = { repository, registry: catalog, contexts, profiles, settings, provider };
+  const runs = createRuns(options);
+  t.after(() => runs.close());
+  const start = async (session?: string) => {
+    const run = await runs.start({ prompt: "When is the review?", session, sourceSelection: [{ kind: "workspace", type: passage.resource.type }] }, ada);
+    for await (const event of runs.follow(run.id, 0, ada, AbortSignal.timeout(2_000))) assert.notEqual(event.type, "text.delta");
+    return runs.read(run.id, ada);
+  };
+  changeInQueue = true;
+  assert.equal((await start()).state, "failed");
+  assert.equal(requests, 1, "the provider never received the withdrawn passage");
+  readable = true; changeInQueue = false;
+  const complete = await start();
+  assert.equal(complete.answer, passage.text);
+  const second = await start(complete.session), third = await start(complete.session);
+  const reopened = createRuns(options);
+  t.after(() => reopened.close());
+  passageReads = concurrentReads = 0;
+  const deferred = await reopened.session(complete.session, ada, true);
+  assert.deepEqual(deferred.turns.map(turn => turn.id), [complete.id, second.id, third.id]);
+  assert.ok(deferred.turns.every(turn => turn.sourceSelection && turn.answer === "" && !turn.sourceCitations && !turn.steps.length));
+  assert.equal(passageReads, 0);
+  const full = await reopened.session(complete.session, ada);
+  assert.deepEqual(full.turns.map(turn => turn.answer), Array(3).fill(passage.text));
+  assert.deepEqual([passageReads, concurrentReads], [3, 1], "default history opens each turn once, in order");
+  passage.text = "Revised, confidential figures";
+  assert.equal((await reopened.read(complete.id, ada)).answer, "", "the evidence's fields changed even if a source reused the revision");
+  passage.text = complete.answer;
+  const config = memoryConfig();
+  const configuration = createConfiguration({ definitions: [], repository: config, secrets: sealedSecrets(config, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
+  for (const when of ["queued", "during synthesis"]) {
+    readable = true;
+    let sent = false;
+    const voice = createReadAloud({ runs: reopened, configuration, models: { available: async () => ({ state: "ready" }), async speak(input) {
+      if (when === "queued") readable = false;
+      assert.ok(input.authorize);
+      await input.authorize();
+      sent = true;
+      readable = false;
+      return { bytes: Uint8Array.of(1), mediaType: "audio/mpeg", characters: 1, complete: true };
+    } } });
+    await assert.rejects(voice.speak(complete.id, ada), /no longer available/);
+    assert.equal(sent, when === "during synthesis");
+    const hidden = (await reopened.session(complete.session, ada)).turns[0];
+    assert.deepEqual([hidden.answer, hidden.sourceCitations], ["", []]);
+  }
+});
+
 async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], background = false, session?: string) {
   const offered: string[][] = [];
   const runs = createRuns({
@@ -534,6 +610,32 @@ test("past the most tools a request takes, a tool the person named by a word of 
   assert.ok(offered[0].includes("fixture.text.summarize"), "a word of its name was asked for");
   assert.ok(!offered[1].includes("fixture.text.summarize"), "nothing named it, and it is past the limit");
   assert.ok(offered[1].includes("other0.thing.list"), "one large app cannot consume every slot at equal priority");
+});
+
+test("a large selected catalog leaves room for the other account and the workspace reader", async t => {
+  const catalog = registry([catalogTool("automation.connection.operations", "automation"), catalogTool("automation.connection.read", "automation"), catalogTool(knowledgeCapabilities.search.id, "knowledge")]);
+  const make = (connection: string, operation: string) => ({ connector: "crm", connectorName: "The very long customer relationship service", connection,
+    kind: "personal", operation, reads: true, authorization: connection });
+  const operations = [...Array.from({ length: 140 }, (_, i) => make("account-a", "record" + i)), make("account-b", "record0")];
+  catalog.execute = async id => id === knowledgeCapabilities.sources.id ? { sources: [{ type: "minutes.summary" }] } : operations;
+  let tools: { name: string; connection?: string }[] = [];
+  const provider = scripted(async () => ({ state: "failed", answer: "" }));
+  const runs = createRuns({ repository: memoryCopilot(), contexts, profiles, settings, registry: catalog, provider: {
+    ...provider, start(task, offered, hooks) {
+      tools = offered.map(tool => ({ name: tool.name, connection: (tool.request?.({}) as { connection?: string } | undefined)?.connection }));
+      return provider.start(task, offered, hooks);
+    },
+  } });
+  t.after(() => runs.close());
+  const run = await runs.start({ prompt: "Look up tomorrow's meeting", sourceSelection: [
+    { kind: "connection", connector: "crm", connection: "account-a" }, { kind: "connection", connector: "crm", connection: "account-b" }, { kind: "workspace", type: "minutes.summary" },
+  ] }, ada);
+  for await (const _ of runs.follow(run.id, 0, ada, AbortSignal.timeout(2000))) { /* to its end */ }
+  assert.equal(tools.length, 128);
+  assert.equal(new Set(tools.map(tool => tool.name)).size, 128);
+  assert.ok(tools.some(tool => tool.name === "knowledge_search"));
+  assert.ok(tools.some(tool => tool.connection === "account-a"));
+  assert.ok(tools.some(tool => tool.connection === "account-b"));
 });
 
 test("a meeting request keeps the tools to create, fill and verify every requested Office file", async () => {

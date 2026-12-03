@@ -4,6 +4,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
+import { importImapProviders } from "@open-workspace/core/mail-import";
 import { mailApi } from "./api";
 import { MailImports } from "./MailImports";
 import { deliveryDetail } from "./delivery";
@@ -193,6 +194,7 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
   };
   return <>
     <div className="ad-value"><span>{t("mail.admin.redirectUri")}</span> <code className="ad-code">{connected.redirectUri}</code></div>
+    <p className="ad-hint">{t("mail.admin.importScopes", { google: importImapProviders.gmail.scope, microsoft: importImapProviders.microsoft.scope })}</p>
     <ul className="ad-source" aria-label={t("mail.admin.providers")}>
       {connected.providers.map((option) => <li key={option.provider}>
         <span className={`ad-status${option.available ? "" : " not_loaded"}`}>{t(option.available ? "mail.admin.offered" : "mail.admin.notOfferedYet")}</span>{" "}

@@ -100,6 +100,10 @@ Where the organization's residency policy limits where mail is kept, declare whe
 3. In Admin › Apps › Mail › People's mailboxes select **Retain a mailbox**, the old personal mailbox and the successor's own mailbox. Programs use `capability:mail.admin.mailbox.retain` with the former and successor member IDs, original address and successor's address (`via`). Open Web Mail's avatar menu as the successor. Reading and downloading use the successor's native folder grants. The retained mailbox's address, account ID and contents stay on its server.
 4. The administrator sees the action in the audit log. The operation records the original address, two members and provider account ID in the event. Repeat the same selection to verify it. An organization administrator can take away the local binding; the Stalwart operator must separately remove the native folder grants to take away direct access.
 
+### Authorizing an old-mail import
+
+In Admin › Apps › Mail, register the displayed redirect URI on the organization's existing Google or Microsoft mail application. Allow the source IMAP hostname and the provider's delegated mail scope. Google requires `https://mail.google.com/`; Microsoft requires `https://outlook.office.com/IMAP.AccessAsUser.All` and offline access. The person selects **Authorize this import** on their prepared import. They can give consent again on the same job after revocation. Never ask the person to paste a code, access token or refresh token into Chat.
+
 ### Credentials and existing connections
 
 | Where the credential is used | What the operator checks |

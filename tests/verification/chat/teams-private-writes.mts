@@ -38,8 +38,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const admin = await app.person("grace", "owner", "default", 300_000);
     await app.database.accounts.addAdministrator("grace@example.com", Date.now());
     await app.database.accounts.claimAdministrator("grace@example.com", "grace");
-    async function call(id: string, data: object) {
-      const answer = await app.capability(id, data, admin); assert.equal(answer.status, 200, id + " " + JSON.stringify(answer.body)); return answer.body;
+    const manager = await app.person("mira", "member", "default", 300_000);
+    async function call(id: string, data: object, as = admin) {
+      const answer = await app.capability(id, data, as); assert.equal(answer.status, 200, id + " " + JSON.stringify(answer.body)); return answer.body;
     }
     const id = (await call("identity.platform.installation.create", { platform: "teams", appName: "Company bot" })).installation.id;
     await call("identity.platform.installation.update", { id, credentials: { appId: rsc.app, appSecret: rsc.secret, tenantId: rsc.tenant }, privateChannelMessages: true, state: "on" });
@@ -77,7 +78,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await writes.getByRole("button", { name: "Check receipt" }).click();
       await expect(writes.getByText(/test post was verified/)).toBeVisible();
       assert.equal(remote.writes.length, 1);
-      const room = await call("chat.conversation.create", { kind: "space", name: "Joint design review", people: [] });
+      const room = await call("chat.conversation.create", { kind: "space", name: "Joint design review", people: [] }, manager);
+      await context.clearCookies();
+      await context.addCookies([{ name: "__Host-ow_session", value: manager.cookie.split("=")[1]!, url: origin, secure: true }]);
+      await page.goto("about:blank");
       await page.goto(origin + "/#/chat/c/" + room.id);
       await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
       await page.getByRole("button", { name: "Space settings" }).click();
@@ -94,7 +98,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         await page.screenshot({ path: join(captures, engine + "-teams-paired-rule.png") });
         t.diagnostic("Two-way rule dialog at 1450 × 940 CSS pixels " + JSON.stringify(await rules.boundingBox()));
       }
-      await call("chat.message.send", { conversation: room.id, text: "Share this release decision with Teams." });
+      await call("chat.message.send", { conversation: room.id, text: "Share this release decision with Teams." }, manager);
       for (let i = 0; i < 9; i++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
       assert.equal(remote.writes.filter(write => write.text?.startsWith("Share this release decision")).length, 1);
     } finally { await browser.close(); }

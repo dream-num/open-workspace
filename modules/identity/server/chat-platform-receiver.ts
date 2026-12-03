@@ -125,8 +125,8 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       if (event.kind === "challenge") return { status: 200, body: { challenge: event.challenge } };
       if (row.state === "pending") return { status: 200 };
       if (!deliveryId) return { status: 400 };
-      const proof = row.privateChannelMessages && row.botUserId && registered.conversations?.pairedText?.binding?.activity(delivery, row.botUserId);
-      if (proof) return { status: 200, row, writeProof: proof };
+      const proof = row.botUserId && registered.conversations?.pairedText?.binding?.activity(delivery, row.botUserId);
+      if (proof) return row.privateChannelMessages ? { status: 200, row, writeProof: proof } : { status: 200 };
       if (await store.delivery(row.id, deliveryId)) {
         await alongside?.(store);
         return { status: 200 };

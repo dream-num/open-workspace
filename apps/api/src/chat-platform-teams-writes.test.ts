@@ -27,7 +27,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": paired Te
     WORKSPACE_MODULES: "organization,authorization,admin,files,drive,automation,chat,teams,teamswrites",
     WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY, ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) },
   [...installed, observer], { outsideTransport: fixture.transport, taskClock: () => clock });
-  const owner = await server.person("route-owner", "owner", "default", 3_600_000), member = await server.person("room-writer", "member", "default", 3_600_000);
+  const owner = await server.person("route-owner", "owner", "default", 3_600_000);
+  const manager = await server.person("space-manager", "member", "default", 3_600_000), member = await server.person("room-writer", "member", "default", 3_600_000);
   const ok = async (id: string, args: object, who = owner) => {
     const result = await server.capability(id, args, who);
     assert.equal(result.status, 200, id + " " + JSON.stringify(result.body)); return result.body;
@@ -37,11 +38,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": paired Te
   await ok(installs.update.id, { id: installation.id, credentials: { appId: rsc.app, appSecret: rsc.secret, tenantId: rsc.tenant }, privateChannelMessages: true, state: "on" });
   const target = await ok(targets.create.id, { installation: installation.id, platform: "teams", connection: "app", link: rscLink });
   assert.equal(target.can.post, false); assert.equal(target.writeStatus.state, "off");
-  const room = await ok("chat.conversation.create", { kind: "space", name: "Roadmap review", people: ["room-writer"] });
+  const room = await ok("chat.conversation.create", { kind: "space", name: "Roadmap review", people: ["room-writer"] }, manager);
   const pair = { conversation: room.id, recipient: { kind: "target", id: target.id }, receivePrivateText: true };
-  const old = await ok("chat.forwardrule.create", { ...pair, operation: "original-read-rule" });
+  const old = await ok("chat.forwardrule.create", { ...pair, operation: "original-read-rule" }, manager);
   assert.equal(old.rule.direction, "incoming");
-  assert.equal((await server.capability(targets.pairedWrite.id, { id: target.id, action: "begin" }, member)).status, 403);
+  assert.equal((await server.capability(targets.pairedWrite.id, { id: target.id, action: "begin" }, manager)).status, 403);
   await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 });
   const begin = await server.mcp("tools/call", { name: toolName(targets.pairedWrite.id), arguments: { id: target.id, action: "begin" } }, owner);
   const command = JSON.parse(begin.body.result.content[0].text).challenge as string;
@@ -88,9 +89,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": paired Te
   assert.equal((await ok(targets.get.id, { id: target.id })).can.post, true);
   const send = (text: string, thread?: string) => ok("chat.message.send", { conversation: room.id, text, ...(thread && { thread }) }, member);
   await send("Keep the existing rule read-only"); await flush(); assert.equal(fixture.writes.length, 1);
-  await ok("chat.forwardrule.remove", { rule: old.rule.id, expectedVersion: old.version });
+  await ok("chat.forwardrule.remove", { rule: old.rule.id, expectedVersion: old.version }, manager);
   assert.equal((await server.capability("chat.forwardrule.create", { ...pair, sendPairedText: true, operation: "member-escalation" }, member)).status, 403);
-  const rule = await ok("chat.forwardrule.create", { ...pair, sendPairedText: true, operation: "manager-write-consent" });
+  const rule = await ok("chat.forwardrule.create", { ...pair, sendPairedText: true, operation: "manager-write-consent" }, manager);
   assert.equal(rule.rule.direction, "two-way"); assert.deepEqual(rule.rule.fields, ["text"]);
   fixture.modes.loseNext = true; fixture.modes.hideReceipts = true;
   const root = await send("Final design <at>everyone</at>"); await flush();
@@ -133,18 +134,24 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": paired Te
   await send("A delivery that stays unconfirmed"); await flush();
   for (let retry = 0; retry < 12; retry++) { clock += 2100; await flush(); }
   assert.equal(confirmedCount(), count + 2);
-  const list = () => ok("chat.forwardrule.list", { conversation: room.id, rule: rule.rule.id });
+  const list = () => ok("chat.forwardrule.list", { conversation: room.id, rule: rule.rule.id }, manager);
   const stopped = (await list()).rules[0];
   assert.equal(stopped.rule.state, "stopped"); assert.equal(stopped.rule.stopped.why, "other");
   fixture.modes.hideReceipts = false;
-  await ok("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: stopped.version });
+  await ok("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: stopped.version }, manager);
   await flush(); assert.equal(confirmedCount(), count + 2);
   await send("Forward new decisions after the manager resumes"); await flush();
   assert.equal(confirmedCount(), count + 3);
   const before = fixture.writes.length;
   // Off/on in the same millisecond and a backwards wall clock cannot reactivate the old grant.
   const read = (enabled: boolean) => ok(installs.update.id, { id: installation.id, privateChannelMessages: enabled });
-  await read(false); await read(true);
+  await read(false);
+  const stale = fixture.challenge(command, clock), activity = JSON.parse(stale.rawBody);
+  const ignored = await server.call("POST", "/workspace-api/chat-platforms/teams/" + rsc.app + "/events", stale.rawBody,
+    { "content-type": "application/json", ...stale.headers as Headers });
+  assert.equal(ignored.status, 200);
+  assert.equal(await server.database.chatPlatforms.delivery(installation.id, activity.conversation.id + "\n" + activity.id), undefined);
+  await read(true);
   assert.equal((await ok(targets.get.id, { id: target.id })).writeStatus.state, "off");
   const replacement = await ok(targets.pairedWrite.id, { id: target.id, action: "begin" });
   assert.notEqual(replacement.challenge, command);
@@ -158,6 +165,6 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": paired Te
   await send("The withdrawn channel must receive nothing"); clock += 60_000; await flush();
   assert.equal(fixture.writes.length, before);
   const withdrawn = (await list()).rules[0];
-  assert.equal((await server.capability("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: withdrawn.version }, owner)).status, 412);
+  assert.equal((await server.capability("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: withdrawn.version }, manager)).status, 412);
   assert.equal((await ok(targets.get.id, { id: target.id })).can.post, false);
 });

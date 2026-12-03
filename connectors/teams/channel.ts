@@ -1,5 +1,5 @@
 import type { ChatConversations } from "@open-workspace/core/chat-platform-targets";
-import { channelLink, collectionGet, continuation, graphBody, graphChannel, graphFailure, graphGet, guid, unsupported } from "./channel-graph.ts";
+import { channelLink, collectionGet, continuation, graphBody, graphChannel, graphFailure, guid, unsupported } from "./channel-graph.ts";
 import { teamsPrivateEvents } from "./channel-events.ts";
 import { id, record } from "./json.ts";
 
@@ -13,14 +13,16 @@ export const teamsChannels: ChatConversations = {
   accepts: conversation => Boolean(graphChannel(conversation)),
   describe(conversation) {
     const at = graphChannel(conversation);
-    return at ? graphGet(at.url) : unsupported;
+    return at ? collectionGet(at.url, { "$select": "id,displayName,tenantId,webUrl,membershipType,isArchived" }) : unsupported;
   },
   described(response, requested) {
     const failure = graphFailure(response);
     if (failure) return failure;
     const at = requested && graphChannel(requested), body = graphBody(response);
-    if (!at || body?.id !== at.channel || !id(body.displayName) || !guid(body.tenantId) || body.tenantId.toLowerCase() !== at.tenant ||
-        body.membershipType !== "private" || body.isArchived === true) return { failed: "not_in_conversation" };
+    const published = body && id(body.webUrl) ? channelLink(body.webUrl) : undefined;
+    if (!at || body?.id !== at.channel || !id(body.displayName) || body.membershipType !== "private" || body.isArchived === true ||
+        (body.tenantId !== undefined && (!guid(body.tenantId) || body.tenantId.toLowerCase() !== at.tenant)) ||
+        (published && published.conversation !== requested) || (!body.tenantId && !published)) return { failed: "not_in_conversation" };
     return { name: body.displayName, workspace: at.tenant, internalRoster: true, privateChannel: requested };
   },
   members: {

@@ -18,6 +18,7 @@ export default {
   "chat.rules.source": "Source conversation",
   "chat.rules.moreConversations": "Load more conversations",
   "chat.rules.saveRoutes": "Save allowed destinations",
+  "chat.rules.startReceiving": "Start receiving",
   "chat.rules.receiveOnly": "Bring new text from this private {platform} channel into this space",
   "chat.rules.incomingDirection": "{source} ← {target}",
   "chat.rules.sourceHeader": "Receiving from {targets}",

@@ -18,6 +18,7 @@ export default {
   "chat.rules.source": "来源会话",
   "chat.rules.moreConversations": "加载更多会话",
   "chat.rules.saveRoutes": "保存允许的目标",
+  "chat.rules.startReceiving": "开始接收",
   "chat.rules.receiveOnly": "将这个 {platform} 私有频道的新文本消息接收到此空间",
   "chat.rules.incomingDirection": "{source} ← {target}",
   "chat.rules.sourceHeader": "正在接收来自 {targets} 的消息",

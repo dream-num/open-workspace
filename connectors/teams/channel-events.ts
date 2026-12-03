@@ -26,7 +26,7 @@ function instant(value: unknown) {
 
 function snapshots(row: unknown, at: Channel, conversation: string, installation: string, parent?: string): SourceEvent[] {
   if (!record(row) || !messageId(row.id) || row.messageType !== "message" || (row.replyToId ?? undefined) !== parent ||
-      !record(row.channelIdentity) || row.channelIdentity.teamId !== at.team || row.channelIdentity.channelId !== at.channel) return [];
+      !record(row.channelIdentity) || !guid(row.channelIdentity.teamId) || row.channelIdentity.teamId.toLowerCase() !== at.team || row.channelIdentity.channelId !== at.channel) return [];
   const created = instant(row.createdDateTime);
   if (!created) return [];
   const outside = parent ? parent + "/" + row.id : row.id;
@@ -38,7 +38,7 @@ function snapshots(row: unknown, at: Channel, conversation: string, installation
   }
   if (!record(row.from) || row.from.application || !record(row.from.user) || !guid(row.from.user.id) ||
       (row.from.user.userIdentityType != null && row.from.user.userIdentityType !== "aadUser") ||
-      (row.from.user.tenantId != null && row.from.user.tenantId !== at.tenant) || !record(row.body) || typeof row.body.content !== "string") return [];
+      (row.from.user.tenantId != null && (!guid(row.from.user.tenantId) || row.from.user.tenantId.toLowerCase() !== at.tenant)) || !record(row.body) || typeof row.body.content !== "string") return [];
   const text = row.body.contentType === "html" ? textOfHtml(row.body.content) : row.body.contentType === "text" ? row.body.content : undefined;
   if (!text?.trim()) return [];
   const speaker = { platform: "teams", workspace: at.tenant, user: row.from.user.id.toLowerCase() };
@@ -69,7 +69,7 @@ function current(response: PlatformResponse, conversation: string, outside: stri
 
 export const teamsPrivateEvents: PrivateConversationEvents = {
   scopes: privateChannelScopes,
-  workspace: { setting: "tenantId", of: conversation => graphChannel(conversation)?.tenant },
+  workspace: { setting: "tenantId", of: conversation => graphChannel(conversation)?.tenant, includes: (tenant, workspace) => guid(tenant) && tenant.toLowerCase() === workspace },
   verifyAllMembers: true,
   list(conversation, _start, _end, cursor) {
     const at = graphChannel(conversation), pages = pending(cursor);

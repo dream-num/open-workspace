@@ -40,7 +40,7 @@ export function teamsManifest({ appName, installation, revision, requestUrl, pri
     icons: { color: "color.png", outline: "outline.png" },
     accentColor: "#1A73E8",
     bots: [{ botId: installation, scopes: ["personal", "team", "groupChat"], supportsFiles: false, isNotificationOnly: false }],
-    ...(privateChannelMessages ? { supportsChannelFeatures: "tier1", authorization: { permissions: {
+    ...(privateChannelMessages ? { supportsChannelFeatures: "tier1", webApplicationInfo: { id: installation }, authorization: { permissions: {
       resourceSpecific: privateChannelScopes.map(name => ({ name, type: "Application" })),
     } } } : {}),
     validDomains: [url.hostname],

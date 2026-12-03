@@ -183,7 +183,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
             {shown.refusal ? <p role="alert">{t(`chat.forward.refusal.${shown.refusal}`)}</p> : <p className="ch-forward-text" dir="auto">{shown.text}</p>}
             {shown.files.filter(file => !file.allCanOpen).map(file => <p key={file.id}>{file.name} · {t("chat.forward.restricted")}</p>)}</>}
         </section>}
-        <button type="button" className="text-button" disabled={busy || (incomingOnly ? !incoming : !shown || !!shown.refusal)} onClick={() => void enable()}>{t("chat.rules.enable")}</button></>}
+        <button type="button" className="text-button" disabled={busy || (incomingOnly ? !incoming : !shown || !!shown.refusal)} onClick={() => void enable()}>{t(incomingOnly ? "chat.rules.startReceiving" : "chat.rules.enable")}</button></>}
       {(problem || error) && <p role="alert" className="ch-error">{problem || error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.close")}</button></div>
     </Dialog>}

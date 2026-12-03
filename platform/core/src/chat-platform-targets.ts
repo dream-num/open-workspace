@@ -147,7 +147,7 @@ export interface PrivateConversationRevision {
 /** Pages of authoritative events read from an explicitly paired conversation. Event IDs stay inside the receiver. */
 export interface PrivateConversationEvents {
   /** Public installation field that identifies the provider tenant of an explicitly named channel. */
-  workspace?: { setting: string; of(conversation: string): string | undefined };
+  workspace?: { setting: string; of(conversation: string): string | undefined; includes(setting: string, workspace: string): boolean };
   /** Every roster page must establish company-only membership before reading a private post. */
   verifyAllMembers?: boolean;
   current?: PrivateConversationRevision;

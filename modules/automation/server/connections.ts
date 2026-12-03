@@ -169,6 +169,7 @@ export function startConnections(options: ConnectionsOptions) {
       && !notAllowed(["workspace"], connection.data.kinds).length && await usableBy(connection, context.actor.id)
       && (connection.data.private || !await settings.privateOnly(context.workspace));
   }
+  const questionAuthorization = (account: Connection) => sha256(JSON.stringify([account.id, account.address, account.proof, account.secretRef ?? account.signingRef, account.operations]));
   const questionRead = (op: ConnectionOperation) => op.secretaryRead && op.method === "GET" && !op.writes;
   const questions = {
     async list(context: ExecutionContext): Promise<UsableOperation[]> {
@@ -177,7 +178,7 @@ export function startConnections(options: ConnectionsOptions) {
         const reads = connection.operations.filter(questionRead);
         if (!reads.length || !await mayAnswer(connection, context)) continue;
         for (const operation of reads) listed.push({
-          connector: "api:" + connection.id, connectorName: connection.name, connection: connection.id, kind: "organization",
+          connector: "api:" + connection.id, connectorName: connection.name, connection: connection.id, kind: "organization", authorization: questionAuthorization(connection),
           operation: operation.name, ...(operation.description && { description: operation.description }), reads: true,
           input: { type: "object", description: "Query parameters for the configured GET operation.", additionalProperties: { type: ["string", "number", "boolean"] } },
         });
@@ -187,12 +188,17 @@ export function startConnections(options: ConnectionsOptions) {
     async read(context: ExecutionContext, id: string, name: string, args: Record<string, unknown>, beforeSend: (connection: Connection) => Promise<void>) {
       const connection = await repository.connection(context.workspace, id);
       const operation = connection?.operations.find(op => op.name === name && questionRead(op));
-      if (!connection || !operation || !await mayAnswer(connection, context)) throw new WorkspaceError("forbidden", "This API read is unavailable for your private secretary questions.");
+      if (!connection || !operation || context.privateSource?.authorization !== questionAuthorization(connection) || !await mayAnswer(connection, context)) throw new WorkspaceError("forbidden", "This API read is unavailable for your private secretary questions.");
       if (Object.values(args).some(value => !["string", "number", "boolean"].includes(typeof value))) throw new WorkspaceError("invalid_input", "GET query parameters must be strings, numbers or booleans.");
       await beforeSend(connection);
       const response = await outside.call(connection, operation, await opened(connection), { id: context.requestId, body: args });
       const error = refusalOf(connection, operation, response);
       if (error) throw error;
+      const current = await repository.connection(context.workspace, id);
+      if (!current || context.privateSource.authorization !== questionAuthorization(current) || !await mayAnswer(current, context)) {
+        throw new WorkspaceError("forbidden", "This API account changed while the request was in progress.");
+      }
+      if (response.truncated) throw new WorkspaceError("invalid_input", "The API response exceeded the connection limit. Narrow the query and try again.");
       return { name: connection.name, data: answerBody(response) };
     },
   };

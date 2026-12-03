@@ -129,6 +129,14 @@ export function createMcpService() {
   async function handle(request, response) {
     const url = new URL(request.url ?? "/", base);
     const path = url.pathname;
+    if (path === "/api/opportunities" && request.method === "GET") {
+      const user = userOf(request);
+      if (!user) return json(response, 401, { error: "sign in" });
+      const id = url.searchParams.get("id");
+      const results = OPPORTUNITIES.filter(row => row.owner === user && (!id || row.id === id))
+        .map(row => ({ ...row, url: "https://sales.example/opportunities/" + row.id }));
+      return json(response, 200, { results });
+    }
     if (path === "/mcp" && request.method === "GET") return json(response, 405, { error: "no stream" });
     if (path === "/mcp" && request.method === "DELETE") return json(response, 405, { error: "stateless" });
     if (path === "/mcp") return mcp(request, response);

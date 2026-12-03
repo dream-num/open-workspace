@@ -16,8 +16,10 @@ import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/ico
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
 import { SetupList } from "./setup-list";
 import OntologyMappings from "./ontology-mappings";
+import { searchBackendSettings } from "@open-workspace/core/knowledge";
 import Indexing from "./indexing";
 import Ontology from "./ontology";
+import SearchBackend from "./search-backend";
 import "./admin.css";
 
 /*
@@ -310,7 +312,9 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules, contributedPages]);
   const words = query.trim().toLowerCase();
   const minuteFallbacks = new Set(settings?.flatMap(setting => setting.repeatInterval ? [setting.repeatInterval.fallbackMinutes] : []));
-  const listed = (settings ?? []).filter((setting) => words
+  const searchSettings = Object.values(searchBackendSettings);
+  const searchVersion = settings?.filter(setting => searchSettings.includes(setting.key)).map(setting => setting.own?.version).join(",");
+  const listed = (settings ?? []).filter(setting => deployment || setting.key === searchBackendSettings.enabled || !searchSettings.includes(setting.key)).filter((setting) => words
     ? `${label(setting)} ${description(setting)} ${setting.key}`.toLowerCase().includes(words)
     : setting.module === module && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
@@ -372,7 +376,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
       {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <div key={principal.workspace.id}>
-        <Indexing workspace={principal.workspace.id}/><Ontology revision={ontologyRevision}/>
+        <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/><Ontology revision={ontologyRevision}/>
         <OntologyMappings workspace={principal.workspace.id} onPublished={setOntologyRevision}/>
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}

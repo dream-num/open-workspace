@@ -14,7 +14,7 @@ export type PassageAnchor =
   | { kind: "chart"; sheetId: string; chartId: string }
   | { kind: "comment"; subUnitId: string; threadId: string; commentId: string }
   | { kind: "baseRecord"; tableId: string; recordId: string }
-  | { kind: "boardElement"; elementId: string }
+  | { kind: "boardElement"; pageId?: string; elementId: string }
   | { kind: "page"; page: number }
   | { kind: "source"; href: string }
   | { kind: "slide"; slideId: string; elementId?: string }
@@ -108,7 +108,7 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "chart" }, sheetId: nonempty, chartId: nonempty }),
   object({ kind: { const: "comment" }, subUnitId: nonempty, threadId: nonempty, commentId: nonempty }),
   object({ kind: { const: "baseRecord" }, tableId: nonempty, recordId: nonempty }),
-  object({ kind: { const: "boardElement" }, elementId: nonempty }),
+  object({ kind: { const: "boardElement" }, pageId: nonempty, elementId: nonempty }, ["kind", "elementId"]),
   object({ kind: { const: "page" }, page: { type: "integer", minimum: 1 } }),
   object({ kind: { const: "source" }, href: { type: "string", pattern: "^#/[a-zA-Z0-9]" } }),
   object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),

@@ -58,13 +58,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": paired Te
   assert.equal((await verify()).status, 403); assert.equal(fixture.writes.length, 0);
   assert.equal((await callback()).status, 200);
   fixture.state.guest = true; assert.equal((await verify()).status, 403); fixture.state.guest = false;
-  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  fixture.hooks.original = async () => { started.resolve(); await release.promise; };
-  const whileAuthorized = verify();
-  await started.promise;
-  await server.database.organization.putMember("default", "route-owner", "member", "active", "test", clock);
-  release.resolve();
-  assert.equal((await whileAuthorized).status, 403);
+  fixture.hooks.original = async () => {
+    await server.database.organization.putMember("default", "route-owner", "member", "active", "test", clock);
+  };
+  assert.equal((await verify()).status, 403);
   assert.equal(fixture.writes.length, 0);
   delete fixture.hooks.original;
   await server.database.organization.putMember("default", "route-owner", "owner", "active", "test", clock);

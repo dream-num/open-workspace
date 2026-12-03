@@ -117,7 +117,7 @@ export function publicHttps(config: Config, keys: Sealer, issuer = issueDnsCerti
       const pem = await issuer(dir, selected, kind === "staging", stop.signal);
       stop.signal.throwIfAborted();
       if (kind === "staging") checkedCertificate(pem, selected.domain, now());
-      else await publish({ domain: selected.domain, port: selected.port, pem, previousOrigin: active?.previousOrigin ?? (config.url && new URL(config.url).origin) }, true);
+      else await publish({ domain: selected.domain, port: selected.port, pem, previousOrigin: active ? active.previousOrigin : config.url && new URL(config.url).origin }, true);
     } catch (error) {
       const reason = error instanceof Error ? error.message : "";
       result = ["unsupportedHost", "clientUnavailable", "challengeFailed", "listenerFailed"].includes(reason) ? reason : "invalidCertificate";

@@ -124,6 +124,9 @@ A person has Settings › Connections: the connectors offered to them; for each,
 **AGF-029 P1 What crosses the boundary**
 What is sent through a connection follows the policy on the kinds of data and on leaving the company or the region that AGF-013 names, for every user of the connection. What comes back is data and never an instruction, to a flow, to Copilot and to the agent alike (WSA-030); a tool's name and description from an outside server are shown to the administrator who allows it and are never taken as rules. Each call is audited with who it was for, what made it (the flow, the conversation or the agent's run), the connection, the operation and the outcome, never the data.
 
+**AGF-033 P1 Sources for one private question**
+In the private secretary a member can choose several outside accounts and workspace source types, connect or manage their accounts, and return from sign-in to the same unsent question. Selection binds read-only tools to those accounts and source types for that turn. Answers identify what supplied the evidence and open the source when it provides a location. Recheck current access to the evidence before disclosing a saved answer. Changes or deliveries use the ordinary decision rules in a separate request.
+
 ## 3. Every app
 
 The capabilities and events each app offers, by the requirements above. Names are examples; each module's design settles its list.
@@ -177,6 +180,8 @@ The capabilities and events each app offers, by the requirements above. Names ar
 | AGT-24 | Ada, a member of two organizations, connects an assistant | The consent page names her account and the organization and lets her choose; the assistant lists the first organization's tools and reaches nothing of the second; connecting for the second is a grant of its own, shown under its name; taking one back leaves the other |
 | AGT-25 | An administrator creates a service account "Invoices import" with read on one Team Drive and write on one folder; a program signs in with its credential over MCP; the credential is rotated, then revoked | The tools and files are those it was given and a write elsewhere is refused with the reason; changes show its name in the audit and the version history; the old credential works until the overlap ends, and after revoking the next call is refused |
 | AGT-26 | The service account names a file of another organization; a deployment administrator's app without the administration scope lists tools | The file is not found, as for anyone outside; no administrative tool is listed, and none reads across organizations |
+| AGT-27 | Ada asks her private secretary about a sales opportunity across two selected sources | Only the chosen accounts and workspace types are read. The answer identifies the opportunity and original meeting passage. Withdrawing a record, field or connection ends access to the saved answer. |
+| AGT-28 | Ada starts a private question, connects a permitted outside service by OAuth and returns | The original unsent question is restored for Ada. She can change the selected account or disconnect it. The administrator sets the connector and audience rules. |
 
 ## 5. Relation to the main requirements
 

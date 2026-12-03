@@ -36,6 +36,8 @@ export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the w
 export interface SharedFileAccess {
   files: ReadonlySet<string>;
   readable(id: string): Promise<boolean>;
+  /** An additional source explicitly shared by its owner, checked with the requesting member's live access. */
+  passages?: { type: string; place: ResourceRef; reader: ExecutionContext; readable(id: string): Promise<boolean> };
 }
 
 /** Knowledge requests fresh access before sending passages to a model and before returning its answer. */

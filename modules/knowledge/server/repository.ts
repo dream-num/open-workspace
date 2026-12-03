@@ -57,6 +57,9 @@ export interface SearchCheckpoint { version: number; key: string }
 export interface SearchExport { id: string; revision: string; words: string; module: string; type: string }
 
 export interface KnowledgeRepository {
+  /** Durable OCR polling receipt. Neither uploaded bytes nor extracted text is stored in it. */
+  claimOcr(workspace: string, id: string, version: string, owner: string, now: number): Promise<{ claimed: boolean; operation?: string }>;
+  recordOcr(workspace: string, id: string, version: string, owner: string, operation: string): Promise<boolean>;
   searchCheckpoint(workspace: string, target: string): Promise<SearchCheckpoint>;
   searchChanges(workspace: string, after: SearchCheckpoint, limit: number): Promise<SearchCheckpoint[]>;
   searchExport(workspace: string, key: string, after: string, limit: number): Promise<SearchExport[]>;

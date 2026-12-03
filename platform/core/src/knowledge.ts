@@ -134,6 +134,11 @@ const filters = {
 const answerEvidence = { type: "array", minItems: 1, maxItems: 20, items: object({ id: nonempty, revision: nonempty }) } as const;
 
 export const knowledgeCapabilities = {
+  sources: {
+    ...query, id: "knowledge.source.list", openWorld: false, acts: [{ act: "read", resource: "knowledge.source" }],
+    description: "List the installed source types enabled for search in the caller's workspace. Exposes no resources, content, counts or credentials.",
+    input: object({}), output: object({ sources: { type: "array", items: object({ module: nonempty, type: nonempty }) } }),
+  },
   search: {
     ...query, id: "knowledge.search", openWorld: true,
     acts: [

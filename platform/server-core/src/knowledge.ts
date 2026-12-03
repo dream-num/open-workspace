@@ -75,7 +75,7 @@ export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the w
 /** Drive supplies bytes only after rechecking the committed revision and its protection. */
 export interface UploadPassages {
   version(workspace: string): Promise<string>;
-  read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; size: number; version: string;
+  read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; size: number; version: string; revision: string;
     bytes(): Promise<Uint8Array>; current(): Promise<boolean> }): Promise<SourcePassage[]>;
 }
 export const UPLOAD_PASSAGES = token<UploadPassages>("knowledge.upload-passages", "text of eligible unprotected uploads", "on-use");

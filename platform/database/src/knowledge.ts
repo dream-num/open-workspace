@@ -69,6 +69,21 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       await tx.write(`INSERT INTO knowledge_search_checkpoints(workspace_id,target,version,resource_key) VALUES($1,$2,$3,$4)
         ON CONFLICT(workspace_id) DO UPDATE SET target=excluded.target,version=excluded.version,resource_key=excluded.resource_key`, [workspace, target, next.version, next.key]);
     }),
+    async claimOcr(workspace, id, version, owner, now) {
+      return sql.atomically(async tx => {
+        // The remote Read API retains a completed result for 24 hours. No document content lives in this receipt.
+        await tx.write("DELETE FROM knowledge_ocr_operations WHERE claimed_until < $1", [now - 23 * 60 * 60_000]);
+        await tx.write(`INSERT INTO knowledge_ocr_operations(workspace_id,resource_id,version,owner,claimed_until) VALUES($1,$2,$3,$4,$5)
+          ON CONFLICT(workspace_id,resource_id,version) DO UPDATE SET owner=excluded.owner,claimed_until=excluded.claimed_until
+          WHERE knowledge_ocr_operations.operation IS NULL AND knowledge_ocr_operations.claimed_until <= $6`, [workspace, id, version, owner, now + 60_000, now]);
+        const [row] = await tx.rows("SELECT owner,operation FROM knowledge_ocr_operations WHERE workspace_id=$1 AND resource_id=$2 AND version=$3", [workspace, id, version]);
+        return { claimed: row?.owner === owner, ...(typeof row?.operation === "string" ? { operation: row.operation } : {}) };
+      });
+    },
+    async recordOcr(workspace, id, version, owner, operation) {
+      return (await sql.rows(`UPDATE knowledge_ocr_operations SET operation=$5 WHERE workspace_id=$1 AND resource_id=$2 AND version=$3 AND owner=$4
+        RETURNING owner`, [workspace, id, version, owner, operation])).length === 1;
+    },
     async searchPassages(workspace, ids) {
       if (!ids.length) return [];
       const marks = ids.map((_, i) => "$" + (i + 2)).join(",");

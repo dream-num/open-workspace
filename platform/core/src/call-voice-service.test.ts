@@ -20,6 +20,7 @@ test("every method is listed once, every error has its status, and an entry's me
   for (const code of callVoiceErrors) assert.ok(callVoiceStatus[code] >= 400, code);
   assert.equal(callVoiceStatus.stale_fence, 409);
   for (const method of mediaEntryMethods) assert.equal((mediaRpcMethods as readonly string[]).includes(method), false, method);
+  assert.ok(callVoiceRpcMethods.includes("voice.clear"), "a hold or a stop clears the voice from any process, with no stream");
   assert.equal(callVoiceRoutes.stream("s/1", 7), "sessions/s%2F1/stream?fence=7");
 });
 
@@ -64,6 +65,12 @@ test("a frame that is too short, too long or not what it says is refused in word
   assert.ok("problem" in decodeVoiceFrame(Uint8Array.from([9, ...frame.subarray(1)])));
   assert.ok("problem" in decodeVoiceFrame(Uint8Array.from([...frame.subarray(0, 1), 9, ...frame.subarray(2)])));
   assert.throws(() => encodeVoiceFrame({ direction: "say", format: "opus", stream: 0, sequence: 0, timestamp: 0, voice: false, payload: new Uint8Array(CALL_VOICE_RPC.frameBytes + 1) }), RangeError);
+  const one = { direction: "heard" as const, format: "opus" as const, sequence: 0, timestamp: 0, voice: false, payload: new Uint8Array(3) };
+  assert.throws(() => encodeVoiceFrame({ ...one, stream: 65_536 }), RangeError, "track 65536 would be written as track 0, another speaker's");
+  assert.throws(() => encodeVoiceFrame({ ...one, stream: -1 }), RangeError);
+  assert.throws(() => encodeVoiceFrame({ ...one, stream: 1.5 }), RangeError);
+  assert.throws(() => encodeVoiceFrame({ ...one, stream: 1, sequence: 2 ** 32 }), RangeError);
+  assert.doesNotThrow(() => encodeVoiceFrame({ ...one, stream: 65_535, sequence: 2 ** 32 - 1, timestamp: 2 ** 32 - 1 }));
   assert.ok("problem" in decodeVoiceFrame(new Uint8Array(VOICE_FRAME_HEADER + CALL_VOICE_RPC.frameBytes + 2)));
 });
 

@@ -147,10 +147,17 @@ export interface CallVoiceRpc {
   "voice.open": { request: { operationId: string; sessionId: string }; response: { source: MediaExitTarget; rtpParameters: MediaRtpParameters; srtp?: MediaSrtpParameters } };
   /** Says where the entry listens. From then on what the stream is given to say is sent there. */
   "voice.start": { request: { sessionId: string; target: MediaExitTarget; srtp?: MediaSrtpParameters }; response: { ready: true } };
+  /**
+   * Drops what the voice is playing and has queued, at once, from any process of the workspace, the holder or not: a
+   * hold or a stop made on an API machine needs no stream and no worker. `hold: true` also makes the service play
+   * nothing the stream gives it until a `voice.clear` with `hold: false`, so a holder that missed the notice stays
+   * silent. Answers what was cut and how much of it had been played.
+   */
+  "voice.clear": { request: { sessionId: string; hold?: boolean }; response: { cleared: boolean; utterance?: number; playedMs: number; held: boolean } };
 }
 export type CallVoiceRpcMethod = keyof CallVoiceRpc;
 export const callVoiceRpcMethods = [
-  "node.describe", "session.open", "session.get", "session.close", "track.add", "track.start", "track.stop", "voice.open", "voice.start",
+  "node.describe", "session.open", "session.get", "session.close", "track.add", "track.start", "track.stop", "voice.open", "voice.start", "voice.clear",
 ] as const satisfies readonly CallVoiceRpcMethod[];
 
 /*
@@ -209,13 +216,16 @@ export interface VoiceFrame {
 
 export function encodeVoiceFrame(frame: VoiceFrame): Uint8Array {
   if (frame.payload.byteLength > CALL_VOICE_RPC.frameBytes) throw new RangeError("An audio frame holds at most " + CALL_VOICE_RPC.frameBytes + " bytes.");
+  // The header has 16 bits for the track's or utterance's number and 32 for the others: a larger one would be written as another's.
+  if (!Number.isInteger(frame.stream) || frame.stream < 0 || frame.stream > 0xffff) throw new RangeError("A frame's track or utterance number is a whole number from 0 to 65535.");
+  for (const count of [frame.sequence, frame.timestamp]) if (!Number.isInteger(count) || count < 0 || count > 0xffffffff) throw new RangeError("A frame's sequence and timestamp are whole numbers of 32 bits.");
   const bytes = new Uint8Array(VOICE_FRAME_HEADER + frame.payload.byteLength);
   const view = new DataView(bytes.buffer);
   view.setUint8(0, frame.direction === "heard" ? 1 : 2);
   view.setUint8(1, frame.format === "opus" ? 1 : 2);
   view.setUint16(2, frame.stream);
-  view.setUint32(4, frame.sequence >>> 0);
-  view.setUint32(8, frame.timestamp >>> 0);
+  view.setUint32(4, frame.sequence);
+  view.setUint32(8, frame.timestamp);
   view.setUint8(12, frame.level === undefined ? 255 : Math.min(127, Math.max(0, Math.round(frame.level))));
   view.setUint8(13, frame.voice ? 1 : 0);
   bytes.set(frame.payload, VOICE_FRAME_HEADER);

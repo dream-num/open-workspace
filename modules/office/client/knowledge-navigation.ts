@@ -1,4 +1,5 @@
 import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { documentRoute } from "@open-workspace/core/navigation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translate, type Locale } from "@open-workspace/client-core/i18n";
@@ -18,7 +19,7 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     try {
       const passage = await callCapability<KnowledgePassage>(knowledgeCapabilities.get.id, { id });
       if (request !== ticket) return;
-      if (passage.id === id && passage.revision === revision && passage.resource.type === "drive.file" && passage.resource.id === file) {
+      if (passage.id === id && passage.revision === revision && passage.resource.type === FILE_RESOURCE_TYPE && passage.resource.id === file) {
         const { anchor } = passage;
         const opened = anchor.kind === "comment"
           ? await session.commands.openComment?.(file, anchor.subUnitId, anchor.commentId) : await session.focusPassage?.(passage);

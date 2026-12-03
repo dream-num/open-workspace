@@ -318,18 +318,21 @@ export const knowledgeGraphCapabilities = {
   },
 } satisfies Record<string, CapabilityDefinition>;
 
+export const expertiseSetting = "knowledge.expertise";
+export const confirmedSpeechType = "minutes.SpokenPassage";
+export const speakerRelation = "minutes.speakerOf";
 export interface KnowledgeContribution {
-  relation: string; role: "authorOf" | "owns" | "assignedTo" | "memberOf"; person: { id: string; name: string }; subject: string; source: KnowledgeSource; hidden?: boolean;
+  relation: string; role: "authorOf" | "owns" | "assignedTo" | "memberOf" | typeof speakerRelation; person: { id: string; name: string }; subject: string; source: KnowledgeSource; hidden?: boolean;
 }
 export interface KnowledgeContributions { enabled: boolean; entries: KnowledgeContribution[]; nextCursor?: string }
 const contribution = object({
-  relation: nonempty, role: { enum: ["authorOf", "owns", "assignedTo", "memberOf"] }, person: object({ id: nonempty, name: nonempty }), subject: nonempty,
+  relation: nonempty, role: { enum: ["authorOf", "owns", "assignedTo", "memberOf", speakerRelation] }, person: object({ id: nonempty, name: nonempty }), subject: nonempty,
   source: sourceSchema, hidden: { type: "boolean" },
 }, ["relation", "role", "person", "subject", "source"]);
 const contributions = object({ enabled: { type: "boolean" }, entries: { type: "array", items: contribution }, nextCursor: nonempty }, ["enabled", "entries"]);
 export const knowledgeExpertiseCapabilities = {
   search: { ...query, id: "knowledge.expertise.search", openWorld: true, acts: [{ act: "search", resource: "knowledge.source", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
-    description: "Find colleagues through currently readable evidence of what they wrote, owned, worked on or were assigned. Returns the original source and excludes contributions withdrawn by their owner.",
+    description: "Find colleagues through currently readable evidence of what they wrote, owned, worked on, were assigned or were confirmed saying in a cited meeting passage. Returns the original source and excludes contributions withdrawn by their owner.",
     input: object({ query: { ...nonempty, maxLength: 2000 } }), output: contributions },
   mine: { ...query, id: "knowledge.expertise.mine", openWorld: false, acts: [{ act: "read", resource: "knowledge.profile" }],
     description: "Review your own currently readable evidence for knowledge expertise suggestions, including entries you have hidden.",

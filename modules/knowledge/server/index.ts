@@ -60,7 +60,7 @@ export const knowledge: ServerModule = {
         description: "Optional user for HTTP Basic authentication. Leave empty to use a bearer credential or the connection's network identity." },
       { key: backendKeys.password, version: 1, type: "secret", retainResetVersion: true, scopes: ["organization"], effect: "live", label: "OpenSearch credential",
         description: "An optional secret set by the deployment administrator for this cluster. Clear it before changing the URL." },
-      { key: "knowledge.expertise", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
+      { key: "knowledge.expertise", version: 1, type: "boolean", retainResetVersion: true, default: false, scopes: ["organization"], effect: "live",
         label: "Find colleagues by their contributions", description: "Suggest colleagues using cited sources the person asking may read. Employees can hide or restore their own contributions." },
       { key: "knowledge.extractChatTopics", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
         label: "Extract topics from shared Chat spaces", description: "Index cited projects, customers and topics from messages in internal spaces where their manager enables extraction." },
@@ -106,7 +106,9 @@ export const knowledge: ServerModule = {
     }
     const extractionTypes = async (workspace: string) => new Set((await Promise.all(extractionSources.map(async source =>
       await extractionEnabled(workspace, source.type) ? source.type : undefined))).filter(type => type !== undefined));
-    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionTypes });
+    const expertiseEnabled = async (workspace: string) => await host.isOn(workspace, { fresh: true }) &&
+      await services.get(CONFIGURATION).value<boolean>("knowledge.expertise", { organization: workspace }) === true;
+    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionTypes, expertise: expertiseEnabled });
     const memberships = services.find(MEMBERSHIPS);
     async function ownProfile(context: ExecutionContext) {
       if (context.actor.kind !== "person" || !memberships) return false;
@@ -117,8 +119,7 @@ export const knowledge: ServerModule = {
     services.find(AUTHORIZATION)?.register({ type: knowledgeProfile, async resolve(workspace, ids, context) {
       return workspace === context.workspace && ids.includes(context.actor.id) && await ownProfile(context) ? new Map([[context.actor.id, { owner: context.actor.id, parents: [] }]]) : new Map();
     } });
-    const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), async workspace =>
-      await host.isOn(workspace, { fresh: true }) && await services.get(CONFIGURATION).value<boolean>("knowledge.expertise", { organization: workspace }) === true, ownProfile);
+    const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES));
     const answers = knowledgeAnswers(index, services.find(MODELS));
     services.provide(SHARED_FILE_ANSWERS, { async answer(question, service, shared, signal, persona) {
@@ -214,6 +215,8 @@ export const knowledge: ServerModule = {
     });
     services.get(CONFIGURATION).onChange("knowledge", async (scope, at, changes, reader, context) => {
       if (scope !== "organization" || !at.organization) return;
+      const expertise = changes.find(change => change.key === "knowledge.expertise");
+      if (expertise && types.has("minutes.summary")) await backfill(at.organization, "minutes.summary", "expertise:" + expertise.state.version);
       const endpointChanges = changes.filter(change => Object.values(backendKeys).includes(change.key));
       if (endpointChanges.length) {
         const operator = context?.actor.kind === "person" && !context.actor.agent && !context.delegation && context.scopes.includes("admin");

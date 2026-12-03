@@ -392,6 +392,7 @@ export default {
   "copilot.rule.agentAppKnowledge": "知识",
   "copilot.rule.agentAppMedia": "图片和视频",
   "copilot.knowledge.contributions": "我的知识贡献",
+  "copilot.knowledge.confirmedSpeaker": "已确认发言人的会议原话",
   "copilot.knowledge.explanation": "同事可通过他们有权查看的资料找到你。你可以选择哪些贡献用于推荐。",
   "copilot.knowledge.noContributions": "目前没有可查看的贡献。",
   "copilot.knowledge.include": "用于推荐",

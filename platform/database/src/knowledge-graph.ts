@@ -33,7 +33,7 @@ export async function addFacts(tx: IndexSql, resource: ResourceRef, facts: reado
     await tx.write(`INSERT INTO knowledge_relations(workspace_id,id,type,from_id,to_id) VALUES($1,$2,$3,$4,$5)
       ON CONFLICT(workspace_id,id) DO NOTHING`, [resource.workspace, fact.id, fact.type, fact.from.id, fact.to.id]);
     await tx.write(`INSERT INTO knowledge_provenance(workspace_id,relation_id,resource_key,module,origin,evidence) VALUES($1,$2,$3,$4,$5,$6)
-      ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [resource.workspace, fact.id, source, fact.module, fact.origin, fact.origin === "model" ? JSON.stringify(fact.evidence) : null]);
+      ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [resource.workspace, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null]);
   }
 }
 
@@ -42,13 +42,14 @@ const UNNAMED = `NOT EXISTS (SELECT 1 FROM knowledge_relations r WHERE r.workspa
   AND (r.from_id=knowledge_entities.id OR r.to_id=knowledge_entities.id))`;
 
 /** Removes every fact one resource is the source of, then the relations nothing states and the entities nothing names. */
-export async function dropFactsOf(tx: IndexSql, resource: ResourceRef, modelOnly = false) {
+export async function dropFactsOf(tx: IndexSql, resource: ResourceRef, kind?: "model" | "citedModule") {
+  const filter = (alias: string) => kind === "model" ? ` AND ${alias}origin='model'` : kind === "citedModule" ? ` AND ${alias}origin='module' AND ${alias}evidence IS NOT NULL` : "";
   const coordinates = [resource.workspace, keyOf(resource)];
   const stated = await tx.rows(`SELECT DISTINCT r.id,r.from_id,r.to_id FROM knowledge_provenance s
     JOIN knowledge_relations r ON r.workspace_id=s.workspace_id AND r.id=s.relation_id
-    WHERE s.workspace_id=$1 AND s.resource_key=$2${modelOnly ? " AND s.origin='model'" : ""}`, coordinates);
+    WHERE s.workspace_id=$1 AND s.resource_key=$2${filter("s.")}`, coordinates);
   if (!stated.length) return;
-  await tx.write("DELETE FROM knowledge_provenance WHERE workspace_id=$1 AND resource_key=$2" + (modelOnly ? " AND origin='model'" : ""), coordinates);
+  await tx.write("DELETE FROM knowledge_provenance WHERE workspace_id=$1 AND resource_key=$2" + filter(""), coordinates);
   // In pieces: a resource may state more facts than one statement takes parameters.
   for (let offset = 0; offset < stated.length; offset += 400) {
     const piece = stated.slice(offset, offset + 400);
@@ -128,7 +129,7 @@ export function graphRepository(sql: IndexSql, engine: Engine): Pick<KnowledgeRe
       for (const row of sources) {
         const source = { resource: refOf(workspace, String(row.resource_key)), module: String(row.module) };
         const relation = relations.get(String(row.relation_id));
-        if (row.origin === "module") relation?.sources.push({ ...source, origin: "module" });
+        if (row.origin === "module") relation?.sources.push({ ...source, origin: "module", ...(row.evidence ? { evidence: JSON.parse(String(row.evidence)) } : {}) });
         else if (row.origin === "model" && row.evidence) relation?.sources.push({ ...source, origin: "model", evidence: JSON.parse(String(row.evidence)) });
       }
       return [...relations.values()];

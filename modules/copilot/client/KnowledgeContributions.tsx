@@ -4,7 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { conversationRoute, documentRoute } from "@open-workspace/core/navigation";
-import type { KnowledgeContribution, KnowledgeContributions as Page } from "@open-workspace/core/knowledge";
+import { speakerRelation, type KnowledgeContribution, type KnowledgeContributions as Page } from "@open-workspace/core/knowledge";
 
 function href({ source }: KnowledgeContribution) {
   const anchor = source.passage?.anchor;
@@ -55,7 +55,8 @@ export function KnowledgeContributions() {
   }
   function source(entry: KnowledgeContribution) {
     const url = href(entry);
-    return url ? <a href={url}>{entry.subject}</a> : entry.subject;
+    const label = url ? <a href={url}>{entry.subject}</a> : entry.subject;
+    return entry.role === speakerRelation ? <>{t("copilot.knowledge.confirmedSpeaker")} {label}</> : label;
   }
   if (!mine?.enabled && !error) return null;
   return <section className="cp-memory" aria-label={t("copilot.knowledge.contributions")}>

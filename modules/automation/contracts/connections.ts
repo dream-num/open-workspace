@@ -26,6 +26,8 @@ export interface ConnectionOperation {
   description?: string;
   /** Whether it changes something at the service. Anything but GET does unless the administrator says otherwise. */
   writes: boolean;
+  /** Explicit permission to offer this read-only GET for selected private secretary questions. */
+  secretaryRead?: boolean;
 }
 
 export type ConnectionProof =
@@ -142,6 +144,7 @@ const operation = shape({
   method: { enum: [...operationMethods] },
   path: { type: "string", pattern: "^/[^\\s?#]*$", maxLength: 512, description: "Under the connection's address, such as /orders." },
   description: { type: "string", maxLength: 500 },
+  secretaryRead: { type: "boolean", description: "Offer this read-only GET as a source for a private secretary question, if connection rules allow it. Off by default." },
   writes: { type: "boolean", description: "Whether it changes something at the service. Left out: every method but GET does." },
 }, ["name", "method", "path"]);
 const proof = {

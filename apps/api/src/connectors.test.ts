@@ -335,6 +335,71 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ok<Connector[]>("automation.admin.connector.list", {}, hedy))[0].operations.find((operation) => operation.name === "delete_opportunity")?.state, "new");
   });
 
+  test(`${engine}: X9 a private OAuth catalog elects the first read tools once, returns to the original thread and uses only the selected account`, async context => {
+    const w = await workspace(context, engine);
+    const { ok, capability, hedy, ada, bob } = w;
+    await ok("admin.setting.change", { key: "automation.peopleAddServers", value: true, expectedVersion: 0 }, hedy);
+    await stub("/stub/private-catalog", { required: true });
+    const settings = { name: "Private sales", address: `${sales.base}/mcp`, signIn: { kind: "oauth", clientId: CLIENT_ID }, clientSecret: CLIENT_SECRET };
+    const added = await ok<Connector>("automation.connector.add", settings, ada);
+    assert.deepEqual(added.operations, []);
+    assert.equal(added.clientSecretSet, true);
+    assert.equal(JSON.stringify(added).includes(CLIENT_SECRET), false);
+    const returnTo = "/?view=compact#/chat/private/ada?draft=original%20thread";
+    const begin = (page: string) => ok<{ authorizationUrl: string; connection: Connection }>("automation.connector.connect", { connector: added.id, returnTo: page }, ada);
+    for (const path of ["https://external.example/", "//other.example/", "/nested/..//other.example/"]) {
+      assert.equal((await capability("automation.connector.connect", { connector: added.id, returnTo: path }, ada)).status, 400);
+    }
+    const signIn = await begin(returnTo);
+    const authorize = new URL(signIn.authorizationUrl);
+    assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
+    authorize.searchParams.set("user", "ada");
+    const redirect = new URL((await fetch(authorize, { redirect: "manual" })).headers.get("location")!);
+    const callback = redirect.pathname + redirect.search;
+    const wrongUser = await w.call("GET", callback, undefined, bob);
+    assert.notEqual(wrongUser.headers.location, returnTo);
+    const [first, replay] = await Promise.all([w.call("GET", callback, undefined, ada), w.call("GET", callback, undefined, ada)]);
+    assert.deepEqual([first.headers.location, replay.headers.location].sort(), ["/#/connections?signIn=failed", returnTo].sort());
+    const account = (await w.offeredTo(ada)).connectors[0];
+    assert.equal(account.connection?.account, "ada@sales.example");
+    assert.deepEqual(account.operations.map(op => op.name).sort(), ["get_opportunity", "list_opportunities"]);
+    assert.deepEqual((await w.offeredTo(bob)).connectors, []);
+    const use = { connector: added.id, connection: signIn.connection.id };
+    const live = (who: Headers, input: object = use) => capability("automation.connector.check", input, who);
+    assert.equal((await live(bob)).status, 404);
+    assert.equal((await live(ada, { connector: added.id, connection: added.id })).status, 404);
+    await stub("/stub/tool", { name: "later_read", readOnly: true, description: "Added after the initial catalog." });
+    const checked = await ok<{ reads: number; tools: number }>("automation.connector.check", use, ada);
+    assert.deepEqual([checked.reads, checked.tools], [2, 4]);
+    const entries = await ok<{ connection: string; operation: string }[]>("automation.connection.operations", {}, ada);
+    assert.equal(entries.every(entry => entry.connection === use.connection), true);
+    assert.deepEqual(entries.map(entry => entry.operation).sort(), ["get_opportunity", "list_opportunities"]);
+    const flow = await w.flow(ada, "my-selected-source", [{ mine: read(added.id, "list_opportunities", {}, { connection: use.connection }) }]);
+    assert.equal((await w.settledRun(await w.turnOnAndRun(ada, flow), ada)).state, "done");
+    assert.deepEqual((await toolCalls()).map(call => call.user), ["ada"]);
+    // A rejected replacement preserves the working account and original return location.
+    const pending = await begin(returnTo);
+    const state = new URL(pending.authorizationUrl).searchParams.get("state")!;
+    const refused = await w.call("GET", `${redirect.pathname}?${new URLSearchParams({ state, error: "access_denied" })}`, undefined, ada);
+    assert.equal(refused.headers.location, returnTo);
+    assert.equal((await w.offeredTo(ada)).connectors[0].connection?.state, "connected");
+    await stub("/stub/end", { user: "ada" });
+    assert.notEqual((await live(ada)).status, 200);
+    assert.equal((await w.offeredTo(ada)).connectors[0].connection?.state, "lapsed");
+    const changed = await begin(returnTo);
+    await ok("automation.connector.disconnect", { connector: added.id }, ada);
+    assert.equal((await w.offeredTo(ada)).connectors[0].connection, undefined);
+    const after = await capability("automation.connector.finish", { state: new URL(changed.authorizationUrl).searchParams.get("state"), code: "unused" }, ada);
+    assert.equal(after.status, 404);
+    assert.equal((await live(ada)).status, 404);
+    await ok("automation.connector.delete", { id: added.id }, ada);
+    await stub("/stub/private-catalog", { required: false });
+    const open = await ok<Connector>("automation.connector.add", { name: "Public catalog", address: settings.address, signIn: { kind: "none" } }, ada);
+    assert.deepEqual((await ok<{ connection: string }[]>("automation.connection.operations", {}, ada)).map(entry => entry.connection), [open.id, open.id, open.id]);
+    assert.equal((await live(ada, { connector: open.id, connection: open.id })).status, 200);
+    assert.equal((await live(ada, { connector: open.id, connection: signIn.connection.id })).status, 404);
+  });
+
   test(`${engine}: AGT-21 people may add their own MCP servers only once an administrator allows it; Ada's serves Ada alone, administrators see it and turn it off, and her next call is refused, over HTTP and MCP`, async (context) => {
     const w = await workspace(context, engine);
     const { ok, done, tool, capability, hedy, ada, bob, console, assistant } = w;

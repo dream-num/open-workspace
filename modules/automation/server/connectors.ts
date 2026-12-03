@@ -176,7 +176,8 @@ export function startConnectors(options: ConnectorsOptions) {
   }
   function authorityOf(connector: Connector, discovery: Awaited<ReturnType<typeof discovered>>) {
     const metadata = discovery.authorizationServerMetadata;
-    return sha256(JSON.stringify([connector.address, connector.signIn, connector.clientSecretRef, discovery.authorizationServerUrl, metadata?.token_endpoint, metadata?.revocation_endpoint]));
+    const revocation = (metadata as { revocation_endpoint?: string } | undefined)?.revocation_endpoint;
+    return sha256(JSON.stringify([connector.address, connector.signIn, connector.clientSecretRef, discovery.authorizationServerUrl, metadata?.token_endpoint, revocation]));
   }
   /** Marks a connection as needing its person to sign in again, and says so once. */
   async function lapse(link: ConnectorLink, connector: Connector, reason: string, context: ExecutionContext): Promise<ConnectorLink> {
@@ -785,15 +786,16 @@ export function startConnectors(options: ConnectorsOptions) {
       return next;
     });
     const pending = link.pending;
+    const detail = pending.returnTo ? { returnTo: pending.returnTo } : undefined;
     const connector = await found(context.workspace, link.connector);
     const verifier = await secrets.read(pending.verifierRef);
     await forget(pending.verifierRef);
     if (!connector.enabled || link.state === "off" || link.kind === "personal" && !await offeredTo(connector, context.actor.id)) {
-      throw new WorkspaceError("forbidden", "This connection is unavailable.", { detail: { returnTo: pending.returnTo } });
+      throw new WorkspaceError("forbidden", "This connection is unavailable.", { detail });
     }
     if (pending.until < now() || !verifier) {
       const lost = await changeLink(link, link.secretRef ? {} : { state: "refused", reason: "The sign-in took too long; start it again." }, ["pending"]);
-      throw Object.assign(new WorkspaceError("precondition_failed", "The sign-in took too long or cannot be read; start it again in Settings › Connections.", { hint: SETTINGS_HINT, detail: { returnTo: pending.returnTo } }), { connection: lost });
+      throw Object.assign(new WorkspaceError("precondition_failed", "The sign-in took too long or cannot be read; start it again in Settings › Connections.", { hint: SETTINGS_HINT, detail }), { connection: lost });
     }
     if (input.error || !input.code) {
       // What the service says is shown as its words, never acted on.
@@ -819,7 +821,7 @@ export function startConnectors(options: ConnectorsOptions) {
       });
     } catch (error) {
       const failed = await changeLink(link, link.secretRef ? {} : { state: "refused", reason: `${connector.name} did not give a token for the code.` }, ["pending"]);
-      throw Object.assign(new WorkspaceError("not_configured", `${connector.name} did not finish the sign-in.`, { hint: SETTINGS_HINT, detail: { returnTo: pending.returnTo } }), { connection: failed });
+      throw Object.assign(new WorkspaceError("not_configured", `${connector.name} did not finish the sign-in.`, { hint: SETTINGS_HINT, detail }), { connection: failed });
     }
     const kept: Kept = { access: tokens.access_token, authority: pending.authority, resource: connector.address, ...(tokens.refresh_token ? { refresh: tokens.refresh_token } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
     const secretRef = await secrets.write(JSON.stringify(kept));
@@ -829,7 +831,7 @@ export function startConnectors(options: ConnectorsOptions) {
       const service = await store.connector(context.workspace, connector.id);
       if (!service?.enabled || !latest?.pending || latest.state === "off" || latest.pending.stateHash !== pending.stateHash || service.address !== connector.address ||
         !isDeepStrictEqual(service.signIn, connector.signIn) || service.clientSecretRef !== connector.clientSecretRef || !isDeepStrictEqual(service.audience, connector.audience)) {
-        throw new WorkspaceError("conflict", "The connection changed during sign-in.", { detail: { returnTo: pending.returnTo } });
+        throw new WorkspaceError("conflict", "The connection changed during sign-in.", { detail });
       }
       const { pending: _pending, account: _previousAccount, reason: _reason, serviceApproval: _approval, ...rest } = latest;
       const next: ConnectorLink = { ...rest, state: "connected", secretRef, connectedAt: now(), changedAt: now(), version: latest.version + 1, ...(account ? { account } : {}) };

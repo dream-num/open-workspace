@@ -5,13 +5,14 @@ import { token } from "./module.ts";
 
 /*
  * Agent delegations, as the parts that keep them, read them and show them reach each other (AX1;
- * docs/design/agent-host.md, sections 5 and 6). The module that owns a place keeps the delegations of that place and
- * registers a source: RTC for calls, Chat for conversations. The execution pipeline asks before an agent's call whose
+ * requirements-agent-host, AGH-001 to AGH-005; docs/design/agent-host.md, sections 5 and 6). The module that owns an
+ * appointment keeps its delegations and registers a source: Meet for calls, Chat for conversations. The execution pipeline asks before an agent's call whose
  * rule says "ask first"; My agents lists a person's delegations and stops them. None of them imports another.
  *
  * - A source is the authority for its place type: it answers the delegation in force as it is now, at each asking.
- * - `rule` answers only for a context that names an agent, and only "free" or "ask": a rule that forbids was applied
- *   before it was asked, and stays (decision 0042).
+ * - `rule` answers only for a context that names an agent: "free" lets a call the rules would ask about run, "ask"
+ *   asks its appointer, "never" refuses it. A rule that forbids was applied before it was asked, and stays (decision
+ *   0042, AGH-001).
  * - Nothing here is provided yet: the platform's part is package AX1.
  */
 
@@ -35,8 +36,8 @@ export interface DelegatedPlaceOf {
 export interface AgentDelegations {
   register(source: DelegationSource): void;
   /**
-   * What the delegations say about an agent's call: `free` or `ask` with the delegation that says so, or `undefined`
-   * when none covers it. Asked by the pipeline for a context whose actor names an agent or is a service account,
+   * What the delegations say about an agent's call: `free`, `ask` or `never` with the delegation that says so, or
+   * `undefined` when none covers it. Asked by the pipeline for a context whose actor names an agent or is a service account,
    * after the rules and before a request is made.
    */
   rule(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">, input: Readonly<Record<string, unknown>>): Promise<{ ruling: Exclude<DelegationRuling, "outside">; delegation: AgentDelegation } | undefined>;

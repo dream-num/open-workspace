@@ -1,26 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  AGENT_VOICE_RPC, agentVoiceErrors, agentVoiceRoutes, agentVoiceRpcMethods, agentVoiceSigningText, agentVoiceStatus, decodeVoiceFrame, encodeVoiceFrame,
+  CALL_VOICE_RPC, callVoiceErrors, callVoiceRoutes, callVoiceRpcMethods, callVoiceSigningText, callVoiceStatus, decodeVoiceFrame, encodeVoiceFrame,
   mediaEntryMethods, OPUS_SILENCE, opusPacketMs, readVoiceStreamMessage, VOICE_FRAME_HEADER, type VoiceFrame,
-} from "./agent-voice-service.ts";
+} from "./call-voice-service.ts";
 import { mediaRpcMethods, mediaRpcSigningText } from "./media-service.ts";
 import { recorderRpcSigningText } from "./recorder-service.ts";
 
 const part = { direction: "request" as const, method: "session.open", timestamp: "1", nonce: "n", bodySha256: "0".repeat(64) };
 
 test("a request signed for the call voice service is no request of the media service or the recorder", () => {
-  const texts = new Set([agentVoiceSigningText(part), mediaRpcSigningText(part), recorderRpcSigningText(part)]);
+  const texts = new Set([callVoiceSigningText(part), mediaRpcSigningText(part), recorderRpcSigningText(part)]);
   assert.equal(texts.size, 3);
-  assert.notEqual(agentVoiceSigningText(part), agentVoiceSigningText({ ...part, direction: "response" }));
+  assert.notEqual(callVoiceSigningText(part), callVoiceSigningText({ ...part, direction: "response" }));
 });
 
 test("every method is listed once, every error has its status, and an entry's methods are not yet the media service's", () => {
-  assert.equal(new Set(agentVoiceRpcMethods).size, agentVoiceRpcMethods.length);
-  for (const code of agentVoiceErrors) assert.ok(agentVoiceStatus[code] >= 400, code);
-  assert.equal(agentVoiceStatus.stale_fence, 409);
+  assert.equal(new Set(callVoiceRpcMethods).size, callVoiceRpcMethods.length);
+  for (const code of callVoiceErrors) assert.ok(callVoiceStatus[code] >= 400, code);
+  assert.equal(callVoiceStatus.stale_fence, 409);
   for (const method of mediaEntryMethods) assert.equal((mediaRpcMethods as readonly string[]).includes(method), false, method);
-  assert.equal(agentVoiceRoutes.stream("s/1", 7), "sessions/s%2F1/stream?fence=7");
+  assert.equal(callVoiceRoutes.stream("s/1", 7), "sessions/s%2F1/stream?fence=7");
 });
 
 test("an audio frame is read back as it was written, with its level and its voice flag (MA2)", () => {
@@ -40,8 +40,8 @@ test("a frame that is too short, too long or not what it says is refused in word
   assert.ok("problem" in decodeVoiceFrame(frame.subarray(0, frame.byteLength - 1)), "PCM of an odd length");
   assert.ok("problem" in decodeVoiceFrame(Uint8Array.from([9, ...frame.subarray(1)])));
   assert.ok("problem" in decodeVoiceFrame(Uint8Array.from([...frame.subarray(0, 1), 9, ...frame.subarray(2)])));
-  assert.throws(() => encodeVoiceFrame({ direction: "say", format: "opus", stream: 0, sequence: 0, timestamp: 0, voice: false, payload: new Uint8Array(AGENT_VOICE_RPC.frameBytes + 1) }), RangeError);
-  assert.ok("problem" in decodeVoiceFrame(new Uint8Array(VOICE_FRAME_HEADER + AGENT_VOICE_RPC.frameBytes + 2)));
+  assert.throws(() => encodeVoiceFrame({ direction: "say", format: "opus", stream: 0, sequence: 0, timestamp: 0, voice: false, payload: new Uint8Array(CALL_VOICE_RPC.frameBytes + 1) }), RangeError);
+  assert.ok("problem" in decodeVoiceFrame(new Uint8Array(VOICE_FRAME_HEADER + CALL_VOICE_RPC.frameBytes + 2)));
 });
 
 test("the stream's text messages are read by their shape, and clearing needs nothing more (MA3)", () => {

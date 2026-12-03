@@ -73,7 +73,7 @@
     "./voice": "./src/voice.ts",
     "./setup": "./src/setup.ts",
     "./agent-delegation": "./src/agent-delegation.ts",
-    "./agent-voice-service": "./src/agent-voice-service.ts",
+    "./call-voice-service": "./src/call-voice-service.ts",
     "./audience": "./src/audience.ts",
     "./call-agent": "./src/call-agent.ts",
     "./space-agent": "./src/space-agent.ts"

@@ -4,12 +4,12 @@ import type { MediaEndpointRef, MediaExitTarget, MediaRtpParameters, MediaSrtpPa
 /*
  * The call voice service's protocol (MA2, MA3; docs/design/agent-host.md, sections 2 to 4): what the workspace's RTC
  * module and the service that carries an agent's hearing and voice say to each other. The project's own service is
- * services/agent-voice; any service that speaks this protocol can take its place, which is configuration
- * (`rtc.agentVoiceUrl`). It is written here because both sides are packages of their own and neither imports the other.
+ * services/call-voice; any service that speaks this protocol can take its place, which is configuration
+ * (`rtc.callVoiceUrl`). It is written here because both sides are packages of their own and neither imports the other.
  *
  * - Only the workspace calls it. Every request is `POST <url>/rpc/<method>` with a JSON body, signed with the
- *   deployment's shared secret (`rtc.agentVoiceSecret`) as the media service's RPC is: HMAC-SHA-256 over
- *   `agentVoiceSigningText`, a timestamp accepted for `AGENT_VOICE_RPC.skewSeconds`, a nonce accepted once. Answers
+ *   deployment's shared secret (`rtc.callVoiceSecret`) as the media service's RPC is: HMAC-SHA-256 over
+ *   `callVoiceSigningText`, a timestamp accepted for `CALL_VOICE_RPC.skewSeconds`, a nonce accepted once. Answers
  *   are signed over the request's nonce. The service holds no model key and calls no model.
  * - A session is one call's agent at one media epoch. It hears through tracks: for each microphone the workspace
  *   adds, the service opens a receiving address, the workspace checks it against its allowlist and asks the media
@@ -27,7 +27,7 @@ import type { MediaEndpointRef, MediaExitTarget, MediaRtpParameters, MediaSrtpPa
  *   transcoded anywhere. The service keeps no audio once it is sent on.
  */
 
-export const AGENT_VOICE_RPC = {
+export const CALL_VOICE_RPC = {
   version: 1,
   skewSeconds: 60,
   secretBytes: 32,
@@ -36,29 +36,29 @@ export const AGENT_VOICE_RPC = {
   frameBytes: 32 * 1024,
   /** The reordering buffer of a track, in milliseconds: two packets of 20 ms. */
   jitterMs: 40,
-  headers: { timestamp: "x-workspace-agent-voice-timestamp", nonce: "x-workspace-agent-voice-nonce", signature: "x-workspace-agent-voice-signature" },
+  headers: { timestamp: "x-workspace-call-voice-timestamp", nonce: "x-workspace-call-voice-nonce", signature: "x-workspace-call-voice-signature" },
 } as const;
 
 /** What a signed opening of a session's stream is signed as. */
-export const AGENT_VOICE_STREAM_METHOD = "session.stream";
+export const CALL_VOICE_STREAM_METHOD = "session.stream";
 
-export const agentVoiceRoutes = {
+export const callVoiceRoutes = {
   ready: "health/ready",
-  rpc: (method: AgentVoiceRpcMethod) => `rpc/${method}`,
+  rpc: (method: CallVoiceRpcMethod) => `rpc/${method}`,
   /** A session's stream, opened with the holder's fence. */
   stream: (sessionId: string, fence: number) => `sessions/${encodeURIComponent(sessionId)}/stream?fence=${fence}`,
 } as const;
 
 /** The text both sides sign: the media service's shape, with a prefix of its own so that neither is replayed to the other. */
-export const agentVoiceSigningText = (part: { direction: "request" | "response"; method: string; timestamp: string; nonce: string; bodySha256: string }) =>
-  ["open-workspace-agent-voice-rpc-v1", part.direction, part.method, part.timestamp, part.nonce, part.bodySha256].join("\n");
+export const callVoiceSigningText = (part: { direction: "request" | "response"; method: string; timestamp: string; nonce: string; bodySha256: string }) =>
+  ["open-workspace-call-voice-rpc-v1", part.direction, part.method, part.timestamp, part.nonce, part.bodySha256].join("\n");
 
-export const agentVoiceErrors = ["unauthenticated", "invalid_request", "not_found", "stale_fence", "conflict", "capacity", "unavailable", "unsupported"] as const;
-export type AgentVoiceErrorCode = (typeof agentVoiceErrors)[number];
-export const agentVoiceStatus: Record<AgentVoiceErrorCode, number> = {
+export const callVoiceErrors = ["unauthenticated", "invalid_request", "not_found", "stale_fence", "conflict", "capacity", "unavailable", "unsupported"] as const;
+export type CallVoiceErrorCode = (typeof callVoiceErrors)[number];
+export const callVoiceStatus: Record<CallVoiceErrorCode, number> = {
   unauthenticated: 401, invalid_request: 400, not_found: 404, stale_fence: 409, conflict: 409, capacity: 503, unavailable: 503, unsupported: 422,
 };
-export interface AgentVoiceErrorBody { error: { code: AgentVoiceErrorCode; message: string } }
+export interface CallVoiceErrorBody { error: { code: CallVoiceErrorCode; message: string } }
 
 /** How audio crosses the stream: Opus packets as the call carries them, or 16-bit little-endian PCM. */
 export const voiceFormats = ["opus", "pcm16"] as const;
@@ -66,7 +66,7 @@ export type VoiceFormat = (typeof voiceFormats)[number];
 /** The PCM a track is decoded to, and the rates a voice's PCM may come at: the rates libopus codes without resampling. */
 export const VOICE_PCM = { hearRate: 16_000, sayRates: [8_000, 12_000, 16_000, 24_000, 48_000], channels: 1 } as const;
 
-export interface AgentVoiceNode {
+export interface CallVoiceNode {
   protocol: number;
   nodeId: string;
   bootId: string;
@@ -81,22 +81,22 @@ export interface AgentVoiceNode {
 }
 
 export const voiceTrackStates = ["allocated", "ready", "receiving", "stopped", "failed"] as const;
-export interface AgentVoiceTrack { trackId: string; track: number; participant: string; format: VoiceFormat; state: (typeof voiceTrackStates)[number]; reason?: string }
-export interface AgentVoiceSession {
+export interface CallVoiceTrack { trackId: string; track: number; participant: string; format: VoiceFormat; state: (typeof voiceTrackStates)[number]; reason?: string }
+export interface CallVoiceSession {
   sessionId: string;
   callId: string;
   epoch: number;
   /** The highest fence a stream of the session was opened with; 0 before any. */
   fence: number;
-  tracks: AgentVoiceTrack[];
+  tracks: CallVoiceTrack[];
   voice: "none" | "allocated" | "ready";
 }
 
-export interface AgentVoiceRpc {
-  "node.describe": { request: Record<string, never>; response: AgentVoiceNode };
+export interface CallVoiceRpc {
+  "node.describe": { request: Record<string, never>; response: CallVoiceNode };
   /** Opens a session, or answers the one this id has. A session of an older epoch of the call is closed. */
-  "session.open": { request: { operationId: string; sessionId: string; workspace: string; callId: string; epoch: number }; response: AgentVoiceSession };
-  "session.get": { request: { sessionId: string }; response: AgentVoiceSession };
+  "session.open": { request: { operationId: string; sessionId: string; workspace: string; callId: string; epoch: number }; response: CallVoiceSession };
+  "session.get": { request: { sessionId: string }; response: CallVoiceSession };
   /** Ends the session, its tracks, its voice and its stream. A session that is not there is answered `closed: false`. */
   "session.close": { request: { sessionId: string }; response: { closed: boolean } };
   /** Opens a receiving address for one microphone and answers it, with the number its frames carry on the stream. */
@@ -109,10 +109,10 @@ export interface AgentVoiceRpc {
   /** Says where the entry listens. From then on what the stream is given to say is sent there. */
   "voice.start": { request: { sessionId: string; target: MediaExitTarget; srtp?: MediaSrtpParameters }; response: { ready: true } };
 }
-export type AgentVoiceRpcMethod = keyof AgentVoiceRpc;
-export const agentVoiceRpcMethods = [
+export type CallVoiceRpcMethod = keyof CallVoiceRpc;
+export const callVoiceRpcMethods = [
   "node.describe", "session.open", "session.get", "session.close", "track.add", "track.start", "track.stop", "voice.open", "voice.start",
-] as const satisfies readonly AgentVoiceRpcMethod[];
+] as const satisfies readonly CallVoiceRpcMethod[];
 
 /*
  * The entry (MA3): the media RPC's way in for the agent's voice, the counterpart of an exit. A plain RTP transport
@@ -167,7 +167,7 @@ export interface VoiceFrame {
 }
 
 export function encodeVoiceFrame(frame: VoiceFrame): Uint8Array {
-  if (frame.payload.byteLength > AGENT_VOICE_RPC.frameBytes) throw new RangeError("An audio frame holds at most " + AGENT_VOICE_RPC.frameBytes + " bytes.");
+  if (frame.payload.byteLength > CALL_VOICE_RPC.frameBytes) throw new RangeError("An audio frame holds at most " + CALL_VOICE_RPC.frameBytes + " bytes.");
   const bytes = new Uint8Array(VOICE_FRAME_HEADER + frame.payload.byteLength);
   const view = new DataView(bytes.buffer);
   view.setUint8(0, frame.direction === "heard" ? 1 : 2);
@@ -184,7 +184,7 @@ export function encodeVoiceFrame(frame: VoiceFrame): Uint8Array {
 /** Reads one binary message: the frame, or what is wrong with it in words. The payload is a view, not a copy. */
 export function decodeVoiceFrame(bytes: Uint8Array): { frame: VoiceFrame } | { problem: string } {
   if (bytes.byteLength < VOICE_FRAME_HEADER) return { problem: "An audio frame starts with a header of " + VOICE_FRAME_HEADER + " bytes." };
-  if (bytes.byteLength - VOICE_FRAME_HEADER > AGENT_VOICE_RPC.frameBytes) return { problem: "An audio frame holds at most " + AGENT_VOICE_RPC.frameBytes + " bytes." };
+  if (bytes.byteLength - VOICE_FRAME_HEADER > CALL_VOICE_RPC.frameBytes) return { problem: "An audio frame holds at most " + CALL_VOICE_RPC.frameBytes + " bytes." };
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const direction = view.getUint8(0), format = view.getUint8(1), level = view.getUint8(12);
   if (direction !== 1 && direction !== 2) return { problem: "The direction is 1, heard, or 2, say." };

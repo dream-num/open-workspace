@@ -426,7 +426,7 @@ export function startConnectors(options: ConnectorsOptions) {
       const selected = context.privateSource;
       function checkGrant(current: Connector, through?: ConnectorLink) {
         if (selected && (kind !== "read" || !("assistant" in maker) || selected.connector !== current.id || selected.connection !== input.connection ||
-          !("authorization" in selected) || selected.authorization !== grantOf(current, through))) {
+          selected.authorization !== grantOf(current, through))) {
           throw new WorkspaceError("forbidden", "This source account changed. Select it again for a new question.");
         }
       }

@@ -107,7 +107,7 @@ export function privateConversationWorkers(chat: ChatPlatformServices, targets: 
             const grant = await inbox.binding(context.workspace, address, msg.sentAt, msg.text.length);
             if (grant?.rule !== input.rule || grant.version !== input.version) return;
             const claimed = await store.claim({ installationId: row.id, deliveryId: delivery, receivedAt: chat.now(), outcome: "private_message",
-              state: "handed", privateMessage: { ...grant, installationRevision: active.updatedAt, message: msg } });
+              state: "handed", privateMessage: { ...grant, installationRevision: active.updatedAt, message: api.currentText ? { ...msg, text: "" } : msg } });
             if (claimed) await chat.events.publish(context, chatPlatformEvents.privateMessage.type, { installation: row.id, delivery }, { subject: row.id });
           });
         }

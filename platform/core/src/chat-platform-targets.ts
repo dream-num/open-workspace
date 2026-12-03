@@ -141,8 +141,19 @@ export const slackTextLimit = 40_000;
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 export const slackTextLength = (text: string) => [...slackText(text)].length;
 
+/** The exact retained message, on providers with an authoritative read by ID. */
+export interface PrivateConversationRevision {
+  get(message: string, conversation: string): PlatformRequest;
+  read(response: PlatformResponse, original: PlatformPrivateMessage): { change?: PlatformPrivateMessage } | PlatformFailure;
+}
+
 /** Pages of authoritative events read from an explicitly paired conversation. Event IDs stay inside the receiver. */
 export interface PrivateConversationEvents {
+  /** Public installation field that identifies the provider tenant of an explicitly named channel. */
+  workspace?: { setting: string; of(conversation: string): string | undefined; includes(setting: string, workspace: string): boolean };
+  /** Every roster page must establish company-only membership before reading a private post. */
+  verifyAllMembers?: boolean;
+  current?: PrivateConversationRevision;
   scopes: readonly string[];
   list(conversation: string, start: number, end: number, cursor?: string): PlatformRequest;
   read(response: PlatformResponse, conversation: string, installation: string, settings: PlatformCredentials, page?: { start: number; end: number; cursor?: string }):
@@ -176,10 +187,7 @@ export interface ChatConversations {
     /** The provider guarantees that repeating the same operation key within this interval cannot create a second message. */
     deduplicationMs?: number;
     /** An installed app whose provider omits an edit event may re-read one accepted human post by its original ID. */
-    current?: {
-      get(message: string, conversation: string): PlatformRequest;
-      read(response: PlatformResponse, original: PlatformPrivateMessage): { change?: PlatformPrivateMessage } | PlatformFailure;
-    };
+    current?: PrivateConversationRevision;
   };
   /** Presentation of the speaker and literal person references from a private conversation. */
   privateSpeaker?: {

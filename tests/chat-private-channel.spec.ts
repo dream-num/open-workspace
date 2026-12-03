@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import { startGateway } from "../platform/server-core/src/cluster/gateway.ts";
 import { issueCertificate, makeAuthority, makeNodeKeys } from "../platform/server-core/src/cluster/x509.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { rsc, rscLink } from "../apps/api/src/testing-teams-channel";
 import { createHomeserver } from "./support/matrix-homeserver.mjs";
 
 test.use({ ignoreHTTPSErrors: true }); // The isolated HTTPS gateway has its own disposable issuer.
@@ -19,7 +20,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
   const gateway = await startGateway({ tls: { bundle: Buffer.from(cert.certificate + keys.privateKey) },
     routes: async () => { const node = { node: "local", name: "local", address }; return { api: [node], collab: [node] }; } });
   const origin = "https://127.0.0.1:" + await gateway.listen(0, "127.0.0.1");
-  const server = await freshServer(CORE + ",files,drive,automation,slack,feishu,discord,chat", "embedded", { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin,
+  const server = await freshServer(CORE + ",files,drive,automation,slack,feishu,discord,teams,chat", "embedded", { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin,
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key }).catch(async error => { await gateway.close(0); await matrix.close(); throw error; });
   address = new URL(server.origin).host;
   await gateway.reload();
@@ -54,6 +55,42 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
       await expect(ordinary).not.toBeChecked();
       await expect(manifest).not.toContainText(platform === "Discord" ? "MESSAGE_CONTENT" : "im:message.group_msg");
     }
+    await test.step("Admin checks the team grant and a space manager explicitly accepts an incoming-only Graph channel", async () => {
+      const app = await call("identity.platform.installation.create", { platform: "teams", appName: "RSC board reader" });
+      await call("identity.platform.installation.update", { id: app.installation.id, credentials: { appId: rsc.app, appSecret: rsc.secret, tenantId: rsc.tenant } });
+      await page.goto(origin + "/#/admin/p/identity.platforms/" + app.installation.id);
+      const incoming = page.getByRole("checkbox", { name: /Receive messages from paired private Microsoft Teams/ });
+      await expect(incoming).not.toBeChecked();
+      await incoming.click();
+      await expect(incoming).toBeChecked();
+      await expect(page.locator('code[aria-label="App manifest"]')).toContainText("ChannelMessage.Read.Group");
+      await page.goto(origin + "/#/admin/p/identity.platforms/targets/new/app");
+      await page.locator("#target-installation").selectOption(app.installation.id);
+      await page.getByLabel("Conversation link").fill(rscLink);
+      await page.getByRole("button", { name: "Add", exact: true }).click();
+      await page.getByRole("button", { name: "Check read access" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "can read this private space" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Send test message" })).toHaveCount(0);
+      const space = await call("chat.conversation.create", { kind: "space", name: "RSC decisions", people: [] });
+      await page.goto(origin + "/#/chat/c/" + space.id);
+      await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+      await page.getByRole("button", { name: "Space settings" }).click();
+      await page.getByRole("dialog", { name: "Space settings" }).getByRole("button", { name: "Automatic forwarding" }).click();
+      const rules = page.getByRole("dialog", { name: "Automatic forwarding" });
+      await rules.getByRole("combobox").fill("RSC review board");
+      await rules.getByRole("option").filter({ hasText: "RSC review board" }).click();
+      const receive = rules.getByRole("checkbox", { name: /Bring new text from this private Microsoft Teams channel/ });
+      const enable = rules.getByRole("button", { name: "Start receiving" });
+      await expect(enable).toBeDisabled();
+      await receive.check();
+      await enable.click();
+      await expect(rules.getByText("RSC decisions ← Microsoft Teams · RSC review board")).toBeVisible();
+      const image = info.outputPath("teams-private-channel.png");
+      await rules.screenshot({ path: image });
+      await info.attach("Teams read-only source in the space", { path: image, contentType: "image/png" });
+      await rules.getByRole("button", { name: "Pause" }).click();
+      await expect(rules.getByText("Paused", { exact: true })).toBeVisible();
+    });
     const made = await call("identity.platform.installation.create", { platform: "slack", installation: "TBR9TEAM", appName: "Private fixture" });
     const id = made.installation.id;
     await page.goto(origin + "/#/admin/p/identity.platforms/" + id);

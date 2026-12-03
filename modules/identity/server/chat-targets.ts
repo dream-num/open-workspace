@@ -4,7 +4,7 @@ import type { PlatformResponse } from "@open-workspace/core/chat-platform";
 import { mentionSourceCapabilities } from "./chat-mention-sources.ts";
 import {
   chatTargetCapabilities as ops, chatTargetEvents, targetFailureOf, targetFailureReasons, WEBHOOK_ADDRESS,
-  type AdministeredTarget, type ChatWebhook, type PlatformConversation, type TargetAudience, type TargetFailure, type TargetSent,
+  type AdministeredTarget, type ChatConversations, type ChatWebhook, type PlatformConversation, type TargetAudience, type TargetFailure, type TargetSent,
 } from "@open-workspace/core/chat-platform-targets";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
@@ -115,8 +115,12 @@ export function chatTargets(chat: ChatTargetServices) {
     if (row.connection === "webhook") return platforms.webhook(row.platform) ? { ...webhookAbilities } : { ...none };
     return { ...(platforms.get(row.platform)?.conversations?.can ?? none) };
   }
+  const pairsPrivately = (platform: string) => {
+    const connector = platforms.get(platform)?.conversations;
+    return Boolean(connector?.pairedText || connector?.privateEvents);
+  };
   const target = (row: StoredTarget): ChatTarget => ({ id: row.id, platform: row.platform, connection: row.connection, kind: row.kind, display: displayOf(row), can: abilities(row),
-    ...(row.connection === "app" && platforms.get(row.platform)?.conversations?.pairedText && { privatePairing: true }) });
+    ...(row.connection === "app" && pairsPrivately(row.platform) && { privatePairing: true }) });
   function view(row: StoredTarget): AdministeredTarget {
     const webhook = row.connection === "webhook" ? platforms.webhook(row.platform) : undefined;
     const fields = webhook ? [WEBHOOK_ADDRESS, ...webhook.secrets.map(field => field.id)] : Object.keys(row.secrets);
@@ -135,6 +139,26 @@ export function chatTargets(chat: ChatTargetServices) {
       return run(input as Input, as);
     } };
   }
+  async function privateRoster(connector: ChatConversations, connection: StoredInstallation, conversation: string,
+    authorize: () => Promise<void>, requested: ReadonlySet<string> = new Set()): Promise<Map<string, string> | TargetFailure> {
+    const roster = connector.members;
+    if (!roster) return "not_allowed";
+    const visible = new Map<string, string>(), visited = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page = await sender.ask(connection, roster.list(conversation, cursor), response => roster.read(response, publicPlatformSettings(connection)),
+        authorize, connector.privateEvents && !roster.usesAppBearer ? "privateChannel" : undefined);
+      if ("failed" in page) return targetFailureOf(page.failed);
+      if ("kind" in page) return "not_allowed";
+      for (const user of page.members) if (requested.has(user)) visible.set(user, "");
+      for (const person of page.people ?? []) if (requested.has(person.id)) visible.set(person.id, person.name);
+      if (!page.next || !connector.privateEvents?.verifyAllMembers && visible.size === requested.size) return visible;
+      if (page.next.length > 8_192 || visited.has(page.next)) return "not_allowed";
+      visited.add(page.next);
+      cursor = page.next;
+    } while (cursor);
+    return visible;
+  }
   async function existing(store: ChatTargetRepository, as: ExecutionContext, id: string) {
     const row = await store.get(as.workspace, id);
     if (!row) throw new WorkspaceError("not_found", "There is no such chat target in this organization.");
@@ -148,10 +172,10 @@ export function chatTargets(chat: ChatTargetServices) {
     return { row, conversations };
   }
   /** A read through the app, refused in words when the platform does not answer (BRG-004). */
-  async function ask<T extends object>(installation: StoredInstallation, request: Parameters<ChatPlatformSender["ask"]>[1], read: (response: PlatformResponse) => T | { failed: Parameters<typeof targetFailureOf>[0] }) {
+  async function ask<T extends object>(installation: StoredInstallation, request: Parameters<ChatPlatformSender["ask"]>[1], read: (response: PlatformResponse) => T | { failed: Parameters<typeof targetFailureOf>[0] }, profile?: "privateChannel") {
     let result;
     try {
-      result = await sender.ask(installation, request, read as never) as T | { failed: Parameters<typeof targetFailureOf>[0] } | { kind: "unsupported" };
+      result = await sender.ask(installation, request, read as never, undefined, profile) as T | { failed: Parameters<typeof targetFailureOf>[0] } | { kind: "unsupported" };
     } catch (error) {
       const why: TargetFailure = error instanceof RetryLater || (error instanceof WorkspaceError && error.code === "rate_limited") ? "rate_limited"
         : error instanceof WorkspaceError && error.code === "precondition_failed" ? "connection_off" : "unreachable";
@@ -495,7 +519,10 @@ export function chatTargets(chat: ChatTargetServices) {
         }
         if (!conversation || !conversations.accepts(conversation)) throw new WorkspaceError("invalid_input", `This is not a ${conversations.name} conversation a target can be: choose a channel or a group.`);
         // Nothing the link or the caller says is believed: the app reads the conversation, and the platform says where it is.
-        const described = await ask(installation, conversations.describe(conversation), response => conversations.described(response, conversation));
+        const privateReader = conversations.privateEvents && !conversations.can.post;
+        if (privateReader && !installation.privateChannelMessages) throw new WorkspaceError("precondition_failed", "Enable private channel reads for this installation first.");
+        if (conversations.privateEvents?.workspace && !inAppWorkspace(conversations, installation, conversations.privateEvents.workspace.of(conversation))) throw elsewhere();
+        const described = await ask(installation, conversations.describe(conversation), response => conversations.described(response, conversation), privateReader ? "privateChannel" : undefined);
         if (!inAppWorkspace(conversations, installation, described.workspace) || (linkedWorkspace && described.workspace && linkedWorkspace !== described.workspace)) throw elsewhere();
         if (described.sharedOutside) throw new WorkspaceError("invalid_input", `This conversation is shared with another company (${conversations.name === "Slack" ? "Slack Connect" : "an outside organization"}), which is never a target. Choose one of your own workspace.`);
         row.installation = installation.id;
@@ -558,10 +585,8 @@ export function chatTargets(chat: ChatTargetServices) {
         if ("failed" in space) return { ready: false, why: targetFailureOf(space.failed) };
         if ("kind" in space || space.privateChannel !== channel || !space.workspace || !inAppWorkspace(connector, app, space.workspace)) return { ready: false, why: "not_allowed" };
         if (connector.members) {
-          const roster = connector.members;
-          const page = await sender.ask(app, roster.list(channel), r => roster.read(r, publicPlatformSettings(app)), authorized, roster.usesAppBearer ? undefined : "privateChannel");
-          if ("failed" in page) return { ready: false, why: targetFailureOf(page.failed) };
-          if ("kind" in page) return { ready: false, why: "not_allowed" };
+          const members = await privateRoster(connector, app, channel, authorized);
+          if (typeof members === "string") return { ready: false, why: members };
         }
         const end = now();
         const result = await sender.ask(app, source.list(channel, end - 1, end), response => source.read(response, channel, app.installation, publicPlatformSettings(app), { start: end - 1, end }), authorized, "privateChannel");
@@ -589,13 +614,16 @@ export function chatTargets(chat: ChatTargetServices) {
   ];
 
   /** Whether a target may be offered now: its connection is registered and on, and a webhook not found removed at its last test. */
-  async function usable(row: StoredTarget, source = false) {
-    if (!(source ? abilities(row).mentions : abilities(row).post)) return false;
+  async function usable(row: StoredTarget, source = false, allowIncoming = false) {
+    const can = abilities(row);
+    const incoming = !source && !can.post && allowIncoming && row.connection === "app" && platforms.get(row.platform)?.conversations?.privateEvents;
+    if (!(source ? can.mentions : can.post || incoming)) return false;
     if (row.connection === "webhook") {
       return Boolean(platforms.webhook(row.platform) && row.secrets[WEBHOOK_ADDRESS]) && !(row.tested && !row.tested.sent && row.tested.why === "removed");
     }
     if (!platforms.get(row.platform)?.conversations || !row.installation) return false;
-    return (await repository.installation(row.workspace, row.installation))?.state === "active";
+    const app = await repository.installation(row.workspace, row.installation);
+    return app?.state === "active" && (!incoming || app.privateChannelMessages === true);
   }
   /**
    * Who may send to a target for a use (BRG-006): never a guest; a target for groups only their members; a target kept
@@ -644,7 +672,7 @@ export function chatTargets(chat: ChatTargetServices) {
     const role = (await chat.memberships?.roles?.(context.workspace, [context.actor.id]))?.get(context.actor.id);
     if (!role || role === "guest") return;
     const target = await targets.get(context.workspace, id);
-    if (!target || !platforms.get(target.platform)?.conversations?.pairedText || target.connection !== "app" || !target.installation || !target.conversation ||
+    if (!target || !pairsPrivately(target.platform) || target.connection !== "app" || !target.installation || !target.conversation ||
         routeOf(target) !== route || !await mayUse({ ...context, role }, target, { purpose: "rule" }, groupsOf(context))) return;
     const connection = await repository.installation(context.workspace, target.installation);
     if (!connection?.privateChannelMessages || expectedRevision !== undefined && connection.updatedAt !== expectedRevision || connection.state !== "active" || connection.platform !== target.platform) return;
@@ -710,7 +738,11 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       if (!await sameChannel()) return;
       const address = { installation: connection.id, conversation };
-      if (post?.speaker === undefined) { await authorize(); return address; }
+      if (post?.speaker === undefined) {
+        if (connector.privateEvents?.verifyAllMembers && typeof await privateRoster(connector, connection, conversation, authorize) === "string") return;
+        await authorize();
+        return address;
+      }
       const { speaker } = post;
       let text = post.text;
       const people = connector.privateSpeaker, roster = connector.members, access = connector.mentionAccess;
@@ -725,25 +757,18 @@ export function chatTargets(chat: ChatTargetServices) {
       const references = people?.personReferences?.(text) ?? roster?.personReferences?.(text) ?? [];
       const requested = new Set([speaker, ...references.map(ref => ref.user)]);
       const visiblePeople = async () => {
-        const visible = new Map<string, string>(), visited = new Set<string>();
-        if (!roster && access) {
+        if (roster) {
+          const result = await privateRoster(connector, connection, conversation, authorize, requested);
+          return typeof result === "string" ? undefined : result;
+        }
+        const visible = new Map<string, string>();
+        if (access) {
           for (const user of requested) {
             const membership = await sender.ask(connection, access.member(conversation, user), access.checked, authorize);
             if (!("failed" in membership || "kind" in membership) && membership.visible) visible.set(user, "");
           }
-          return visible;
         }
-        let cursor: string | undefined;
-        do {
-          const page = await sender.ask(connection, roster!.list(conversation, cursor), response => roster!.read(response, publicPlatformSettings(connection)), authorize, connector.privateEvents && !roster!.usesAppBearer ? "privateChannel" : undefined);
-          if ("kind" in page || "failed" in page) return;
-          for (const user of page.members) if (requested.has(user)) visible.set(user, "");
-          for (const person of page.people ?? []) if (requested.has(person.id)) visible.set(person.id, person.name);
-          if (!page.next || visible.size === requested.size) return visible;
-          if (page.next.length > 2000 || visited.has(page.next)) return;
-          visited.add(page.next);
-          cursor = page.next;
-        } while (cursor);
+        return visible;
       };
       const visible = await visiblePeople();
       if (!visible?.has(speaker)) return;
@@ -815,7 +840,7 @@ export function chatTargets(chat: ChatTargetServices) {
         if (found.length >= query.limit) break;
         const display = displayOf(row);
         if (!matches(query.text, display.conversation, display.workspace, display.platform, targetName(display))) continue;
-        if (await mayUse(context, row, query, groups) && await usable(row)) found.push(target(row));
+        if (await mayUse(context, row, query, groups) && await usable(row, false, query.purpose === "rule" && context.actor.kind === "person")) found.push(target(row));
       }
       return found;
     },
@@ -843,7 +868,7 @@ export function chatTargets(chat: ChatTargetServices) {
     const found: (ChatTarget & { routingVersion: string })[] = [];
     for (const id of new Set(ids)) {
       const row = await targets.get(context.workspace, id);
-      if (row && await mayUse(context, row, use, groups) && await usable(row, source)) {
+      if (row && await mayUse(context, row, use, groups) && await usable(row, source, use.purpose === "rule" && context.actor.kind === "person")) {
         // Administrators may replace a webhook under the same public name and target id. Bind a preview to its actual route.
         const routingVersion = routeOf(row);
         found.push({ ...target(row), routingVersion });

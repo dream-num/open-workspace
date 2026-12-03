@@ -37,6 +37,10 @@ export function publicPlatformSettings(row: StoredInstallation) {
 
 /** A bot installed in multiple company servers uses its administrator's public allowlist. */
 export function inAppWorkspace(connector: ChatConversations, app: StoredInstallation, workspace?: string) {
+  if (connector.privateEvents?.workspace) {
+    const setting = app.credentials[connector.privateEvents.workspace.setting];
+    return Boolean(setting && "value" in setting && workspace && connector.privateEvents.workspace.includes(setting.value, workspace));
+  }
   if (connector.mentionAccess) {
     const setting = app.credentials[connector.mentionAccess.workspaceSetting];
     return Boolean(workspace && setting && "value" in setting && connector.mentionAccess.includes(setting.value, workspace));

@@ -111,6 +111,8 @@ Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opene
 
 What differs, besides the media and the checks Google has no need of: no left card to choose a group or a unit, since settings here are the organization's; nothing of Gemini, dial-in, eCDN or interoperability tokens.
 
+On December 3 the Calls page occupied 1440 CSS pixels at 1440 × 900 and 390 CSS pixels at 390 × 844. Its first section label used 14 px regular Roboto at both sizes. Its left edge was 288 px on desktop and 16 px on the phone-sized viewport. Chromium on SQLite and PostgreSQL exercised the Calls settings and relay configuration, disabled calling in both Meet and Chat, and kept scheduling and text messages available. The direct comparison with the authorized Google Meet settings page still requires the original test organization.
+
 ## Office license setup
 
 **Apps › Office import and export** keeps the license form beside the live collaboration summary. Its file field accepts the same JSON as the installer's CLI. The blue 36 px save button and the separate refresh control use the console's existing button styles. The machine table uses its 12 px/24 px cell spacing and two columns for machine and reported status. Each row shows the running SDK's entitlement and source, or explains why the report is unavailable. Google's licensing settings use an administrator-only workflow for subscriptions and users. OWS uses this page for its self-hosted SDK endpoints. [Google Admin licensing](https://support.google.com/a/answer/1727173?hl=en)

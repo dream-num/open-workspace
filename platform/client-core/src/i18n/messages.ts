@@ -228,6 +228,7 @@ export default {
   "workspace.grantAct.undo": "{form, select, allow {undoing} other {Undo}} {resource}",
   "workspace.grantAct.change_guests": "{form, select, allow {changing the guest list for} other {Change the guest list for}} {resource}",
   "workspace.grantAct.spend": "{form, select, allow {spending model budget on} other {Spend model budget on}} {resource}",
+  "workspace.grantAct.speak": "{form, select, allow {speaking in} other {Speak in}} {resource}",
   "workspace.grantAct.change": "{form, select, allow {changing} other {Change}} {resource}",
   "workspace.grantAct.turn": "{form, select, allow {turning {resource} on or off} other {Turn {resource} on or off}}",
   "workspace.grantAct.other": "{form, select, allow {performing the requested action on} other {Perform the requested action on}} {resource}",

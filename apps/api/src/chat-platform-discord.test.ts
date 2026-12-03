@@ -238,9 +238,11 @@ for (const engine of engines) {
     const manual = await cap("chat.forward.preview", { conversation: room.id, message: longReply.id, recipients: [{ recipient: pair.recipient }] }, reader);
     assert.equal(manual.destinations[0].refusal, "textLimit");
     const link = page + "/#/chat/c/" + encodeURIComponent(room.id) + "/t/" + encodeURIComponent(native.id) + "/m/" + encodeURIComponent(longReply.id);
-    const short = await until(async () => { await flush(); return rest.sent.find(r => r.body.content?.endsWith("<" + link + ">")); }, "a shortened Discord reply linking to the original");
-    const prefix = short.body.content.split("…\n<")[0];
-    assert.equal(prefix, "📋".repeat(prefix.length / 2)); assert.ok(short.body.content.length <= 2000 && short.body.content.length >= 1999);
+    const short = await until(async () => { await flush(); return rest.sent.find(r => typeof r.body.content === "string" && r.body.content.endsWith("<" + link + ">")); }, "a shortened Discord reply linking to the original");
+    const delivered = short.body.content;
+    assert.ok(typeof delivered === "string");
+    const prefix = delivered.split("…\n<")[0]!;
+    assert.equal(prefix, "📋".repeat(prefix.length / 2)); assert.ok(delivered.length <= 2000 && delivered.length >= 1999);
     assert.deepEqual(short.body.allowed_mentions, { parse: [], replied_user: false });
     assert.equal((await cap("chat.message.get", { conversation: room.id, message: longReply.id }, reader)).text, longText);
     assert.equal((await ws.capability("chat.message.get", { conversation: room.id, message: longReply.id }, outsider)).status, 404);

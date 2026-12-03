@@ -68,18 +68,18 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
       if (!source) return [];
       const finding = (code: string, message: string, fix: string, pointer = "/schedule/on/one/with/data/conversation"): FlowFinding[] =>
         [{ severity: "error", code, message, fix, pointer }];
-      if (!source.conversation && source.settings === undefined && !source.slackPair) return [];
+      if (!source.conversation && source.settings === undefined && !source.channelPair) return [];
       if (!source.conversation || source.conversation.trim().startsWith("${"))
         return finding("chat_source", "Choose a fixed conversation before filtering its messages.", "Select a Chat conversation you can open.");
       if (source.settings !== undefined && !validChatFilter(source.settings))
         return finding("chat_filter", "The Chat message filter is invalid.", "Enter text to match or select an app mention.", "/document/metadata/chatMessage");
-      if (source.slackPair && validChatFilter(source.settings) && source.settings.mention)
-        return finding("chat_pair_mention", "Paired Slack messages do not carry native app mentions.", "Remove the app mention filter or choose a native Chat sender.", "/document/metadata/chatMessage/mention");
+      if (source.channelPair && validChatFilter(source.settings) && source.settings.mention)
+        return finding("chat_pair_mention", "Paired external messages do not carry native app mentions.", "Remove the app mention filter or choose a native Chat sender.", "/document/metadata/chatMessage/mention");
       try {
         if ((await room(context, source.conversation)).encrypted)
           return finding("chat_encrypted", "A flow cannot read an encrypted conversation.", "Choose a conversation whose messages Flows can read.");
-        if (source.slackPair && await pairedSince(context, source.conversation, source.slackPair) === undefined)
-          return finding("chat_pair", "This Slack channel is no longer paired to the conversation.", "Select an active paired Slack channel.", "/schedule/on/one/with/data/sender");
+        if (source.channelPair && await pairedSince(context, source.conversation, source.channelPair) === undefined)
+          return finding("chat_pair", "This external channel is no longer paired to the conversation.", "Select an active paired external channel.", "/schedule/on/one/with/data/sender");
       } catch (problem) {
         if (!unavailable(problem)) throw problem;
         return finding("chat_unavailable", "The conversation is unavailable to this flow.", "Choose a conversation the account running the flow can open.");
@@ -104,8 +104,8 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
       if (!source) return true;
       const data = event.data as { conversation?: string; message?: string };
       const filter = source.settings ?? {};
-      if (!data.conversation || !data.message || !validChatFilter(filter) || source.slackPair && filter.mention) return false;
-      if (source.conversation ? data.conversation !== source.conversation : source.settings !== undefined || source.slackPair) return false;
+      if (!data.conversation || !data.message || !validChatFilter(filter) || source.channelPair && filter.mention) return false;
+      if (source.conversation ? data.conversation !== source.conversation : source.settings !== undefined || source.channelPair) return false;
       const role = context.actor.kind === "service" ? "guest" : (await memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
       if (!role) return false;
       const reader = { ...context, role };
@@ -114,11 +114,11 @@ export function chatMessageStarter(registry: Pick<CapabilityRegistry, "execute">
         const message = await registry.execute("chat.message.get", { conversation: data.conversation, message: data.message }, reader) as Message;
         if (message.removed || message.notice) return false;
         if (message.unavailable) throw new WorkspaceError("unavailable", "Chat has not returned the posted message yet.");
-        if (source.slackPair) {
-          const sender = "rule:" + source.slackPair;
+        if (source.channelPair) {
+          const sender = "rule:" + source.channelPair;
           if (event.actorkind !== "service" || event.actorid !== sender || !data.message.startsWith("bridge-") ||
-              message.sender.kind !== "app" || message.sender.platform !== "slack" || message.sender.id !== sender) return false;
-          const since = await pairedSince(reader, data.conversation, source.slackPair);
+              message.sender.kind !== "app" || !message.sender.platform || message.sender.id !== sender) return false;
+          const since = await pairedSince(reader, data.conversation, source.channelPair);
           if (since === undefined || message.sentAt <= since) return false;
         }
         if (filter.contains && !message.text.toLowerCase().includes(filter.contains.toLowerCase())) return false;

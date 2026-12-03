@@ -7,6 +7,7 @@ import {
   type AgentFace, type AgentNote, type AgentPersona, type AgentRule,
 } from "@open-workspace/copilot-contracts";
 import { changeAgent, useAgent } from "./agent-store";
+import { KnowledgeContributions } from "./KnowledgeContributions";
 import { FaceControls } from "./FaceControls";
 import { AgentFaceView } from "./face";
 
@@ -114,6 +115,7 @@ export function AgentSettings() {
       </div>)}
     </section>
 
+    <KnowledgeContributions/>
     <section className="cp-memory" aria-label={t("copilot.memory.title")}>
       <h3>{t("copilot.memory.title")}</h3>
       <p className="cp-intro">{memoryOff ? t("copilot.memory.off") : t("copilot.memory.intro")}</p>

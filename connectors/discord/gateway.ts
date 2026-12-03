@@ -1,5 +1,5 @@
 import type { KeptChatConnection, KeptChatEnd, KeptChatSession } from "@open-workspace/server-core/chat-platforms";
-import { gatewayHost, gatewayVersion, intentValue } from "./api.ts";
+import { gatewayHost, gatewayVersion, intentValue, messageContentIntent } from "./api.ts";
 import { guildsOf, sealDelivery, type DeliveryScope } from "./receive.ts";
 import { applicationRequest, gatewayAnswer, gatewayRequest, memberRequest, membership, publicBot } from "./requests.ts";
 
@@ -179,15 +179,24 @@ function connect(session: KeptChatSession, url: string, notes: string[] | undefi
           await session.connected(point()!, notes);
           return;
         }
-        if (type === "MESSAGE_CREATE" && current && data) {
-          // Only what is for the bot reaches the receiver: a message that mentions it, or one written to it directly.
+        if (current && data && (type === "MESSAGE_CREATE" || session.privateChannelMessages && (type === "MESSAGE_UPDATE" || type === "MESSAGE_DELETE" || type === "MESSAGE_DELETE_BULK"))) {
           const author = data.author as { id?: unknown; bot?: unknown } | undefined;
           const direct = data.guild_id === undefined || data.guild_id === null;
           const mentioned = Array.isArray(data.mentions) && data.mentions.some(user => (user as { id?: unknown } | null)?.id === current!.bot);
-          if ((direct || mentioned) && author?.bot !== true && typeof author?.id === "string") {
-            const scope: DeliveryScope = direct ? await member(author.id) ? "inside" : "unknown" : guilds.includes(String(data.guild_id)) ? "inside" : "outside";
+          const namedGuild = guilds.includes(String(data.guild_id));
+          const ordinary = session.privateChannelMessages && !direct && namedGuild && !data.webhook_id && author?.bot !== true &&
+            (type !== "MESSAGE_UPDATE" || typeof data.edited_timestamp === "string");
+          if (ordinary || type === "MESSAGE_CREATE" && (direct || mentioned) && author?.bot !== true && typeof author?.id === "string") {
+            const scope: DeliveryScope = direct ? typeof author?.id === "string" && await member(author.id) ? "inside" : "unknown" : guilds.includes(String(data.guild_id)) ? "inside" : "outside";
             const next = JSON.stringify({ ...current, seq } satisfies Resume);
-            await session.deliver(sealDelivery(text, credentials, session.now(), scope), next);
+            if (type === "MESSAGE_DELETE_BULK" && Array.isArray(data.ids)) {
+              const ids = data.ids.filter((id): id is string => typeof id === "string" && /^\d{1,20}$/.test(id));
+              for (const [index, id] of ids.entries()) {
+                const frame = JSON.stringify({ op: 0, t: "MESSAGE_DELETE", s: seq, d: { id, guild_id: data.guild_id, channel_id: data.channel_id } });
+                // Crash recovery replays the batch until every deletion was committed.
+                await session.deliver(sealDelivery(frame, credentials, session.now(), scope), index === ids.length - 1 ? next : point()!);
+              }
+            } else await session.deliver(sealDelivery(text, credentials, session.now(), scope), next);
             saved = seq;
           }
         }
@@ -216,7 +225,7 @@ function connect(session: KeptChatSession, url: string, notes: string[] | undefi
             // The first heartbeat waits a random part of the interval.
             schedule(interval * Math.random());
             if (current) send(6, { token, session_id: current.session, seq: current.seq });
-            else send(2, { token, intents: intentValue, properties: { os: process.platform, browser: "open-workspace", device: "open-workspace" } });
+            else send(2, { token, intents: intentValue | (session.privateChannelMessages ? messageContentIntent : 0), properties: { os: process.platform, browser: "open-workspace", device: "open-workspace" } });
             return;
           }
           case 11:

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { PlatformCredentials, PlatformDelivery, PlatformEvent } from "@open-workspace/core/chat-platform";
+import type { PlatformCredentials, PlatformDelivery, PlatformEvent, PlatformPrivateMessage } from "@open-workspace/core/chat-platform";
 
 /*
  * What Discord delivers comes over the Gateway, a WebSocket the workspace opened with the bot token, and not to an
@@ -57,6 +57,7 @@ interface DiscordUser { id?: unknown; username?: unknown; global_name?: unknown;
 interface MessageCreate {
   id?: unknown; channel_id?: unknown; guild_id?: unknown; author?: DiscordUser; content?: unknown; timestamp?: unknown;
   edited_timestamp?: unknown; type?: unknown; webhook_id?: unknown; mentions?: unknown;
+  message_reference?: { message_id?: unknown; channel_id?: unknown; guild_id?: unknown }; attachments?: unknown; sticker_items?: unknown;
 }
 interface Frame { op?: unknown; t?: unknown; d?: MessageCreate }
 
@@ -71,7 +72,55 @@ const isId = (value: unknown): value is string => typeof value === "string" && /
 /** A message is taken once by its id: the Gateway replays it on a resume, under the same id. */
 export function discordDeliveryId(delivery: PlatformDelivery) {
   const read = frame(delivery);
-  return read?.op === 0 && read.t === "MESSAGE_CREATE" && isId(read.d?.id) ? read.d.id : undefined;
+  if (read?.op !== 0 || !isId(read.d?.id)) return;
+  if (read.t === "MESSAGE_CREATE") return read.d.id;
+  if (read.t === "MESSAGE_DELETE") return "delete:" + read.d.id;
+  if (read.t === "MESSAGE_UPDATE" && typeof read.d.edited_timestamp === "string") return "edit:" + read.d.id + ":" + read.d.edited_timestamp;
+}
+
+const plainText = (text: string) => text.replace(/<@(?:!|&)?\d+>|@(?:everyone|here)\b/g, "@…");
+const changedAt = (timestamp: string) => {
+  const at = Date.parse(timestamp);
+  const fraction = /\.(\d+)/.exec(timestamp)?.[1] ?? "";
+  return { sentAt: at, sequence: at * 1000 + Number(fraction.slice(3, 6).padEnd(3, "0")) };
+};
+
+export function discordPrivateMessage(delivery: PlatformDelivery, bot?: string): PlatformPrivateMessage | undefined {
+  const read = frame(delivery), item = read?.d, installation = discordInstallation(delivery);
+  if (!bot || !installation || header(delivery, sealHeaders.scope) !== "inside" || read?.op !== 0 || !item ||
+      !isId(item.guild_id) || !isId(item.channel_id) || !isId(item.id)) return;
+  const common = { installation, conversation: item.channel_id, message: item.id };
+  if (read.t === "MESSAGE_DELETE") {
+    const at = Number(header(delivery, sealHeaders.time));
+    if (Number.isSafeInteger(at) && at > 0) return { ...common, text: "", sentAt: at, sequence: at * 1000, change: "remove" };
+    return;
+  }
+  if (!isId(item.author?.id) || item.author.bot === true || item.author.id === bot || item.webhook_id ||
+      typeof item.content !== "string" || !item.content.trim() || (Array.isArray(item.attachments) && item.attachments.length) ||
+      (Array.isArray(item.sticker_items) && item.sticker_items.length)) return;
+  const speaker = { platform: "discord", workspace: item.guild_id, user: item.author.id };
+  const text = plainText(item.content);
+  if (read.t === "MESSAGE_UPDATE" && typeof item.edited_timestamp === "string") {
+    const version = changedAt(item.edited_timestamp);
+    if (Number.isSafeInteger(version.sequence)) return { ...common, ...version, text, speaker, change: "edit" };
+    return;
+  }
+  if (read.t !== "MESSAGE_CREATE" || (item.type !== 0 && item.type !== 19) || !Array.isArray(item.mentions) ||
+      item.mentions.some(person => person?.id === bot) || typeof item.timestamp !== "string") return;
+  const at = Date.parse(item.timestamp), ref = item.message_reference;
+  if (!Number.isFinite(at) || item.type === 19 && (!isId(ref?.message_id) || ref?.channel_id !== undefined && ref.channel_id !== item.channel_id ||
+      ref?.guild_id !== undefined && ref.guild_id !== item.guild_id)) return;
+  return { ...common, text, sentAt: at, speaker, ...(item.type === 19 && isId(ref?.message_id) ? { thread: ref.message_id } : {}) };
+}
+
+export function discordPrivateRevision(item: Record<string, unknown> | undefined, original: PlatformPrivateMessage): { change?: PlatformPrivateMessage } {
+  if (!item || original.change || item.id !== original.message || item.channel_id !== original.conversation || item.guild_id !== undefined && item.guild_id !== original.speaker.workspace ||
+      typeof item.author !== "object" || item.author === null || !("id" in item.author) || item.author.id !== original.speaker.user ||
+      ("bot" in item.author && item.author.bot === true) || item.webhook_id || typeof item.edited_timestamp !== "string" || typeof item.content !== "string" ||
+      !item.content.trim() || Array.isArray(item.attachments) && item.attachments.length) return {};
+  const version = changedAt(item.edited_timestamp);
+  if (!Number.isSafeInteger(version.sequence) || version.sentAt < original.sentAt) return {};
+  return { change: { ...original, ...version, text: plainText(item.content), change: "edit" } };
 }
 
 /** A user's name as a mention shows it: the display name where one is set, otherwise the username. */

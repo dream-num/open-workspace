@@ -46,6 +46,21 @@ async function allowed(sql: IndexSql, workspace: string, module: string, places:
 export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine: Engine): KnowledgeRepository {
   return {
     ...graphRepository(sql, engine),
+    async hiddenContributions(workspace, relations) {
+      if (!relations.length) return [];
+      const marks = relations.map((_, index) => "$" + (index + 2)).join(",");
+      return (await sql.rows(`SELECT relation_id FROM knowledge_expertise_exclusions WHERE workspace_id=$1 AND relation_id IN (${marks})`, [workspace, ...relations])).map(row => String(row.relation_id));
+    },
+    setContribution: (workspace, person, personEntity, relation, hidden, onChange) => sql.atomically(async tx => {
+      const own = await tx.rows(`SELECT id FROM knowledge_relations WHERE workspace_id=$1 AND id=$2 AND
+        ((type IN ('authorOf','owns','memberOf') AND from_id=$3) OR (type='assignedTo' AND to_id=$3))`, [workspace, relation, personEntity]);
+      if (!own.length) throw new WorkspaceError("not_found", "This contribution is unavailable.");
+      const values = [workspace, person, relation];
+      const changed = await tx.rows(hidden
+        ? "INSERT INTO knowledge_expertise_exclusions(workspace_id,person,relation_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING relation_id"
+        : "DELETE FROM knowledge_expertise_exclusions WHERE workspace_id=$1 AND person=$2 AND relation_id=$3 RETURNING relation_id", values);
+      if (changed.length) await onChange();
+    }),
     async mappingState(workspace) {
       const [latest] = await sql.rows("SELECT revision,published,document FROM knowledge_ontology_versions WHERE workspace_id=$1 ORDER BY revision DESC LIMIT 1", [workspace]);
       if (!latest) return { revision: 0, published: 0, mappings: [], versions: [] };
@@ -204,7 +219,12 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   if (query.resources) {
     const keys = bind(JSON.stringify(query.resources.map(resourceKey)));
     const rows = engine === "sqlite" ? `SELECT value FROM json_each(${keys})` : `SELECT jsonb_array_elements_text(${keys}::jsonb)`;
-    filters.push(`p.resource_key IN (${rows})`);
+    const shared = `p.resource_key IN (${rows})`;
+    const additional = query.includePlace;
+    if (additional && additional.place.workspace === query.workspace) {
+      filters.push(`(${shared} OR (p.resource_type=${bind(additional.type)} AND EXISTS (SELECT 1 FROM knowledge_places l
+        WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(additional.place))})))`);
+    } else filters.push(shared);
   }
   if (query.place) filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(query.place))})`);
   filters.push(...entityFilters(query, bind));

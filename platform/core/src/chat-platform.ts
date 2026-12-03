@@ -226,7 +226,7 @@ export interface ChatPlatformConnector {
    * or a failure while one of them is missing. Without it the single credential of `sendsWith` is the bearer. */
   authorize?(credentials: PlatformCredentials, profile?: "privateChannel"): PlatformCredentialRequest | PlatformFailure;
   /** Reads the answer to authorize. `revoked` means the credential no longer works, not only the bearer. */
-  authorized?(response: PlatformResponse): PlatformBearer;
+  authorized?(response: PlatformResponse, profile?: "privateChannel"): PlatformBearer;
   /** `credentials` are the installation's credentials that are no secret, for a platform whose call names one of
    * them (DingTalk's robot code). Without them the request may be `unsupported`; `supports.identify` says whether the
    * platform identifies the bot at all. */

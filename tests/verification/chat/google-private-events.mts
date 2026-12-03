@@ -62,6 +62,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await page.locator("#target-app").getByRole("button", { name: "Add", exact: true }).click();
       await expect(page.getByRole("heading", { name: "Private space event source" })).toBeVisible();
       const check = page.getByRole("button", { name: "Check read access" });
+      await expect(page.getByText(/Google requires its space-management permission/)).toBeVisible();
+      await expect(page.getByText("Requires space pairing", { exact: true })).toBeVisible();
       remote.approve(false); await check.click(); await expect(page.getByText(/The app lacks a permission/)).toBeVisible();
       remote.approve(true); await check.click(); await expect(page.getByText(/The app can read this private space and its events/)).toBeVisible();
       if (captures) {

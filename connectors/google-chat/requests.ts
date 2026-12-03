@@ -153,7 +153,7 @@ export const googleChatIdentified = (_response: PlatformResponse): PlatformIdent
 /** Google's OAuth 2.0 server answers a refused assertion with these: the account, its key or the client is no longer usable. */
 const refusedGrants = ["invalid_grant", "invalid_client", "unauthorized_client", "disabled_client", "deleted_client"];
 
-export function googleChatAuthorized({ status, body }: PlatformResponse): PlatformBearer {
+export function googleChatAuthorized({ status, body }: PlatformResponse, profile?: "privateChannel"): PlatformBearer {
   if (status === 429) return { failed: "rate_limited" };
   if (status >= 500) return { failed: "unavailable" };
   const result = typeof body === "string" ? parsed(body) : undefined;
@@ -164,6 +164,7 @@ export function googleChatAuthorized({ status, body }: PlatformResponse): Platfo
   }
   // An assertion refused for its times says the workspace's clock is wrong, not that the key is: "Invalid JWT: Token
   // must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values".
+  if (profile && ["invalid_scope", "unauthorized_client", "access_denied"].includes(String(result.error))) return { failed: "missing_permission" };
   const described = typeof result.error_description === "string" ? result.error_description : "";
   if (result.error === "invalid_grant" && /invalid jwt/i.test(described) && /\b(iat|exp)\b|timeframe/i.test(described)) return { failed: "unknown" };
   return { failed: typeof result.error === "string" && refusedGrants.includes(result.error) ? "revoked" : "unknown" };

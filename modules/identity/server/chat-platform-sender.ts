@@ -70,7 +70,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     if (platform.exchangeOrigin !== undefined && URL.parse(exchange.url)?.origin !== platform.exchangeOrigin) return { failed: "unknown" };
     let result;
     try {
-      result = platform.authorized(await transport({ ...exchange, timeoutMs: ATTEMPT_TIMEOUT }));
+      result = platform.authorized(await transport({ ...exchange, timeoutMs: ATTEMPT_TIMEOUT }), profile);
     } catch {
       // This request carries the credentials in its body, and an error may repeat them.
       throw new WorkspaceError("unavailable", "The chat platform could not answer the request.");

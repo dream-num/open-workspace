@@ -406,6 +406,13 @@ export const knowledgeExpertiseCapabilities = {
     input: object({ relation: nonempty, hidden: { type: "boolean" } }), output: object({ hidden: { type: "boolean" } }) },
 } satisfies Record<string, CapabilityDefinition>;
 
+export const knowledgeOcrSettings = { enabled: "knowledge.ocrEnabled", address: "knowledge.ocrUrl", region: "knowledge.ocrRegion",
+  credential: "knowledge.ocrCredential", maxMiB: "knowledge.uploadTextMaxMiB" };
+export const knowledgeOcrTest = { ...query, id: "knowledge.ocr.test", kind: "query", openWorld: true, administrative: true,
+  channels: ["http", "cli"], leftOut: administrationLeftOut, acts: [{ act: "read", resource: "knowledge.source", reaches: ["outside"] }],
+  description: "Test the deployment-configured Document Intelligence Read model for this organization without sending a workspace file.",
+  input: object({}), output: object({ state: { enum: ["ready", "not_configured", "unavailable"] } }),
+} satisfies CapabilityDefinition;
 export const searchBackendSettings = { enabled: "knowledge.openSearchEnabled", address: "knowledge.openSearchUrl", region: "knowledge.openSearchRegion",
   user: "knowledge.openSearchUser", password: "knowledge.openSearchCredential" };
 export interface KnowledgeSearchBackend { enabled: boolean; configured: boolean; current: boolean }

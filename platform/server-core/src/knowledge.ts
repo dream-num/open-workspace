@@ -52,6 +52,14 @@ export interface PassageSources {
 
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
 
+/** Drive supplies bytes only after rechecking the committed revision and its protection. */
+export interface UploadPassages {
+  version(workspace: string): Promise<string>;
+  read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; size: number; version: string;
+    bytes(): Promise<Uint8Array>; current(): Promise<boolean> }): Promise<SourcePassage[]>;
+}
+export const UPLOAD_PASSAGES = token<UploadPassages>("knowledge.upload-passages", "text of eligible unprotected uploads", "on-use");
+
 /** Visible file cards limit the search. The current audience must also be able to read each selected file. */
 export interface SharedFileAccess {
   files: ReadonlySet<string>;

@@ -1,6 +1,5 @@
-import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexCandidate, IndexQuery } from "@open-workspace/knowledge-server/repository";
-import { currentPassage, passageFilters, resourceJoin, type Argument, type IndexSql } from "../knowledge.ts";
+import { currentPassage, passageFilters, resourceJoin, resourceRevision, type Argument, type IndexSql } from "../knowledge.ts";
 
 const words = `(SELECT string_agg(NULLIF(plainto_tsquery('simple',word)::text,''),' | ')::tsquery
   FROM jsonb_array_elements_text($2::jsonb) AS input(word))`;
@@ -35,7 +34,7 @@ export async function lexicalRank(query: IndexQuery, sql: IndexSql): Promise<Ind
     const rows = await sql.rows(`WITH ranked AS MATERIALIZED (
       SELECT member.id,g.score FROM jsonb_to_recordset($2::jsonb) AS g(signature text,score double precision)
       CROSS JOIN LATERAL (SELECT p.id FROM knowledge_passages p
-        WHERE knowledge_word_signature(p.words)=decode(g.signature,'hex') AND ${filters.join(" AND ")}
+        WHERE p.word_signature=decode(g.signature,'hex') AND ${filters.join(" AND ")}
         ORDER BY p.id LIMIT $3) member ORDER BY g.score DESC,member.id LIMIT $3
     ) SELECT p.passage,m.passage_revision,m.passage_updated_at,ranked.id,ranked.score FROM ranked
       JOIN knowledge_passages p ON p.workspace_id=$1 AND p.id=ranked.id ${resourceJoin}`, values);
@@ -49,22 +48,26 @@ export async function lexicalRank(query: IndexQuery, sql: IndexSql): Promise<Ind
 
 /** Read source keys from the covering index. The source still authorizes and revision-checks each actual hit. */
 export async function lexicalResourceKeys(query: IndexQuery, sql: IndexSql) {
-  // Seek past the entire resource in the B-tree. A file with thousands of identical matching
-  // passages costs one authorization check and one index seek, including when access is denied.
-  const rows = await sql.rows(`WITH RECURSIVE sources(signature,resource_key) AS (
+  // With a few sequences, seek over all occurrences in a resource. With many, streaming the
+  // covering index avoids individual seeks for the same resource under hundreds of signatures.
+  const rows = await sql.rows(`WITH RECURSIVE matches AS MATERIALIZED (
+    SELECT signature FROM knowledge_lexical_groups g WHERE g.workspace_id=$1 AND g.terms @@ ${words}
+  ), selective AS MATERIALIZED (
+    SELECT NOT EXISTS(SELECT 1 FROM matches OFFSET 16 LIMIT 1) AS few
+  ), sources(signature,resource_key) AS (
     SELECT g.signature,(SELECT p.resource_key FROM knowledge_passages p
-      WHERE p.workspace_id=$1 AND knowledge_word_signature(p.words)=g.signature ORDER BY p.resource_key LIMIT 1)
-    FROM knowledge_lexical_groups g WHERE g.workspace_id=$1 AND g.terms @@ ${words}
+      WHERE p.workspace_id=$1 AND p.word_signature=g.signature ORDER BY p.resource_key LIMIT 1)
+    FROM matches g WHERE (SELECT few FROM selective)
     UNION ALL
     SELECT s.signature,(SELECT p.resource_key FROM knowledge_passages p
-      WHERE p.workspace_id=$1 AND knowledge_word_signature(p.words)=s.signature AND p.resource_key>s.resource_key ORDER BY p.resource_key LIMIT 1)
+      WHERE p.workspace_id=$1 AND p.word_signature=s.signature AND p.resource_key>s.resource_key ORDER BY p.resource_key LIMIT 1)
     FROM sources s WHERE s.resource_key IS NOT NULL
-  ) SELECT eligible.resource_key,m.passage_revision FROM (SELECT DISTINCT resource_key FROM sources WHERE resource_key IS NOT NULL) eligible
-    JOIN knowledge_resources m ON m.workspace_id=$1 AND m.resource_key=eligible.resource_key`, [query.workspace, JSON.stringify(query.words)]);
-  return rows.map(row => {
-    const [type, id, connection, key] = JSON.parse(String(row.resource_key)) as [string, string, string | null, string | null];
-    const ref: ResourceRef = { workspace: query.workspace, type, id };
-    if (connection !== null && key !== null) ref.source = { connection, id: key };
-    return { resource: ref, revision: typeof row.passage_revision === "string" ? row.passage_revision : undefined };
-  });
+  ), eligible AS (
+    SELECT resource_key FROM sources WHERE resource_key IS NOT NULL
+    UNION SELECT member.resource_key FROM matches g CROSS JOIN LATERAL (
+      SELECT p.resource_key FROM knowledge_passages p WHERE p.workspace_id=$1 AND p.word_signature=g.signature OFFSET 0
+    ) member WHERE NOT (SELECT few FROM selective)
+  ) SELECT eligible.resource_key,m.passage_revision FROM eligible JOIN knowledge_resources m
+      ON m.workspace_id=$1 AND m.resource_key=eligible.resource_key`, [query.workspace, JSON.stringify(query.words)]);
+  return rows.map(row => resourceRevision(query.workspace, row));
 }

@@ -171,7 +171,7 @@ export const knowledge: ServerModule = {
         if (context.actor.kind !== "system" || resource.workspace !== context.workspace) throw new Error("The indexing task does not own this resource.");
         const start = performance.now();
         timings.index_jobs++;
-        timings.index_queue_ms += Math.max(0, (task.startedAt ?? Date.now()) - (task.runAfter ?? task.createdAt));
+        if (task.attempts === 1 && task.startedAt !== undefined) timings.index_queue_ms += Math.max(0, task.startedAt - task.createdAt);
         try {
           await indexResource(resource, context, signal, facts, !rebuild);
         } catch (error) {

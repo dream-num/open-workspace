@@ -16,6 +16,13 @@ export type SearchDialect = (query: IndexQuery, sql: IndexSql) => Promise<IndexC
 
 /** The source-qualified resource is the identity. Component order and escaping are independent of JS object order. */
 export const resourceKey = (ref: ResourceRef) => JSON.stringify([ref.type, ref.id, ref.source?.connection ?? null, ref.source?.id ?? null]);
+export function resourceRevision(workspace: string, row: Row) {
+  const [type, id, connection, source] = JSON.parse(String(row.resource_key)) as [string, string, string | null, string | null];
+  const resource: ResourceRef = { workspace, type, id };
+  if (connection !== null && source !== null) resource.source = { connection, id: source };
+  return { resource, revision: typeof row.passage_revision === "string" ? row.passage_revision : undefined };
+}
+export const sqliteMatch = (words: string[]) => words.map(word => '"' + word.replaceAll('"', '""') + '"').join(" OR ");
 export const personKey = (person: string) => person.includes("@") ? person.toLowerCase() : person;
 
 export function usableVector(vector: PassageVector | undefined): vector is PassageVector {
@@ -274,7 +281,7 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   // One lexical match per passage needs no score aggregation. Filter and rank its IDs before fetching any passage JSON.
   const lexicalOnly = engine === "postgres" && !usableVector(query.vector);
   if (words.length && engine === "sqlite") {
-    const expression = words.map(word => '"' + word.replaceAll('"', '""') + '"').join(" OR ");
+    const expression = sqliteMatch(words);
     candidates.push(`SELECT p.id, 0.5 + 0.5 * (-rank)/(1-rank) AS score FROM knowledge_fts
       JOIN knowledge_passages p ON p.rowid=knowledge_fts.rowid
       WHERE p.workspace_id=${workspace} AND knowledge_fts MATCH ${bind(expression)}`);

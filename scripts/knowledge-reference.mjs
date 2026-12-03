@@ -21,9 +21,9 @@ const concurrency = 4;
 const cycles = reference ? 20 : 4;
 const limit = 10;
 const workspace = "default";
-const readers = ["reader", "private-owner"];
+const readers = ["reader", "contracts-reader", "audit-reader", "private-owner"];
 const groups = 12;
-const owner = group => group % 4 === 0 ? "private-owner" : "reader";
+const owner = group => group % 4 === 0 ? "private-owner" : readers[group % 3];
 const documentId = number => "reference-doc-" + number;
 const digest = value => createHash("sha256").update(value).digest("hex");
 
@@ -47,28 +47,28 @@ function paragraph(group, number) {
   if (number % 89 === 2) return "Indemnification applies to the component supplier.";
   if (number % 37 === 3 && group % 3 === 1) return "合同 到期后需要审查供应商的报价。";
   if (number % 43 === 4 && group % 3 === 2) return "契約 更新前に価格と条件を確認します。";
-  if (number % 4 === 0 && owner(group) === "private-owner") return "Restricted ledger reconciles the confidential balances.";
+  if (number % 4 === 0 && owner(group) === "private-owner") return "Restricted ledger reconciles the confidential balances for account " + group + " entry " + number + ".";
   return "The operations team reviewed shipment " + number + " for account " + group + ".";
 }
 
 const queries = [
   { name: "common two-term", query: "renewal terms", word: "renewal", user: "reader" },
-  { name: "selective English", query: "indemnification", word: "indemnification", user: "reader", module: "drive" },
-  { name: "Chinese", query: "合同", word: "合同", user: "reader" },
-  { name: "Japanese", query: "契約", word: "契約", user: "reader" },
+  { name: "selective English", query: "indemnification", word: "indemnification", user: "audit-reader", module: "drive" },
+  { name: "Chinese", query: "合同", word: "合同", user: "contracts-reader" },
   { name: "private owner", query: "sealedmemorandum", word: "sealedmemorandum", user: "private-owner" },
+  { name: "Japanese", query: "契約", word: "契約", user: "audit-reader" },
   { name: "private non-owner", query: "sealedmemorandum records", word: "sealedmemorandum", user: "reader", empty: true },
   { name: "absent", query: "nomatchinginvoice", word: "nomatchinginvoice", user: "reader", empty: true },
   { name: "high-frequency English", query: "shipment", word: "shipment", user: "reader" },
   { name: "high-frequency disjunction", query: "operations team reviewed", word: "shipment", user: "reader" },
   { name: "denied high fanout", query: "restricted ledger", word: "restricted", user: "reader", empty: true },
   { name: "high-fanout owner", query: "reconciles balances", word: "restricted", user: "private-owner" },
-  ...["upcoming", "vendor agreement", "terms cover", "renewal upcoming agreement", "cover vendor", "agreement terms"].map(query =>
-    ({ name: query, query, word: "renewal", user: "reader" })),
-  ...["supplier", "component supplier", "indemnification applies", "component applies supplier"].map(query =>
-    ({ name: query, query, word: "indemnification", user: "reader" })),
-  ...["reviewed", "operations shipment", "team reviewed", "operations team shipment"].map(query =>
-    ({ name: query, query, word: "shipment", user: "reader" })),
+  ...["upcoming", "vendor agreement", "terms cover", "renewal upcoming agreement", "cover vendor", "agreement terms"].map((query, i) =>
+    ({ name: query, query, word: "renewal", user: readers[i % readers.length] })),
+  ...["supplier", "component supplier", "indemnification applies", "component applies supplier"].map((query, i) =>
+    ({ name: query, query, word: "indemnification", user: readers[i] })),
+  ...["reviewed", "operations shipment", "team reviewed", "operations team shipment"].map((query, i) =>
+    ({ name: query, query, word: "shipment", user: readers[i] })),
 ];
 
 function file(number) {
@@ -261,10 +261,11 @@ test("KNO-050 PostgreSQL full-text search through the signed-in HTTP capability"
   }, { documents: 0, passages: 0 });
   const firstLatency = latency(first.flat());
   assert.equal(new Set(queries.map(entry => indexWords(entry.query, "und").sort().join(" "))).size, queries.length);
+  assert.equal(new Set(queries.slice(0, concurrency).map(entry => entry.user)).size, concurrency);
   const report = { profile: progress.profile, commit: progress.commit, date: new Date().toISOString(), host,
     deployment: { backend: "PostgreSQL lexical search, no embedding provider", network: "loopback HTTP", databases: db, indexes },
     corpus: { documents, passagesPerDocument, passages: db.passages, templates: groups, deniedHighFanout: denied, seedSeconds },
-    workload: { limit, concurrency, cycles, distinctFirstQueries: queries.length, requestsPerSecond: Number((overall.samples / seconds).toFixed(2)) },
+    workload: { limit, concurrency, signedInReaders: headers.size, cycles, distinctFirstQueries: queries.length, requestsPerSecond: Number((overall.samples / seconds).toFixed(2)) },
     first: firstLatency, overall, byQuery: queries.map((q, i) => ({ query: q.query, name: q.name, actor: q.user, firstMs: Number(first[i][0].toFixed(2)), expectedHitsOnPage: answers[i].length, ...latency(samples[i]) })),
     referenceP95UnderOneSecond: reference ? firstLatency.p95Ms < 1000 && overall.p95Ms < 1000 : null };
   console.log(JSON.stringify(report));

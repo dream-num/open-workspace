@@ -94,4 +94,28 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": knowledge
     const related = await database.files.catalog("default", ["cyclic-b", "orphan", "local-child", "foreign-parent"]);
     assert.deepEqual(related.map(entry => entry.id).sort(), ["cyclic-a", "cyclic-b", "local-child", "orphan"]);
   });
+
+  await t.test("a reader reaches the one allowed paragraph behind a full page of higher-ranked private matches", async () => {
+    const term = "NarrowingReview";
+    const privateDoc = await call("office.document.create", { kind: "doc", name: "Internal minutes",
+      text: Array.from({ length: 64 }, (_, i) => [term, term, term, i].join(" ")).join("\n\n") });
+    const shared = await call("office.document.create", { kind: "doc", name: "Public note", text: term }, grace);
+    const end = Date.now() + 25_000;
+    let result;
+    do {
+      result = await page({ query: term, ranking: "keyword", limit: 1 }, grace);
+      if (result.passages[0]?.resource.id === shared.id && (await database.knowledge.search({ workspace: "default", words: [term.toLowerCase()], limit: 4 }))
+        .every(hit => hit.passage.resource.id === privateDoc.id)) break;
+      assert.ok(Date.now() < end);
+      await wait(50);
+    } while (true);
+    assert.equal(result.nextCursor, undefined);
+    const grant = { id: privateDoc.id, subject: { kind: "user", id: "grace" } };
+    await call("drive.access.grant", { ...grant, role: "viewer" });
+    const allowed = await page({ query: term, ranking: "keyword", limit: 1 }, grace);
+    assert.equal(allowed.passages[0].resource.id, privateDoc.id);
+    assert.ok(allowed.nextCursor);
+    await call("drive.access.revoke", grant);
+    assert.deepEqual(await page({ query: term, ranking: "keyword", limit: 1, cursor: allowed.nextCursor }, grace), result);
+  });
 });

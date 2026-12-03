@@ -18,28 +18,29 @@ const metadata = `
 // then use the original opaque passage IDs for its tie break. These are derived indexes, without ACL decisions.
 const groupAdditions = (rows: string) => `
   INSERT INTO knowledge_lexical_groups(workspace_id,signature,terms,first_id,passages)
-    SELECT workspace_id,knowledge_word_signature(words),to_tsvector('simple',min(words)),min(id),count(*) FROM ${rows}
-    GROUP BY workspace_id,knowledge_word_signature(words) ORDER BY workspace_id,knowledge_word_signature(words)
+    SELECT workspace_id,word_signature,to_tsvector('simple',min(words)),min(id),count(*) FROM ${rows}
+    GROUP BY workspace_id,word_signature ORDER BY workspace_id,word_signature
   ON CONFLICT(workspace_id,signature) DO UPDATE SET
     first_id=least(knowledge_lexical_groups.first_id,excluded.first_id),passages=knowledge_lexical_groups.passages+excluded.passages;`;
 const removeGroups = `
   UPDATE knowledge_lexical_groups g SET passages=g.passages-d.removed FROM
-    (SELECT workspace_id,knowledge_word_signature(words) AS signature,count(*) AS removed FROM removed
-      GROUP BY workspace_id,knowledge_word_signature(words)) d
+    (SELECT workspace_id,word_signature AS signature,count(*) AS removed FROM removed GROUP BY workspace_id,word_signature) d
     WHERE g.workspace_id=d.workspace_id AND g.signature=d.signature;
   DELETE FROM knowledge_lexical_groups g WHERE passages=0 AND (workspace_id,signature) IN
-    (SELECT workspace_id,knowledge_word_signature(words) FROM removed);`;
-const postgres = `
+    (SELECT workspace_id,word_signature FROM removed);`;
+const signature = `
   CREATE FUNCTION knowledge_word_signature(text) RETURNS bytea LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
     AS $$ SELECT sha256(convert_to($1,'UTF8')) $$;
+  ALTER TABLE knowledge_passages ADD COLUMN word_signature BYTEA GENERATED ALWAYS AS (knowledge_word_signature(words)) STORED;`;
+const postgres = `
   CREATE TABLE knowledge_lexical_groups (
     workspace_id TEXT NOT NULL, signature BYTEA NOT NULL, terms TSVECTOR NOT NULL, first_id TEXT NOT NULL,
     passages BIGINT NOT NULL, PRIMARY KEY(workspace_id,signature)
   );
-  CREATE INDEX knowledge_lexical_terms ON knowledge_lexical_groups USING gin(terms);
-  CREATE INDEX knowledge_lexical_ids ON knowledge_passages(workspace_id,knowledge_word_signature(words),id);
-  CREATE INDEX knowledge_lexical_resources ON knowledge_passages(workspace_id,knowledge_word_signature(words),resource_key);
   ${groupAdditions("knowledge_passages")}
+  CREATE INDEX knowledge_lexical_terms ON knowledge_lexical_groups USING gin(terms);
+  CREATE INDEX knowledge_lexical_ids ON knowledge_passages(workspace_id,word_signature,id);
+  CREATE INDEX knowledge_lexical_resources ON knowledge_passages(workspace_id,word_signature,resource_key);
   CREATE FUNCTION knowledge_lexical_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
     ${groupAdditions("added")} RETURN NULL; END $$;
   CREATE FUNCTION knowledge_lexical_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -58,7 +59,7 @@ export const knowledgeFieldsMigration: Migration = {
   sqlite: metadata + `
     UPDATE knowledge_resources SET (passage_revision,passage_updated_at)=(SELECT json_extract(passage,'$.revision'),json_extract(passage,'$.updatedAt')
       FROM knowledge_passages p WHERE p.workspace_id=knowledge_resources.workspace_id AND p.resource_key=knowledge_resources.resource_key LIMIT 1);`,
-  postgres: metadata + `
+  postgres: signature + metadata + `
     UPDATE knowledge_resources m SET (passage_revision,passage_updated_at)=(SELECT passage::jsonb->>'revision',(passage::jsonb->>'updatedAt')::bigint
       FROM knowledge_passages p WHERE p.workspace_id=m.workspace_id AND p.resource_key=m.resource_key LIMIT 1);` + postgres,
 };

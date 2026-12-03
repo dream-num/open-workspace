@@ -41,12 +41,12 @@ test("Drive requests only the main-revision delta and never opens a mirrored blo
   const content = t.mock.method(store, "content");
   let version = "1";
   const cell = (key: string): SourcePassage => ({ key, text: key, language: "en", anchor: { kind: "cell", sheetId: "s", row: 0, column: 0 } });
-  const native: CanonicalPassages = {
+  const native = {
     events: ["office.revision.committed"],
     async revisions() { return new Map([[ref.id, version]]); },
     async read(_ref, at) { assert.equal(at, version); return [cell("a"), cell("b")]; },
     async changes(_ref, from, to) { return from === "1" && to === "2" ? { keys: ["a", "b"], passages: [cell("b")] } : undefined; },
-  };
+  } satisfies CanonicalPassages;
   const full = t.mock.method(native, "read"), delta = t.mock.method(native, "changes");
   const source = drivePassages(store, filesAccess(store, undefined), { register() {}, registerQuery() {}, registerProjection() {},
     canonical: () => native, projectionEvents: () => native.events, project() { assert.fail("native content went through the Drive mirror"); } });

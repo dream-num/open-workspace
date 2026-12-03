@@ -31,7 +31,7 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
     // A place protected or no longer protected changes what of its files the index may hold (EN2).
     get events() { return ["files.file.created", "files.file.saved", "files.file.changed", "files.file.deleted", "files.file.transferred", "authorization.protection.changed", ...sources.projectionEvents?.() ?? []]; },
     async existing(workspace, after, limit) {
-      const ids = (await store.catalog(workspace)).map(file => file.id).filter(id => !after || id > after).sort();
+      const ids = await store.catalogIds(workspace, after ?? "", limit + 1);
       const resources = ids.slice(0, limit).map(id => fileRef(workspace, id));
       return { resources, ...(ids.length > limit ? { nextCursor: resources[resources.length - 1].id } : {}) };
     },

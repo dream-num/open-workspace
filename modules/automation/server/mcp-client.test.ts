@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createMcpClient } from "./mcp-client.ts";
+import { outsideRecords } from "./outside-records.ts";
+
+test("a resources-only MCP server lists its pages and reads authorized text through the registered endpoint", async () => {
+  const methods: string[] = [];
+  const endpoint = "https://sources.example/mcp";
+  const uri = "crm://deals/41";
+  const client = createMcpClient({
+    rules: async () => ({ privateNetworks: false, loopback: false }),
+    transport: async request => {
+      assert.equal(request.url, endpoint);
+      assert.equal(request.headers.authorization, "Bearer fixture");
+      const rpc = JSON.parse(request.body!) as { id?: number; method: string; params?: { protocolVersion?: string; uri?: string; cursor?: string } };
+      methods.push(rpc.method);
+      let result: object;
+      if (rpc.method === "initialize") result = { protocolVersion: rpc.params!.protocolVersion, serverInfo: { name: "Library", version: "1" }, capabilities: { resources: {} } };
+      else if (rpc.method === "notifications/initialized") return { status: 202, text: "", headers: {}, truncated: false };
+      else if (rpc.method === "resources/list") {
+        assert.equal(rpc.params?.cursor, "page-2");
+        result = { resources: [{ uri, name: "Renewal" }], nextCursor: "page-3" };
+      } else if (rpc.method === "resources/read") {
+        result = { contents: rpc.params?.uri === uri ? [{ uri, text: "Renewal in January" }] : [{ uri: "crm://logo", blob: "YQ==" }] };
+      } else assert.fail("Unexpected MCP method " + rpc.method);
+      return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }), headers: { "content-type": "application/json" }, truncated: false };
+    },
+  });
+  const presented = { header: "authorization", value: "Bearer fixture" };
+  const tools = await client.tools(endpoint, presented);
+  assert.deepEqual(tools.map(tool => [tool.name, tool.reads]), [["mcp:resources/list", true], ["mcp:resources/read", true]]);
+  const page = await client.call(endpoint, presented, tools[0].name, { cursor: "page-2" });
+  assert.deepEqual(page.records, [{ label: "Renewal", recordId: uri }]);
+  assert.equal((page.data as { nextCursor: string }).nextCursor, "page-3");
+  const read = await client.call(endpoint, presented, tools[1].name, { uri });
+  assert.equal((read.data as { contents: { text: string }[] }).contents[0].text, "Renewal in January");
+  await assert.rejects(client.call(endpoint, presented, tools[1].name, { uri: "crm://logo" }), /no text/);
+  assert.equal(methods.includes("tools/list"), false);
+});
+
+test("record citations use stable external ids and public navigation links", () => {
+  const records = outsideRecords({ results: [
+    { id: "41", properties: { dealname: "Renewal" }, url: "https://crm.example/deals/41" },
+    { Id: "S-7", Name: "Renewal", recordUrl: "https://crm.example/deals/7?access_token=fixture" },
+    { title: "No record identity" },
+  ] }, [{ type: "resource_link", uri: "https://crm.example/files/report?X-Amz-Signature=fixture", name: "Temporary download" }]);
+  assert.deepEqual(records, [
+    { label: "Renewal", recordId: "41", href: "https://crm.example/deals/41" },
+    { label: "Renewal", recordId: "S-7" },
+  ]);
+});

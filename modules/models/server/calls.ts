@@ -124,7 +124,7 @@ interface Call {
   transcribe?: Recording;
   translate?: TranslateInput;
   /** What a voice reads: the excerpt, the voice, and whether the excerpt is the whole text. */
-  speak?: { text: string; voice?: string; complete: boolean };
+  speak?: { text: string; voice?: string; complete: boolean; authorize?: SpeakInput["authorize"] };
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -418,7 +418,7 @@ export function createCalls(options: CallsOptions): Calls {
     const endpoint: Endpoint = { preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
     const base = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
-    const authorizeSource = call.generate?.authorize ?? call.translate?.authorize ?? call.transcribe?.authorize;
+    const authorizeSource = call.generate?.authorize ?? call.translate?.authorize ?? call.transcribe?.authorize ?? call.speak?.authorize;
     if (authorizeSource) {
       try { await authorizeSource(); }
       catch (error) {
@@ -685,7 +685,7 @@ export function createCalls(options: CallsOptions): Calls {
     const reading = await options.reading?.(context) ?? { maxCharacters: MAX_SPEECH_CHARACTERS };
     const excerpt = speechExcerpt(input.text, reading.maxCharacters);
     if (!excerpt.text) throw new WorkspaceError("invalid_input", "There is nothing to read aloud.");
-    return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal }) as SpokenAudio;
+    return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal, authorize: input.authorize }) as SpokenAudio;
   }
 
   async function engineOf(candidate: Candidate) {

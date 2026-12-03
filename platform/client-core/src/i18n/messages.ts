@@ -2,6 +2,7 @@
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
   "workspace.search.partial": "Some sources are temporarily unavailable ({sources}). Search again to retry.",
+  "workspace.search.openSource": "Open source",
   "workspace.search.allSources": "All sources",
   "workspace.search.title": "Search workspace content",
   "workspace.search.close": "Close",

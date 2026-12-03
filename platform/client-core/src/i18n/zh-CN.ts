@@ -2,6 +2,7 @@
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
   "workspace.search.partial": "部分来源暂时不可用（{sources}）。可重新搜索。",
+  "workspace.search.openSource": "打开来源",
   "workspace.search.allSources": "全部来源",
   "workspace.search.title": "搜索工作区内容",
   "workspace.search.close": "关闭",

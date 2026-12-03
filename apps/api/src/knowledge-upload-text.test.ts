@@ -5,9 +5,11 @@ import { test } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
+import { knowledgePdf } from "../../../tests/support/knowledge-pdf.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configured OCR service recognizes an upload only within its current indexing and access rules", async t => {
   let address = "", submitted = 0, polls = 0, online = true;
+  const postedPages: (string | null)[] = [];
   const endpoint = createServer(async (req, res) => {
     res.setHeader("content-type", "application/json");
     if (req.headers["ocp-apim-subscription-key"] !== "local-fixture") { res.writeHead(403).end("{}"); return; }
@@ -15,10 +17,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
     if (req.method === "POST") {
       for await (const _part of req) { /* Consume the uploaded test image. */ }
       submitted++;
-      res.writeHead(202, { "operation-location": address + "/documentintelligence/documentModels/prebuilt-read/analyzeResults/image-1", "retry-after": "0" }).end();
+      postedPages.push(new URL(req.url!, address).searchParams.get("pages"));
+      res.writeHead(202, { "operation-location": address + "/documentintelligence/documentModels/prebuilt-read/analyzeResults/image-" + submitted, "retry-after": "0" }).end();
     } else if (req.url?.includes("analyzeResults")) {
       polls++;
-      res.end(JSON.stringify({ status: "succeeded", analyzeResult: { pages: [{ pageNumber: 1, lines: [{ content: "Jasperite invoice" }] }] } }));
+      const submittedId = Number(req.url.match(/image-(\d+)/)?.[1]);
+      const pages = postedPages[submittedId - 1] === "3" ? [
+        { pageNumber: 3, lines: [{ content: "Amberite scan detail" }] },
+        { pageNumber: 2, lines: [{ content: "Unrequested page data" }] },
+      ] : [{ pageNumber: 1, lines: [{ content: "Jasperite invoice" }] }];
+      res.end(JSON.stringify({ status: "succeeded", analyzeResult: { pages } }));
     } else res.end(JSON.stringify({ modelId: "prebuilt-read" }));
   });
   await new Promise<void>(resolve => endpoint.listen(0, "127.0.0.1", resolve));
@@ -26,7 +34,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   t.after(() => new Promise<void>(done => endpoint.close(() => done())));
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,knowledge",
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,knowledge", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const owner = await site.person("ada", "owner"), bob = await site.person("bob", "member"), admin = await site.person("carol", "admin");
   await site.database.accounts.addAdministrator("ada@example.com", Date.now()); await site.database.accounts.claimAdministrator("ada@example.com", "ada");
@@ -76,4 +84,24 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   await t.waitFor(async () => assert.ok((await search("scan")).some((p: { revision: string }) => p.revision.endsWith(":protected"))), { timeout: 15000 });
   assert.deepEqual(await search("Jasperite"), []);
   assert.equal(submitted, 1);
+  async function uploadPdf(name: string, redacted: boolean) {
+    const pdf = Buffer.from(knowledgePdf(redacted));
+    const created = await site.call("POST", routes.files, { name, kind: "upload", parentId: null, size: pdf.length, mediaType: "application/pdf" }, owner);
+    assert.equal(created.status, 201);
+    assert.equal((await site.call("PUT", routes.fileBytes(created.body.id), pdf, { ...owner, "content-type": "application/octet-stream" })).status, 200);
+    return created.body.id;
+  }
+  const plain = await uploadPdf("Three-page source.pdf", false);
+  await t.waitFor(async () => assert.ok((await search("Amberite")).length), { timeout: 25000 });
+  const [pdfPage] = await search("February"), [scan] = await search("Amberite");
+  assert.deepEqual([pdfPage.resource.id, pdfPage.anchor, scan.resource.id, scan.anchor], [plain, { kind: "page", page: 2 }, plain, { kind: "page", page: 3 }]);
+  assert.deepEqual(await search("Unrequested"), []);
+  assert.deepEqual(postedPages, [null, "3"]);
+  const masked = await uploadPdf("Redacted source.pdf", true);
+  await t.waitFor(async () => assert.ok((await search("January")).some((p: { resource: { id: string } }) => p.resource.id === masked)), { timeout: 15000 });
+  assert.deepEqual((await search("February")).map((p: { resource: { id: string } }) => p.resource.id), [plain]);
+  assert.deepEqual(postedPages, [null, "3"]);
+  await configure("ocrEnabled", false, 5);
+  await t.waitFor(async () => assert.ok((await search("February")).length), { timeout: 15000 });
+  assert.deepEqual(await search("Amberite"), []);
 });

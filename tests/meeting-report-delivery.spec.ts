@@ -92,7 +92,8 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a spoken commi
     await expect(lookup.getByText("Bob will deliver the weekly report by Friday.", { exact: true }).first()).toBeVisible();
     const source = { type: "transcription.transcript", query: "Friday", ranking: "keyword" };
     const citation = (await call(bob, "knowledge.search", source)).passages[0];
-    await expect(lookup.locator("a").filter({ hasText: "transcription.transcript" }).first()).toHaveAttribute("href", citation.anchor.href);
+    const quotation = lookup.getByRole("listitem").filter({ hasText: "Bob will deliver the weekly report by Friday." });
+    await expect(quotation.locator("a").first()).toHaveAttribute("href", citation.anchor.href);
     await info.attach("bob-private-meeting-sources", { body: await lookup.screenshot(), contentType: "image/png" });
     await lookup.getByLabel("Close", { exact: true }).click();
     await bob.goto(site.origin + "/#/calendar/tasks/item/" + task.id);

@@ -30,7 +30,8 @@ export function PassageLinks({ passages, name, newTab }: { passages: KnowledgePa
   return <ol className="ws-sources">{passages.map(source => {
     const { anchor } = source;
     const href = passageHref(source);
-    const label = name?.(source) ?? source.resource.type;
+    const product = appById(source.resource.type.split(".")[0]);
+    const label = name?.(source) ?? (product ? appName(product) : t("workspace.search.openSource"));
     const position = anchor.kind === "cell" ? columnName(anchor.column) + (anchor.row + 1)
       : anchor.kind === "range" ? columnName(anchor.startColumn) + (anchor.startRow + 1) + "–" + columnName(anchor.endColumn) + (anchor.endRow + 1)
       : anchor.kind === "page" ? t("workspace.search.page", { number: anchor.page })

@@ -249,8 +249,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const group = "oc_abcdef", user = "ou_abcdef";
       const host = platform === "feishu" ? "open.feishu.cn" : "open.larksuite.com";
       let external = false, visible = true, loseAnswer = true;
-      const writes: { path: string; method: string; body: Record<string, string> }[] = [];
+      const writes: { path: string; method: string; body: { uuid?: string; reply_in_thread?: boolean; content: string } }[] = [];
       const receipts = new Map<string, string>();
+      const reads: string[] = [];
       const answer = (body: object) => ({ status: 200, body: JSON.stringify({ code: 0, ...body }) });
       const transport: GuardedOutsideTransport = async req => {
         const url = new URL(req.url), path = url.pathname;
@@ -260,6 +261,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
         if (path.endsWith("/bot/v3/info")) return answer({ bot: { activate_status: 2, app_name: "Board", open_id: lark.botUserId } });
         if (path.endsWith("/chats/" + group)) return answer({ data: { name: "Interview board", external, chat_type: "private", chat_mode: "group", tenant_key: lark.tenant } });
         if (path.endsWith("/members")) return answer({ data: { has_more: false, items: visible ? [{ member_id_type: "open_id", member_id: user, name: "Lin" }] : [] } });
+        if (req.method === "GET" && path.includes("/im/v1/messages/")) {
+          const mid = path.split("/").at(-1)!;
+          assert.ok(["om_original", "om_child"].includes(mid), "only accepted human messages may be read");
+          reads.push(mid);
+          assert.equal(url.searchParams.get("user_id_type"), "open_id");
+          return answer({ data: { items: [{ message_id: mid, chat_id: group, msg_type: "text", updated: mid === "om_original", deleted: false,
+            sender: { sender_type: "user", id_type: "open_id", id: user, tenant_key: lark.tenant }, update_time: String(Date.now()),
+            body: { content: JSON.stringify({ text: "Review request, edited in the original group" }) } }] } });
+        }
         const body = req.body ? JSON.parse(req.body) : {};
         writes.push({ path, method: req.method, body });
         if (req.method !== "POST") return answer({});
@@ -323,7 +333,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(await notify(incoming, "root"), 200);
       assert.equal(await notify(incoming, "redelivered-root"), 200);
       await flush();
-      const originals = (await read()).filter((m: { text: string }) => m.text === "Review request");
+      assert.ok(reads.includes("om_original"));
+      const originals = (await read()).filter((m: { text: string }) => m.text === "Review request, edited in the original group");
       assert.equal(originals.length, 1);
       const original = originals[0];
       assert.deepEqual(original.sender, { id: "rule:" + rule.id, kind: "app", platform, name: "Lin (" + (platform === "feishu" ? "Feishu" : "Lark") + ")" });
@@ -347,7 +358,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(writes.at(-1)?.method, "DELETE");
       await notify({ message_id: "om_original", chat_id: group, recall_time: String(Date.now()) }, "recall", "im.message.recalled_v1");
       await flush();
-      assert.ok(!(await read()).some((m: { text: string }) => m.text === "Review request"));
+      assert.ok(!(await read()).some((m: { text: string }) => m.text.startsWith("Review request")));
       visible = false;
       await notify(ordinary("om_revoked", "Hidden"), "revoked");
       await flush();

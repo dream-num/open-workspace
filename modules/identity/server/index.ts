@@ -1,4 +1,4 @@
-import { SYSTEM_ACTOR } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { CAPABILITIES, contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { principalSetup } from "@open-workspace/server-core/setup-session";
@@ -36,6 +36,7 @@ import { platformGrantServices, registerPlatformGrants } from "./chat-platform-g
 import { platformAgentRunServices, registerPlatformAgentRuns } from "./chat-platform-agent-runs.ts";
 import { platformScheduleServices, registeredPlatformScheduleEvents, registerPlatformSchedules } from "./chat-platform-schedules.ts";
 import { recordPrivatePair } from "./chat-private-pairs.ts";
+import { privateRevisionWorker } from "./chat-private-revisions.ts";
 import { chatPlatformReceiver, serveChatPlatformEvents } from "./chat-platform-receiver.ts";
 import { keptChatConnections } from "./chat-platform-connections.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -218,6 +219,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
         // Platforms that sign with keys they publish, or do not sign the speaker, are asked outside the transaction.
         const reach = { transport, member: sender.member, inbox: () => services.find(CHAT_PRIVATE_INBOX) };
+        const refreshPrivatePosts = privateRevisionWorker(chat, tasks, sender, reach.inbox);
         events.subscribe({ name: "identity.privateChannelDelivery", types: [chatPlatformEvents.privateMessage.type], async handle(event) {
           const { installation, delivery } = event.data as { installation: string; delivery: string };
           const row = await repository.installation(event.workspace, installation);
@@ -234,9 +236,12 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           const connector = platforms.get(row.platform)?.conversations;
           if (!connector || "speaker" in post.message && post.message.speaker.platform !== row.platform) return;
           const native = await inbox.receive(event.workspace, { installation, conversation }, { ...post, platform: row.platform, platformName: connector.name }, post.message, root);
-          if (native && !post.message.change) await recordPrivatePair(repository, events, { workspace: event.workspace, actor: SYSTEM_ACTOR, channel: "automation",
-            scopes: [], requestId: event.requestid, correlationId: event.correlationid, causationId: event.id },
-            { installation, conversation, rule: post.rule, outside, native });
+          if (native && !post.message.change) {
+            const as: ExecutionContext = { workspace: event.workspace, actor: SYSTEM_ACTOR, channel: "automation",
+              scopes: [], requestId: event.requestid, correlationId: event.correlationid, causationId: event.id };
+            await recordPrivatePair(repository, events, as, { installation, conversation, rule: post.rule, outside, native });
+            await refreshPrivatePosts(as, row);
+          }
         } });
         serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION), reach);
         // Platforms that deliver over a connection the receiver opens are received by the workers (BRG-061).

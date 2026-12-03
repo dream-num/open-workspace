@@ -81,6 +81,25 @@ export function feishuTenant(delivery: PlatformDelivery): string | undefined {
 const messageId = (value: unknown): value is string => typeof value === "string" && /^om_[A-Za-z0-9]+$/.test(value);
 const millis = (value: unknown) => typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : undefined;
 
+/** GET message returns a different resource from the callback. Accept only the original human, tenant, group and ID. */
+export function feishuPrivateRevision(data: unknown, original: PlatformPrivateMessage): { change?: PlatformPrivateMessage } {
+  if (original.change || !record(data) || !Array.isArray(data.items) || data.items.length !== 1) return {};
+  const item = data.items[0];
+  if (!record(item) || item.message_id !== original.message || item.chat_id !== original.conversation ||
+      !record(item.sender) || item.sender.sender_type !== "user" || item.sender.id_type !== "open_id" ||
+      item.sender.id !== original.speaker.user || item.sender.tenant_key !== original.speaker.workspace) return {};
+  const at = millis(item.update_time);
+  if (at === undefined || at <= original.sentAt) return {};
+  const common = { installation: original.installation, conversation: original.conversation, message: original.message, sentAt: at, sequence: at };
+  if (item.deleted === true) return { change: { ...common, change: "remove", text: "" } };
+  if (item.updated !== true || item.deleted !== false || item.msg_type !== "text" || !record(item.body) || typeof item.body.content !== "string") return {};
+  const content = parsed(item.body.content), mentions = mentioned(item.mentions);
+  if (!content || typeof content.text !== "string" || !content.text.trim() || !mentions) return {};
+  let text = content.text;
+  for (const mention of mentions) text = text.replaceAll(mention.key, "@…");
+  return { change: { ...common, change: "edit", text, speaker: original.speaker } };
+}
+
 /** Receives signed plain-text group messages only after the installation and the named workspace space opt in. */
 export function feishuPrivateMessage(delivery: PlatformDelivery, platform: string, bot?: string): PlatformPrivateMessage | undefined {
   const value = envelope(delivery), head = header(value);

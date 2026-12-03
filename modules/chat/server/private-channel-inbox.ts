@@ -31,6 +31,23 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
   }
 
   return {
+    async mayRefresh(workspace, address, grant, original, native) {
+      if (original.change || !native.startsWith("bridge-")) return false;
+      const select = () => active(workspace, address, original.sentAt);
+      const selected = await select();
+      if (!selected || selected.row.rule.id !== grant.rule || selected.row.version !== grant.version) return false;
+      const confirm = async () => {
+        const live = await select();
+        const copy = await chat.repository.message(workspace, native);
+        if (!live || live.row.rule.id !== grant.rule || live.row.version !== grant.version || live.route !== selected.route ||
+            !copy || copy.conversation !== live.room.id || copy.removedAt || copy.sender !== "rule:" + grant.rule || copy.app?.platform !== original.speaker.platform)
+          throw new WorkspaceError("forbidden", "The original private message can no longer be refreshed.");
+      };
+      await confirm();
+      const place = await forward.targets()?.privateChannel?.(selected.context, selected.target.id, selected.route, confirm,
+        { installationRevision: grant.installationRevision, speaker: original.speaker.user, text: "", textLimit: MESSAGE_LIMIT });
+      return place?.installation === address.installation && place.conversation === address.conversation && Boolean(place.name);
+    },
     async consentSince(row) {
       if (!row.incoming) return;
       const live = await active(row.workspace, row.incoming, Infinity);

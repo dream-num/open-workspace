@@ -67,6 +67,9 @@ export type { ConnectionRow, DeliveryRow, InstallationRow };
 export function messagePairStatements(slot: (index: number) => string) {
   const where = `installation_id = ${slot(1)} AND conversation = ${slot(2)} AND rule_id = ${slot(3)}`;
   return {
+    retained: `SELECT d.delivery_id FROM chat_platform_deliveries d
+      WHERE d.installation_id = ${slot(1)} AND d.delivery_id > ${slot(2)} AND d.private_message IS NOT NULL
+      ORDER BY d.delivery_id LIMIT ${slot(3)}`,
     outside: `SELECT native_message FROM chat_platform_message_pairs WHERE ${where} AND outside_message = ${slot(4)}`,
     native: `SELECT outside_message FROM chat_platform_message_pairs WHERE ${where} AND native_message = ${slot(4)}`,
     add: `INSERT INTO chat_platform_message_pairs(installation_id, conversation, rule_id, outside_message, native_message)

@@ -3,13 +3,26 @@ import { test } from "node:test";
 import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
 import { platformIgnoreReasons } from "@open-workspace/core/chat-platform";
 import { appId, botUserId, mention, tenant } from "./fixtures.ts";
-import { feishuDeliveryId, feishuInstallation, readFeishu } from "./receive.ts";
+import { feishuDeliveryId, feishuInstallation, feishuPrivateRevision, readFeishu } from "./receive.ts";
 
 /** A delivery as these functions are given it: verified, then opened. */
 const plain = (value: unknown): PlatformDelivery => ({ headers: {}, rawBody: typeof value === "string" ? value : JSON.stringify(value) });
 const withMessage = (message: object, sender: object = {}) => ({ ...mention,
   event: { sender: { ...mention.event.sender, ...sender }, message: { ...mention.event.message, ...message } } });
 const speaker = { platform: "feishu", workspace: tenant, user: "ou_test_speaker" };
+
+test("a retained private revision must name its original tenant, human, conversation and message", () => {
+  const original = { installation: appId, conversation: "oc_group", message: "om_original", text: "First", sentAt: 100, speaker };
+  const sender = { sender_type: "user", id_type: "open_id", id: speaker.user, tenant_key: tenant };
+  const row = { message_id: original.message, chat_id: original.conversation, msg_type: "text", update_time: "120", updated: true, deleted: false, sender,
+    mentions: [{ key: "@_user_1" }], body: { content: JSON.stringify({ text: "Updated @_user_1" }) } };
+  const read = (fields: object) => feishuPrivateRevision({ items: [{ ...row, ...fields }] }, original).change;
+  assert.deepEqual(read({}), { installation: appId, conversation: "oc_group", message: "om_original", sentAt: 120, sequence: 120, change: "edit", speaker, text: "Updated @…" });
+  for (const wrong of [{ chat_id: "oc_else" }, { message_id: "om_else" }, { sender: { ...sender, tenant_key: "elsewhere" } },
+    { sender: { ...sender, id: "ou_else" } }, { sender: { ...sender, sender_type: "app" } }, { update_time: "100" }, { updated: false }, { msg_type: "image" }])
+    assert.equal(read(wrong), undefined);
+  assert.equal(read({ deleted: true, body: undefined })?.change, "remove");
+});
 
 test("the request that checks the address carries no delivery id and no installation", () => {
   const delivery = plain({ challenge: "test-challenge", token: "any", type: "url_verification" });

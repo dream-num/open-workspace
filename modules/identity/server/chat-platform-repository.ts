@@ -90,6 +90,7 @@ export interface ChatPlatformRepository {
   pairByNative(installation: string, conversation: string, rule: string, native: string): Promise<string | undefined>;
   addPair(pair: PlatformMessagePair): Promise<boolean>;
   privateReplies(installation: string, parent: string, after: string): Promise<string[]>;
+  retainedPrivatePosts(installation: string, after: string, limit: number): Promise<string[]>;
   /** Creates or relinks a revoked speaker. An active link cannot be replaced. */
   createLink(organization: string, speaker: PlatformSpeaker, account: string, now: number): Promise<boolean>;
   links(organization: string, account?: string): Promise<PlatformLink[]>;

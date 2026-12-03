@@ -3,6 +3,7 @@ import type { ChatConversations, ConversationLink, DescribedConversation, Platfo
 import { feishuHosts, type FeishuPlatform } from "./hosts.ts";
 import { feishuSupport } from "./index.ts";
 import { answered, sendRefusals } from "./requests.ts";
+import { feishuPrivateRevision } from "./receive.ts";
 
 /*
  * A Feishu or Lark group as a target (BRG-002, BRG-003). A group's link that opens it, an AppLink of the form
@@ -47,6 +48,13 @@ export function feishuConversations(platform: FeishuPlatform): ChatConversations
     pairedText: {
       acceptsMessage: id => /^om_[A-Za-z0-9]+$/.test(id),
       deduplicationMs: 3_600_000,
+      current: {
+        get: message => get("/open-apis/im/v1/messages/" + encodeURIComponent(message), { user_id_type: "open_id" }),
+        read(response, original) {
+          const result = answered(response, sendRefusals);
+          return "failed" in result ? result : feishuPrivateRevision(result.data.data, original);
+        },
+      },
       post(conversation, text, uuid, thread) {
         const url = host + "/open-apis/im/v1/messages" + (thread ? "/" + encodeURIComponent(thread) + "/reply" : "?receive_id_type=chat_id");
         return { kind: "request", method: "POST", url, authorization: "bearer", headers: { "content-type": "application/json" },

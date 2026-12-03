@@ -1,5 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
-import type { PlatformCredentials, PlatformFailure, PlatformRequest, PlatformResponse } from "./chat-platform.ts";
+import type { PlatformCredentials, PlatformFailure, PlatformPrivateMessage, PlatformRequest, PlatformResponse } from "./chat-platform.ts";
 import type { EventDefinition } from "./event.ts";
 import { chatTargetSchema, targetAbilitiesSchema, type ChatTarget, type TargetAbilities } from "./recipient.ts";
 
@@ -153,6 +153,11 @@ export interface ChatConversations {
     receipt?(response: PlatformResponse, bot: string, marker: string, thread?: string): { message?: string; next?: string } | PlatformFailure;
     /** The provider guarantees that repeating the same operation key within this interval cannot create a second message. */
     deduplicationMs?: number;
+    /** An installed app whose provider omits an edit event may re-read one accepted human post by its original ID. */
+    current?: {
+      get(message: string): PlatformRequest;
+      read(response: PlatformResponse, original: PlatformPrivateMessage): { change?: PlatformPrivateMessage } | PlatformFailure;
+    };
   };
   /** Presentation of the speaker and literal person references from a private conversation. */
   privateSpeaker?: {

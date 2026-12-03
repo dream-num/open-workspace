@@ -65,6 +65,8 @@ export interface ChatTargetQuery extends ChatTargetUse {
 export interface PrivateChannelAddress { installation: string; conversation: string }
 export interface PrivateChannelRule { rule: string; version: number }
 export interface ChatPrivateInbox {
+  /** Whether the app can still resolve the outside author and read this previously projected message. */
+  mayRefresh?(workspace: string, address: PrivateChannelAddress, grant: PrivateChannelRule & { installationRevision: number }, original: PlatformPrivateMessage, native: string): Promise<boolean>;
   binding(workspace: string, address: PrivateChannelAddress, sentAt: number, textLength: number): Promise<PrivateChannelRule | undefined>;
   receive(workspace: string, address: PrivateChannelAddress, binding: PrivateChannelRule & { installationRevision: number; platform: string; platformName: string }, message: PlatformPrivateMessage, nativeRoot?: string): Promise<string | undefined>;
 }

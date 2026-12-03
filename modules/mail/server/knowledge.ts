@@ -5,7 +5,7 @@ import { decodeCursor, encodeCursor } from "@open-workspace/intl/paging";
 import type { Mailbox, MailMessage, MailPage } from "@open-workspace/mail-contracts";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { NativeKnowledgeHit, NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
-import { peopleAtAddresses, productMatches, productPassages, productRead, searchCursor } from "@open-workspace/server-core/knowledge-query";
+import { peopleAtAddresses, productMatcher, productPassages, productRead, searchCursor } from "@open-workspace/server-core/knowledge-query";
 import type { AccountAddresses, Memberships } from "@open-workspace/server-core/memberships";
 
 const type = "mail.message";
@@ -14,9 +14,10 @@ export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAd
     const thread = await productRead<{ messages: MailMessage[] }>(registry, context, "mail.thread.get", { mailbox, message });
     const row = thread?.messages.find(item => item.id === message);
     if (!row || row.folders.some(folder => ["trash", "spam", "junk"].includes(folder))) return [];
-    const addresses = [...new Set([row.from, ...row.to, ...row.cc, ...row.bcc].map(input => (/<([^<>]+)>/.exec(input)?.[1] ?? input).trim().toLowerCase()))];
+    const bcc = row.folders.includes("sent") ? row.bcc : [];
+    const addresses = [...new Set([row.from, ...row.to, ...row.cc, ...bcc].map(input => (/<([^<>]+)>/.exec(input)?.[1] ?? input).trim().toLowerCase()))];
     const people = await peopleAtAddresses(context.workspace, addresses, verified, members);
-    const revision = createHash("sha256").update(JSON.stringify([row.subject, row.text, row.from, row.to, row.cc, row.bcc, row.receivedAt])).digest("hex");
+    const revision = createHash("sha256").update(JSON.stringify([row.subject, row.text, row.from, row.to, row.cc, bcc, row.receivedAt])).digest("hex");
     return productPassages({ context, type, id: JSON.stringify([mailbox, message]), revision, at: row.receivedAt,
       places: [{ type: "mail.mailbox", id: mailbox }], href: `#/mail/${encodeURIComponent(mailbox)}/all/${encodeURIComponent(message)}`, people,
       fields: [["subject", row.subject], ["sender", row.from], ["recipients", [...row.to, ...row.cc].join(", ")], ["body", row.text]] });
@@ -29,6 +30,7 @@ export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAd
       const mail = await productRead<{ mailboxes: Mailbox[] }>(registry, context, "mail.mailbox.list", {});
       const boxes = (mail?.mailboxes ?? []).filter(box => box.rights.read && (!input.place || box.address === input.place.id)).map(box => box.address).sort();
       const order = searchCursor(context, type, input), limit = input.limit ?? 20;
+      const matches = productMatcher(input);
       const [box, position, fragment] = input.cursor ? decodeCursor(order, input.cursor) : ["", 0, 0];
       if (typeof box !== "string" || typeof position !== "number" || typeof fragment !== "number" || !Number.isSafeInteger(position) || !Number.isSafeInteger(fragment) || position < 0 || fragment < 0)
         throw new WorkspaceError("invalid_input", "Use the next cursor returned by this mail search.");
@@ -40,7 +42,7 @@ export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAd
             ...(input.from !== undefined && { after: input.from }), ...(input.to !== undefined && { before: input.to }), limit: 20, position: at });
           if (!page?.messages.length) break;
           for (const message of page.messages) {
-            const parts = (await current(context, mailbox, message.id)).filter(hit => productMatches(input, hit));
+            const parts = (await current(context, mailbox, message.id)).filter(matches);
             for (let i = skip; i < parts.length; i++) {
               if (hits.length === limit) return { hits, nextCursor: encodeCursor(order, [mailbox, at, i]) };
               hits.push(parts[i]);

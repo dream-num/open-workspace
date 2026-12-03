@@ -1,6 +1,6 @@
 import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
 import { conversationAt } from "./conversation.ts";
-import { botFrameworkScope, entraLogin, teamsServiceUrl } from "./hosts.ts";
+import { botFrameworkScope, entraLogin, graphOrigin, teamsServiceUrl } from "./hosts.ts";
 import { entered, id, parsed, record } from "./json.ts";
 import { botPrefix } from "./receive.ts";
 
@@ -51,11 +51,11 @@ export function teamsRequests(botUserId?: string) {
     identify: (): PlatformRequest => ({ kind: "unsupported", feature: "identify" }),
 
     /** A single-tenant bot's token comes from its own tenant, for the Bot Framework's scope (client credentials). */
-    authorize(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure {
+    authorize(credentials: PlatformCredentials, profile?: "privateChannel"): PlatformCredentialRequest | PlatformFailure {
       const appId = entered(credentials, "appId"), appSecret = entered(credentials, "appSecret"), tenantId = entered(credentials, "tenantId");
       if (!appId || !appSecret || !tenantId || !guid.test(tenantId)) return { failed: "unknown" };
       return { method: "POST", url: `${entraLogin}/${tenantId}/oauth2/v2.0/token`, headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ grant_type: "client_credentials", client_id: appId, client_secret: appSecret, scope: botFrameworkScope }).toString() };
+        body: new URLSearchParams({ grant_type: "client_credentials", client_id: appId, client_secret: appSecret, scope: profile === "privateChannel" ? `${graphOrigin}/.default` : botFrameworkScope }).toString() };
     },
 
     /**

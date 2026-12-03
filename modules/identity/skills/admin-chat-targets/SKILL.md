@@ -53,6 +53,8 @@ The administrator makes the webhook on the platform, signed in as someone who ma
 - **Discord**: the channel's **Edit Channel › Integrations › Webhooks › New Webhook › Copy Webhook URL**.
 - **Feishu or Lark**: the group's **Settings › Bots › Add Bot › Custom Bot**; copy the webhook address, and under security tick **Signature verification** and copy its secret.
 
+Where a target shows **Private space event source**, use the read-only **Check read access** (`capability:identity.platform.target.source.check`). The administrator approves the permissions shown on that target. Only a separately paired space receives events.
+
 ## Verify
 
 - `capability:identity.platform.target.list` shows the target with its `secrets` set (for a webhook) and what it `can` do; a webhook can only `post`.

@@ -15,6 +15,7 @@ import type { CallExits } from "@open-workspace/server-core/call-exits";
 import type { CallMembership, RtcPermissions } from "@open-workspace/server-core/call-permissions";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
+import { putTimedEndpoint } from "./attendance.ts";
 import { callView } from "./call-service.ts";
 import { MediaServiceError, mediaServiceClient, type MediaServiceClient } from "./media-client.ts";
 import type { EndpointRecord, MediaObjectRecord, RoomBindingRecord, RtcRepository } from "./repository.ts";
@@ -515,9 +516,18 @@ export function createCallMedia({ repository, configuration, permissions, events
     await flush(session.workspace, session.call);
   }
 
-  async function snapshot(session: MediaSession, member: CallMembership): Promise<SignalingSnapshot> {
+  async function snapshot(session: MediaSession, member: CallMembership, opening = false): Promise<SignalingSnapshot> {
     return repository.atomically(async (store) => {
       const { call, endpoint, participant, binding } = await stand(store, session);
+      if (opening && endpoint.state === "reconnecting") {
+        const grace = (await configuration.value<number>("rtc.reconnectGraceSeconds")) ?? CALL_DEFAULTS.reconnectGraceSeconds;
+        const at = now();
+        if (endpoint.seenAt + grace * 1000 <= at) throw new SignalingFailure("forbidden", "The device's reconnection grace expired.", "stale_session");
+        await putTimedEndpoint(store, call, { ...endpoint, state: "connected", seenAt: at });
+        call.revision++;
+        await store.putCall(call);
+        await events.publish(session.context, "rtc.endpoint.changed", { call: call.id, participant: participant.id, endpoint: endpoint.id, state: "connected", reason: "returned" }, { subject: call.id });
+      }
       const objects = (await store.openMediaObjects(session.workspace, session.call)).filter((object) => visible(object) && object.mediaEpoch === call.mediaEpoch);
       const mine = objects.filter((object) => object.endpoint === session.endpoint);
       const own: OwnMedia = {
@@ -710,7 +720,7 @@ export function createCallMedia({ repository, configuration, permissions, events
     async open(session: MediaSession, member: CallMembership, resume: boolean): Promise<SignalingSnapshot> {
       await required();
       if (!resume) await close(session, (open) => open, "reconnected");
-      return snapshot(session, member);
+      return snapshot(session, member, true);
     },
     snapshot,
     async leave(session: MediaSession) { await close(session, (open) => open, "left"); },

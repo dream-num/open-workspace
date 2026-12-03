@@ -13,9 +13,14 @@ test("the configuration names the Azure Bot, its endpoint, the portal's name for
   const app = written.teamsApp["manifest.json"];
   assert.equal(app.$schema, "https://developer.microsoft.com/json-schemas/teams/v1.31/MicrosoftTeams.schema.json");
   assert.equal(app.manifestVersion, "1.31");
+  assert.equal(app.webApplicationInfo, undefined);
+  const privateApp = (manifest({ appName: "Workspace", installation: appId, requestUrl, privateChannelMessages: true }) as any).teamsApp["manifest.json"];
+  assert.deepEqual(privateApp.webApplicationInfo, { id: appId });
+  assert.equal(privateApp.supportsChannelFeatures, "tier1");
+  assert.deepEqual(privateApp.authorization.permissions.resourceSpecific.map((entry: { type: string }) => entry.type), ["Application", "Application", "Application"]);
   // The version rises with the installation's last change, so that Teams takes an upload as an update.
-  assert.equal(app.version, "1.2.1800000000");
-  assert.equal((manifest({ appName: "Workspace", installation: appId, revision: 1_800_000_060_000, requestUrl }) as any).teamsApp["manifest.json"].version, "1.2.1800000060");
+  assert.equal(app.version, "1.3.1800000000");
+  assert.equal((manifest({ appName: "Workspace", installation: appId, revision: 1_800_000_060_000, requestUrl }) as any).teamsApp["manifest.json"].version, "1.3.1800000060");
   assert.deepEqual(app.localizationInfo, { defaultLanguageTag: "en", additionalLanguages: [{ languageTag: "zh", file: "zh.json" }] });
   const zh = written.teamsApp["zh.json"];
   assert.equal(zh.$schema, "https://developer.microsoft.com/json-schemas/teams/v1.31/MicrosoftTeams.Localization.schema.json");

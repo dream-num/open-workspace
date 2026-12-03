@@ -29,7 +29,8 @@ export async function watchCapture(page: Page, origin: string, signalingProtocol
     window.WebSocket = class extends Native {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, pinned && String(url).includes("/rtc/signaling") ? [pinned] : protocols);
-        if (!String(url).includes("/rtc/signaling")) return;
+        if (new URL(url, location.href).pathname !== "/workspace-api/rtc/signaling") return;
+        (window as unknown as { callSocket: WebSocket }).callSocket = this;
         this.addEventListener("message", (event) => { try { signaled.push({ got: JSON.parse(String(event.data)) }); } catch { /* Not a message of the protocol. */ } });
         const send = this.send.bind(this);
         this.send = (data) => { try { signaled.push({ sent: JSON.parse(String(data)) }); } catch { /* Not a message of the protocol. */ } send(data); };

@@ -17,6 +17,7 @@ const output: JsonSchema = { type: "object", required: ["supported", "version", 
 } };
 
 export function certificateCapabilities(manager: ReturnType<typeof publicHttps>): Capability[] {
+  const supported = manager.view().supported;
   function operation(id: string, description: string, properties: Record<string, JsonSchema>, required: string[],
     run: (input: Record<string, unknown>) => unknown, result: JsonSchema = output): Capability {
     const reading = id === "get";
@@ -24,10 +25,14 @@ export function certificateCapabilities(manager: ReturnType<typeof publicHttps>)
       channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, kind: reading ? "query" : "command", effect: reading ? "none" : "write",
       idempotent: reading, requires: { scopes: [reading ? "read" : "write"] }, acts: [{ act: reading ? "read" : "edit", resource: "workspace.deployment" }],
       description, input: { type: "object", additionalProperties: false, properties, required }, output: result };
-    return { definition, retainResult: false, run: async (input, context: ExecutionContext) => {
-      if (!context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only deployment administrators manage public HTTPS.");
-      return run(input);
-    } };
+    return { definition, retainResult: false,
+      availability: () => reading || supported ? { state: "ready" }
+        : { state: "not_enabled", reason: "Managed HTTPS requires an authenticated single-machine API and collaboration host on loopback with a fixed port." },
+      run: async (input, context: ExecutionContext) => {
+        if (!context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only deployment administrators manage public HTTPS.");
+        return run(input);
+      },
+    };
   }
   return [
     operation("get", "Read the deployment's public HTTPS settings, served fingerprint and latest DNS challenge status.", {}, [], () => manager.view()),

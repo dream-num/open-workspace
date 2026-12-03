@@ -16,6 +16,9 @@ export function importImapProvider(server: ImportSourceServer): ImportImapProvid
   if (server.security !== "tls" || server.port !== 993) return;
   return (Object.keys(importImapProviders) as ImportImapProvider[]).find(id => importImapProviders[id].host === server.host.toLowerCase());
 }
+/** Private protocol between Mail and the migration worker; these values never belong in a capability or job view. */
+export interface PrivateImportGrant { refresh: string; expiresAt: number; renewAt: number; application: string }
+export const mailImportOAuthStart = "/workspace-api/mail/import/authorize";
 export interface PrivateImportLogin { id: string; revision: number; login: string; authentication: "password" | "oauth"; credential: string }
 
 export interface ImportFolder {

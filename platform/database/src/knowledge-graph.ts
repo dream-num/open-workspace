@@ -96,10 +96,23 @@ export function entityFilters(query: { entities?: { type?: string }; about?: str
   return filters;
 }
 
-export function graphRepository(sql: IndexSql, engine: Engine): Pick<KnowledgeRepository, "entities" | "entitiesOf" | "relationsOf" | "titles"> {
+export function graphRepository(sql: IndexSql, engine: Engine): Pick<KnowledgeRepository, "entities" | "entitiesOf" | "relationsOf" | "titles" | "topicObservations"> {
   // The anchor's kind inside the stored passage: a file's name and a message's text are the resource as a whole.
   const anchorKind = engine === "sqlite" ? "json_extract(passage,'$.anchor.kind')" : "(passage::jsonb #>> '{anchor,kind}')";
+  const labelOf = engine === "sqlite" ? "json_extract(e.entity,'$.quote')" : "(e.entity::jsonb->>'quote')";
   return {
+    async topicObservations(workspace, label, after, limit) {
+      const values: Argument[] = [workspace, after.label, after.id, limit];
+      const exact = label === undefined ? "" : " AND " + labelOf + "=$" + values.push(label);
+      const rows = await sql.rows(`SELECT ${labelOf} AS topic,r.id,r.from_id,r.to_id,s.resource_key,s.module,s.evidence
+        FROM knowledge_entities e JOIN knowledge_relations r ON r.workspace_id=e.workspace_id AND r.to_id=e.id
+        JOIN knowledge_provenance s ON s.workspace_id=r.workspace_id AND s.relation_id=r.id
+        WHERE e.workspace_id=$1 AND e.type='Topic' AND r.type='about' AND s.origin='model' AND s.evidence IS NOT NULL
+        AND length(${labelOf}) BETWEEN 1 AND 120 AND (${labelOf}>$2 OR ($3<>'' AND ${labelOf}=$2 AND r.id>$3))${exact}
+        ORDER BY ${labelOf},r.id LIMIT $4`, values);
+      return rows.map(row => ({ label: String(row.topic), relation: { id: String(row.id), type: "about", from: String(row.from_id), to: String(row.to_id),
+        sources: [{ resource: refOf(workspace, String(row.resource_key)), module: String(row.module), origin: "model", evidence: JSON.parse(String(row.evidence)) }] } }));
+    },
     async entities(workspace, ids) {
       if (!ids.length) return [];
       const values: Argument[] = [workspace];

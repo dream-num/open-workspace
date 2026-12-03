@@ -10,6 +10,8 @@ The Knowledge search connection uses the same two-column setting row and actions
 
 In Apps › Knowledge, the ontology uses the console's existing cards, labeled selects and search fields. Source events and sample queries are specific to the workspace knowledge graph. Samples use the active administrator's ordinary resource access.
 
+The **Recurring topics** card uses the existing Admin card, labeled buttons and native links. It shows the current reader’s message count and up to three cited messages beside **Create type draft**. The suggested type opens in the same mapping editor.
+
 The Knowledge page uses labeled Admin fields for organization terms, source types, field mappings and version selection. Preview shows the changed terms, the accessible flows to review on upgrade and an optional example before publication or rollback.
 
 | Part | Google Admin console | Here |
@@ -108,6 +110,8 @@ Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opene
 | Settings | Cards: Meet video settings, safety settings, Gemini settings | The module's settings drawn by the console under the page: the organization's "Screen sharing in new calls" with its Change, and the deployment's media service address, secret, region, provider, time limit, signaling limits, STUN and TURN and grant key as they are. Recording's, transcription's and the safety settings (who may join, waiting rooms, access) stay on their own modules' pages |
 
 What differs, besides the media and the checks Google has no need of: no left card to choose a group or a unit, since settings here are the organization's; nothing of Gemini, dial-in, eCDN or interoperability tokens.
+
+On December 3 the Calls page occupied 1440 CSS pixels at 1440 × 900 and 390 CSS pixels at 390 × 844. Its first section label used 14 px regular Roboto at both sizes. Its left edge was 288 px on desktop and 16 px on the phone-sized viewport. Chromium on SQLite and PostgreSQL exercised the Calls settings and relay configuration, disabled calling in both Meet and Chat, and kept scheduling and text messages available. The direct comparison with the authorized Google Meet settings page still requires the original test organization.
 
 ## Office license setup
 

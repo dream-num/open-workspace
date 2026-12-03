@@ -26,7 +26,7 @@ test("a member follows a Chat topic to its message and controls recommendations 
     await call("models.feature.enable", { feature: "knowledge.meetingFacts", expectedVersion: 0 });
     const space = await call("chat.conversation.create", { kind: "space", name: "Materials", people: [] });
     await page.goto(site.origin + "/#/admin/knowledge");
-    for (const name of ["Extract topics from shared Chat spaces", "Find colleagues by their contributions"]) {
+    for (const name of ["Extract topics from shared Chat spaces", "Find colleagues by their contributions", "Suggest recurring topics as types"]) {
       const setting = page.getByRole("region", { name, exact: true });
       await setting.getByRole("button", { name: "Change" }).click();
       await setting.getByRole("checkbox").check();
@@ -40,9 +40,13 @@ test("a member follows a Chat topic to its message and controls recommendations 
     await settings.getByRole("checkbox", { name: "Include messages from this space in knowledge topic extraction" }).check();
     await settings.getByRole("button", { name: "Save", exact: true }).click();
     await expect(settings).toHaveCount(0);
-    await fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-      model: "gpt-4.1-mini", responses: [{ text: JSON.stringify({ observations: [{ point: 1, kind: "Topic", quote: "Jasperite", confidence: 0.96 }] }) }],
-    }) });
+    async function scriptTopic() {
+      const scripted = await fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        model: "gpt-4.1-mini", responses: [{ text: JSON.stringify({ observations: [{ point: 1, kind: "Topic", quote: "Jasperite", confidence: 0.96 }] }) }],
+      }) });
+      expect(scripted.ok).toBe(true);
+    }
+    await scriptTopic();
     const quote = "Our next workshop covers Jasperite.";
     const message = await call("chat.message.send", { conversation: space.id, text: quote });
     await expect.poll(async () => (await call("knowledge.entity.search", { type: "Topic", query: "Jasperite" })).entities.length).toBe(1);
@@ -67,5 +71,45 @@ test("a member follows a Chat topic to its message and controls recommendations 
     await contributions.getByRole("button", { name: "Find colleagues" }).click();
     await expect(contributions.getByRole("link", { name: quote })).toHaveCount(2);
     await test.info().attach("employee-knowledge-contributions", { body: await contributions.screenshot(), contentType: "image/png" });
+
+    const messages = new Map<string, string>([[message.id, quote]]);
+    for (const text of ["We received the Jasperite samples.", "Use Jasperite for the next review."]) {
+      await scriptTopic();
+      const extra = await call("chat.message.send", { conversation: space.id, text });
+      messages.set(extra.id, text);
+      await expect.poll(async () => (await call("knowledge.entity.search", { type: "Topic", query: "Jasperite" })).entities.length).toBe(messages.size);
+    }
+    await page.goto(site.origin + "/#/admin/knowledge");
+    const recurring = page.getByRole("region", { name: "Recurring topics", exact: true });
+    await expect(recurring).toContainText("3 readable messages");
+    const links = recurring.getByRole("link");
+    await expect(links).toHaveCount(3);
+    const hrefs = await links.evaluateAll(items => items.map(link => link.getAttribute("href")));
+    const expected = [...messages.keys()].map(id => "#" + conversationRoute(space.id, undefined, id));
+    expect(new Set(hrefs)).toEqual(new Set(expected));
+    const picked = [...messages.keys()][expected.indexOf(hrefs[0]!)];
+    await links.first().click();
+    await expect(page.locator(`[data-message="${picked}"]`)).toContainText(messages.get(picked)!);
+    await page.goto(site.origin + "/#/admin/knowledge");
+    await expect(recurring).toContainText("3 readable messages");
+    await test.info().attach("recurring-topic-sources", { body: await recurring.screenshot(), contentType: "image/png" });
+    await recurring.getByRole("button", { name: "Create type draft" }).click();
+    const editor = page.getByRole("region", { name: "Organization ontology mappings", exact: true });
+    await expect(editor.getByLabel("Organization term")).toHaveValue("org.Jasperite");
+    await expect(editor.getByLabel("Matching source topic")).toHaveValue("Jasperite");
+    expect((await call("knowledge.ontology.describe", {})).types.some((type: { id: string }) => type.id === "org.Jasperite")).toBe(false);
+    await editor.getByLabel("Meaning").fill("A named workshop material");
+    await editor.getByRole("button", { name: "Save mapping draft" }).click();
+    await expect(editor.getByRole("button", { name: "Save mapping draft" })).toBeDisabled();
+    await editor.getByRole("button", { name: "Preview changes" }).click();
+    await expect(editor.getByRole("region", { name: "Mapping changes" })).toContainText("org.Jasperite");
+    await editor.getByRole("button", { name: "Publish this draft" }).click();
+    await expect(editor.getByText(/published version [1-9]/)).toBeVisible();
+    expect((await call("knowledge.entity.search", { type: "org.Jasperite", query: "Jasperite" })).entities).toHaveLength(3);
+    const { preferences } = await call("localization.preferences.get", {});
+    await call("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: preferences.uiLocale.version } } });
+    await page.reload();
+    await expect(page.getByRole("region", { name: "推荐反复出现的主题为组织类型", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "反复出现的主题", exact: true })).toBeVisible();
   } finally { await site.stop(); await matrix.close(); await stub.close(); }
 });

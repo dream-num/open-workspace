@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { CandidateCursor, IndexQuery } from "@open-workspace/knowledge-server/repository";
-import { knowledgeRepository, rankedPassages, resourceKey, usableVector, type IndexSql } from "../knowledge.ts";
-import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { knowledgeRepository, rankedPassages, resourceKey, usableVector, type Argument, type IndexSql } from "../knowledge.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
 interface RankedPage { version: string; cursors: CandidateCursor[] }
 
@@ -42,15 +42,18 @@ function lexicalPages() {
 }
 
 export function postgresKnowledge(database: PostgresDatabase) {
-  const sql = repositoryOf<IndexSql>(database, {
-    async rows(on, source, values) { return (await on.query(source, values)).rows; },
-    async write(on, source, values) { await on.query(source, values); },
-  }, { lock: "knowledge", reads: ["organization"] });
+  const statements = {
+    async rows(on: Queryable, source: string, values: Argument[]) { return (await on.query(source, values)).rows; },
+    async write(on: Queryable, source: string, values: Argument[]) { await on.query(source, values); },
+  };
+  const sql = repositoryOf<IndexSql>(database, statements, { lock: "knowledge", reads: ["organization"] });
+  type MappingSql = IndexSql & { atomically<T>(workspace: string, change: (inside: IndexSql) => Promise<T>): Promise<T> };
+  const mappings = repositoryOf<MappingSql>(database, statements, { lock: "knowledge", reads: ["chat", "config", "organization"], readParts: ["chat"] });
   const lexical = lexicalPages();
   return knowledgeRepository(sql, async (query, store) => {
     if (!usableVector(query.vector)) return lexical(query, store);
     // The deployment owns its extensions. Plain PostgreSQL still opens and can compare the same stored vectors.
     const vector = (await store.rows("SELECT to_regtype('vector') IS NOT NULL AS available", []))[0].available;
     return rankedPassages(store, query, "postgres", vector === true);
-  }, "postgres");
+  }, "postgres", (workspace, write) => mappings.atomically(workspace, tx => withTransactionReads(database, () => write(tx))));
 }

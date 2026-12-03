@@ -20,9 +20,9 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
-import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
+import { createAccounts, importStatePrefix, OAUTH_CALLBACK } from "./accounts.ts";
 import { welcomeNewMailboxes } from "./welcome.ts";
-import { mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, mailImportPrivateSourceSchema, mailImportViewSchema, type PrivateImportLogin } from "@open-workspace/core/mail-import";
+import { mailImportOAuthStart, mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, mailImportPrivateSourceSchema, mailImportViewSchema, type PrivateImportLogin } from "@open-workspace/core/mail-import";
 import { mailImports } from "./imports.ts";
 import { importWorker } from "./import-worker.ts";
 import { mailCapabilities } from "./capabilities.ts";
@@ -52,7 +52,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
  * channel sends its events only to those who may read it. The organization's Stalwart is offered to OUTBOUND_MAIL as
  * the way the workspace's own mail may leave (invitations, notification mail, notices), where something provides it.
  */
-export const mail: ServerModule = {
+export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
     requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
@@ -62,7 +62,7 @@ export const mail: ServerModule = {
       description: "Generate or proofread email text for review. The selected model receives the instructions or draft body the writer submits." }],
     configuration: mailSettings, events: [...mailEvents, vacationChanged, signatureChanged],
   },
-  async start(context, services) {
+  async start(context, services, checkProviderLogin?: Parameters<typeof importWorker>[4]) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("mail", new URL("../skills/", import.meta.url));
     const settings = mailSettingsOf(services.get(CONFIGURATION));
@@ -109,8 +109,8 @@ export const mail: ServerModule = {
         deliverLocal: async (workspace, address, id, message, retry) => (await provider.client(workspace)).welcomeLocal(address, id, message, retry),
       });
     }
-    const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed), tasks, events, services.find(NOTIFICATIONS),
-      memberships, settings.personalImports);
+    const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed, accounts.importOAuth, checkProviderLogin), tasks, events, services.find(NOTIFICATIONS),
+      memberships, settings.personalImports, accounts.importOAuth);
     // Secrets are entered directly in a human session. A generic capability may pass its input to an approval or automation.
     for (const path of [mailImportPrivateSourceRoute, mailPersonalImportPrivateSourceRoute]) {
       context.app.post<{ Body: PrivateImportLogin }>(path, {
@@ -127,6 +127,20 @@ export const mail: ServerModule = {
         }
       });
     }
+    context.app.post<{ Body: { id: string; revision: number; personal: boolean } }>(mailImportOAuthStart, {
+      preHandler: context.allow("write"), schema: { tags: ["mail"], summary: "Authorize a selected IMAP import at the source provider",
+        body: { type: "object", additionalProperties: false, required: ["id", "revision", "personal"], properties: {
+          id: { type: "string", format: "uuid" }, revision: { type: "integer", minimum: 0 }, personal: { type: "boolean" } } } },
+    }, async (request, reply) => {
+      try { return await imports.beginOAuth(contextFor(request.principal!, "http", request.id), request.body); }
+      catch (failure) {
+        if (isWorkspaceError(failure)) {
+          const status: Partial<Record<typeof failure.code, number>> = { forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412, not_configured: 412 };
+          return reply.code(status[failure.code] ?? 503).send(failure.toBody());
+        }
+        return reply.code(503).send({ code: "unavailable", message: "The mail service could not start authorization." });
+      }
+    });
     const capabilities = mailCapabilities(service, accounts, imports);
     services.find(REQUESTS)?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
       if (typeof mailbox !== "string" || !Array.isArray(to)) return;
@@ -173,6 +187,12 @@ export const mail: ServerModule = {
       const asked = contextFor(request.principal!, "http", request.id);
       const input = { state: state ?? "", ...(code ? { code } : {}), ...(error ? { error: error.slice(0, 200) } : {}) };
       try {
+        if (state?.startsWith(importStatePrefix)) {
+          const imported = await imports.finishOAuth(asked, state, error ? undefined : code);
+          const destination = imported.personal ? `/#/mail/${encodeURIComponent(imported.target)}/inbox?import=${imported.status}`
+            : "/#/admin/p/mail.settings" + (imported.status === "ready" ? "" : "/import-" + imported.status);
+          return reply.redirect(destination, 303);
+        }
         const finished = (registry ? await registry.execute("mail.account.finish", input, asked) : await accounts.finish(asked, input)) as { account: { address: string } };
         return reply.redirect(`/#/mail/${encodeURIComponent(finished.account.address)}/inbox`, 303);
       } catch (failure) {
@@ -183,4 +203,4 @@ export const mail: ServerModule = {
     });
     return { capabilities, status: () => ({ ready: true }) };
   },
-};
+} satisfies ServerModule;

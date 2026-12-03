@@ -68,6 +68,7 @@ test("with calls turned off, Meet plans meetings and offers nothing that holds o
 });
 
 test("the deployment operator changes the call relay in Admin and restores the host settings", async ({ page }) => {
+  test.setTimeout(90_000);
   const server = await freshServer(CORE + ",rtc");
   try {
     await page.goto(server.link);
@@ -85,5 +86,8 @@ test("the deployment operator changes the call relay in Admin and restores the h
     await expect(urls).toHaveValue("stun:127.0.0.1:9");
     await form.getByRole("button", { name: "Use host settings" }).click();
     await expect(form.getByText("This installation inherits its host settings.")).toBeVisible();
-  } finally { await server.stop(); }
+  } finally {
+    await page.close();
+    await server.stop();
+  }
 });

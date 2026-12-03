@@ -5,12 +5,13 @@ import { test } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
-import { knowledgePdf } from "../../../tests/support/knowledge-pdf.ts";
+import { knowledgePdf } from "./knowledge-pdf.testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configured OCR service recognizes an upload only within its current indexing and access rules", async t => {
-  let address = "", submitted = 0, polls = 0, online = true;
+  let address = "", submitted = 0, polls = 0, requests = 0, online = true;
   const postedPages: (string | null)[] = [];
   const endpoint = createServer(async (req, res) => {
+    requests++;
     res.setHeader("content-type", "application/json");
     if (req.headers["ocp-apim-subscription-key"] !== "local-fixture") { res.writeHead(403).end("{}"); return; }
     if (!online) { res.writeHead(503).end("{}"); return; }
@@ -34,7 +35,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   t.after(() => new Promise<void>(done => endpoint.close(() => done())));
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,knowledge", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+    WORKSPACE_MODULES: "organization,authorization,admin,region,files,drive,office,exchange,knowledge", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const owner = await site.person("ada", "owner"), bob = await site.person("bob", "member"), admin = await site.person("carol", "admin");
   await site.database.accounts.addAdministrator("ada@example.com", Date.now()); await site.database.accounts.claimAdministrator("ada@example.com", "ada");
@@ -107,4 +108,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   await configure("ocrEnabled", false, 5);
   await t.waitFor(async () => assert.ok((await search("February")).length), { timeout: 15000 });
   assert.deepEqual(await search("Amberite"), []);
+  const { region } = await ok("region.assignment.get");
+  await ok("admin.setting.change", { key: "region.processRegions", value: [region.id], expectedVersion: 0 });
+  const before = requests;
+  await configure("ocrEnabled", true, 6);
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "unavailable" });
+  await t.waitFor(async () => assert.ok((await search("February")).length), { timeout: 15000 });
+  assert.deepEqual(await search("Amberite"), []);
+  assert.equal(requests, before, "a restricted region blocks the probe and prevents uploading document bytes");
+  await configure("ocrRegion", region.id);
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "ready" });
 });

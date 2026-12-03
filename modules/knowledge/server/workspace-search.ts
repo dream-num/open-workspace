@@ -43,7 +43,9 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
   function inScope(hit: NativeKnowledgeHit, module: string, scope: KnowledgeFilters) {
     if (scope.module && scope.module !== module || scope.type && scope.type !== hit.resource.type) return false;
     if (scope.field ? scope.field !== (hit.field ?? "body") : hit.field === "formula") return false;
-    if (scope.from !== undefined && hit.updatedAt < scope.from || scope.to !== undefined && hit.updatedAt >= scope.to) return false;
+    if (scope.from !== undefined || scope.to !== undefined) {
+      if (!hit.updatedAt || hit.updatedAt < (scope.from ?? -Infinity) || hit.updatedAt >= (scope.to ?? Infinity)) return false;
+    }
     if (scope.person && !hit.people?.some(p => p.toLowerCase() === scope.person!.trim().toLowerCase())) return false;
     return !scope.place || !!hit.places?.some(p => samePlace(p, scope.place!));
   }

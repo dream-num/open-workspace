@@ -171,7 +171,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     let after: CandidateCursor | undefined = position;
     const kept: IndexCandidate[] = [];
     let narrowed: ResourceRef[] | undefined;
-    const batchSize = Math.min(100, 2 * (limit + 1));
+    const batchSize = shared ? 100 : Math.min(100, 2 * (limit + 1));
     for (;;) {
       const rankedQuery = { workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity,
         field: input.field, person: input.person, from: input.from, to: input.to, resources: narrowed ?? shared?.resources, includePlace: shared?.passages, after, limit: batchSize };

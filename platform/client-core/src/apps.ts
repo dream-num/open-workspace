@@ -53,6 +53,14 @@ export interface MobileKind {
 }
 
 /** What an app's side panel is given: how to close it, and the app whose page is open beside it. */
+/** A host keeps its draft while the person manages accounts or leaves to authorize a connection. */
+export interface ConnectionManagerProps {
+  returnTo: string;
+  beforeAuthorize(): void;
+  onChanged(): void;
+  onClose(): void;
+}
+
 export interface AppPanelProps { onClose(): void; current: string }
 
 /** What an app registers for phones: a page of its own in place of `Page`. */
@@ -155,6 +163,8 @@ export interface AppManifest {
   namedLabel?: string;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
+  /** The optional account settings dialog an app can embed in a conversation. */
+  connectionManager?: ComponentType<ConnectionManagerProps>;
   /** A recorder that other apps can place in their composers. Retrying the same reviewed clip keeps its send id. */
   voiceRecorder?: ComponentType<{
     maxSeconds: number;

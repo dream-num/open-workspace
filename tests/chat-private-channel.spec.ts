@@ -19,7 +19,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
   const gateway = await startGateway({ tls: { bundle: Buffer.from(cert.certificate + keys.privateKey) },
     routes: async () => { const node = { node: "local", name: "local", address }; return { api: [node], collab: [node] }; } });
   const origin = "https://127.0.0.1:" + await gateway.listen(0, "127.0.0.1");
-  const server = await freshServer(CORE + ",files,drive,automation,slack,feishu,chat", "embedded", { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin,
+  const server = await freshServer(CORE + ",files,drive,automation,slack,feishu,discord,chat", "embedded", { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin,
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key }).catch(async error => { await gateway.close(0); await matrix.close(); throw error; });
   address = new URL(server.origin).host;
   await gateway.reload();
@@ -33,7 +33,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await page.goto(server.link);
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toHaveCount(0);
-    for (const platform of ["Feishu", "Lark"]) {
+    for (const platform of ["Feishu", "Lark", "Discord"]) {
       const installation = await call("identity.platform.installation.create", { platform: platform.toLowerCase(), appName: "Paired groups" });
       await page.goto(origin + "/#/admin/p/identity.platforms/" + installation.installation.id);
       const ordinary = page.getByRole("checkbox", { name: new RegExp("Receive messages from paired private " + platform) });
@@ -41,13 +41,18 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
       await expect(ordinary).not.toBeChecked();
       await ordinary.click();
       await expect(ordinary).toBeChecked();
-      await expect(manifest).toContainText("im.message.recalled_v1");
-      await expect(manifest).toContainText("im:message.group_msg");
-      await expect(manifest).toContainText("im:message:readonly");
+      if (platform === "Discord") {
+        await expect(manifest).toContainText('"messageContent": true');
+        await expect(manifest).toContainText("MESSAGE_CONTENT");
+      } else {
+        await expect(manifest).toContainText("im.message.recalled_v1");
+        await expect(manifest).toContainText("im:message.group_msg");
+        await expect(manifest).toContainText("im:message:readonly");
+      }
       await info.attach(platform + " ordinary-message consent", { body: await ordinary.locator("..").screenshot(), contentType: "image/png" });
       await ordinary.click();
       await expect(ordinary).not.toBeChecked();
-      await expect(manifest).not.toContainText("im:message.group_msg");
+      await expect(manifest).not.toContainText(platform === "Discord" ? "MESSAGE_CONTENT" : "im:message.group_msg");
     }
     const made = await call("identity.platform.installation.create", { platform: "slack", installation: "TBR9TEAM", appName: "Private fixture" });
     const id = made.installation.id;

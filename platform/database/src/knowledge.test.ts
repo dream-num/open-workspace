@@ -252,6 +252,9 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await repository.checkpoint(file), undefined);
     assert.deepEqual(await repository.passage(file.workspace, "a"), legacy);
     assert.deepEqual(await repository.search({ workspace: file.workspace, words: ["before"], limit: 1 }), []);
+    const candidate = { workspace: file.workspace, words: ["after"], module: "drive", limit: 1 };
+    assert.deepEqual(await repository.lexicalResources!(candidate), [{ resource: file, revision: undefined }]);
+    assert.deepEqual(await repository.lexicalResources!({ ...candidate, module: "chat" }), []);
     assert.deepEqual((await repository.search({ workspace: file.workspace, words: ["after"], from: 30, to: 31, limit: 1 }))[0].passage, legacy);
     assert.deepEqual(await repository.searchPassages(file.workspace, ["a"], { to: 30 }), []);
     assert.equal((await repository.searchPassages(file.workspace, ["a"], { from: 30, to: 31 }))[0].passage.revision, "main:2");
@@ -408,4 +411,22 @@ test("postgres: grouped rankings and cursors agree with native rank across uniqu
     } while (true);
     assert.deepEqual(result, expected);
   }
+});
+
+test("postgres: the last group's lower bound can settle a full lexical page without ranking all groups again", async t => {
+  const pg = await startTestPostgres();
+  const db = await openPostgres(await pg.database(), workspaceMigrations);
+  t.after(async () => { try { await db.close(); } finally { await pg.stop(); } });
+  const repository = postgresKnowledge(db);
+  const entry = index(file, "seed", "seed");
+  entry.passages = Array.from({ length: 64 }, (_, n) =>
+    index(file, String(n).padStart(3, "0"), "shipment account" + n, []).passages[0]);
+  // The first group's smallest ID can outlive the passage. Its only remaining match belongs after this page.
+  entry.passages.push(index(file, "zzz", "shipment account0", []).passages[0]);
+  await publish(repository, { ...entry, checkpoint: "one" });
+  await publish(repository, { ...entry, checkpoint: "two", delta: { previous: "one", ids: ["000"] }, passages: [] });
+  const queries = t.mock.method(db.pool, "query");
+  const hits = await repository.search({ workspace: file.workspace, words: ["shipment"], limit: 10 });
+  assert.deepEqual(hits.map(hit => hit.cursor.id), entry.passages.slice(1, 11).map(row => row.passage.id));
+  assert.equal(queries.mock.calls.filter(call => String(call.arguments[0]).includes("FROM knowledge_lexical_groups CROSS JOIN")).length, 1);
 });

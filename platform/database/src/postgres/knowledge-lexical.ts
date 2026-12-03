@@ -1,9 +1,13 @@
-import type { IndexCandidate, IndexQuery } from "@open-workspace/knowledge-server/repository";
+import type { CandidateCursor, IndexCandidate, IndexQuery } from "@open-workspace/knowledge-server/repository";
 import { currentPassage, passageFilters, resourceJoin, resourceRevision, type Argument, type IndexSql } from "../knowledge.ts";
 
 const words = `(SELECT string_agg(NULLIF(plainto_tsquery('simple',word)::text,''),' | ')::tsquery
   FROM jsonb_array_elements_text($2::jsonb) AS input(word))`;
 interface Group { signature: string; first: string; score: number }
+
+function canPrecede(group: Group, cutoff: CandidateCursor) {
+  return group.score > cutoff.score || group.score === cutoff.score && group.first < cutoff.id;
+}
 
 /** first_id is a lower bound even after deleting the group's original first passage. No unseen member
  * can precede this (score, first_id) pair. All scores come from PostgreSQL's original rank function. */
@@ -22,7 +26,7 @@ export async function lexicalRank(query: IndexQuery, sql: IndexSql): Promise<Ind
     ORDER BY score DESC,first_id,signature LIMIT $3`, marks)).map(row => ({ signature: String(row.signature), first: String(row.first_id), score: Number(row.score) }));
     if (!groups.length) return best;
     const cutoff = best.length === query.limit ? best[best.length - 1].cursor : undefined;
-    const active = groups.filter(g => !cutoff || g.score > cutoff.score || g.score === cutoff.score && g.first < cutoff.id);
+    const active = groups.filter(group => !cutoff || canPrecede(group, cutoff));
     if (!active.length) return best;
     const values: Argument[] = [query.workspace, JSON.stringify(active), query.limit];
     const bind = (value: Argument) => "$" + values.push(value);
@@ -41,8 +45,9 @@ export async function lexicalRank(query: IndexQuery, sql: IndexSql): Promise<Ind
     best.push(...rows.map(row => ({ cursor: { id: String(row.id), score: Number(row.score) }, passage: currentPassage(row) })));
     best.sort((a,b) => b.cursor.score-a.cursor.score || (a.cursor.id < b.cursor.id ? -1 : a.cursor.id > b.cursor.id ? 1 : 0));
     best = best.slice(0, query.limit);
-    if (active.length < groups.length || groups.length < page) return best;
     previous = groups[groups.length - 1];
+    // Remaining groups have an equal or worse bound. The last actual result proves when another ranking scan is unnecessary.
+    if (groups.length < page || best.length === query.limit && !canPrecede(previous, best[best.length - 1].cursor)) return best;
   }
 }
 
@@ -50,7 +55,10 @@ export async function lexicalRank(query: IndexQuery, sql: IndexSql): Promise<Ind
 export async function lexicalResourceKeys(query: IndexQuery, sql: IndexSql) {
   const values: Argument[] = [query.workspace, JSON.stringify(query.words)];
   const module = query.module ? " AND m.module=$" + values.push(query.module) : "";
-  const rows = await sql.rows(`SELECT m.resource_key,m.passage_revision FROM knowledge_resources m
-    WHERE m.workspace_id=$1 AND m.module IS NOT NULL${module} AND (m.term_counts IS NULL OR m.lexical_terms @@ ${words})`, values);
+  const sources = `SELECT m.resource_key,m.passage_revision FROM knowledge_resources m
+    WHERE m.workspace_id=$1 AND m.module IS NOT NULL${module}`;
+  // The two sets are disjoint. The known-vocabulary branch can use the GIN index without reading every source's terms.
+  const rows = await sql.rows(`${sources} AND m.term_counts IS NULL
+    UNION ALL ${sources} AND m.lexical_terms @@ ${words}`, values);
   return rows.map(row => resourceRevision(query.workspace, row));
 }

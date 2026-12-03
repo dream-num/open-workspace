@@ -10,9 +10,11 @@ import { uploadPassages, uploadType, type UploadReader } from "./upload-knowledg
 import type { FilesAccess } from "./access.ts";
 import type { FilesRepository } from "./repository.ts";
 
+// Older projections may contain content the current editor hides. Withdraw them until this generation is rebuilt.
+const projectionVersion = "drive-passages-v2";
 const current = (ref: ResourceRef, workspace: string) => ref.workspace === workspace && ref.type === FILE_RESOURCE_TYPE && ref.source === undefined;
 const revisionOf = (file: WorkspaceFile, places: WorkspaceFile[], native?: string) => createHash("sha256")
-  .update(JSON.stringify([file.kind, file.name, native === undefined ? contentRevision(file) : ["native", native], places.map(({ id }) => id)])).digest("hex");
+  .update(projectionVersion).update(JSON.stringify([file.kind, file.name, native === undefined ? contentRevision(file) : ["native", native], places.map(({ id }) => id)])).digest("hex");
 
 function previousRevision(checkpoint: string, scope: string) {
   try {
@@ -45,7 +47,7 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
     return { file, places, shielded, provider, native, version, mediaType, stamp, revision };
   }
   return {
-    module: "drive", metadata,
+    module: "drive", projectionVersion, metadata,
     indexingPlace: { type: FILE_RESOURCE_TYPE, async ancestors(place) {
       if (!current(place, place.workspace)) return undefined;
       const files = await store.catalog(place.workspace);
@@ -82,12 +84,12 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const saved = await metadata(resource);
       if (!saved) return;
       const { file, places, shielded, provider, native, version, mediaType, stamp, revision } = saved;
-      const scope = JSON.stringify([file.kind, file.name, file.owner, places.map(place => place.id)]);
+      const scope = createHash("sha256").update(JSON.stringify([projectionVersion, file.kind, file.name, file.owner, places.map(place => place.id)])).digest("hex");
       const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
-      if (provider?.changes && native !== undefined && previousCheckpoint && checkpoint) {
+      if (provider && native !== undefined && previousCheckpoint && checkpoint) {
         const from = previousRevision(previousCheckpoint, scope);
         if (from !== undefined) {
-          const delta = from === native ? { keys: [], passages: [] } : await provider.changes(resource, from, native);
+          const delta = from === native ? { keys: [], passages: [] } : await provider.changes?.(resource, from, native);
           if (delta) return { resource, places, revision, updatedAt: file.modifiedAt, passages: delta.passages, checkpoint, changedKeys: delta.keys };
         }
       }

@@ -97,8 +97,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   const tool = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, program.headers);
   assert.ok(!tool.body.result?.isError, JSON.stringify(tool.body));
   assert.ok((JSON.parse(tool.body.result.content[0].text) as KnowledgeSearchPage).passages.some(p => p.id === letter.id));
-  const knowledgeItems = [kindGrant("knowledge.source", "search"), kindGrant("models.use", "spend"), kindGrant("knowledge.passage", "read")];
-  const restricted = await api.app("Knowledge without a personal source grant", ada, { scope: "read", items: knowledgeItems });
+  const knowledgeGrants = [kindGrant("knowledge.source", "search"), kindGrant("models.use", "spend"), kindGrant("knowledge.passage", "read")];
+  const restricted = await api.app("Knowledge without a personal source grant", ada, { scope: "read", items: knowledgeGrants });
   const narrow = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, restricted.headers);
   assert.ok(!narrow.body.result?.isError, JSON.stringify(narrow.body));
   assert.deepEqual(JSON.parse(narrow.body.result.content[0].text).passages, []);
@@ -106,7 +106,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   const filePassage = combined.find(hit => hit.resource.id === contract.id)!;
   const messagePassage = combined.find(hit => hit.resource.id === post.id)!;
   const onResource = (hit: KnowledgePassage) => ({ ...kindGrant(hit.resource.type, "read"), resource: { kind: hit.resource.type, id: hit.resource.id } });
-  const sourceApp = await api.app("Read one file and message", ada, { scope: "read", items: [...knowledgeItems, onResource(filePassage), onResource(messagePassage)] });
+  const sourceApp = await api.app("Read one file and message", ada, { scope: "read", items: [...knowledgeGrants, onResource(filePassage), onResource(messagePassage)] });
   for (const [module, hit] of [["drive", filePassage], ["chat", messagePassage]] as const) {
     assert.deepEqual(await find(word, { module }, restricted.headers), []);
     await denied(hit, restricted.headers);
@@ -117,9 +117,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   await t.waitFor(async () => assert.ok((await find("another", { module: "chat" })).some(entry => entry.resource.id === sibling.id)));
   assert.deepEqual(await find("another", { module: "chat" }, sourceApp.headers), []);
   const readOnce = (name: string, hits: KnowledgePassage[]) => {
-    const items = [...knowledgeItems, ...hits.map(onResource)];
+    const items = [...knowledgeGrants, ...hits.map(onResource)];
     return api.app(name, ada, { scope: "read", items }, undefined, undefined,
-      { selected: items.map((_, index) => ({ index, duration: index >= knowledgeItems.length ? "once" : "P7D" })) });
+      { selected: items.map((_, index) => ({ index, duration: index >= knowledgeGrants.length ? "once" : "P7D" })) });
   };
   const singleRead = await readOnce("Read this file once", [filePassage]);
   // The mixed-source search rechecks its indexed result. Both checks belong to the same read of this particular file.
@@ -146,7 +146,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   const teamFile = await ok("office.document.create", { kind: "doc", folder: team.id, name: "Shared research notes", text: "Pinaceaereview is scheduled." });
   await t.waitFor(async () => assert.ok((await find("Pinaceaereview", { module: "drive" }, bob)).length));
   const [teamPassage] = await find("Pinaceaereview", { module: "drive" }, bob);
-  const viewerApp = await api.app("Read the research notes", bob, { scope: "read", items: [...knowledgeItems, onResource(teamPassage)] });
+  const viewerApp = await api.app("Read the research notes", bob, { scope: "read", items: [...knowledgeGrants, onResource(teamPassage)] });
   assert.deepEqual(await ok("knowledge.passage.get", { id: teamPassage.id }, viewerApp.headers), teamPassage);
   await ok("drive.drive.update", { id: team.id, settings: { allowViewerCopies: false }, expectedVersion: 0 });
   assert.equal((await api.capability("drive.file.read", { id: teamFile.id }, viewerApp.headers)).status, 403);
@@ -196,11 +196,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   await ok("sites.access.grant", { site: site.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
   const [release] = await find("Sequoia", { module: "sites" }, bob);
   assert.equal(href(release), "#/sites/view/" + site.id + "/terms/renewal.html");
+  const siteScope = { module: "sites", place: release.resource };
+  assert.equal((await api.capability("sites.project.get", { site: site.id }, restricted.headers)).status, 403);
+  assert.deepEqual(await find("Sequoia", siteScope, restricted.headers), []);
+  await denied(release, restricted.headers);
+  const siteReader = await api.app("Read the published handbook", bob, { scope: "read", items: [...knowledgeGrants,
+    { ...kindGrant("sites.site", "read"), resource: { kind: "sites.site", id: site.id } }] });
+  assert.ok((await ok("sites.project.get", { site: site.id }, siteReader.headers)).published);
+  const siteSearch = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: "Sequoia", ranking: "keyword", ...siteScope } }, siteReader.headers);
+  assert.ok(!siteSearch.body.result?.isError, JSON.stringify(siteSearch.body));
+  assert.deepEqual((JSON.parse(siteSearch.body.result.content[0].text) as KnowledgeSearchPage).passages.map(p => p.id), [release.id]);
+  assert.equal((await ok("knowledge.passage.get", { id: release.id }, siteReader.headers)).text, "Sequoia terms");
   assert.deepEqual(await find("noInlineSecret", { module: "sites" }), []);
   await ok("sites.draft.update", { site: site.id, baseVersion: 2, put: [{ path: "terms/renewal.html", content: "<h1>Unreleased draft</h1>" }] });
   assert.equal((await ok("knowledge.passage.get", { id: release.id }, bob)).text, "Sequoia terms");
   await ok("sites.access.revoke", { site: site.id, subject: { kind: "user", id: "bob" } });
   await denied(release, bob);
+  assert.equal((await api.capability("sites.project.get", { site: site.id }, siteReader.headers)).status, 404);
+  assert.deepEqual(await find("Sequoia", siteScope, siteReader.headers), []);
+  await denied(release, siteReader.headers);
   await ok("mail.admin.binding.set", { user: "ada", address: mailbox, bound: false }, admin);
   await denied(letter, ada);
   assert.deepEqual(await find(word, { module: "mail" }), []);

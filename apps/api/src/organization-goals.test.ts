@@ -157,17 +157,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     });
     await t.test("removing a member while their source lookup runs withdraws the result", async t => {
       const rank = knowledge.search.bind(knowledge);
-      const ranked = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+      let reportRanked!: () => void, continueLookup!: () => void;
+      const ranked = new Promise<void>(resolve => { reportRanked = resolve; });
+      const resume = new Promise<void>(resolve => { continueLookup = resolve; });
       t.mock.method(knowledge, "search", async (...args: Parameters<typeof rank>) => {
         const rows = await rank(...args);
-        ranked.resolve();
-        await resume.promise;
+        reportRanked();
+        await resume;
         return rows;
       });
       const lookup = site.capability("chat.agent.sources", question, colleague);
-      await ranked.promise;
+      await ranked;
       try { await ok("chat.member.remove", { conversation: room.id, user: "carol" }); }
-      finally { resume.resolve(); }
+      finally { continueLookup(); }
       const response = await lookup;
       assert.ok(response.status !== 200 || response.body.passages.length === 0);
       assert.ok(!JSON.stringify(response.body).includes("Lodestar reports are due Friday."));

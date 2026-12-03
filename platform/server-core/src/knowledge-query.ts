@@ -2,7 +2,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgeSearchInput } from "@open-workspace/core/knowledge";
 import { decodeCursor, encodeCursor, sortContext } from "@open-workspace/intl/paging";
-import { contentLanguage, searchQuery, searchRules } from "@open-workspace/intl/search";
+import { contentLanguage, searchQuery, searchRules, type SearchQuery } from "@open-workspace/intl/search";
 import type { CapabilityRegistry } from "./capabilities.ts";
 import type { AccountAddresses, Memberships } from "./memberships.ts";
 import type { NativeKnowledgeHit } from "./knowledge.ts";
@@ -45,7 +45,22 @@ export function productMatcher(input: KnowledgeSearchInput) {
     if (person && !hit.people?.some(p => p.toLowerCase() === person)) return false;
     if ((input.from !== undefined || input.to !== undefined) && (!hit.updatedAt || hit.updatedAt < (input.from ?? -Infinity) || hit.updatedAt >= (input.to ?? Infinity))) return false;
     if (input.field && (hit.field ?? "body") !== input.field) return false;
-    return !phrase.empty && !!phrase.match([{ field: hit.field ?? "body", original: hit.text, language: hit.language, terms: searchRules(hit.language).terms(hit.text) }]);
+    return matchesText(phrase, hit.text, hit.language, hit.field);
+  };
+}
+
+function matchesText(phrase: SearchQuery, text: string, language: string, field = "body") {
+  return !phrase.empty && !!phrase.match([{ field, original: text, language, terms: searchRules(language).terms(text) }]);
+}
+
+/** Check source-owned text before opening candidates, using the same chunks, language and matching as the final hits. */
+export function productTextMatcher(context: ExecutionContext, query: string) {
+  const phrase = searchQuery(query);
+  return (value: string | undefined) => {
+    for (const { part } of fragments(value)) {
+      if (matchesText(phrase, part, contentLanguage(part, context.localization?.uiLocale ?? "en-US"))) return true;
+    }
+    return false;
   };
 }
 
@@ -79,6 +94,21 @@ export function productPage(context: ExecutionContext, type: string, input: Know
   return { add, matches, finish };
 }
 
+function* fragments(value?: string) {
+  const text = value?.trim() ?? "";
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(text.length, start + 1600);
+    if (end < text.length) {
+      // Prefer a whole word; a long unbroken sequence still advances. Never split a surrogate pair.
+      const boundary = text.slice(start + 1280, end).search(/\s+\S*$/u);
+      if (boundary >= 0) end = start + 1280 + boundary + 1;
+      if (text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end--;
+    }
+    yield { start, part: text.slice(start, end) };
+    start = end;
+  }
+}
+
 /** Reconstruct exactly the same source fragment when a citation is opened, without storing private product text. */
 export function productPassages(options: {
   context: ExecutionContext; type: string; id: string; revision: string; at?: number; href: string;
@@ -86,22 +116,11 @@ export function productPassages(options: {
 }): NativeKnowledgeHit[] {
   const hits: NativeKnowledgeHit[] = [];
   for (const [field, value] of options.fields) {
-    if (!value?.trim()) continue;
-    const text = value.trim();
-    for (let start = 0; start < text.length;) {
-      let end = Math.min(text.length, start + 1600);
-      if (end < text.length) {
-        // Prefer a whole word; a long unbroken sequence still advances. Never split a surrogate pair.
-        const boundary = text.slice(start + 1280, end).search(/\s+\S*$/u);
-        if (boundary >= 0) end = start + 1280 + boundary + 1;
-        if (text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end--;
-      }
-      const part = text.slice(start, end);
+    for (const { start, part } of fragments(value)) {
       hits.push({ resource: { workspace: options.context.workspace, type: options.type, id: options.id }, key: JSON.stringify([options.prefix ?? "", field, start]),
         revision: options.revision, updatedAt: options.at ?? 0, text: part, field: "body", language: options.language ?? contentLanguage(part, options.context.localization?.uiLocale ?? "en-US"),
         places: options.places.map(place => ({ workspace: options.context.workspace, ...place })),
         people: options.people, anchor: { kind: "source", href: options.href } });
-      start = end;
     }
   }
   return hits;

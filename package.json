@@ -208,6 +208,7 @@
     "@univerjs/sheets-filter-ui": "1.6.0",
     "@univerjs/sheets-ui": "1.6.0",
     "@univerjs/themes": "1.6.0",
+    "@univerjs/thread-comment": "1.6.0",
     "@univerjs/thread-comment-ui": "1.6.0",
     "@univerjs/ui": "1.6.0",
     "@univerjs/watermark": "1.6.0",

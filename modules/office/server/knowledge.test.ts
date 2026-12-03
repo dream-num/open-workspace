@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { serializeThreadCommentAnchor, ThreadCommentAnchorKind } from "@univerjs/thread-comment";
 import { BaseFieldType } from "@univerjs/core";
 import { PageElementTypeEnum } from "@univerjs-pro/slides";
 import { officePassages } from "./knowledge.ts";
@@ -25,6 +26,36 @@ test("Office exposes saved visible text with revision-relative locations for doc
   } } } });
   assert.deepEqual(deck.map(p => [p.text, p.anchor]), [["Renewal schedule", { kind: "slide", slideId: "p", elementId: "box" }]]);
   assert.equal(officePassages("upload", { arbitrary: "external instructions" }).length, 0);
+});
+
+test("Saved comment roots and replies stay on visible, ordered native sheets, slides, boards and records", () => {
+  const thread = (id: string, ref: string) => ({ id, threadId: id, ref, text: { dataStream: id },
+    children: [{ id: id + "-reply", threadId: id, text: { dataStream: id + "-reply" } }] });
+  const resource = (name: string, data: object) => [{ name, data: JSON.stringify(data) }];
+  const texts = (kind: string, snapshot: unknown) => officePassages(kind, snapshot).filter(p => p.field === "comment").map(p => p.text);
+  const positions = (ref: string) => Object.fromEntries(["visible", "hidden", "removed", "missing"].map(id => [id, [thread(id, ref)]]));
+  assert.deepEqual(texts("sheet", { sheetOrder: ["visible", "hidden", "missing"], sheets: { visible: {}, hidden: { hidden: 2 }, removed: {} },
+    resources: resource("SHEET_UNIVER_THREAD_COMMENT_PLUGIN", positions("A1")) }), ["visible", "visible-reply"]);
+  for (const kind of ["slide", "board"] as const) {
+    const page = { elementOrder: ["available", "hidden", "empty"], elements: { available: {}, hidden: { visible: false }, removed: {}, empty: null } };
+    const pages = { visible: page, hidden: { ...page, visible: false }, removed: page };
+    const order = ["visible", "hidden", "missing"];
+    const position = kind === "slide" ? ThreadCommentAnchorKind.SLIDE_POSITION : ThreadCommentAnchorKind.BOARD_POSITION;
+    const element = kind === "slide" ? ThreadCommentAnchorKind.SLIDE_ELEMENT : ThreadCommentAnchorKind.BOARD_ELEMENT;
+    const locations = positions(serializeThreadCommentAnchor({ kind: position, x: 0, y: 0 }));
+    for (const elementId of ["available", "hidden", "removed", "missing", "empty"]) locations.visible.push(thread("target-" + elementId,
+      serializeThreadCommentAnchor({ kind: element, elementId, pageId: "visible" })));
+    locations.visible.push(thread("wrong-page", serializeThreadCommentAnchor({ kind: element, elementId: "available", pageId: "hidden" })));
+    const resources = resource(kind.toUpperCase() + "_UNIVER_THREAD_COMMENT_PLUGIN", locations);
+    const expected = ["visible", "visible-reply", "target-available", "target-available-reply"];
+    assert.deepEqual(texts(kind, { slideOrder: order, slides: pages, resources }), expected);
+    if (kind === "board") assert.deepEqual(texts(kind, { pageOrder: order, pages, resources }), expected);
+  }
+  const forRecord = (id: string) => thread(id, serializeThreadCommentAnchor({ kind: ThreadCommentAnchorKind.BASE_RECORD, recordId: id, tableId: "people" }));
+  const table = { fieldOrder: ["name"], fields: { name: { name: "Name", type: BaseFieldType.Text } }, records: { visible: { values: {} }, empty: null } };
+  assert.deepEqual(texts("base", { tableOrder: ["people", "empty", "uninitialized"], tables: { people: table, removed: table, empty: null, uninitialized: {} },
+    resources: resource("BASE_UNIVER_THREAD_COMMENT_PLUGIN", { people: [forRecord("visible"), forRecord("missing"), forRecord("empty")],
+      removed: [forRecord("visible")], empty: [forRecord("visible")], uninitialized: [forRecord("visible")] }) }), ["visible", "visible-reply"]);
 });
 
 test("Office projects same-workbook charts and named ranges, comments, records and whiteboard elements by native identity", () => {

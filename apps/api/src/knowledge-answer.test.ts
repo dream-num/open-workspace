@@ -169,4 +169,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
   assert.equal((await capability("knowledge.answer", exact, ada)).status, 412);
   assert.equal((await capability("knowledge.passage.get", { id: selected.id }, ada)).status, 404);
   assert.equal((await stub.asked()).length, count, "filtered and withdrawn pinned references never reach the model");
+  await call("admin.setting.change", { key: "models.policy.privateData", value: ["recordings"], expectedVersion: 0 });
+  const held = await capability("knowledge.answer", { question: "Bluewhale pricing?", evidence: pinned }, ada);
+  assert.notEqual(held.status, 200);
+  assert.match(held.body.message, /keeps recordings on its own servers/);
+  assert.equal((await stub.asked()).length, count, "an external answer model cannot receive a use that includes restricted transcripts");
 });

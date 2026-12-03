@@ -6,7 +6,7 @@ import { translate, type Locale } from "@open-workspace/client-core/i18n";
 import type { EditorSession } from "./session";
 
 /** Keep the link opaque. Positions and texts come from a fresh, authorized, revision-checked source read. */
-export function watchPassage(container: HTMLElement, session: EditorSession, file: string, locale: Locale) {
+export function watchPassage(container: HTMLElement, session: EditorSession, file: string, kind: string, locale: Locale) {
   let ticket = 0;
   let status: HTMLElement | undefined;
   async function follow() {
@@ -22,7 +22,7 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
       if (passage.id === id && passage.revision === revision && passage.resource.type === FILE_RESOURCE_TYPE && passage.resource.id === file) {
         const { anchor } = passage;
         const opened = anchor.kind === "comment"
-          ? await session.commands.openComment?.(file, anchor.subUnitId, anchor.commentId) : await session.focusPassage?.(passage);
+          ? await session.commands.openComment?.(kind, file, anchor.subUnitId, anchor.threadId) : await session.focusPassage?.(passage);
         if (opened || anchor.kind === "file") return;
       }
     } catch { /* The source may have changed, been removed, or become unreadable. */ }

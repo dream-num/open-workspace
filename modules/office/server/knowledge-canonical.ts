@@ -9,7 +9,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { SourcePassage } from "@open-workspace/core/knowledge";
 import type { CanonicalPassages } from "@open-workspace/server-core/knowledge";
 import { addPassage, officePassages, sourceLanguage } from "./knowledge.ts";
-import { commentLocations } from "./knowledge-comments.ts";
+import { commentLocations, visibleSheets } from "./knowledge-comments.ts";
 import { sheetBlockIndex, type Position } from "./knowledge-sheet-blocks.ts";
 import { indexCell } from "./knowledge-sheet.ts";
 import { officeEvents } from "./tools/events.ts";
@@ -120,13 +120,14 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
         block => service.dbAdapter.getSheetBlock(db, resource.id, block));
       if (!selected) return;
       const book = await dataOf(unit.type, selected) as IWorkbookData;
+      const visible = visibleSheets(book);
       const passages: SourcePassage[] = [], keys: string[] = [];
       const add = addPassage(passages, sourceLanguage(book.locale));
       for (const cell of cells.values()) {
         const anchor = { kind: "cell" as const, ...cell };
         keys.push(JSON.stringify(anchor), JSON.stringify([anchor, "formula"]));
-        const sheet = book.sheets?.[cell.sheetId];
-        if (sheet && !sheet.hidden) indexCell(cell.sheetId, cell.row, cell.column, sheet.cellData?.[cell.row]?.[cell.column], add);
+        const sheet = visible.get(cell.sheetId);
+        if (sheet) indexCell(cell.sheetId, cell.row, cell.column, sheet.cellData?.[cell.row]?.[cell.column], add);
       }
       sheets.projected(resource.workspace, resource.id, to, passages);
       return { keys, passages };

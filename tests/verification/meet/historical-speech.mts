@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,10 +9,16 @@ import { promisify } from "node:util";
 import type { ExecutionContext } from "../../../platform/core/src/context.ts";
 import { prepareHistoricalMicrophone } from "../../../modules/recording/server/historical-speech.ts";
 import type { RecorderClient } from "../../../modules/recording/server/recorder-client.ts";
-import type { StoredObject } from "../../../modules/recording/server/repository.ts";
+import type { RecordingRecord, StoredObject } from "../../../modules/recording/server/repository.ts";
 import { toolName } from "../../../platform/core/src/capability.ts";
 import { startTestPostgres } from "../../../platform/database/src/testing/postgres.ts";
-import { localBlobStores } from "../../../connectors/storage/index.ts";
+import { openBlobStores } from "../../../connectors/storage/index.ts";
+import type { BlobStores } from "../../../platform/server-core/src/storage.ts";
+import { readConfig } from "../../../platform/server-core/src/config.ts";
+import { readManifest } from "../../../platform/server-core/src/operations/backup.ts";
+import { openWorkspaceDatabase } from "../../../platform/database/src/open.ts";
+import { main, type Terminal } from "../../../apps/cli/src/cli.ts";
+import { STAND_IN_KEY, startS3StandIn } from "../../support/s3-server.mjs";
 import { accountsServer } from "../../../apps/api/src/testing.ts";
 import { configureSpeech, finishedRecording } from "../../../apps/api/src/transcription.testing.ts";
 import { createRecorder } from "../../../services/recorder/recorder.ts";
@@ -23,7 +29,7 @@ const run = promisify(execFile);
 const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg", ffprobe = process.env.WORKSPACE_FFPROBE || "ffprobe";
 const engine = process.env.WORKSPACE_DATABASE === "postgres" ? "postgres" : "sqlite";
 
-test(engine + ": an intact historical microphone uses the private recorder and the original speech job (RTC-045)", { timeout: 150_000 }, async t => {
+test(engine + ": an intact historical microphone uses the private recorder and the original speech job (RTC-045)", { timeout: 180_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "ows-historical-mic-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const original = join(root, "historical.ogg");
@@ -50,10 +56,18 @@ test(engine + ": an intact historical microphone uses the private recorder and t
   const provider = await startModelStub();
   t.after(() => provider.close());
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const api = await accountsServer(t, {
+  const s3 = await startS3StandIn();
+  t.after(() => s3.close());
+  const deployment = {
+    WORKSPACE_DATABASE: engine, ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }),
+    WORKSPACE_STORAGE: "s3", WORKSPACE_S3_ENDPOINT: s3.url, WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_BUCKET: "workspace",
+    WORKSPACE_S3_ACCESS_KEY_ID: STAND_IN_KEY.accessKeyId, WORKSPACE_S3_SECRET_ACCESS_KEY: STAND_IN_KEY.secretAccessKey,
+    WORKSPACE_S3_PREFIX: "production", WORKSPACE_SECRET_KEY: randomBytes(32).toString("base64"),
+  };
+  const api = await accountsServer(t, { ...deployment,
     WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,region,files,drive,rtc,recording,models,transcription",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_RECORDING_URL: `http://127.0.0.1:${port}`, WORKSPACE_RECORDING_SECRET: secret,
-    WORKSPACE_REGION_ID: "eu-central", WORKSPACE_RECORDING_REGION: "eu-west", ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
+    WORKSPACE_REGION_ID: "eu-central", WORKSPACE_RECORDING_REGION: "eu-west",
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await api.person("ada", "owner"), member = await api.person("grace", "member");
   await api.database.accounts.addAdministrator("ada@example.com", Date.now());
@@ -65,12 +79,13 @@ test(engine + ": an intact historical microphone uses the private recorder and t
   const connection = await configureSpeech((id, input) => api.capability(id, input, admin), provider);
   const configured = (await api.database.models.connection(connection))!;
   await ok("models.connection.update", { id: connection, expectedVersion: configured.version, region: "eu-central", private: true }, admin);
-  const { id: recording, digest } = await finishedRecording(api.database, api.data, "ada", "default", { audio, durationMs });
+  const stores = openBlobStores(api.config.storage, api.data).stores;
+  t.after(() => stores.close());
+  const { id: recording, digest } = await finishedRecording(api.database, stores, "ada", "default", { audio, durationMs });
   const grant = { id: recording, subject: { kind: "user", id: "grace" } };
   await ok("drive.access.grant", { ...grant, role: "editor" }, admin);
   const record = async () => (await api.database.recordings.get("default", recording))!;
   const saved = await record(), originalObject = saved.objects[0], initial = await ok("recording.recording.get", { recording });
-  const stores = localBlobStores(api.data);
   const privateKeys = async () => Array.fromAsync(stores.area("recording-speech").list());
   const requests = async () => {
     const data = await (await fetch(`http://127.0.0.1:${provider.port}/stub/requests`)).json() as { path: string; digest: string }[];
@@ -111,10 +126,13 @@ test(engine + ": an intact historical microphone uses the private recorder and t
   assert.equal(conversions, 2);
   assert.equal((await api.capability("recording.recording.export", { recording, object: windows[0].name }, member)).status, 404);
   await t.waitFor(async () => assert.deepEqual(await readdir(directory), []), wait);
+  const drill = { ...deployment, WORKSPACE_DATA: join(root, "drill"), WORKSPACE_S3_PREFIX: "restored", ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }) };
+  await checkRestore(root, { ...deployment, WORKSPACE_DATA: api.data }, drill, after, transcript);
+  t.diagnostic("CLI backup, verify and restore apart recovered the original Ogg and all four private FLAC streams in a separate S3 prefix; their lengths, SHA-256s and transcript recording link matched the restored database.");
   await ok("recording.recording.delete", { recording }, admin);
   assert.deepEqual(await privateKeys(), []);
   // A missing original, a real capture gap and a refused private placement each stop before conversion.
-  const damaged = await finishedRecording(api.database, api.data, "ada", "default", { audio, durationMs });
+  const damaged = await finishedRecording(api.database, stores, "ada", "default", { audio, durationMs });
   const old = (await api.database.recordings.get("default", damaged.id))!;
   const originalStore = stores.area("recording"), key = old.objects[0].key;
   await originalStore.remove(key);
@@ -133,7 +151,7 @@ test(engine + ": an intact historical microphone uses the private recorder and t
   const gap = await api.capability("transcription.transcript.create", { recording: damaged.id }, admin);
   assert.equal(gap.body.code, "unsupported");
   assert.match(gap.body.message, /continuous timestamps/);
-  const permitted = await finishedRecording(api.database, api.data, "ada", "default", { audio, durationMs });
+  const permitted = await finishedRecording(api.database, stores, "ada", "default", { audio, durationMs });
   const region = ((await ok("admin.setting.list", { scope: "organization" }, admin)) as { key: string; own?: { version: number } }[]).find(v => v.key === "region.processRegions");
   await ok("admin.setting.change", { key: "region.processRegions", value: [], expectedVersion: region?.own?.version ?? 0 }, admin);
   const { transcript: prohibited } = await ok("transcription.transcript.create", { recording: permitted.id }, admin);
@@ -141,14 +159,50 @@ test(engine + ": an intact historical microphone uses the private recorder and t
   assert.equal(conversions, 2);
   assert.equal((await requests()).length, 4);
   assert.deepEqual(await privateKeys(), []);
-  await concurrentWindows(api, durationMs);
+  await concurrentWindows(api, stores, durationMs);
   t.diagnostic(`FFmpeg verified one ${durationMs} ms, ${audio.length}-byte Ogg and ${windows.length} private FLACs. The failed access check sent zero model requests.`);
 });
 
 
 /** Exercise duplicate workers, a second track, and an ordinary editor that read before either publication. */
-async function concurrentWindows(api: Awaited<ReturnType<typeof accountsServer>>, durationMs: number) {
-  const data = Buffer.from("fixture bytes"), fixture = await finishedRecording(api.database, api.data, "ada", "default", { audio: data, durationMs });
+async function checkRestore(root: string, source: Record<string, string>, target: Record<string, string>, saved: RecordingRecord, transcript: string) {
+  const keyFile = join(root, "backup.key"), directory = join(root, "backup");
+  await writeFile(keyFile, randomBytes(32).toString("base64"));
+  const errors: string[] = [], output: string[] = [];
+  const shell: Terminal = {
+    configDirectory: root, cwd: root, fetch, sleep: async () => {}, now: Date.now,
+    err: line => errors.push(line), out: line => output.push(line),
+  };
+  for (const [args, environment] of [
+    [["backup", "--to", directory], source],
+    [["backup", "verify", directory], source],
+    [["restore", directory, "--apart", "--address", "https://drill.example.test"], target],
+  ] as const) {
+    assert.equal(await main([...args, "--key-file", keyFile], shell, environment), 0, errors.join("\n"));
+  }
+  assert.equal(JSON.parse(output.at(-1)!).state, "held");
+  const manifest = await readManifest(directory);
+  assert.equal(manifest.storage, "s3");
+  const config = readConfig(target);
+  const restored = await openWorkspaceDatabase(engine, { directory: config.data, url: config.databaseUrl });
+  const objects = openBlobStores(config.storage, config.data).stores;
+  try {
+    const row = (await restored.recordings.get(saved.workspace, saved.id))!;
+    assert.deepEqual([row.revision, row.objects], [saved.revision, saved.objects]);
+    assert.equal((await restored.transcripts.get(saved.workspace, transcript))?.recordingRef.id, saved.id);
+    for (const object of row.objects) {
+      const area = object.speech?.historical ? "recording-speech" : "recording";
+      assert.ok(manifest.parts.some(part => part.path === `objects/${area}/${object.key}`));
+      const hash = createHash("sha256");
+      let size = 0;
+      for await (const chunk of await objects.area(area).read(object.key)) { hash.update(chunk); size += chunk.length; }
+      assert.deepEqual([size, hash.digest("hex")], [object.size, object.sha256]);
+    }
+  } finally { await objects.close(); await restored.close(); }
+}
+
+async function concurrentWindows(api: Awaited<ReturnType<typeof accountsServer>>, stores: BlobStores, durationMs: number) {
+  const data = Buffer.from("fixture bytes"), fixture = await finishedRecording(api.database, stores, "ada", "default", { audio: data, durationMs });
   const db = api.database.recordings, read = async () => (await db.get("default", fixture.id))!;
   const original = await read(), mic = original.tracks[0], second = { ...original.objects[0], track: "mic-2", name: "second.ogg" };
   await db.atomically(store => store.put({ ...original, revision: original.revision + 1, objects: [...original.objects, second], tracks: [...original.tracks, { ...mic, id: "mic-2", object: second.name }] }, original.revision));
@@ -167,7 +221,7 @@ async function concurrentWindows(api: Awaited<ReturnType<typeof accountsServer>>
       await receive({ durationMs, entries: [{ startMs: 0, object }, { startMs: 970_000, object: end }] }, (async function*() { yield payload; yield payload; })());
     },
   };
-  const stores = localBlobStores(api.data), windows = stores.area("recording-speech");
+  const windows = stores.area("recording-speech");
   const prepare = (object: StoredObject) => prepareHistoricalMicrophone({ workspace: "default" } as ExecutionContext, snapshot, { object, endpoint: "room", span: durationMs, offset: 0 },
     { originals: stores.area("recording"), windows, recorder: async () => client, residency: { refusal: async () => undefined } }, db, read, AbortSignal.timeout(12_000));
   const processing = Promise.all([prepare(snapshot.objects[0]), prepare(snapshot.objects[0]), prepare(second)]);

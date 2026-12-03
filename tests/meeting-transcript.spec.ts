@@ -168,10 +168,15 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect(panel.getByText(/Estimated voice|Uncertain speaker attribution|Whisper probability/)).toHaveCount(0);
     await panel.getByRole("button", { name: "0:01", exact: true }).click();
     await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.019);
-    const lost = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id, { audio: Buffer.from("unavailable"), durationMs: 1_801_000 });
-    const old = (await db.recordings.get(principal.workspace.id, lost.id))!;
+    const missing = await finishedRecording(db, server.blobs, principal.user.id, principal.workspace.id, { audio: Buffer.from("unavailable"), durationMs: 1_801_000 });
+    const old = (await db.recordings.get(principal.workspace.id, missing.id))!;
     await server.blobs.area("recording").remove(old.objects[0].key);
-    await page.goto(server.origin + "/#/file/" + lost.id);
+    const unavailable = await page.request.get(server.origin + "/workspace-api/recording/recordings/" + missing.id + "/objects/" + old.objects[0].name);
+    expect(unavailable.status()).toBe(404);
+    expect((await unavailable.json()).code).toBe("not_found");
+    await page.goto("about:blank");
+    await page.goto(server.origin + "/#/file/" + missing.id);
+    await expect(panel.getByRole("button", { name: "Generate transcript" })).toBeVisible();
     await panel.getByRole("button", { name: "Generate transcript" }).click();
     await expect(panel.getByRole("status")).toContainText("The original microphone is missing", { timeout: 20_000 });
     await page.reload();

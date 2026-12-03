@@ -37,7 +37,7 @@ function TranscriptStatus({ id, state }: { id: string; state: Transcript["state"
     return () => { live = false; clearTimeout(timer); };
   }, [id]);
   const detail = task?.error?.detail;
-  if (task?.state === "failed" && typeof detail === "object") {
+  if (task?.state === "failed" && detail && typeof detail === "object") {
     if (detail.reason === "historical_microphone_incomplete") return t("meet.transcript.historicalIncomplete");
     if (detail.reason === "historical_microphone_recorder") return t("meet.transcript.historicalRecorder");
   }

@@ -4,6 +4,8 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 
 The existing Open Workspace Admin pages remain the design reference for implementation. The measurements below document the comparison with Google.
 
+The Knowledge search connection uses the same two-column setting row and actions as the other service settings: 20 × 24 px padding, a 24 px column gap, a 14/20 px heading, 12/16 px supporting text and 36 px outlined action buttons. Its connection result is announced in place. `tests/knowledge-opensearch.spec.ts` captures the production view after a successful connection check.
+
 ## What follows the console
 
 In Apps › Knowledge, the ontology uses the console's existing cards, labeled selects and search fields. Source events and sample queries are specific to the workspace knowledge graph. Samples use the active administrator's ordinary resource access.
@@ -418,3 +420,7 @@ Admin › Connections › Chat platforms (BRG-001): the first page of the consol
 - At 390px the page keeps the installation detail's 16px padding; the targets table scrolls inside its section, and the section's two buttons wrap under its heading.
 
 The [targets scenario](../../tests/chat-targets.spec.ts) checks at 1440×900 and 390×844 that a webhook offers only sending, says in words that it was removed, takes a new address that is never shown, sends a test and is removed, and that no address reaches the page. Not compared with a Google screen: there is none, and no Google page was measured for this step.
+
+### HTTPS and device trust
+
+Account › HTTPS and device trust uses the console’s 828px detail column. A two-column DNS form becomes one column below 640px. An administrator can test staging before confirming production. The panel shows the current served fingerprint, expiry and most recent challenge outcome. Device enrollment presents the QR code beside its SHA-256 fingerprint. Google Workspace hosts its own TLS termination; the console’s other deployment forms provide the relevant layout reference.

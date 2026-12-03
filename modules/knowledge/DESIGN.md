@@ -8,6 +8,8 @@ The query segments words with the supplied language, fetches ranked candidates f
 
 Indexing and semantic queries call the organization's `knowledge.embedding` use through Models. The private-connections setting defaults to enabled and applies to every fallback and retry. The queue checks the connection and current source revision again before releasing text. The index stores each vector with the actual connection and model that answered. Search compares only vectors from the same connection, model and dimension, and keeps lexical results available when no permitted model answers. A change to the model, its connection or the organization's privacy setting schedules a paged backfill.
 
+An optional OpenSearch backend ranks keyword candidates. The worker keeps a publication checkpoint by organization and connection, exports keyed term digests and revisioned passage IDs, and removes obsolete entries. A query accepts a candidate only after hydrating the exact current revision and confirming its words and source permissions. Indexing rules, model ranking, graph and place restrictions continue to run in the workspace. The database serves the first page whenever the replica is behind or unreachable. Cursors preserve the backend that created them. [Service configuration and protocol](../../services/opensearch/README.md)
+
 [Decision 0031](../../docs/decisions/0031-knowledge.md) specifies the two database adapters, vector ranking and the graph.
 
 # The graph and the ontology

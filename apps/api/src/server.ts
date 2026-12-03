@@ -77,6 +77,8 @@ import { clusterCapabilities } from "@open-workspace/server-core/cluster/capabil
 import { clusterEvents } from "@open-workspace/core/cluster";
 import { handOver, joinRoster, serveJoin } from "./cluster.ts";
 import { enableCapability } from "./enable.ts";
+import { certificateCapabilities } from "./public-https.ts";
+import { publicHttps } from "@open-workspace/server-core/tls/public";
 import { keepToRoles } from "./roles.ts";
 import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
@@ -239,6 +241,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The server's key seals the settings' secrets, those modules keep of their own, such as the keys of connections to
   // models, and the secrets of outside subscriptions alike.
   const keys = sealer(() => secretKey(config.secretKey, join(config.data, "secret.key")));
+  const certificates = publicHttps(config, keys);
   const secrets = sealedSecrets(database.config, keys);
   // A server started on restored data is held until one of the deployment's administrators releases it, and one
   // restored apart, for a drill, never writes the production journal (EN3, decision 0045).
@@ -735,7 +738,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...skillCapabilities(skills, version), ...resultCapabilities(() => registry, results)]);
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...certificateCapabilities(certificates), ...skillCapabilities(skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -914,6 +917,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     throw new SettingError(`The metrics listener could not start at ${config.metrics!.host}:${config.metrics!.port} (WORKSPACE_METRICS): ${error instanceof Error ? error.message : String(error)}`);
   }) : undefined;
 
+  if (!hold.held() && !hold.apart()) await certificates.start();
+
   // Asked to stop twice, it stops once.
   let stopping: Promise<void> | undefined;
   return {
@@ -929,6 +934,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       const until = Date.now() + config.drainMs;
       const left = () => Math.max(0, until - Date.now());
       await member?.drain();
+      await certificates.close();
       // Live connections end first: the server does not close while they are open. Their clients reconnect elsewhere.
       await live.close();
       await closeHttp(app, left());

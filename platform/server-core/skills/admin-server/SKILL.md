@@ -62,3 +62,10 @@ On the server's machines: the variables or the deployment file, the TLS files, t
 ## Undo
 
 Set the variable back, or remove it for its default, and restart; `setting:workspace.embedOrigins` changed with no `value` takes the deployment's again. None of these settings changes stored data.
+
+
+## HTTPS and device trust
+
+In Admin › Account › HTTPS and device trust, a deployment administrator can use `capability:workspace.https.get` to see the active certificate and last DNS challenge. Use `capability:workspace.https.configure` through the secure configuration form to save the domain, CA email, DNS provider, credential and public TCP port. The credential is write-only. A staging test and a separately confirmed production request use `capability:workspace.https.issue`. Poll the status while the provider responds. Follow the displayed restart notice before using the public URL for sign-in. The service renews production certificates automatically. To stop the listener and forget the DNS credential, confirm `capability:workspace.https.disable`.
+
+For a phone on the enrolled private network, `capability:workspace.https.enroll` creates a five-minute, single-download QR code. The operator compares its SHA-256 fingerprint and grants trust on the receiving device.

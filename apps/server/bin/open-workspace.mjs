@@ -135,8 +135,9 @@ if (command === "start" || command.startsWith("--")) {
   } });
   const { readLanAddress } = await import("../runtime/platform/server-core/src/tls/lan.js");
   const { shareLanEnrollment } = await import("./lan-code.mjs");
+  const { openLanEnrollment } = await import("../runtime/platform/server-core/src/tls/enrollment.js");
   const data = dataPath(values.data);
-  const result = await shareLanEnrollment(data, await readLanAddress(data), values);
+  const result = await shareLanEnrollment(data, await readLanAddress(data), values, openLanEnrollment);
   console.log("Open the QR code on the installation computer: " + resolve(values.out) +
     "\nRetrieve the public certificate once: " + result.url +
     "\nCompare this SHA-256 fingerprint on the receiving device before granting trust: " + result.fingerprint +
@@ -145,7 +146,7 @@ if (command === "start" || command.startsWith("--")) {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, out: { type: "string" } } });
   if (!values.out) throw new Error("Supply --out FILE.cer, FILE.crt or FILE.mobileconfig for the device to enroll.");
   const { readLanAddress } = await import("../runtime/platform/server-core/src/tls/lan.js");
-  const { exportLanRoot } = await import("./lan-enrollment.mjs");
+  const { exportLanRoot } = await import("../runtime/platform/server-core/src/tls/enrollment.js");
   const data = dataPath(values.data);
   const fingerprint = await exportLanRoot(data, await readLanAddress(data), resolve(values.out));
   console.log("Public enrollment file: " + resolve(values.out) + "\nVerify the installation's SHA-256 fingerprint: " + fingerprint);

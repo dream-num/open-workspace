@@ -2,10 +2,12 @@ import { join } from "node:path";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
-  indexingTargetProperties, knowledgeAnswerUse, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities,
+  indexingTargetProperties, knowledgeAnswerUse, knowledgeBackendCapabilities, knowledgeCapabilities, knowledgeEmbeddingUse, knowledgeExtractionUse, knowledgeGraphCapabilities, searchBackendSettings as backendKeys,
   type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeAnswerInput, type KnowledgeSearchInput,
 } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { administers } from "@open-workspace/core/organization";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -20,6 +22,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
 import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
 import { expertiseCapabilities, knowledgeProfile } from "./expertise.ts";
+import { openSearch } from "./opensearch.ts";
 import { knowledgeAnswers } from "./answer.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
@@ -37,7 +40,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, IDENTITY], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, IDENTITY, REGION_POLICY], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
@@ -47,6 +50,16 @@ export const knowledge: ServerModule = {
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." },
       { key: "knowledge.extractMeetings", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
         label: "Extract decisions and actions from meeting minutes", description: "Use the configured knowledge extraction model to index cited observations from meeting minutes. Turning this off removes its observations." },
+      { key: backendKeys.enabled, version: 1, type: "boolean", retainResetVersion: true, default: false, scopes: ["organization"], effect: "live",
+        label: "Use OpenSearch for keyword searches", description: "Use the deployment-approved cluster after synchronization. The workspace database serves searches while the cluster is offline or catching up." },
+      { key: backendKeys.address, version: 1, type: "url", retainResetVersion: true, scopes: ["organization"], effect: "live", label: "OpenSearch cluster URL",
+        description: "Deployment administrators set the cluster origin. The workspace creates its own organization-specific index." },
+      { key: backendKeys.region, version: 1, type: "string", retainResetVersion: true, scopes: ["organization"], effect: "live", label: "OpenSearch processing region",
+        description: "Deployment administrators declare the cluster's region for residency checks." },
+      { key: backendKeys.user, version: 1, type: "string", retainResetVersion: true, scopes: ["organization"], effect: "live", label: "OpenSearch username",
+        description: "Optional user for HTTP Basic authentication. Leave empty to use a bearer credential or the connection's network identity." },
+      { key: backendKeys.password, version: 1, type: "secret", retainResetVersion: true, scopes: ["organization"], effect: "live", label: "OpenSearch credential",
+        description: "An optional secret set by the deployment administrator for this cluster. Clear it before changing the URL." },
       { key: "knowledge.expertise", version: 1, type: "boolean", retainResetVersion: true, default: false, scopes: ["organization"], effect: "live",
         label: "Find colleagues by their contributions", description: "Suggest colleagues using cited sources the person asking may read. Employees can hide or restore their own contributions." },
       { key: "knowledge.extractChatTopics", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
@@ -84,8 +97,9 @@ export const knowledge: ServerModule = {
     const essential = new Set(manifests.filter(manifest => manifest.essential).map(manifest => manifest.id));
     const off = async (workspace: string): Promise<ReadonlySet<string>> =>
       new Set((await services.get(CONFIGURATION).value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
-    const index = knowledgeService(store, types, () => secretKey(host.config.secretKey, join(host.config.data, "secret.key")), services.find(MODELS),
-      (id, context) => graph.require(id, context));
+    const key = () => secretKey(host.config.secretKey, join(host.config.data, "secret.key"));
+    const backend = openSearch(store, services.get(CONFIGURATION), key, workspace => host.isOn(workspace, { fresh: true }), services.find(REGION_POLICY));
+    const index = knowledgeService(store, types, key, services.find(MODELS), (id, context) => graph.require(id, context), backend);
     async function extractionEnabled(workspace: string, type: string) {
       const source = extractionSources.find(entry => entry.type === type);
       return Boolean(source && await host.isOn(workspace, { fresh: true }) && await services.get(CONFIGURATION).value<boolean>(source.setting, { organization: workspace }));
@@ -118,6 +132,21 @@ export const knowledge: ServerModule = {
     } });
     const tasks = services.get(TASKS);
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
+    tasks.defineQueue({ name: "knowledge.search-sync", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 10 });
+    const syncContext = (workspace: string, requestId: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId });
+    async function scheduleSearch(workspace: string) {
+      const work = await backend.next(workspace);
+      if (!work) return;
+      const key = JSON.stringify(["search.sync.v1", work.b.target, work.changes[0]]);
+      const task = await tasks.enqueue("knowledge.search.sync", {}, syncContext(workspace, key), { idempotencyKey: key });
+      if (task.state === "failed") await tasks.retry(task.id);
+    }
+    tasks.define({ kind: "knowledge.search.sync", queue: "knowledge.search-sync", waitForService: true, description: "Synchronize the workspace's opaque search terms with its approved cluster.",
+      async run(_input, { context, signal }) {
+        if (context.actor.kind !== "system") throw new WorkspaceError("forbidden", "Only the knowledge worker updates the search index.");
+        await backend.sync(context, signal);
+        await scheduleSearch(context.workspace);
+      } });
     const models = services.find(MODELS);
     const extract = knowledgeExtraction(store, types, models, extractionEnabled);
     tasks.defineQueue({ name: "knowledge.extract", concurrency: 2, organizationShare: 1, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50 });
@@ -125,6 +154,7 @@ export const knowledge: ServerModule = {
       run: (input: ExtractionJob, { context, signal }) => extract(input, context, signal) });
     async function indexResource(resource: ResourceRef, context: ExecutionContext, signal: AbortSignal, facts?: GraphFact[]) {
       const job = await index.index(resource, context, signal, facts);
+      await scheduleSearch(resource.workspace);
       if (!job || !models || !await extractionEnabled(resource.workspace, resource.type)) return;
       const generation = await store.extractionGeneration(resource, job.revision);
       if (generation === undefined || (await models.available(knowledgeExtractionUse, context)).state !== "ready") return;
@@ -167,6 +197,9 @@ export const knowledge: ServerModule = {
     });
     services.provide(INDEXING_CONTROLS, indexingControls(store, types, services.find(MEMBERSHIPS), async (context, target, enabled, version) => {
       await services.get(EVENTS).publish(context, "knowledge.indexing.changed", { ...target, enabled, version });
+      if (await services.get(CONFIGURATION).value<boolean>(backendKeys.enabled, { organization: context.workspace })) {
+        await tasks.enqueue("knowledge.search.sync", {}, syncContext(context.workspace, "scope:" + version), { idempotencyKey: "scope:" + version });
+      }
       if (enabled) {
         for (const [type, source] of types) if (source.module === target.module) await backfill(context.workspace, type, "scope:" + version);
       }
@@ -184,6 +217,20 @@ export const knowledge: ServerModule = {
       if (scope !== "organization" || !at.organization) return;
       const expertise = changes.find(change => change.key === "knowledge.expertise");
       if (expertise && types.has("minutes.summary")) await backfill(at.organization, "minutes.summary", "expertise:" + expertise.state.version);
+      const endpointChanges = changes.filter(change => Object.values(backendKeys).includes(change.key));
+      if (endpointChanges.length) {
+        const operator = context?.actor.kind === "person" && !context.actor.agent && !context.delegation && context.scopes.includes("admin");
+        if (endpointChanges.some(change => change.key !== backendKeys.enabled) && !operator) throw new WorkspaceError("forbidden", "Only a deployment administrator can configure the OpenSearch connection.");
+        for (const change of endpointChanges) if (change.key === backendKeys.address && change.state.value) {
+          const url = new URL(String(change.state.value));
+          if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new WorkspaceError("invalid_input", "Use an HTTP(S) cluster URL without credentials, query parameters or a fragment.");
+          if ((await reader.resolve(backendKeys.password, at)).set) throw new WorkspaceError("conflict", "Clear the old OpenSearch credential before changing the cluster URL.");
+        }
+        if ((await reader.resolve(backendKeys.enabled, at)).value) {
+          const key = "settings:" + endpointChanges.map(change => change.key + ":" + change.state.version).join(",");
+          await tasks.enqueue("knowledge.search.sync", {}, syncContext(at.organization, key), { idempotencyKey: key });
+        }
+      }
       const privacy = changes.find(change => change.key === "knowledge.privateEmbeddings");
       if (privacy) for (const type of types.keys()) await backfill(at.organization, type, "privacy:" + privacy.state.version);
       for (const source of extractionSources) {
@@ -199,6 +246,7 @@ export const knowledge: ServerModule = {
       const unchecked = ontology.sourceTypes().filter(type => !types.has(type));
       if (unchecked.length) host.app.log.warn(`Facts taken from ${unchecked.join(", ")} are not kept: no module offers these resources to the content index, so nobody could be told whether they may read them.`);
       for (const workspace of await store.workspaceIds()) {
+        await scheduleSearch(workspace);
         for (const [type, source] of types) {
           if ((await source.existing(workspace, undefined, 1)).resources.length) await backfill(workspace, type, "install");
         }
@@ -264,6 +312,18 @@ export const knowledge: ServerModule = {
     const answer: Capability<KnowledgeAnswerInput & Record<string, unknown>> = {
       definition: knowledgeGraphCapabilities.answer, availability: answers.available, run: answers.answer,
     };
-    return { capabilities: [search, get, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
+    const searchAdministration: Capability[] = [
+      { definition: knowledgeBackendCapabilities.status, async run(_input, context) {
+        if (!context.scopes.includes("admin") && !administers(context.role)) throw new WorkspaceError("forbidden", "Only organization administrators inspect their index.");
+        return backend.state(context.workspace);
+      } },
+      { definition: knowledgeBackendCapabilities.test, async run(_input, context) {
+        if (context.actor.kind !== "person" || context.actor.agent || context.delegation || !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only a deployment administrator can test the OpenSearch connection.");
+        const result = await backend.test(context);
+        if (result.ok) await scheduleSearch(context.workspace);
+        return result;
+      } },
+    ];
+    return { capabilities: [search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
   },
 };

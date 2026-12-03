@@ -1,16 +1,18 @@
 # Content index acceptance
 
-KG1 is done by its scenarios. Three sources offer passages through the port in the core: Drive, Office and Chat. Query-time authorization, resource revision checks, two-database indexing and the W7/W14 update path qualify together. Search results carry typed anchors for file names, document positions, cells, slide elements and messages.
+KG1 is done by its scenarios. Drive, Office and Chat contribute indexed passages. Mail, Calendar, Tasks, Contacts, Sites and meeting transcripts register live query providers through the same service. Query-time authorization, resource revision checks, two-database indexing and the W7/W14 update path qualify together. Search results carry typed anchors for file names, document positions, cells, slide elements and messages.
 
 | Scenario | Held by |
 | --- | --- |
-| KAT-01, KAT-02 | `apps/api/src/knowledge-chat.test.ts`: a document and a reply in a space's thread come back from one search, each at its place, to whoever may read each. The mail of the scenario waits for Mail (E2) |
+| KAT-01, KAT-02 | `apps/api/src/knowledge-chat.test.ts`: a document and a reply in a space’s thread retain their source locations and permissions. `apps/api/src/knowledge-products.test.ts` finds both alongside a message in the employee’s own mailbox and checks Bob’s narrower access |
 | KAT-03 | The same test: a direct message is found by its two people, and not by an owner of the organization, over HTTP and MCP |
 | KAT-04 | The same test: a removed message is not returned at the next query and leaves the index; a removed member finds nothing of the space; someone added without history does not find what was written before |
 | KAT-05 | The same test through `admin.indexing.change`, and `tests/knowledge-indexing.spec.ts` through Admin › Apps › Knowledge: a space's switch removes its passages, and turning it on again indexes what the space holds then |
 | KAT-08 | The same test: words that read like an order are kept and returned as written |
 | KAT-09 | `apps/api/src/knowledge.test.ts` for documents and the same test for messages: Chinese and Japanese are found by their own words |
 | KAT-10 | `apps/api/src/knowledge-embeddings.test.ts`: synthetic private and external connections for indexing, query vectors, retries, fallback and live policy changes, through the real provider registry and the W14 queues |
+
+The [Calendar source acceptance](../../apps/api/src/knowledge-calendar-candidates.test.ts) imports 1,000 appointments through iCalendar. A keyword with no match reads the caller's calendar list once and opens no events. A match in the title, location or description still opens the current event and occurrence, including a renamed series and a moved invitation. The [product acceptance](../../apps/api/src/knowledge-products.test.ts) checks direct Sites reads and knowledge citations with a program grant for one published site before and after the viewer loses access.
 
 `apps/api/src/knowledge-topic-suggestions.test.ts` and `tests/knowledge-chat-topics.spec.ts` cover KNO-012. Three distinct readable Chat messages make a recurring topic eligible for an editable type draft. Tests exercise restricted sources, withdrawal, explicit publication and the published type’s exact topic filter.
 
@@ -20,9 +22,9 @@ Chat keeps no message text in the workspace database; the index does, for the me
 
 At KG1's handover, the following items went to later packages.
 
-- **The other sources.** Mail joins with E2, which also completes KAT-01 and KAT-02; calendar events and to-dos with their packages; meetings' transcripts and minutes with R6 and R7; Sites has no source yet. Each registers through `PASSAGE_SOURCES` as Chat does (`modules/chat/server/knowledge.ts`).
+- **Product sources.** Mail queries the current mailbox provider. Calendar, Tasks, Contacts, published Sites and full meeting transcripts check native permissions on each search and citation read. Meeting minutes remain incrementally indexed. The full transcript cites individual speech segments and a speaker filter matches human-confirmed identities.
 - **Filters.** KG2 added entity scope. KG4 applies person, modification time and explicitly selected fields to ranked search and pinned citations.
-- **Opening a result in the client.** A passage carries its resource and anchor; no page of the client lists results yet, so nothing navigates to one.
+- **Opening a result in the client.** The search panel opens the cited source. Product links identify the original message, event occurrence, to-do, contact, published page or transcript passage.
 - **KNO-050.** The second phase owns the ten-million-passage reference workload. [Decision 0064](../../docs/decisions/0064-load-figures-wait-for-the-second-phase.md)
 - The graph and the ontology are KG2, below; knowledge drawn by a model is KG3.
 
@@ -39,6 +41,8 @@ The reference profile now seeds 10,000 Drive documents with 1,000 indexed passag
 Each of the first 25 queries has a distinct set of search terms. No application query warms that set before measurement. PostgreSQL and filesystem caches reflect seeding, statistics collection and earlier requests in the run. A second phase repeats each query 20 times. Both p95 values must stay below 1,000 ms. The separate high-fanout denial also has a one-second limit. The smoke profile runs the same correctness checks on 12,000 passages. Run **Knowledge search reference load** before a release. Model-backed queries, arbitrary document distributions and external OpenSearch clusters require deployment-specific measurements.
 
 # Graph and ontology acceptance
+
+The mixed-source check in [knowledge-products.test.ts](../../apps/api/src/knowledge-products.test.ts) sends eight serial signed-in HTTP requests over loopback for the same selective keyword. It verifies the contract paragraph, Chat message and mailbox passage IDs on every response. With one warm-up and seven measured reads, SQLite returned a median of 20.7 ms and maximum of 22.7 ms. PostgreSQL 15 returned a median of 48.4 ms and maximum of 63.7 ms. These measurements use one small synthetic mailbox and space, a single worker and local JMAP and Chat services. The ten-million-passage load profile above covers indexed Drive data. Large live calendars, mailboxes and transcript collections need separate measurements.
 
 KG2 is done by its scenarios, on SQLite and PostgreSQL, over HTTP and MCP.
 
@@ -60,3 +64,5 @@ What KG2 leaves, and to whom:
 - **KG3** covers cited meeting observations and organization mappings. Shared Chat questions can cite the original message in spaces where a manager enables it. Worker-backed HTTP/MCP tests cover edits, removal and changes to the audience while the model is answering. The Chat browser scenario opens a cited reply in its thread. Chat topics and employee controls are covered by `apps/api/src/knowledge-chat-topics.test.ts` and `tests/knowledge-chat-topics.spec.ts`. `apps/api/src/knowledge-opensearch.test.ts` exercises optional keyword ranking, current source authorization, residency, removal, outage fallback and catch-up on both databases. `tests/knowledge-opensearch.spec.ts` verifies the administrator's connection and enable/disable controls.
 
 Organization-defined terms and field mappings now have a versioned draft, preview, publication and rollback. SQLite and PostgreSQL integration coverage includes a pinned Flow, concurrent editor rejection and source permissions before and after a rollback. KAT-07 is covered by `apps/api/src/knowledge-meeting-facts.test.ts` on both databases. It generates a weekly-report meeting, follows a decision and its actions over HTTP and MCP, changes a confirmed owner, and withdraws a share during an answer. `tests/knowledge-meeting-facts.spec.ts` opens the citation in the browser and plays its original audio. The same API and browser fixtures verify a human-confirmed speaker, a second source timestamp and the employee's hide/restore controls, including withdrawn shares and replaced transcript revisions.
+
+The same fixtures follow a decision and a task through their shared confirmed speech, wait for the employee's acceptance after a transfer, and check the approved file's digest against the native Office reader. They cover private drafts, an excluded task module and Drive ancestor, a changed file and withdrawn source rights. The graph reads these links live. The browser opens the actual task and checks the exact common recording passage.

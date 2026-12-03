@@ -252,3 +252,7 @@ Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](ref
 | Missing | No New button, no upload, no menu of actions on a file: a file offers its details only |
 
 On that day Shared drives in the drawer led back to My Drive.
+
+## Searching inside files
+
+Typing in the Drive header filters names. Pressing Enter opens workspace content search with the current folder or Drive selected. The 640px dialog uses a 44px search row and collapsible filters for source type, field, person and dates. Each result shows its passage and opens the cited location. The employee's named secretary can answer from those results while the links stay on screen. The desktop test searches for wording that appears only in the body of a document. [Browser scenario](../../tests/knowledge-opensearch.spec.ts) · [Google Drive search reference](https://support.google.com/drive/answer/2375114)

@@ -4,12 +4,15 @@ import { ancestry, contentRevision, FILE_RESOURCE_TYPE, fileRef, isContainer, is
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callerOf } from "@open-workspace/server-core/documents";
 import type { CanonicalPassages, IndexedSource, PassageSources } from "@open-workspace/server-core/knowledge";
+import { uploadPassages, uploadType, type UploadReader } from "./upload-knowledge.ts";
 import type { FilesAccess } from "./access.ts";
 import type { FilesRepository } from "./repository.ts";
 
+// Older projections may contain content the current editor hides. Withdraw them until this generation is rebuilt.
+const projectionVersion = "drive-passages-v2";
 const current = (ref: ResourceRef, workspace: string) => ref.workspace === workspace && ref.type === FILE_RESOURCE_TYPE && ref.source === undefined;
 const revisionOf = (file: WorkspaceFile, places: WorkspaceFile[], native?: string) => createHash("sha256")
-  .update(JSON.stringify([file.kind, file.name, native === undefined ? contentRevision(file) : ["native", native], places.map(({ id }) => id)])).digest("hex");
+  .update(projectionVersion).update(JSON.stringify([file.kind, file.name, native === undefined ? contentRevision(file) : ["native", native], places.map(({ id }) => id)])).digest("hex");
 
 function previousRevision(checkpoint: string, scope: string) {
   try {
@@ -18,9 +21,31 @@ function previousRevision(checkpoint: string, scope: string) {
   } catch { /* A checkpoint from another source version requires a full read. */ }
 }
 
-export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources): IndexedSource {
+export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources, uploads?: UploadReader): IndexedSource {
+  async function metadata(resource: ResourceRef) {
+    if (!current(resource, resource.workspace)) return undefined;
+    const saved = await store.atomically(async transaction => {
+      const files = await transaction.catalog(resource.workspace, [resource.id]);
+      const file = files.find(entry => entry.id === resource.id);
+      if (!file || isTrashed(files, file)) return undefined;
+      const parents = ancestry(files, file);
+      const places = (isContainer(file.kind) ? [...parents, file] : parents).map(p => fileRef(resource.workspace, p.id));
+      return { file, places, parents };
+    });
+    if (!saved) return undefined;
+    const { file, places, parents } = saved;
+    // The index holds a protected file's name and nothing of its content (ENT-024): search finds it by name only.
+    const shielded = await access.isProtected(resource.workspace, file.id);
+    const provider = !shielded ? sources.canonical?.(file.kind) : undefined;
+    const native = provider && (await provider.revisions(resource.workspace, [file.id])).get(file.id);
+    const version = revisionOf(file, parents, native);
+    const mediaType = !shielded && uploadType(file);
+    const stamp = mediaType && uploads && await uploads.port.version(resource.workspace);
+    const revision = shielded ? `${version}:protected` : stamp ? version + ":upload:" + stamp : version;
+    return { file, places, shielded, provider, native, version, mediaType, stamp, revision };
+  }
   return {
-    module: "drive",
+    module: "drive", projectionVersion, metadata,
     indexingPlace: { type: FILE_RESOURCE_TYPE, async ancestors(place) {
       if (!current(place, place.workspace)) return undefined;
       const files = await store.catalog(place.workspace);
@@ -54,25 +79,10 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       return affected;
     },
     async read(resource, previousCheckpoint) {
-      if (!current(resource, resource.workspace)) return undefined;
-      const saved = await store.atomically(async transaction => {
-        const files = await transaction.catalog(resource.workspace, [resource.id]);
-        const file = files.find(entry => entry.id === resource.id);
-        if (!file || isTrashed(files, file)) return undefined;
-        const parents = ancestry(files, file);
-        const places = (isContainer(file.kind) ? [...parents, file] : parents).map(p => fileRef(resource.workspace, p.id));
-        return { file, places, parents };
-      });
-      if (!saved) return undefined;
-      // Release the file transaction before parsing a potentially large editor snapshot.
-      const { file, places, parents } = saved;
-      // The index holds a protected file's name and nothing of its content (ENT-024): search finds it by name only.
-      const shielded = await access.isProtected(resource.workspace, file.id);
-      const provider = !shielded ? sources.canonical?.(file.kind) : undefined;
-      const native = provider && (await provider.revisions(resource.workspace, [file.id])).get(file.id);
-      const version = revisionOf(file, parents, native);
-      const revision = shielded ? `${version}:protected` : version;
-      const scope = createHash("sha256").update(JSON.stringify([file.kind, file.name, file.owner, places.map(place => place.id)])).digest("hex");
+      const saved = await metadata(resource);
+      if (!saved) return;
+      const { file, places, shielded, provider, native, version, mediaType, stamp, revision } = saved;
+      const scope = createHash("sha256").update(JSON.stringify([projectionVersion, file.kind, file.name, file.owner, places.map(place => place.id)])).digest("hex");
       const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
       if (provider && native !== undefined && previousCheckpoint && checkpoint) {
         const from = previousRevision(previousCheckpoint, scope);
@@ -91,6 +101,15 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       });
       const passages = provider && native !== undefined ? await provider.read(resource, native)
         : content && content.kind === "snapshot" && content.body ? sources.project(file.kind, JSON.parse(content.body)) : [];
+      if (mediaType && stamp && uploads && content) {
+        passages.push(...await uploadPassages(uploads, content, { resource, places, mediaType, version: stamp, revision: version,
+          async current() {
+            const files = await store.catalog(resource.workspace, [file.id]), latest = files.find(f => f.id === file.id);
+            return Boolean(latest && !isTrashed(files, latest) && revisionOf(latest, ancestry(files, latest)) === version &&
+              !await access.isProtected(resource.workspace, file.id));
+          },
+        }));
+      }
       passages.unshift({ key: "name", anchor: { kind: "file" }, language: "und", text: file.name });
       return { resource, places, revision, updatedAt: file.modifiedAt, passages, checkpoint };
     },
@@ -117,11 +136,12 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       for (const [provider, batch] of batches) {
         for (const [id, version] of await provider.revisions(context.workspace, batch)) versions.set(id, version);
       }
+      const stamp = uploads && catalog.some(file => visible.has(file.id) && !shielded.has(file.id) && uploadType(file)) ? await uploads.port.version(context.workspace) : undefined;
       return resources.map(ref => {
         const file = current(ref, context.workspace) && visible.has(ref.id) ? entries.get(ref.id) : undefined;
         if (!file || isTrashed(catalog, file)) return undefined;
         const revision = revisionOf(file, ancestry(catalog, file), versions.get(file.id));
-        return shielded.has(file.id) ? `${revision}:protected` : revision;
+        return shielded.has(file.id) ? `${revision}:protected` : stamp && uploadType(file) ? revision + ":upload:" + stamp : revision;
       });
     },
   };

@@ -67,9 +67,10 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       words: indexWords(entry.text, entry.language),
     }));
     if (models && (await models.available(knowledgeEmbeddingUse, context)).state === "ready") {
+      const metadata = () => source.metadata ? source.metadata(resource) : source.read(resource, snapshot.checkpoint);
       const isCurrent = async () => {
         signal?.throwIfAborted();
-        const latest = await source.read(resource, snapshot.checkpoint);
+        const latest = await metadata();
         return latest?.revision === snapshot.revision && await store.enabled(resource.workspace, source.module, latest.places);
       };
       const authorize = async () => {
@@ -85,7 +86,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       if (!await isCurrent()) {
         // The source changed while its text was with the model. Its text is withdrawn until the newer change is
         // indexed; the facts it is the source of stay while it is still there to be read.
-        const latest = await source.read(resource);
+        const latest = await metadata();
         const kept = latest && await store.enabled(resource.workspace, source.module, latest.places)
           ? await store.replace(resource, generation, { module: source.module, resource, places: latest.places, passages: [], facts })
           : await store.replace(resource, generation);
@@ -171,7 +172,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     let after: CandidateCursor | undefined = position;
     const kept: IndexCandidate[] = [];
     let narrowed: ResourceRef[] | undefined;
-    const batchSize = Math.min(100, 2 * (limit + 1));
+    const batchSize = shared ? 100 : Math.min(100, 2 * (limit + 1));
     for (;;) {
       const rankedQuery = { workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity,
         field: input.field, person: input.person, from: input.from, to: input.to, resources: narrowed ?? shared?.resources, includePlace: shared?.passages, after, limit: batchSize };

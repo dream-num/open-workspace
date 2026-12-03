@@ -5,6 +5,8 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { KnowledgeAnswer, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import { openPostgres } from "@open-workspace/database/postgres/database";
+import { openDatabase } from "@open-workspace/database/sqlite/database";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -39,8 +41,8 @@ async function provider(t: TestContext) {
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer is built from the passages the asker may read, by the organization's model, and names them (KNO-031)", async t => {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const { database, person, capability, mcp, app } = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,models,knowledge",
+  const { database, config, data, person, capability, mcp, app } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,models,knowledge,contacts",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -115,8 +117,61 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
   const told = (await mcp("tools/call", { name: "knowledge_answer", arguments: { question: "Bluewhale pricing?" } }, agent)).body.result;
   assert.notEqual(told.isError, true, JSON.stringify(told));
   assert.deepEqual(JSON.parse(told.content[0].text), { found: true, answer: "40 euros per seat.", sources: bobs.sources });
+  const pinned = bobs.sources.map(({ id, revision }) => ({ id, revision }));
+  await stub.says({ found: true, answer: "40 euros.", used: [1] });
+  const followup: KnowledgeAnswer = await call("knowledge.answer", { question: "What does it cost?", evidence: pinned }, bob);
+  assert.deepEqual(followup.sources, bobs.sources);
+  assert.equal((await capability("knowledge.answer", { question: "What does it cost?", evidence: [{ ...pinned[0], revision: "old" }] }, bob)).status, 412);
   await call("drive.access.revoke", { id: rates.id, subject: { kind: "user", id: "bob" } });
   const asked = (await stub.asked()).length;
+  assert.equal((await capability("knowledge.answer", { question: "What does it cost?", evidence: pinned }, bob)).status, 412);
   assert.deepEqual(await ask("Bluewhale pricing?", bob), { found: false, sources: [] });
   assert.equal((await stub.asked()).length, asked);
+
+  for (let i = 0; i < 21; i++) await call("contacts.contact.create", { contact: { name: { full: "Tamarack supplier " + i } } });
+  const scope = { module: "contacts", person: "ada", place: { workspace: "default", type: "contacts.list", id: "ada" } };
+  const query = { ...scope, query: "Tamarack", limit: 20 };
+  const firstPage: KnowledgeSearchPage = await call("knowledge.search", query);
+  assert.equal(firstPage.passages.length, 20);
+  assert.ok(firstPage.nextCursor);
+  const secondPage: KnowledgeSearchPage = await call("knowledge.search", { ...query, cursor: firstPage.nextCursor });
+  assert.equal(secondPage.passages.length, 1);
+  const [selected] = secondPage.passages;
+  assert.ok(!firstPage.passages.some(passage => passage.id === selected.id));
+  assert.deepEqual(await call("knowledge.passage.get", { id: selected.id }), selected);
+  const evidence = [{ id: selected.id, revision: selected.revision }], question = "Which entry did I select?";
+  const exact = { ...scope, question, evidence, limit: 1 };
+  const program = (await app("Ada's address book reader", ada, "read")).headers;
+  await stub.says({ found: true, answer: selected.text, used: [1] });
+  const reply = (await mcp("tools/call", { name: "knowledge_answer", arguments: exact }, program)).body.result;
+  assert.ok(!reply.isError, JSON.stringify(reply));
+  assert.deepEqual(JSON.parse(reply.content[0].text), { found: true, answer: selected.text, sources: [selected] });
+  assert.deepEqual(JSON.parse((await stub.asked()).at(-1)!.user), { question, passages: [{ number: 1, text: selected.text }] });
+  const count = (await stub.asked()).length;
+  assert.equal((await capability("knowledge.answer", { ...exact, from: selected.updatedAt + 1 }, ada)).status, 412);
+  assert.equal((await capability("knowledge.answer", { ...exact, person: "bob" }, ada)).status, 412);
+  assert.equal((await capability("knowledge.answer", exact, bob)).status, 412);
+  // Migration 324 leaves existing address-book rows with a NULL timestamp until their next edit.
+  const sql = "UPDATE personal_contacts SET modified_at=NULL WHERE workspace_id='default' AND owner_id='ada' AND id=";
+  if (config.databaseUrl) {
+    const old = await openPostgres(config.databaseUrl, []);
+    try { await old.pool.query(sql + "$1", [selected.resource.id]); } finally { await old.close(); }
+  } else {
+    const old = openDatabase(data, []);
+    try { old.prepare(sql + "?").run(selected.resource.id); } finally { old.close(); }
+  }
+  assert.equal((await call("knowledge.passage.get", { id: selected.id })).updatedAt, 0);
+  const dated: KnowledgeSearchPage = await call("knowledge.search", { ...query, from: 0 });
+  assert.equal(dated.passages.length, 20);
+  assert.ok(!dated.nextCursor && !dated.passages.some(p => p.id === selected.id));
+  assert.equal((await capability("knowledge.answer", { ...exact, from: 0 }, ada)).status, 412);
+  await call("contacts.contact.delete", { id: selected.resource.id, expectedVersion: Number(selected.revision) });
+  assert.equal((await capability("knowledge.answer", exact, ada)).status, 412);
+  assert.equal((await capability("knowledge.passage.get", { id: selected.id }, ada)).status, 404);
+  assert.equal((await stub.asked()).length, count, "filtered and withdrawn pinned references never reach the model");
+  await call("admin.setting.change", { key: "models.policy.privateData", value: ["recordings"], expectedVersion: 0 });
+  const held = await capability("knowledge.answer", { question: "Bluewhale pricing?", evidence: pinned }, ada);
+  assert.notEqual(held.status, 200);
+  assert.match(held.body.message, /keeps recordings on its own servers/);
+  assert.equal((await stub.asked()).length, count, "an external answer model cannot receive a use that includes restricted transcripts");
 });

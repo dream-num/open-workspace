@@ -1,0 +1,122 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import type { KnowledgeSearchInput } from "@open-workspace/core/knowledge";
+import { decodeCursor, encodeCursor, sortContext } from "@open-workspace/intl/paging";
+import { contentLanguage, searchQuery, searchRules, type SearchQuery } from "@open-workspace/intl/search";
+import type { CapabilityRegistry } from "./capabilities.ts";
+import type { AccountAddresses, Memberships } from "./memberships.ts";
+import type { NativeKnowledgeHit } from "./knowledge.ts";
+
+/** Use the product's normal capability, including the caller's program grant, scope and current resource access. */
+export async function productRead<T>(registry: CapabilityRegistry, context: ExecutionContext, capability: string, input: Record<string, unknown>): Promise<T | undefined> {
+  try {
+    return await registry.execute(capability, input, context) as T;
+  } catch (error) {
+    if (isWorkspaceError(error) && ["not_found", "forbidden", "unauthenticated", "not_enabled", "not_configured"].includes(error.code)) return;
+    throw error;
+  }
+}
+
+/** Resolve only verified addresses belonging to current members. An address by itself remains searchable. */
+export async function peopleAtAddresses(workspace: string, addresses: string[], verified?: AccountAddresses, members?: Memberships) {
+  const emails = [...new Set(addresses.map(address => address.trim().toLowerCase()).filter(Boolean))];
+  if (!verified || !members) return emails;
+  const accounts = await verified.accountsOf(emails);
+  const ids = new Set([...accounts.values()].flat());
+  const people = [...emails];
+  for (const id of ids) if ((await members.of(id)).some(membership => membership.id === workspace)) people.push(id);
+  return people;
+}
+
+export function searchCursor(context: ExecutionContext, type: string, input: KnowledgeSearchInput) {
+  return sortContext({ actor: context.actor.id, workspace: context.workspace, type, query: input.query, person: input.person ?? "",
+    from: input.from ?? "", to: input.to ?? "", field: input.field ?? "", place: JSON.stringify(input.place ?? null) });
+}
+
+export function productMatcher(input: KnowledgeSearchInput) {
+  const person = input.person?.trim().toLowerCase();
+  const phrase = searchQuery(input.query);
+  return (hit: NativeKnowledgeHit) => {
+    if (person && !hit.people?.some(p => p.toLowerCase() === person)) return false;
+    if ((input.from !== undefined || input.to !== undefined) && (!hit.updatedAt || hit.updatedAt < (input.from ?? -Infinity) || hit.updatedAt >= (input.to ?? Infinity))) return false;
+    if (input.field && (hit.field ?? "body") !== input.field) return false;
+    return matchesText(phrase, hit.text, hit.language, hit.field);
+  };
+}
+
+function matchesText(phrase: SearchQuery, text: string, language: string, field = "body") {
+  return !phrase.empty && !!phrase.match([{ field, original: text, language, terms: searchRules(language).terms(text) }]);
+}
+
+/** Check source-owned text before opening candidates, using the same chunks, language and matching as the final hits. */
+export function productTextMatcher(context: ExecutionContext, query: string) {
+  const phrase = searchQuery(query);
+  return (value: string | undefined) => {
+    for (const { part } of fragments(value)) {
+      if (matchesText(phrase, part, contentLanguage(part, context.localization?.uiLocale ?? "en-US"))) return true;
+    }
+    return false;
+  };
+}
+
+/** Pages a product's own already-authorized listing, using a stable coordinate when an earlier result disappears. */
+export function productPage(context: ExecutionContext, type: string, input: KnowledgeSearchInput) {
+  const order = searchCursor(context, type, input), limit = input.limit ?? 20;
+  const matches = productMatcher(input);
+  const coordinate = (hit: NativeKnowledgeHit) => JSON.stringify([hit.resource.id, hit.key]);
+  let after = "";
+  if (input.cursor) {
+    const parts = decodeCursor(order, input.cursor);
+    if (parts.length !== 1 || typeof parts[0] !== "string") throw new WorkspaceError("invalid_input", "Use the cursor returned by this product search.");
+    after = parts[0];
+  }
+  // A broad query can match hundreds of published pages or speech segments. Keep only this page and its lookahead.
+  const selected: { position: string; hit: NativeKnowledgeHit }[] = [];
+  function add(hits: Iterable<NativeKnowledgeHit>) {
+    for (const hit of hits) {
+      const position = coordinate(hit);
+      if (position <= after || (selected.length > limit && position >= selected[limit].position) || !matches(hit)) continue;
+      const i = selected.findIndex(entry => entry.position >= position);
+      if (i >= 0 && selected[i].position === position) continue;
+      selected.splice(i === -1 ? selected.length : i, 0, { position, hit });
+      if (selected.length > limit + 1) selected.pop();
+    }
+  }
+  function finish() {
+    const hits = selected.slice(0, limit).map(entry => entry.hit);
+    return { hits, ...(selected.length > limit && { nextCursor: encodeCursor(order, [selected[limit - 1].position]) }) };
+  }
+  return { add, matches, finish };
+}
+
+function* fragments(value?: string) {
+  const text = value?.trim() ?? "";
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(text.length, start + 1600);
+    if (end < text.length) {
+      // Prefer a whole word; a long unbroken sequence still advances. Never split a surrogate pair.
+      const boundary = text.slice(start + 1280, end).search(/\s+\S*$/u);
+      if (boundary >= 0) end = start + 1280 + boundary + 1;
+      if (text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end--;
+    }
+    yield { start, part: text.slice(start, end) };
+    start = end;
+  }
+}
+
+/** Reconstruct exactly the same source fragment when a citation is opened, without storing private product text. */
+export function productPassages(options: {
+  context: ExecutionContext; type: string; id: string; revision: string; at?: number; href: string;
+  places: { type: string; id: string }[]; people: string[]; fields: readonly [string, string | undefined][]; prefix?: string; language?: string;
+}): NativeKnowledgeHit[] {
+  const hits: NativeKnowledgeHit[] = [];
+  for (const [field, value] of options.fields) {
+    for (const { start, part } of fragments(value)) {
+      hits.push({ resource: { workspace: options.context.workspace, type: options.type, id: options.id }, key: JSON.stringify([options.prefix ?? "", field, start]),
+        revision: options.revision, updatedAt: options.at ?? 0, text: part, field: "body", language: options.language ?? contentLanguage(part, options.context.localization?.uiLocale ?? "en-US"),
+        places: options.places.map(place => ({ workspace: options.context.workspace, ...place })),
+        people: options.people, anchor: { kind: "source", href: options.href } });
+    }
+  }
+  return hits;
+}

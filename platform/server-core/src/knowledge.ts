@@ -1,14 +1,21 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeSearchInput, KnowledgeSearchPage, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeFollowThrough, KnowledgeSearchInput, KnowledgeSearchPage, KnowledgeSource, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
 export interface ExtractionPoint { kind: "Decision" | "ActionItem" | "Topic"; assignee?: { id: string; anchor?: PassageAnchor } }
+export type LinkedSourceAllowed = (module: string, place?: ResourceRef) => Promise<boolean>;
 
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
+  /** Changes when an installation must rebuild completed projections of pre-existing resources. */
+  projectionVersion?: string;
+  /** Check the indexing revision and location without reading or projecting file content again. */
+  metadata?(resource: ResourceRef): Promise<Pick<PassageSnapshot, "revision" | "places"> | undefined>;
+  /** Resolve accepted work for the visible citations of one resource. The map is keyed by passage ID. */
+  followThrough?(context: ExecutionContext, resource: ResourceRef, citations: readonly NonNullable<KnowledgeSource["passage"]>[], allowed: LinkedSourceAllowed): Promise<ReadonlyMap<string, KnowledgeFollowThrough[]>>;
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
   read(resource: ResourceRef, previousCheckpoint?: string): Promise<(PassageSnapshot & {
     /** An opaque source-owned checkpoint, including the protection and placement of the resource. */
@@ -67,7 +74,18 @@ export interface PassageSources {
   project(kind: string, snapshot: unknown): SourcePassage[];
 }
 
+/** Selectable page text extracted locally by the installed PDF exchange provider. */
+export const PDF_PASSAGES = token<{ read(bytes: Uint8Array): Promise<{ passages: SourcePassage[]; pageCount: number; ocrPages: number[]; redacted?: boolean }> }>("knowledge.pdf-passages", "read selectable passages from PDF bytes", "on-use");
+
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
+
+/** Drive supplies bytes only after rechecking the committed revision and its protection. */
+export interface UploadPassages {
+  version(workspace: string): Promise<string>;
+  read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; size: number; version: string; revision: string;
+    bytes(): Promise<Uint8Array>; current(): Promise<boolean> }): Promise<SourcePassage[]>;
+}
+export const UPLOAD_PASSAGES = token<UploadPassages>("knowledge.upload-passages", "text of eligible unprotected uploads", "on-use");
 
 /** Visible file cards limit the search. The current audience must also be able to read each selected file. */
 export interface SharedFileAccess {

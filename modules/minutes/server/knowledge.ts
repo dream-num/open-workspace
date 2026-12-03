@@ -3,6 +3,7 @@ import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ArtifactPermissions, MeetingTranscriptSource } from "@open-workspace/server-core/call-permissions";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ExtractionPoint, IndexedSource } from "@open-workspace/server-core/knowledge";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Tasks } from "@open-workspace/server-core/tasks";
@@ -13,12 +14,12 @@ const ref = (workspace: string, id: string): ResourceRef => ({ workspace, type, 
 
 /** Both indexing and reading respect the recording and transcript underlying the current summary. */
 export function minutesPassages(store: MeetingSummaryRepository, reader: MeetingTranscriptSource, permissions: ArtifactPermissions,
-  members: Memberships, tasks: Tasks, enabled: (workspace: string) => Promise<boolean>, mayRead: (context: ExecutionContext, id: string) => Promise<boolean>,
-  expertise: (workspace: string) => Promise<boolean | undefined>): IndexedSource {
+  members: Memberships, tasks: Tasks, enabled: (workspace: string) => Promise<boolean>, registry: CapabilityRegistry,
+  expertise: (workspace: string) => Promise<boolean | undefined>, followThrough: IndexedSource["followThrough"]): IndexedSource {
   async function current(row: MeetingSummaryRecord, context: ExecutionContext) {
     if (row.state !== "ready" || !await enabled(context.workspace)) return;
     try {
-      if ((context.actor.agent || context.delegation) && !await mayRead(context, row.id)) return;
+      if ((context.actor.agent || context.delegation) && (await registry.check("minutes.summary.get", { summary: row.id }, context)).refusal) return;
       await permissions.artifact(context, ref(row.workspace, row.id), "minutes.read");
       const { transcript } = await reader.read(context, row.transcriptRef.id);
       if (transcript.state === "ready" && transcript.revision === row.sourceRevision) return transcript;
@@ -29,6 +30,7 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
   const revision = (row: MeetingSummaryRecord) => String(row.revision);
   return {
     module: "minutes",
+    followThrough,
     events: ["minutes.summary.ready", "minutes.summary.edited", "transcription.transcript.ready", "transcription.transcript.corrected", "recording.recording.deleted"],
     async affected(event) {
       if (event.type.startsWith("minutes.summary.")) return event.subject ? [ref(event.workspace, event.subject)] : [];

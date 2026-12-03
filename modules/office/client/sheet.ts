@@ -65,6 +65,25 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     return {
       api: univerAPI, workbook, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
+      async focusPassage({ anchor }) {
+        if (anchor.kind !== "cell" && anchor.kind !== "range" && anchor.kind !== "chart") return false;
+        const target = workbook.getSheetBySheetId(anchor.sheetId);
+        if (!target || target.isSheetHidden()) return false;
+        if (anchor.kind === "chart") {
+          if (!target.getChart(anchor.chartId)) return false;
+          workbook.setActiveSheet(target);
+          const { IDrawingManagerService } = await import("@univerjs/drawing");
+          univer.__getInjector().get(IDrawingManagerService).focusDrawing([{ unitId: file.id, subUnitId: anchor.sheetId, drawingId: anchor.chartId }]);
+          return true;
+        }
+        const [row, column, lastRow, lastColumn] = anchor.kind === "cell"
+          ? [anchor.row, anchor.column, anchor.row, anchor.column] : [anchor.startRow, anchor.startColumn, anchor.endRow, anchor.endColumn];
+        if (lastRow >= target.getMaxRows() || lastColumn >= target.getMaxColumns()) return false;
+        workbook.setActiveSheet(target);
+        target.getRange(row, column, lastRow - row + 1, lastColumn - column + 1).activate();
+        target.scrollToCell(row, column, 0);
+        return true;
+      },
       save: () => workbook.save(), dispose: () => univer.dispose(),
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],

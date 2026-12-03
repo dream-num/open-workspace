@@ -14,6 +14,7 @@ import { readPreference, useFileLayout } from "@open-workspace/client-core/home/
 import { HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
 import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
+import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -164,6 +165,7 @@ export function Drive({ route, files }: AppPageProps) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<OpenMenu>();
   const [action, setAction] = useState<Action>();
+  const [contentQuery, setContentQuery] = useState<string>();
   const [details, setDetails] = useState<WorkspaceFile>();
   const [managedDrive, setManagedDrive] = useState<WorkspaceFile>();
   const [dialog, setDialog] = useState<"settings" | "help">();
@@ -732,7 +734,7 @@ export function Drive({ route, files }: AppPageProps) {
     <header className="dr-bar">
       <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
       <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{brand ? extensionText(brand, locales) : t("drive.drive")}</span></a>
-      <form className="dr-search" role="search" onSubmit={(event) => event.preventDefault()}>
+      <form className="dr-search" role="search" onSubmit={event => { event.preventDefault(); if (scope) setContentQuery(query); }}>
         <button type="submit" aria-label={t("drive.search")} title={t("drive.search")}><Search size={24}/></button>
         <input ref={search} type="search" placeholder={t("drive.searchInDrive")} aria-label={t("drive.searchInDrive")} value={query}
           onChange={(event) => { setQuery(event.target.value); setSelection([]); }}/>
@@ -850,6 +852,9 @@ export function Drive({ route, files }: AppPageProps) {
       {notice.undo && <button type="button" onClick={() => { const undo = notice.undo!; setNotice(undefined); void perform(undo); }}>{t("drive.undo")}</button>}
       <button type="button" aria-label={t("drive.close")} onClick={() => setNotice(undefined)}><X size={18}/></button></div>}
     {action && <FileDialog action={action} files={files} onSubmit={submit} onClose={() => setAction(undefined)}/>}
+    {contentQuery !== undefined && scope && <WorkspaceSearch key={scope + page + (here?.id ?? "")} initial={contentQuery} close={() => setContentQuery(undefined)}
+      scope={here ? { place: { workspace, type: FILE_RESOURCE, id: here.id }, label: here.name } : { module: "drive", label: t("drive.drive") }}
+      name={source => source.resource.type === FILE_RESOURCE ? files.find(file => file.id === source.resource.id)?.name : undefined}/>}
     {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}/>}
     {sharing && files.some((file) => file.id === sharing) && <ShareDialog file={files.find((file) => file.id === sharing)!} files={files} onClose={() => setSharing(undefined)}/>}
     {managedDrive && files.some((file) => file.id === managedDrive.id && (mayManageDrive(file) || memberLabel(file) !== undefined)) && <Suspense fallback={null}>

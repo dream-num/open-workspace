@@ -1,3 +1,4 @@
+import { CALL_DEFAULTS } from "@open-workspace/core/call";
 import { administrationLeftOut, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -16,6 +17,21 @@ const lifetime: JsonSchema = { type: "integer", minimum: 60, maximum: 86400 };
 const output: JsonSchema = { type: "object", required: ["urls", "lifetime", "secretSet", "managed", "versions"],
   properties: { urls: { type: "array", items: { type: "string" } }, lifetime, secretSet: { type: "boolean" }, managed: { type: "boolean" }, versions } };
 const common = { module: "rtc", version: 1, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, openWorld: false, execution: "inline" } as const;
+
+/** The URL and lifetime are immutable in the snapshot. A sealed key may rotate beneath its reference. */
+export async function currentRelays(configuration: Pick<ConfigurationService, "snapshot" | "secret" | "stored">) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snapshot = await configuration.snapshot(relayInstallation);
+    const [addresses, ttl, revision] = await Promise.all([snapshot.resolve(keys.urls, relayInstallation), snapshot.resolve(keys.lifetime, relayInstallation),
+      snapshot.stored(keys.secret, "installation", relayInstallation)]);
+    const urls = (addresses.value ?? []) as string[], lifetime = Number(ttl.value ?? CALL_DEFAULTS.turnCredentialSeconds);
+    if (!urls.some(url => parseIceUrl(url)?.relay)) return { urls, lifetime, secret: undefined };
+    const secret = await configuration.secret(keys.secret, relayInstallation);
+    const current = await configuration.stored(keys.secret, "installation", relayInstallation);
+    if (current.version === revision.version) return { urls, lifetime, secret };
+  }
+  throw new WorkspaceError("conflict", "The relay key is being rotated. Retry with the current relay settings.");
+}
 
 function administrator(context: ExecutionContext) {
   if (!context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only deployment administrators configure the installation's call relays.");

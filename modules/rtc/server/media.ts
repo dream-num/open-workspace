@@ -1,4 +1,4 @@
-import { relayInstallation } from "./relay-settings.ts";
+import { currentRelays } from "./relay-settings.ts";
 import { randomUUID } from "node:crypto";
 import {
   CALL_DEFAULTS, actionOfSource, actionsOf, callAllows, callOver, kindOfSource,
@@ -157,10 +157,8 @@ export function createCallMedia({ repository, configuration, permissions, events
   const leaseSeconds = async () => (await configuration.value<number>("rtc.mediaLeaseSeconds")) ?? CALL_DEFAULTS.leaseSeconds;
   /** The STUN and TURN servers for one endpoint, with a TURN credential made now (RTC-033). */
   async function iceServers(endpoint: string) {
-    const urls = await configuration.value<string[]>("rtc.turnUrls", relayInstallation) ?? [];
-    if (!urls.length) return [];
-    const seconds = (await configuration.value<number>("rtc.turnCredentialSeconds", relayInstallation)) ?? CALL_DEFAULTS.turnCredentialSeconds;
-    return iceServersFor(urls, await configuration.secret("rtc.turnSecret", relayInstallation), endpoint, now(), seconds);
+    const relay = await currentRelays(configuration);
+    return iceServersFor(relay.urls, relay.secret, endpoint, now(), relay.lifetime);
   }
   const system = (workspace: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "page", requestId: randomUUID() });
 

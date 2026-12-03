@@ -281,7 +281,7 @@ const callInput = shape({
   connector: connectorRef,
   operation: { type: "string", minLength: 1, description: "The operation, by its name on the server, from automation.connection.operations." },
   arguments: { type: "object", description: "The operation's input, as its schema says." },
-  connection: { type: "string", minLength: 1, description: "An organization's connection to call through, by id. Left out: the caller's own connection, or for an organization's flow its only one." },
+  connection: { type: "string", minLength: 1, description: "The exact connection ID from automation.connection.operations: personal, organization, or the connector ID for a public server. Omit to use the caller's default." },
 }, ["connector", "operation"]);
 const callOutput = shape({
   connector: text, operation: text,
@@ -345,7 +345,7 @@ export const connectorOperations = {
       connector: connectorRef,
       key: { type: "string", minLength: 1, maxLength: 4000, description: "For a connector signed in with a key: the key. Sealed; never shown again." },
       connection: { type: "string", minLength: 1, description: "For administrators: the organization's connection to sign its integration account in to." },
-      returnTo: { type: "string", maxLength: 300, pattern: "^/", description: "Where the page goes once the sign-in ended, a path of this workspace." },
+      returnTo: { type: "string", maxLength: 2048, pattern: "^/", description: "The originating workspace path, including its query and fragment, to return to after sign-in." },
     }, ["connector"]),
     output: shape({
       authorizationUrl: { type: "string", description: "For oauth: where the person signs in to the service. Its answer comes back to the workspace, which finishes the connection." },
@@ -363,6 +363,11 @@ export const connectorOperations = {
     output: shape({ connection: connectionView, returnTo: text }, ["connection"]),
   },
   disconnect: { id: "automation.connector.disconnect", input: shape({ connector: connectorRef }, ["connector"]), output: shape({ disconnected: id }, ["disconnected"]) },
+  check: {
+    id: "automation.connector.check",
+    input: shape({ connector: connectorRef, connection: callInput.properties.connection }, ["connector"]),
+    output: shape({ checkedAt: time, tools: { type: "integer", minimum: 0 }, reads: { type: "integer", minimum: 0 } }, ["checkedAt", "tools", "reads"]),
+  },
   add: {
     id: "automation.connector.add",
     input: shape({ name: connectorFields.name, description: connectorFields.description, address: connectorFields.address, signIn, clientSecret: connectorFields.clientSecret, ...allowing }, ["name", "address", "signIn"]),

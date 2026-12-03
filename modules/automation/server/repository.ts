@@ -269,6 +269,8 @@ export interface Connector {
   enabled: boolean;
   /** A person's own server: it serves that person alone (AGF-025). */
   addedBy?: { id: string; name: string };
+  /** A private server that requires sign-in before it discloses its first tool list. Consumed once. */
+  firstTools?: "reads" | string[];
   health?: ConnectorHealth;
   version: number;
   createdAt: number;
@@ -279,6 +281,8 @@ export interface Connector {
 /** A sign-in started and not yet finished: found by its state's hash, valid until `until`. */
 export interface PendingSignIn {
   stateHash: string;
+  authority?: string;
+  exchanging?: true;
   /** The reference of the PKCE verifier, sealed. */
   verifierRef: string;
   redirectUrl: string;

@@ -19,6 +19,7 @@ import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import { connectorAudience } from "./mentionable.ts";
+import { workspaceReturn } from "./connector-return.ts";
 import { dataKinds, notAllowed } from "./kinds.ts";
 import { agentCardRules, fetchAgentCard } from "./agent-card.ts";
 import { createMcpClient, fingerprint, oauthSdk, SignInNeeded, type ListedTool, type Presented } from "./mcp-client.ts";
@@ -130,7 +131,7 @@ export function startConnectors(options: ConnectorsOptions) {
   // Views: never a secret.
   const waitingOf = (connector: Connector) => connector.operations.filter((operation) => operation.state === "new" || operation.state === "changed").length;
   async function connectorView(connector: Connector): Promise<ConnectorView> {
-    const { workspace, clientSecretRef, ...shown } = connector;
+    const { workspace, clientSecretRef, firstTools: _firstTools, ...shown } = connector;
     const people = (await repository.connectorLinks(workspace, { connector: connector.id })).filter((link) => link.kind === "personal" && link.state !== "pending").length;
     return { ...shown,
       clientSecretSet: Boolean(clientSecretRef && await secrets.read(clientSecretRef)), people,
@@ -153,7 +154,7 @@ export function startConnectors(options: ConnectorsOptions) {
   }
 
   // What is presented to the server: the key, the access token, refreshed when it ended, or nothing.
-  type Kept = { key: string } | { access: string; refresh?: string; expiresAt?: number; type?: string };
+  type Kept = { key: string } | { access: string; refresh?: string; expiresAt?: number; type?: string; authority?: string };
   async function opened(link: ConnectorLink): Promise<Kept | undefined> {
     if (!link.secretRef) return undefined;
     const text = await secrets.read(link.secretRef);
@@ -173,6 +174,9 @@ export function startConnectors(options: ConnectorsOptions) {
       throw new RetryLater(`${connector.name}'s sign-in could not be found: ${error instanceof Error ? error.message : String(error)}`, 30_000, { unavailable: true });
     }
   }
+  function authorityOf(connector: Connector, discovery: Awaited<ReturnType<typeof discovered>>) {
+    return sha256(JSON.stringify([connector.address, connector.signIn, connector.clientSecretRef, discovery.authorizationServerUrl, discovery.authorizationServerMetadata?.token_endpoint]));
+  }
   /** Marks a connection as needing its person to sign in again, and says so once. */
   async function lapse(link: ConnectorLink, connector: Connector, reason: string, context: ExecutionContext): Promise<ConnectorLink> {
     if (link.state === "lapsed") return link;
@@ -191,12 +195,13 @@ export function startConnectors(options: ConnectorsOptions) {
       if (!kept.refresh) throw new Lapsed(`The sign-in to ${connector.name} ended.`, link);
       const { refreshAuthorization } = await oauthSdk();
       const info = await discovered(connector);
+      if (kept.authority && kept.authority !== authorityOf(connector, info)) throw new Lapsed("The service's authorization settings changed; sign in again.", link);
       try {
         const tokens = await refreshAuthorization(info.authorizationServerUrl, {
           ...(info.authorizationServerMetadata ? { metadata: info.authorizationServerMetadata } : {}), clientInformation: await clientOf(connector), refreshToken: kept.refresh,
           resource: new URL(connector.address), fetchFn: mcp.fetch(),
         });
-        const next: Kept = { access: tokens.access_token, ...(tokens.refresh_token ?? kept.refresh ? { refresh: tokens.refresh_token ?? kept.refresh } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
+        const next: Kept = { access: tokens.access_token, authority: authorityOf(connector, info), ...(tokens.refresh_token ?? kept.refresh ? { refresh: tokens.refresh_token ?? kept.refresh } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
         await secrets.write(JSON.stringify(next), link.secretRef);
         return { header: "authorization", value: `Bearer ${next.access}` };
       } catch (error) {
@@ -264,10 +269,13 @@ export function startConnectors(options: ConnectorsOptions) {
   async function keepTools(connector: Connector, listed: ListedTool[], context: ExecutionContext): Promise<Connector> {
     let current = connector;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const { operations, held } = merged(current.operations, listed, false);
+      const initial = current.firstTools;
+      const allow = initial === "reads" ? listed.filter(tool => tool.reads).map(tool => tool.name) : initial;
+      const { operations, held } = merged(current.operations, listed, initial !== undefined, allow);
       const next: Connector = { ...current, operations, health: { at: now(), ok: true, tools: listed.length } };
+      delete next.firstTools;
       const changed = JSON.stringify(operations.map(({ seenAt: _seen, ...rest }) => rest)) !== JSON.stringify(current.operations.map(({ seenAt: _seen, ...rest }) => rest));
-      if (!changed) return current;
+      if (!changed && initial === undefined) return current;
       next.version = current.version + 1;
       if (await repository.atomically(async (store) => {
         if (!await store.putConnector(next, current.version)) return false;
@@ -283,19 +291,25 @@ export function startConnectors(options: ConnectorsOptions) {
   async function route(connector: Connector, context: ExecutionContext, given: string | undefined, flow?: string): Promise<ConnectorLink | undefined> {
     if (connector.kind === "agent") throw new WorkspaceError("invalid_input", "An agent connector has no MCP operations.");
     const actor = context.actor;
-    if (given) {
+    let personal: ConnectorLink | undefined;
+    const anonymous = given === connector.id;
+    if (given && !anonymous) {
       const link = await repository.connectorLink(context.workspace, given);
-      if (!link || link.connector !== connector.id || link.kind !== "organization") {
-        throw new WorkspaceError("not_found", `${connector.name} has no organization's connection ${given}.`, { hint: ADMIN_HINT });
+      if (!link || link.connector !== connector.id || link.kind === "personal" && (actor.kind === "service" || link.person?.id !== actor.id)) {
+        throw new WorkspaceError("not_found", "This connection is unavailable.", { hint: SETTINGS_HINT });
       }
-      if (!await namedOn(link, actor.id, flow)) {
-        throw new WorkspaceError("forbidden", `${actor.name} is not named on the organization's connection ${link.name ?? link.id} to ${connector.name}${flow ? ", and neither is this flow" : ""}.`, {
-          hint: "An administrator names the people, groups and flows that may use it in Admin › Connections › Outside services and agents; or connect your own account in Settings › Connections and leave the connection out.",
-        });
+      if (link.kind === "personal") personal = link;
+      else {
+        if (!await namedOn(link, actor.id, flow)) {
+          throw new WorkspaceError("forbidden", `${actor.name} is not named on the organization's connection ${link.name ?? link.id} to ${connector.name}${flow ? ", and neither is this flow" : ""}.`, {
+            hint: "An administrator names the people, groups and flows that may use it in Admin › Connections › Outside services and agents; or connect your own account in Settings › Connections.",
+          });
+        }
+        if (link.state === "off") throw new WorkspaceError("not_enabled", `The organization's connection ${link.name ?? link.id} to ${connector.name} is turned off.`, { hint: ADMIN_HINT });
+        return link;
       }
-      if (link.state === "off") throw new WorkspaceError("not_enabled", `The organization's connection ${link.name ?? link.id} to ${connector.name} is turned off.`, { hint: ADMIN_HINT });
-      return link;
     }
+    if (anonymous && (actor.kind === "service" || connector.signIn.kind !== "none")) throw new WorkspaceError("not_found", "This connection is unavailable.");
     // An organization's flow runs as its service account, which has no account of its own at the service.
     if (actor.kind === "service") {
       const usable: ConnectorLink[] = [];
@@ -310,8 +324,9 @@ export function startConnectors(options: ConnectorsOptions) {
     if (!await offeredTo(connector, actor.id)) {
       throw new WorkspaceError("forbidden", `${connector.name} is not offered to ${actor.name}.`, { hint: "An administrator offers a connector to people and groups in Admin › Connections › Outside services and agents." });
     }
-    if (connector.signIn.kind === "none") return (await repository.connectorLinks(context.workspace, { connector: connector.id, person: actor.id }))[0];
-    const [link] = await repository.connectorLinks(context.workspace, { connector: connector.id, person: actor.id });
+    const link = personal ?? (await repository.connectorLinks(context.workspace, { connector: connector.id, person: actor.id }))[0];
+    if (anonymous && link) throw new WorkspaceError("not_found", "This connection is unavailable.");
+    if (!link && connector.signIn.kind === "none") return undefined;
     if (!link || (link.state === "pending" && !link.secretRef)) {
       throw new WorkspaceError("not_configured", `${actor.name} has not connected ${connector.name}.`, { hint: SETTINGS_HINT });
     }
@@ -552,13 +567,13 @@ export function startConnectors(options: ConnectorsOptions) {
     return { kind: "none" };
   }
   /** Reads the tools of a server being added, as nobody, or with the key a person adding their own server gives. */
-  async function firstTools(address: string, signIn: ConnectorSignIn, key?: string): Promise<ListedTool[]> {
+  async function firstTools(address: string, signIn: ConnectorSignIn, key?: string): Promise<ListedTool[] | undefined> {
     const shown: Presented = key ? { header: signIn.kind === "key" && signIn.header ? signIn.header : "authorization", value: signIn.kind === "key" && signIn.header ? key : `Bearer ${key}` } : undefined;
     try {
       return await mcp.tools(address, shown);
     } catch (error) {
       // A server that asks everyone to sign in shows its tools to a signed-in connection: they are read at the first one.
-      if (error instanceof SignInNeeded) return [];
+      if (error instanceof SignInNeeded && !key) return undefined;
       throw error;
     }
   }
@@ -575,7 +590,8 @@ export function startConnectors(options: ConnectorsOptions) {
     if (!name) throw new WorkspaceError("invalid_input", "A connector needs a name.");
     const signIn = checkedSignIn(input.signIn ?? { kind: "none" });
     const listed = card ? [] : await firstTools(address, signIn, own ? input.key : undefined);
-    const { operations } = merged([], listed, true, input.allow ?? []);
+    const allow = input.allow ?? (own ? listed?.filter(tool => tool.reads).map(tool => tool.name) : []);
+    const { operations } = merged([], listed ?? [], true, allow);
     const clientSecretRef = input.clientSecret?.trim() && signIn.kind === "oauth" ? await secrets.write(input.clientSecret.trim()) : undefined;
     const at = now();
     const connector: Connector = {
@@ -585,7 +601,8 @@ export function startConnectors(options: ConnectorsOptions) {
       // Unless an administrator narrows it, a connector may be sent any kind of data; the residency policy still holds.
       operations, data: { kinds: input.data?.kinds ? unique(input.data.kinds) : ["*"], private: input.data?.private ?? false, ...(input.data?.region?.trim() ? { region: input.data.region.trim() } : {}) },
       enabled: input.enabled ?? true, ...(own ? { addedBy: { id: context.actor.id, name: context.actor.name } } : {}),
-      health: { at, ok: true, ...(card ? {} : { tools: listed.length }) }, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
+      ...(own && !listed ? { firstTools: input.allow ?? "reads" as const } : {}),
+      health: { at, ok: true, ...(card || !listed ? {} : { tools: listed.length }) }, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
     };
     try {
       await repository.atomically(async (store) => {
@@ -691,6 +708,8 @@ export function startConnectors(options: ConnectorsOptions) {
   /** Starts a sign-in, or connects with a key at once. */
   async function connectWith(connector: Connector, context: ExecutionContext, input: { key?: string; connection?: string; returnTo?: string }) {
     if (connector.kind === "agent") throw new WorkspaceError("invalid_input", "An agent connector takes no sign-in.");
+    if (!connector.enabled) throw new WorkspaceError("not_enabled", "This connector has been turned off.", { hint: ADMIN_HINT });
+    if (input.returnTo !== undefined && !workspaceReturn(input.returnTo)) throw new WorkspaceError("invalid_input", "Choose a return page inside this workspace.");
     let link: ConnectorLink | undefined;
     if (input.connection) {
       administering(context);
@@ -726,32 +745,47 @@ export function startConnectors(options: ConnectorsOptions) {
       ...(connector.signIn.scope ? { scope: connector.signIn.scope } : {}), state, resource: new URL(connector.address),
     });
     const verifierRef = await secrets.write(codeVerifier);
-    const pending = { stateHash: sha256(state), verifierRef, redirectUrl: redirectUrl(), until: at + SIGN_IN_MINUTES * 60_000, by: context.actor.id, ...(input.returnTo ? { returnTo: input.returnTo } : {}) };
+    const pending = { stateHash: sha256(state), verifierRef, authority: authorityOf(connector, info), redirectUrl: redirectUrl(), until: at + SIGN_IN_MINUTES * 60_000, by: context.actor.id, ...(input.returnTo ? { returnTo: input.returnTo } : {}) };
     // A connection that works goes on working until the new sign-in has come back.
     let next: ConnectorLink;
     if (link) {
+      next = { ...link, pending, version: link.version + 1, changedAt: at };
+      if (!await repository.putConnectorLink(next, link.version)) {
+        await forget(verifierRef);
+        throw new WorkspaceError("conflict", "This connection changed. Start sign-in again.");
+      }
       if (link.pending) await forget(link.pending.verifierRef);
-      next = await changeLink(link, { pending });
     } else {
       next = { ...fresh(), pending };
-      if (!await repository.putConnectorLink(next)) throw new WorkspaceError("conflict", "A connection was started meanwhile. Read the connectors again.");
+      if (!await repository.putConnectorLink(next)) {
+        await forget(verifierRef);
+        throw new WorkspaceError("conflict", "A connection was started meanwhile. Read the connectors again.");
+      }
     }
     return { authorizationUrl: authorizationUrl.toString(), connection: linkView(next) };
   }
 
   /** The service sent its person back: with a code the connection is made, with an error it says why. */
   async function finish(input: { state: string; code?: string; error?: string; errorDescription?: string }, context: ExecutionContext) {
-    const link = await repository.connectorLinkBySignIn(sha256(input.state));
-    if (!link?.pending || link.workspace !== context.workspace || link.pending.by !== context.actor.id) {
-      throw new WorkspaceError("not_found", "There is no sign-in of yours with this state: it was finished already, or started by someone else.", { hint: SETTINGS_HINT });
-    }
+    const link = await repository.atomically(async store => {
+      const current = await store.connectorLinkBySignIn(sha256(input.state));
+      if (!current?.pending || current.workspace !== context.workspace || current.pending.by !== context.actor.id || current.pending.exchanging) {
+        throw new WorkspaceError("not_found", "There is no pending sign-in of yours with this state.", { hint: SETTINGS_HINT });
+      }
+      const next = { ...current, pending: { ...current.pending, exchanging: true as const }, version: current.version + 1, changedAt: now() };
+      if (!await store.putConnectorLink(next, current.version)) throw new WorkspaceError("conflict", "This sign-in was already handled.");
+      return next;
+    });
     const pending = link.pending;
     const connector = await found(context.workspace, link.connector);
     const verifier = await secrets.read(pending.verifierRef);
     await forget(pending.verifierRef);
+    if (!connector.enabled || link.state === "off" || link.kind === "personal" && !await offeredTo(connector, context.actor.id)) {
+      throw new WorkspaceError("forbidden", "This connection is unavailable.", { detail: { returnTo: pending.returnTo } });
+    }
     if (pending.until < now() || !verifier) {
       const lost = await changeLink(link, link.secretRef ? {} : { state: "refused", reason: "The sign-in took too long; start it again." }, ["pending"]);
-      throw Object.assign(new WorkspaceError("precondition_failed", "The sign-in took too long or cannot be read; start it again in Settings › Connections.", { hint: SETTINGS_HINT }), { connection: lost });
+      throw Object.assign(new WorkspaceError("precondition_failed", "The sign-in took too long or cannot be read; start it again in Settings › Connections.", { hint: SETTINGS_HINT, detail: { returnTo: pending.returnTo } }), { connection: lost });
     }
     if (input.error || !input.code) {
       // What the service says is shown as its words, never acted on.
@@ -767,21 +801,33 @@ export function startConnectors(options: ConnectorsOptions) {
       return { connection: linkView(refused), ...(pending.returnTo ? { returnTo: pending.returnTo } : {}) };
     }
     const { exchangeAuthorization } = await oauthSdk();
-    const info = await discovered(connector);
     let tokens;
     try {
+      const info = await discovered(connector);
+      if (pending.authority !== authorityOf(connector, info)) throw new Error("The service's authorization settings changed.");
       tokens = await exchangeAuthorization(info.authorizationServerUrl, {
         ...(info.authorizationServerMetadata ? { metadata: info.authorizationServerMetadata } : {}), clientInformation: await clientOf(connector), authorizationCode: input.code,
         codeVerifier: verifier, redirectUri: pending.redirectUrl, resource: new URL(connector.address), fetchFn: mcp.fetch(),
       });
     } catch (error) {
       const failed = await changeLink(link, link.secretRef ? {} : { state: "refused", reason: `${connector.name} did not give a token for the code.` }, ["pending"]);
-      throw Object.assign(new WorkspaceError("not_configured", `${connector.name} did not give a token for the code: ${error instanceof Error ? error.message : String(error)}`, { hint: SETTINGS_HINT }), { connection: failed });
+      throw Object.assign(new WorkspaceError("not_configured", `${connector.name} did not finish the sign-in.`, { hint: SETTINGS_HINT, detail: { returnTo: pending.returnTo } }), { connection: failed });
     }
-    const kept: Kept = { access: tokens.access_token, ...(tokens.refresh_token ? { refresh: tokens.refresh_token } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
+    const kept: Kept = { access: tokens.access_token, authority: pending.authority, ...(tokens.refresh_token ? { refresh: tokens.refresh_token } : {}), ...(tokens.expires_in ? { expiresAt: now() + tokens.expires_in * 1000 } : {}) };
     const secretRef = await secrets.write(JSON.stringify(kept));
     const account = accountOf(tokens.id_token);
-    const connected = await changeLink(link, { state: "connected", secretRef, connectedAt: now(), ...(account ? { account } : {}) }, ["pending", "reason", "serviceApproval", ...(account ? [] : ["account" as const])]);
+    const connected = await repository.atomically(async store => {
+      const latest = await store.connectorLink(context.workspace, link.id);
+      const service = await store.connector(context.workspace, connector.id);
+      if (!service?.enabled || !latest?.pending || latest.state === "off" || latest.pending.stateHash !== pending.stateHash || service.address !== connector.address ||
+        !isDeepStrictEqual(service.signIn, connector.signIn) || service.clientSecretRef !== connector.clientSecretRef || !isDeepStrictEqual(service.audience, connector.audience)) {
+        throw new WorkspaceError("conflict", "The connection changed during sign-in.", { detail: { returnTo: pending.returnTo } });
+      }
+      const { pending: _pending, account: _previousAccount, reason: _reason, serviceApproval: _approval, ...rest } = latest;
+      const next: ConnectorLink = { ...rest, state: "connected", secretRef, connectedAt: now(), changedAt: now(), version: latest.version + 1, ...(account ? { account } : {}) };
+      if (!await store.putConnectorLink(next, latest.version)) throw new WorkspaceError("conflict", "The connection changed during sign-in.");
+      return next;
+    }).catch(async error => { await forget(secretRef); throw error; });
     if (link.secretRef && link.secretRef !== secretRef) await forget(link.secretRef);
     await events.publish(context, connectorEvents.connected.type, { connector: connector.id, connection: link.id, kind: link.kind, ...(link.person ? { person: link.person.id } : {}) }, { subject: connector.id });
     // The runs that waited for this sign-in go on from the step they stopped at (AGF-027).
@@ -811,10 +857,10 @@ export function startConnectors(options: ConnectorsOptions) {
     for (const connector of await repository.connectors(context.workspace)) {
       if (!connector.enabled || connector.kind === "agent") continue;
       const through: ConnectorLink[] = [];
-      if (await offeredTo(connector, context.actor.id)) {
-        const own = links.find((link) => link.connector === connector.id && link.person?.id === context.actor.id && link.state === "connected");
-        if (own) through.push(own);
-        else if (connector.signIn.kind === "none") through.push({ id: "", workspace: connector.workspace, connector: connector.id, kind: "personal", state: "connected", uses: { flows: [] }, version: 0, changedAt: 0 });
+      if (context.actor.kind !== "service" && await offeredTo(connector, context.actor.id)) {
+        const own = links.find((link) => link.connector === connector.id && link.person?.id === context.actor.id);
+        if (own?.state === "connected") through.push(own);
+        else if (!own && connector.signIn.kind === "none") through.push({ id: "", workspace: connector.workspace, connector: connector.id, kind: "personal", state: "connected", uses: { flows: [] }, version: 0, changedAt: 0 });
       }
       for (const link of links) if (link.connector === connector.id && link.kind === "organization" && link.state === "connected" && await namedOn(link, context.actor.id)) through.push(link);
       for (const link of through) {
@@ -1015,6 +1061,29 @@ export function startConnectors(options: ConnectorsOptions) {
       acts: [{ act: "read", resource: "automation.connector" }],
       description: "Lists connectors offered to the caller. An enabled, reviewed agent is offered with its card and places to members of its audience. MCP servers include sign-in, allowed operations, the caller's connection and its uses, and available organization connections. Also says whether people may add their own MCP servers.",
     }, (_input, context) => offered(context)),
+    capability<{ connector: string; connection?: string }>({
+      ...personal, kind: "command", effect: "write", openWorld: true, idempotent: true, requires: { scopes: ["write"] },
+      id: ops.check.id, input: ops.check.input, output: ops.check.output,
+      acts: [{ act: "use_connection", resource: "automation.connection", target: "connection", reaches: ["outside"] }],
+      description: "Tests the caller's selected MCP connection by reading its tool catalog with its current credentials. Returns the number of tools and allowed read operations. No tool is invoked.",
+    }, async (input, context) => {
+      const connector = await found(context.workspace, input.connector);
+      if (!connector.enabled) throw new WorkspaceError("not_enabled", "This connector has been turned off.", { hint: ADMIN_HINT });
+      let link: ConnectorLink | undefined;
+      try {
+        link = await route(connector, context, input.connection);
+        await sending(connector, context, [], {});
+        const listed = await mcp.tools(connector.address, await presented(connector, link, context));
+        const latest = await keepTools(connector, listed, context);
+        return { checkedAt: now(), tools: listed.length, reads: latest.operations.filter(operation => operation.reads && operation.state === "allowed").length };
+      } catch (error) {
+        if (error instanceof Lapsed || error instanceof SignInNeeded) {
+          if (link) await lapse(link, connector, "The service no longer accepts this sign-in.", context);
+          throw new WorkspaceError("not_configured", "The service requires a current sign-in.", { hint: SETTINGS_HINT });
+        }
+        throw error;
+      }
+    }),
     capability<{ connector: string; key?: string; connection?: string; returnTo?: string }>({
       ...personal, kind: "command", effect: "write", openWorld: true, idempotent: false, requires: { scopes: ["write"] }, id: ops.connect.id, input: ops.connect.input, output: ops.connect.output,
       acts: [{ act: "connect", resource: "automation.connection", reaches: ["outside"] }],

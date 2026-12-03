@@ -52,6 +52,9 @@ test("Drive requests only the main-revision delta and never opens a mirrored blo
     canonical: () => native, projectionEvents: () => native.events, project() { assert.fail("native content went through the Drive mirror"); } });
   const first = await source.read(ref);
   assert.ok(first?.checkpoint);
+  assert.equal((await source.metadata?.(ref))?.revision, first.revision);
+  assert.equal((await source.metadata?.(ref))?.revision, first.revision);
+  assert.equal(full.mock.callCount(), 1, "checking a source twice does not project its contents again");
   assert.deepEqual(first.passages.map(p => p.key), ["name", "a", "b"]);
   version = "2";
   const second = await source.read(ref, first.checkpoint);

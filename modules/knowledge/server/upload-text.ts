@@ -34,6 +34,21 @@ const unavailable = () => new WorkspaceError("unavailable", "The configured OCR 
 type Pdf = (bytes: Uint8Array) => Promise<{ passages: SourcePassage[]; pageCount: number; ocrPages: number[]; redacted?: boolean }>;
 interface OcrPage { pageNumber: number; lines?: { content: string }[] }
 
+/** Validate the binary format before an image can be submitted for recognition. */
+function isImage(bytes: Uint8Array, mediaType: string) {
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (data.includes("%PDF-")) return false;
+  const leading = data.subarray(0, 8).toString("hex");
+  switch (mediaType) {
+    case "image/png": return leading === "89504e470d0a1a0a" && data.toString("ascii", 12, 16) === "IHDR";
+    case "image/jpeg": return leading.startsWith("ffd8ff") && data.at(-2) === 0xff && data.at(-1) === 0xd9;
+    case "image/tiff": return leading.startsWith("49492a00") || leading.startsWith("4d4d002a");
+    case "image/bmp": return data.length >= 26 && leading.startsWith("424d") && data.readUInt32LE(2) === data.length;
+    case "image/heif": return data.toString("ascii", 4, 8) === "ftyp" && ["mif1", "msf1", "heic", "heix", "hevc", "hevx"].includes(data.toString("ascii", 8, 12));
+    default: return false;
+  }
+}
+
 async function json(response: Response) {
   if (!response.ok || !response.body) throw unavailable();
   const chunks: Uint8Array[] = [];
@@ -48,10 +63,11 @@ async function json(response: Response) {
       chunks.push(part.value);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } finally { reader.releaseLock(); }
+  } catch { throw unavailable(); }
+  finally { reader.releaseLock(); }
 }
 export function uploadText(configuration: ConfigurationService, policy: RegionPolicyService | undefined, pdf: () => Pdf | undefined,
-  receipts: Pick<KnowledgeRepository, "claimOcr" | "recordOcr">, indexing: (workspace: string, places: readonly ResourceRef[]) => Promise<boolean>,
+  receipts: Pick<KnowledgeRepository, "claimOcr" | "recordOcr" | "forgetOcr">, indexing: (workspace: string, places: readonly ResourceRef[]) => Promise<boolean>,
   retry: (resource: ResourceRef, version: string, pending: boolean) => Promise<void>) {
   async function settings(workspace: string) {
     const at = { organization: workspace }, reader = await configuration.snapshot(at);
@@ -98,6 +114,7 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
       if (!readPdf && (!binding.enabled || !binding.address || !binding.credential || mediaType === "application/pdf")) return [];
       const bytes = await input.bytes();
       if (bytes.byteLength !== input.size || !await current()) return [];
+      if (!readPdf && !isImage(bytes, mediaType)) return [];
       let native: Awaited<ReturnType<Pdf>> | undefined;
       if (readPdf) {
         try { native = await readPdf(bytes); }
@@ -132,12 +149,20 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
           await pause(Math.min(5000, Math.max(200, Number(retry ?? 1) * 1000 || 200)));
           const response = await request(binding, context, operation + "?" + versionQuery, current);
           retry = response.headers.get("retry-after");
+          if (response.status === 404 || response.status === 410) {
+            await receipts.forgetOcr(...job, operation);
+            throw unavailable();
+          }
           const result = await json(response);
-          if (result.status === "running" || result.status === "notStarted") continue;
-          if (result.status !== "succeeded" || !Array.isArray(result.analyzeResult?.pages)) throw unavailable();
+          if (result?.status === "failed" || result?.status === "canceled") {
+            await receipts.forgetOcr(...job, operation);
+            throw unavailable();
+          }
+          if (result?.status === "running" || result?.status === "notStarted") continue;
+          if (result?.status !== "succeeded" || !Array.isArray(result.analyzeResult?.pages)) throw unavailable();
           if (!await current() || (await settings(resource.workspace)).version !== binding.version) return [];
           for (const page of result.analyzeResult.pages as OcrPage[]) {
-            if (!Number.isSafeInteger(page.pageNumber) || page.pageNumber < 1 || pages && !pages.has(page.pageNumber) || !Array.isArray(page.lines)) continue;
+            if (!page || !Number.isSafeInteger(page.pageNumber) || page.pageNumber < 1 || pages && !pages.has(page.pageNumber) || !Array.isArray(page.lines)) continue;
             const text = page.lines.map(line => typeof line?.content === "string" ? line.content : "").join("\n").trim();
             if (text) passages.push({ key: "ocr:" + page.pageNumber, text, language: "und", anchor: { kind: "page", page: page.pageNumber } });
           }

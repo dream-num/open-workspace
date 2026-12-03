@@ -14,11 +14,9 @@ export function siteKnowledge(registry: CapabilityRegistry, repository: SitesRep
     return (await access.of(context, id))?.canView && !(await authorization.protectedPlaces?.(context.workspace, { workspace: context.workspace, type: "drive.file", id }))?.length;
   }
   async function published(context: ExecutionContext, id: string, wanted?: string) {
-    const check = await registry.check("sites.project.get", { site: id }, context);
-    if (check.refusal || !await access.entryOf(context.workspace, id) || !await visible(context, id)) return [];
-    const project = await repository.project(context.workspace, id);
-    if (!project?.release) return [];
-    const release = await repository.release(context.workspace, project.release);
+    const project = await productRead<{ published?: { id: string } }>(registry, context, "sites.project.get", { site: id });
+    if (!project?.published || !await visible(context, id)) return [];
+    const release = await repository.release(context.workspace, project.published.id);
     const version = release && await repository.version(context.workspace, id, release.version);
     if (!release || !version) return [];
     const hits: NativeKnowledgeHit[] = [];

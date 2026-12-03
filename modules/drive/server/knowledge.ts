@@ -20,8 +20,30 @@ function previousRevision(checkpoint: string, scope: string) {
 }
 
 export function drivePassages(store: FilesRepository, access: FilesAccess, sources: PassageSources, uploads?: UploadReader): IndexedSource {
+  async function metadata(resource: ResourceRef) {
+    if (!current(resource, resource.workspace)) return undefined;
+    const saved = await store.atomically(async transaction => {
+      const files = await transaction.catalog(resource.workspace, [resource.id]);
+      const file = files.find(entry => entry.id === resource.id);
+      if (!file || isTrashed(files, file)) return undefined;
+      const parents = ancestry(files, file);
+      const places = (isContainer(file.kind) ? [...parents, file] : parents).map(p => fileRef(resource.workspace, p.id));
+      return { file, places, parents };
+    });
+    if (!saved) return undefined;
+    const { file, places, parents } = saved;
+    // The index holds a protected file's name and nothing of its content (ENT-024): search finds it by name only.
+    const shielded = await access.isProtected(resource.workspace, file.id);
+    const provider = !shielded ? sources.canonical?.(file.kind) : undefined;
+    const native = provider && (await provider.revisions(resource.workspace, [file.id])).get(file.id);
+    const version = revisionOf(file, parents, native);
+    const mediaType = !shielded && uploadType(file);
+    const stamp = mediaType && uploads && await uploads.port.version(resource.workspace);
+    const revision = shielded ? `${version}:protected` : stamp ? version + ":upload:" + stamp : version;
+    return { file, places, shielded, provider, native, version, mediaType, stamp, revision };
+  }
   return {
-    module: "drive",
+    module: "drive", metadata,
     indexingPlace: { type: FILE_RESOURCE_TYPE, async ancestors(place) {
       if (!current(place, place.workspace)) return undefined;
       const files = await store.catalog(place.workspace);
@@ -55,26 +77,9 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       return affected;
     },
     async read(resource, previousCheckpoint) {
-      if (!current(resource, resource.workspace)) return undefined;
-      const saved = await store.atomically(async transaction => {
-        const files = await transaction.catalog(resource.workspace, [resource.id]);
-        const file = files.find(entry => entry.id === resource.id);
-        if (!file || isTrashed(files, file)) return undefined;
-        const parents = ancestry(files, file);
-        const places = (isContainer(file.kind) ? [...parents, file] : parents).map(p => fileRef(resource.workspace, p.id));
-        return { file, places, parents };
-      });
-      if (!saved) return undefined;
-      // Release the file transaction before parsing a potentially large editor snapshot.
-      const { file, places, parents } = saved;
-      // The index holds a protected file's name and nothing of its content (ENT-024): search finds it by name only.
-      const shielded = await access.isProtected(resource.workspace, file.id);
-      const provider = !shielded ? sources.canonical?.(file.kind) : undefined;
-      const native = provider && (await provider.revisions(resource.workspace, [file.id])).get(file.id);
-      const version = revisionOf(file, parents, native);
-      const mediaType = !shielded && uploads && uploadType(file);
-      const stamp = mediaType && await uploads!.port.version(resource.workspace);
-      const revision = shielded ? `${version}:protected` : stamp ? version + ":upload:" + stamp : version;
+      const saved = await metadata(resource);
+      if (!saved) return;
+      const { file, places, shielded, provider, native, version, mediaType, stamp, revision } = saved;
       const scope = JSON.stringify([file.kind, file.name, file.owner, places.map(place => place.id)]);
       const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
       if (provider?.changes && native !== undefined && previousCheckpoint && checkpoint) {

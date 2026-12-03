@@ -155,6 +155,24 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
       assert.equal(await phrases(), before);
       assert.notEqual((await site.capability("chat.agent.sources", { ...question, conversation: other.id }, colleague)).status, 200);
     });
+    await t.test("removing a member while their source lookup runs withdraws the result", async t => {
+      const rank = knowledge.search.bind(knowledge);
+      const ranked = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+      t.mock.method(knowledge, "search", async (...args: Parameters<typeof rank>) => {
+        const rows = await rank(...args);
+        ranked.resolve();
+        await resume.promise;
+        return rows;
+      });
+      const lookup = site.capability("chat.agent.sources", question, colleague);
+      await ranked.promise;
+      try { await ok("chat.member.remove", { conversation: room.id, user: "carol" }); }
+      finally { resume.resolve(); }
+      const response = await lookup;
+      assert.ok(response.status !== 200 || response.body.passages.length === 0);
+      assert.ok(!JSON.stringify(response.body).includes("Lodestar reports are due Friday."));
+      await ok("chat.member.add", { conversation: room.id, people: ["carol"], history: { mode: "all" } });
+    });
     await t.test("an unmatched question skips roster and Drive checks", async t => {
       const members = t.mock.method(chat, "members");
       const access = t.mock.method(documents, "allowed");

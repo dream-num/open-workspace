@@ -93,6 +93,9 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       return (await sql.rows(`UPDATE knowledge_ocr_operations SET operation=$5 WHERE workspace_id=$1 AND resource_id=$2 AND version=$3 AND owner=$4
         RETURNING owner`, [workspace, id, version, owner, operation])).length === 1;
     },
+    async forgetOcr(workspace, id, version, operation) {
+      await sql.write("DELETE FROM knowledge_ocr_operations WHERE workspace_id=$1 AND resource_id=$2 AND version=$3 AND operation=$4", [workspace, id, version, operation]);
+    },
     async searchPassages(workspace, ids, scope) {
       if (!ids.length || scope?.place && scope.place.workspace !== workspace) return [];
       const marks = ids.map((_, i) => "$" + (i + 2)).join(",");

@@ -10,6 +10,8 @@ export type LinkedSourceAllowed = (module: string, place?: ResourceRef) => Promi
 
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
+  /** Check the indexing revision and location without reading or projecting file content again. */
+  metadata?(resource: ResourceRef): Promise<Pick<PassageSnapshot, "revision" | "places"> | undefined>;
   /** Resolve accepted work for the visible citations of one resource. The map is keyed by passage ID. */
   followThrough?(context: ExecutionContext, resource: ResourceRef, citations: readonly NonNullable<KnowledgeSource["passage"]>[], allowed: LinkedSourceAllowed): Promise<ReadonlyMap<string, KnowledgeFollowThrough[]>>;
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */

@@ -10,6 +10,8 @@ import { knowledgePdf } from "./knowledge-pdf.testing.ts";
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configured OCR service recognizes an upload only within its current indexing and access rules", async t => {
   let address = "", submitted = 0, polls = 0, requests = 0, online = true;
   const postedPages: (string | null)[] = [];
+  let pollMode: "ready" | "malformed" | "failed" = "ready";
+  const problemPolls = { malformed: 0, failed: 0 };
   const endpoint = createServer(async (req, res) => {
     requests++;
     res.setHeader("content-type", "application/json");
@@ -22,6 +24,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
       res.writeHead(202, { "operation-location": address + "/documentintelligence/documentModels/prebuilt-read/analyzeResults/image-" + submitted, "retry-after": "0" }).end();
     } else if (req.url?.includes("analyzeResults")) {
       polls++;
+      if (pollMode === "malformed") { problemPolls.malformed++; res.end("{"); return; }
+      if (pollMode === "failed") { problemPolls.failed++; res.end(JSON.stringify({ status: "failed" })); return; }
       const submittedId = Number(req.url.match(/image-(\d+)/)?.[1]);
       const pages = postedPages[submittedId - 1] === "3" ? [
         { pageNumber: 3, lines: [{ content: "Amberite scan detail" }] },
@@ -98,6 +102,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   assert.deepEqual([pdfPage.resource.id, pdfPage.anchor, scan.resource.id, scan.anchor], [plain, { kind: "page", page: 2 }, plain, { kind: "page", page: 3 }]);
   assert.deepEqual(await search("Unrequested"), []);
   assert.deepEqual(postedPages, [null, "3"]);
+  const inconsistent = Buffer.from(knowledgePdf(true));
+  const imported = await site.call("POST", routes.files, { name: "Imported scan", kind: "upload", parentId: null,
+    size: inconsistent.length, mediaType: "image/png" }, owner);
+  assert.equal(imported.status, 201);
+  assert.equal((await site.call("PUT", routes.fileBytes(imported.body.id), inconsistent, { ...owner, "content-type": "application/octet-stream" })).status, 200);
+  await t.waitFor(async () => assert.ok((await search("Imported")).some((p: { resource: { id: string } }) => p.resource.id === imported.body.id)), { timeout: 15000 });
   const masked = await uploadPdf("Redacted source.pdf", knowledgePdf(true));
   await t.waitFor(async () => assert.ok((await search("January")).some((p: { resource: { id: string } }) => p.resource.id === masked)), { timeout: 15000 });
   assert.deepEqual((await search("February")).map((p: { resource: { id: string } }) => p.resource.id), [plain]);
@@ -116,6 +126,27 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   await t.waitFor(async () => assert.ok((await search("February")).length), { timeout: 15000 });
   assert.deepEqual(await search("Amberite"), []);
   assert.equal(requests, before, "a restricted region blocks the probe and prevents uploading document bytes");
+  pollMode = "malformed";
   await configure("ocrRegion", region.id);
   assert.deepEqual(await ok("knowledge.ocr.test"), { state: "ready" });
+  await t.waitFor(async () => {
+    assert.ok(problemPolls.malformed > 0);
+    assert.ok((await search("February")).some((p: { resource: { id: string } }) => p.resource.id === plain));
+  }, { timeout: 20000 });
+  const submissions = submitted;
+  const refresh = async () => {
+    for (const enabled of [false, true]) await ok("admin.indexing.change", { module: "drive", enabled, expectedWorkspace: "default",
+      expectedVersion: (await ok("admin.indexing.get", { module: "drive" })).version });
+  };
+  pollMode = "failed";
+  await refresh();
+  await t.waitFor(async () => {
+    assert.ok(problemPolls.failed > 0);
+    assert.ok((await search("February")).length);
+  }, { timeout: 20000 });
+  assert.equal(submitted, submissions, "a malformed response is polled again with the saved operation");
+  pollMode = "ready";
+  await refresh();
+  await t.waitFor(async () => assert.ok((await search("Amberite")).some((p: { resource: { id: string } }) => p.resource.id === plain)), { timeout: 20000 });
+  assert.equal(submitted, submissions + 1, "only the terminal operation is replaced");
 });

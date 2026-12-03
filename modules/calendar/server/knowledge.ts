@@ -4,7 +4,8 @@ import { expandSeries } from "@open-workspace/intl/recurrence";
 import { dateOf, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
-import { productPage, productPassages, productRead } from "@open-workspace/server-core/knowledge-query";
+import { productPage, productPassages, productRead, productTextMatcher } from "@open-workspace/server-core/knowledge-query";
+import { hidesDetails } from "./access.ts";
 import type { CalendarView, EventView, OccurrenceView } from "./definitions.ts";
 import type { CalendarRepository, EventRecord } from "./repository.ts";
 
@@ -31,27 +32,33 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
   return {
     module: "calendar", placeTypes: ["calendar.calendar"],
     async search(context, input) {
+      if (input.field && input.field !== "body") return { hits: [] };
       if (input.place && (input.place.workspace !== context.workspace || input.place.type !== "calendar.calendar")) return { hits: [] };
       const calendars = await productRead<CalendarView[]>(registry, context, "calendar.calendar.list", {});
       if (!calendars) return { hits: [] };
-      const readable = calendars.filter(cal => cal.access !== "freeBusy" && (!input.place || input.place.id === cal.id)).map(cal => cal.id);
+      const readable = new Map(calendars.filter(cal => cal.access !== "freeBusy" && (!input.place || input.place.id === cal.id)).map(cal => [cal.id, cal.access]));
       const from = Math.max(0, input.from ?? 0), to = Math.min(latest, input.to ?? latest);
       if (from >= to) return { hits: [] };
       const byId = new Map<string, EventRecord>();
-      const ownedOrShared = await repository.events(context.workspace, readable, from, to);
+      const ownedOrShared = await repository.events(context.workspace, [...readable.keys()], from, to);
       for (const row of ownedOrShared) byId.set(row.id, row);
       for (const row of await repository.invitations(context.workspace, context.actor.id, from, to)) {
         if (!input.place || input.place.id === row.calendar) byId.set(row.id, row);
       }
       const pageOut = productPage(context, type, input);
+      const matches = productTextMatcher(context, input.query);
       const windows = new Map<string, OccurrenceView[]>();
       for (const row of byId.values()) {
+        const level = readable.get(row.calendar);
+        if (hidesDetails(row, { level: level ?? "read", invited: !level }, context.actor.id)) continue;
+        // Calendar stores text on the series, including a new series for "this and following". An exception changes time or guests.
+        if (![row.title, row.description, row.location].some(matches)) continue;
         const event = await productRead<EventView>(registry, context, "calendar.event.get", { event: row.id });
         if (!event || event.hidden || event.version !== row.version) continue;
         const wanted = input.person?.toLowerCase();
         const party = (people: string[]) => !wanted || people.some(person => person.toLowerCase() === wanted);
         const matchesSeries = party([event.createdBy, ...event.attendees.map(p => p.id)]);
-        const actorInvitedOnce = !readable.includes(row.calendar) && !row.attendees.includes(context.actor.id);
+        const actorInvitedOnce = !level && !row.attendees.includes(context.actor.id);
         const starts: { from: number; to: number; recurrenceId?: string }[] = [];
         // A series contributes one representative occurrence in the requested interval. A single invitation only
         // supplies the occurrence to which that person belongs, even when it falls years after the first one.

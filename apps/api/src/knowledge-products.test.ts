@@ -97,8 +97,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   const tool = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, program.headers);
   assert.ok(!tool.body.result?.isError, JSON.stringify(tool.body));
   assert.ok((JSON.parse(tool.body.result.content[0].text) as KnowledgeSearchPage).passages.some(p => p.id === letter.id));
-  const restricted = await api.app("Knowledge without a personal source grant", ada, { scope: "read",
-    items: [kindGrant("knowledge.source", "search"), kindGrant("models.use", "spend"), kindGrant("knowledge.passage", "read")] });
+  const knowledgeGrants = [kindGrant("knowledge.source", "search"), kindGrant("models.use", "spend"), kindGrant("knowledge.passage", "read")];
+  const restricted = await api.app("Knowledge without a personal source grant", ada, { scope: "read", items: knowledgeGrants });
   const narrow = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: word, module: "mail", ranking: "keyword" } }, restricted.headers);
   assert.ok(!narrow.body.result?.isError, JSON.stringify(narrow.body));
   assert.deepEqual(JSON.parse(narrow.body.result.content[0].text).passages, []);
@@ -147,11 +147,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   await ok("sites.access.grant", { site: site.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
   const [release] = await find("Sequoia", { module: "sites" }, bob);
   assert.equal(href(release), "#/sites/view/" + site.id + "/terms/renewal.html");
+  const siteScope = { module: "sites", place: release.resource };
+  assert.equal((await api.capability("sites.project.get", { site: site.id }, restricted.headers)).status, 403);
+  assert.deepEqual(await find("Sequoia", siteScope, restricted.headers), []);
+  await denied(release, restricted.headers);
+  const siteReader = await api.app("Read the published handbook", bob, { scope: "read", items: [...knowledgeGrants,
+    { ...kindGrant("sites.site", "read"), resource: { kind: "sites.site", id: site.id } }] });
+  assert.ok((await ok("sites.project.get", { site: site.id }, siteReader.headers)).published);
+  const siteSearch = await api.mcp("tools/call", { name: "knowledge_search", arguments: { query: "Sequoia", ranking: "keyword", ...siteScope } }, siteReader.headers);
+  assert.ok(!siteSearch.body.result?.isError, JSON.stringify(siteSearch.body));
+  assert.deepEqual((JSON.parse(siteSearch.body.result.content[0].text) as KnowledgeSearchPage).passages.map(p => p.id), [release.id]);
+  assert.equal((await ok("knowledge.passage.get", { id: release.id }, siteReader.headers)).text, "Sequoia terms");
   assert.deepEqual(await find("noInlineSecret", { module: "sites" }), []);
   await ok("sites.draft.update", { site: site.id, baseVersion: 2, put: [{ path: "terms/renewal.html", content: "<h1>Unreleased draft</h1>" }] });
   assert.equal((await ok("knowledge.passage.get", { id: release.id }, bob)).text, "Sequoia terms");
   await ok("sites.access.revoke", { site: site.id, subject: { kind: "user", id: "bob" } });
   await denied(release, bob);
+  assert.equal((await api.capability("sites.project.get", { site: site.id }, siteReader.headers)).status, 404);
+  assert.deepEqual(await find("Sequoia", siteScope, siteReader.headers), []);
+  await denied(release, siteReader.headers);
   await ok("mail.admin.binding.set", { user: "ada", address: mailbox, bound: false }, admin);
   await denied(letter, ada);
   assert.deepEqual(await find(word, { module: "mail" }), []);

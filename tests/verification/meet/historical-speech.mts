@@ -69,7 +69,8 @@ test(engine + ": an intact historical microphone uses the private recorder and t
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_RECORDING_URL: `http://127.0.0.1:${port}`, WORKSPACE_RECORDING_SECRET: secret,
     WORKSPACE_REGION_ID: "eu-central", WORKSPACE_RECORDING_REGION: "eu-west",
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
-  const admin = await api.person("ada", "owner"), member = await api.person("grace", "member");
+  const sessionMs = 5 * 60_000;
+  const admin = await api.person("ada", "owner", "default", sessionMs), member = await api.person("grace", "member", "default", sessionMs);
   await api.database.accounts.addAdministrator("ada@example.com", Date.now());
   await api.database.accounts.claimAdministrator("ada@example.com", "ada");
   const ok = async (id: string, body: object, who = member) => {
@@ -163,8 +164,6 @@ test(engine + ": an intact historical microphone uses the private recorder and t
   t.diagnostic(`FFmpeg verified one ${durationMs} ms, ${audio.length}-byte Ogg and ${windows.length} private FLACs. The failed access check sent zero model requests.`);
 });
 
-
-/** Exercise duplicate workers, a second track, and an ordinary editor that read before either publication. */
 async function checkRestore(root: string, source: Record<string, string>, target: Record<string, string>, saved: RecordingRecord, transcript: string) {
   const keyFile = join(root, "backup.key"), directory = join(root, "backup");
   await writeFile(keyFile, randomBytes(32).toString("base64"));
@@ -201,6 +200,7 @@ async function checkRestore(root: string, source: Record<string, string>, target
   } finally { await objects.close(); await restored.close(); }
 }
 
+/** Exercise duplicate workers, a second track, and an ordinary editor that read before either publication. */
 async function concurrentWindows(api: Awaited<ReturnType<typeof accountsServer>>, stores: BlobStores, durationMs: number) {
   const data = Buffer.from("fixture bytes"), fixture = await finishedRecording(api.database, stores, "ada", "default", { audio: data, durationMs });
   const db = api.database.recordings, read = async () => (await db.get("default", fixture.id))!;

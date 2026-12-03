@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import RecurringTopics from "./recurring-topics";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
   mappedKnowledgeFields, type MappingPreview, type OntologyDescription, type OntologyMapping, type OntologyMappingInput,
@@ -10,7 +11,7 @@ import {
 type Review = { changes: MappingPreview; version?: number };
 
 /** Organization terms and field projections use the same checked graph as the example picker. */
-export default function OntologyMappings({ workspace, onPublished }: { workspace: string; onPublished(revision: number): void }) {
+export default function OntologyMappings({ workspace, onPublished, suggestions }: { workspace: string; onPublished(revision: number): void; suggestions: boolean }) {
   const t = useT();
   const [catalog, setCatalog] = useState<OntologyDescription>();
   const [state, setState] = useState<OntologyMappingState>();
@@ -57,14 +58,18 @@ export default function OntologyMappings({ workspace, onPublished }: { workspace
   return <section aria-label={t("admin.mappings.title")}>
     <h2>{t("admin.mappings.title")}</h2>
     {failure && <p className="ad-error" role="alert">{t(failure)} <button type="button" className="ad-button" onClick={() => setReload(n => n + 1)}>{t("admin.mappings.reload")}</button></p>}
+    {suggestions && state && <RecurringTopics key={workspace + ":" + state.revision} workspace={workspace} revision={state.revision} dirty={dirty || busy} onDraft={next => {
+      setState(next); setMappings(next.mappings); setReview(undefined); setVersion(undefined); setFailure("");
+    }}/>}
     {state && catalog && <fieldset className="ad-card" disabled={busy}>
       <legend>{t("admin.mappings.revisions", { draft: state.revision, active: state.published })}</legend>
       {mappings.map((item, i) => <fieldset key={i} className="ad-card">
         <legend>{t(item.kind === "type" ? "admin.mappings.type" : "admin.mappings.relation")}</legend>
         <label>{t("admin.mappings.id")} <input className="ad-input" value={item.id} onChange={e => update(i, { id: e.target.value })}/></label>
-        <label>{t("admin.mappings.source")} <select className="ad-input" value={item.source} onChange={e => update(i, { source: e.target.value })}>
+        <label>{t("admin.mappings.source")} <select className="ad-input" value={item.source} onChange={e => update(i, { source: e.target.value, topic: undefined })}>
           {sources(item.kind).map(s => <option key={s.id}>{s.id}</option>)}
         </select></label>
+        {item.kind === "type" && item.source === "Topic" && <label>{t("admin.mappings.topicMatch")} <input className="ad-input" maxLength={120} value={item.topic ?? ""} onChange={e => update(i, { topic: e.target.value || undefined })}/></label>}
         <label>{t("admin.mappings.description")} <input className="ad-input" value={item.description} onChange={e => update(i, { description: e.target.value })}/></label>
         {item.kind === "type" && <>
           {(item.fields ?? []).map((field, j) => <div key={j}>

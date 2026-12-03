@@ -7,6 +7,62 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createImportWorker } from "./server.ts";
 
+test("a private grant rotates once across workers, resumes its native checkpoint past an hour, and is erased on revocation or ending", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "workspace-import-renewal-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let now = Date.now();
+  const token = randomUUID(), id = randomUUID(), sourceVersion = randomUUID(), refresh = randomUUID();
+  const entered: string[] = [], runs = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const worker = await createImportWorker({ directory, token, binary: "unused", now: () => now, copy: async options => {
+    assert.equal("grant" in options.source, false);
+    entered.push(options.source.token!);
+    runs[entered.length - 1].resolve();
+    await once(options.signal!, "abort");
+    return { read: {}, written: {} };
+  } });
+  t.after(() => worker.close());
+  worker.server.listen(0, "127.0.0.1");
+  await once(worker.server, "listening");
+  const address = worker.server.address();
+  assert.ok(address && typeof address === "object");
+  const base = "http://127.0.0.1:" + address.port + "/jobs/" + id;
+  const request = async (action: string, body: object = {}) => {
+    const response = await fetch(base + action, { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ revision: 2, sourceVersion, ...body }) });
+    return { status: response.status, data: await response.json() };
+  };
+  const grant = { refresh, expiresAt: now + 3_600_000, renewAt: now + 3_540_000, application: "selected-app" };
+  const source = { server: { host: "imap.gmail.com", port: 993, security: "tls" }, user: "owner@example.test", token: "first", grant };
+  const target = { url: "http://127.0.0.1", user: "new", account: "new", password: "fixture" };
+  await request("/source", { source, revision: 1 });
+  assert.deepEqual((await request("/grant")).data, { renewAt: grant.renewAt });
+  assert.equal((await request("", { target })).status, 202);
+  await runs[0].promise;
+  now += 3_600_001;
+  const [a, b] = await Promise.all([request("/grant"), request("/grant")]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 429]);
+  const claim = (a.status === 200 ? a : b).data;
+  assert.equal(claim.refresh, refresh);
+  assert.equal((await request("/refresh", { claim: "stale", access: "unused", grant })).status, 409);
+  const rotated = { ...grant, refresh: randomUUID(), renewAt: now + 3_540_000, expiresAt: now + 3_600_000 };
+  assert.deepEqual((await request("/refresh", { claim: claim.claim, access: "second", grant: rotated })).data, { renewAt: rotated.renewAt });
+  assert.deepEqual((await request("/refresh", { claim: claim.claim, access: "second", grant: rotated })).data, { renewAt: rotated.renewAt });
+  assert.deepEqual((await request("/renew")).data, { revision: 2, state: "stopped", reason: "interrupted" });
+  assert.equal((await request("/resume", { target })).status, 202);
+  await runs[1].promise;
+  assert.deepEqual(entered, ["first", "second"]);
+  const sealed = join(directory, id, "source-" + sourceVersion + ".sealed");
+  assert.equal((await readFile(sealed, "utf8")).includes(rotated.refresh), false);
+  const revoked = (await request("/grant", { force: true })).data;
+  assert.equal(revoked.refresh, rotated.refresh);
+  assert.deepEqual((await request("/refresh", { claim: revoked.claim, revoked: true })).data, { reconnect: true });
+  assert.deepEqual((await request("/grant")).data, { reconnect: true });
+  assert.equal((await request("/resume", { target })).status, 400);
+  assert.deepEqual((await request("/end", { revision: 3 })).data, { revision: 3, state: "ended" });
+  await assert.rejects(stat(sealed), { code: "ENOENT" });
+  assert.equal((await request("/grant")).status, 409);
+});
+
 test("a revision starts one copy, a stop drains the child and ending removes the private archive across restarts", async () => {
   const directory = await mkdtemp(join(tmpdir(), "workspace-import-control-"));
   const token = randomUUID(), id = randomUUID();

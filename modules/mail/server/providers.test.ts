@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
+import { createServer } from "node:http";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -57,6 +58,60 @@ function memorySecrets(): SecretStore & { values: Map<string, string> } {
   };
 }
 
+test("import consent, exchange and refresh keep the selected endpoints through a configuration change and a token redirect", async t => {
+  const stand = await launch(t);
+  let changedCalls = 0, redirects = false;
+  const changed = createServer((_request, response) => { changedCalls++; response.writeHead(403).end(); });
+  changed.listen(0, "127.0.0.1"); await once(changed, "listening");
+  t.after(() => new Promise<void>(resolve => changed.close(() => resolve())));
+  const changedAt = changed.address(); assert.ok(changedAt && typeof changedAt === "object");
+  const alternate = "http://127.0.0.1:" + changedAt.port;
+  const approved = createServer(async (request, response) => {
+    if (redirects) { response.writeHead(307, { location: alternate }).end(); return; }
+    const bytes: Buffer[] = [];
+    for await (const part of request) bytes.push(Buffer.from(part));
+    const original = await fetch(stand.http + "/google/token", { method: "POST", body: Buffer.concat(bytes), headers: { "content-type": "application/x-www-form-urlencoded" } });
+    response.writeHead(original.status, { "content-type": "application/json" }).end(await original.text());
+  });
+  approved.listen(0, "127.0.0.1"); await once(approved, "listening");
+  t.after(() => new Promise<void>(resolve => approved.close(() => resolve())));
+  const started = approved.address(); assert.ok(started && typeof started === "object");
+  const endpoint = "http://127.0.0.1:" + started.port;
+  const { accounts, values, settings } = setUp(stand, { "mail.google.tokenEndpoint": endpoint });
+  const person = as("ada"), intent = { id: "import-for-ada", revision: 0, personal: true };
+  const read = settings.endpoints.bind(settings);
+  const rotateAfterRead = () => t.mock.method(settings, "endpoints", async (workspace: string) => {
+    const snapshot = await read(workspace);
+    values["mail.google.authorizeEndpoint"] = alternate;
+    values["mail.google.tokenEndpoint"] = alternate;
+    return snapshot;
+  });
+  const beforeBrowser = rotateAfterRead();
+  const startedConsent = await accounts.importOAuth.begin(person, "gmail", intent, "ada@gmail.test");
+  beforeBrowser.mock.restore();
+  assert.equal(new URL(startedConsent.authorizationUrl).origin, stand.http);
+  const returned = new URL((await fetch(startedConsent.authorizationUrl, { redirect: "manual" })).headers.get("location")!);
+  const pending = await accounts.importOAuth.returned(person, returned.searchParams.get("state")!);
+  values["mail.google.authorizeEndpoint"] = stand.http + "/google/authorize";
+  values["mail.google.tokenEndpoint"] = endpoint;
+  const beforePost = rotateAfterRead();
+  const grant = await pending.exchange(returned.searchParams.get("code")!);
+  beforePost.mock.restore();
+  assert.equal(changedCalls, 0);
+  await assert.rejects(accounts.importOAuth.refresh("default", "gmail", grant), /changed the source application/);
+  values["mail.google.authorizeEndpoint"] = stand.http + "/google/authorize";
+  values["mail.google.tokenEndpoint"] = endpoint;
+  const beforeRefresh = rotateAfterRead();
+  const renewed = await accounts.importOAuth.refresh("default", "gmail", grant);
+  beforeRefresh.mock.restore();
+  assert.notEqual(renewed.access, grant.access);
+  values["mail.google.authorizeEndpoint"] = stand.http + "/google/authorize";
+  values["mail.google.tokenEndpoint"] = endpoint;
+  redirects = true;
+  await assert.rejects(accounts.importOAuth.refresh("default", "gmail", renewed), /does not answer/);
+  assert.equal(changedCalls, 0, "neither an authorization code nor a refresh token is posted to the alternate address");
+});
+
 function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> = {}, secretValues: Record<string, string> = {}, now?: () => number, watchEveryMs?: number) {
   const values: Record<string, ConfigValue> = {
     "mail.imap.servers": ["127.0.0.1"], "mail.google.clientId": "org-app", "mail.microsoft.clientId": "org-app", "mail.microsoft.tenant": "contoso.test",
@@ -81,7 +136,7 @@ function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> =
     settings, repository, events, audit, accounts, watchEveryMs, provider: stalwartProvider(async () => undefined),
     providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
   });
-  return { mail, accounts, repository, secrets, audit, published };
+  return { mail, accounts, repository, secrets, audit, published, settings, values };
 }
 
 test("every Mail capability declares its grantable acts and resources", () => {

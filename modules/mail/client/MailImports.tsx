@@ -22,6 +22,7 @@ export function MailImports({ overview, members, mailbox }: ImportProps) {
   const preset = imapProvider ? importImapProviders[imapProvider] : undefined;
   const sourceServer = preset ? { host: preset.host, security: "tls", port: 993 } : { host: host.trim(), security, port: Number(port) };
   const personal = mailbox !== undefined, separate = personal || source === "private";
+  const authorizationIssue = /(?:[?&]import=|\/import-)(denied|failed)$/.test(location.hash);
   const target = mailbox ?? adminTarget;
   const [canStart, setCanStart] = useState(!personal);
   const creation = useRef<{ pair: string; id: string } | undefined>(undefined);
@@ -69,6 +70,7 @@ export function MailImports({ overview, members, mailbox }: ImportProps) {
   const selected = sources.find(account => JSON.stringify([account.user, account.address]) === source);
   const targets = [...new Set([...(overview?.bindings ?? []), ...(overview?.testMailboxes ?? [])].map(mailbox => mailbox.address))];
   return <>
+    {authorizationIssue && <p role="alert" className="ad-error">{t("mail.import.authorizeAgain")}</p>}
     {!personal && <details className="mail-import-cutover"><summary>{t("mail.import.cutover")}</summary>
       <ol>
         <li>{t("mail.import.cutover.sample")}</li>

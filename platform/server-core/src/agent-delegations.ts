@@ -1,4 +1,7 @@
-import type { AgentDelegation, AppointmentBinding, DelegatedAct, DelegationEnd, DelegationLists, DelegationPlace, DelegationPlaceType, DelegationRole, ListedRuling } from "@open-workspace/core/agent-delegation";
+import {
+  appointmentBindingKey, appointmentOf, delegationInForce, delegationRules, offerProblems, roleActRuling,
+  type AgentDelegation, type AppointmentBinding, type DelegatedAct, type DelegationEnd, type DelegationLists, type DelegationPlace, type DelegationPlaceType, type DelegationRole, type ListedRuling,
+} from "@open-workspace/core/agent-delegation";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
@@ -31,7 +34,8 @@ import { token } from "./module.ts";
  *   removed and of an agent that was paused when that is committed, and the place's module ends them when its place
  *   ends or its appointer loses the right to appoint there (AGH-004). `ended` and a sweep are the net beneath.
  * - An end is told to whoever listens, at once on the machine that made it and by a notice on the others.
- * - Nothing here is provided yet: the platform's and Identity's part is package AX1.
+ * - Identity provides both ports (`modules/identity/server/delegations.ts`); the pipeline asks `rule` through what
+ *   Identity registers with the capability registry (`registerAgentDelegations`).
  */
 
 const appointed = Symbol("the appointment a run was started under");
@@ -89,6 +93,14 @@ export interface DelegationAnswer {
   because: "list" | "guard" | "unappointed";
   /** Who is asked, for `ask`: the appointer, or the managers of the place. */
   asks?: "appointer" | "managers";
+  /**
+   * For `unappointed`, where the run's own delegation was read and no longer holds: why it ended, `expired` also for
+   * one whose time ran out before anything ended it. The refusal says it, so that a late act is refused with that
+   * reason (HAT-02). Absent where the delegation holds and the call is for another place, or the run has none.
+   */
+  ended?: DelegationEnd;
+  /** The rule of the organization's policy that held the answer stricter than the lists and the guard gave, and who set it (AGH-030, HAT-16). */
+  policy?: { key: string; level: string };
 }
 
 export interface AgentDelegations {
@@ -119,14 +131,31 @@ export interface AgentDelegations {
    * What the delegations say about an agent's call, or `undefined` where they say nothing: a capability no role is
    * offered, or one agents also call by their ordinary rules, in a run that is no appointment's. Asked by the pipeline
    * for a context whose actor names an agent or is a service account, after the rules and before a request is made,
-   * and again when an approved act runs, where the request's binding stands for the mark.
+   * and again when an approved act runs, where the request's binding stands for the mark: `resumes` names the
+   * request whose approval the call runs under, which the pipeline found by the act's fingerprint or its module pinned.
    */
-  rule(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">, input: Readonly<Record<string, unknown>>): Promise<DelegationAnswer | undefined>;
+  rule(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">, input: Readonly<Record<string, unknown>>, resumes?: { request: string }): Promise<DelegationAnswer | undefined>;
   /** The delegations in force of one agent, across places: what My agents lists (AGH-005, AGP-041). */
   of(workspace: string, agent: string): Promise<AgentDelegation[]>;
 }
 
 export const AGENT_DELEGATIONS = token<AgentDelegations>("workspace.agent-delegations", "appointments of agents to one place for a time, kept beside the grants");
+
+/**
+ * What the organization's policy says of appointments now (AGH-030), for the keeper to hold every answer to: the
+ * module that keeps the agents' rules at decision 0042's levels provides it, and the keeper asks at each call, so
+ * that an act tightened during an appointment is obeyed at its next call (HAT-16). Without a provider nothing is
+ * narrower than the role's own offer.
+ */
+export interface DelegationPolicy {
+  /**
+   * The laxest the organization lets an appointed agent's act be now for this appointer, with the rule that says so
+   * and the level that set it; `undefined` where no rule narrows the act below its `most`.
+   */
+  most(workspace: string, appointer: string, role: DelegationRole, capability: string): Promise<{ ruling: ListedRuling; rule: { key: string; level: string } } | undefined>;
+}
+/** Looked up when asked: the module that provides it starts after the keeper. */
+export const DELEGATION_POLICY = token<DelegationPolicy>("workspace.delegation-policy", "the organization's rules for agents appointed to a place", "on-use");
 
 /*
  * Host acts (section 6): what an appointed agent may do in a place, by role, said by the module that offers each act.
@@ -159,3 +188,105 @@ export interface HostActs {
 }
 
 export const HOST_ACTS = token<HostActs>("workspace.host-acts", "the acts modules offer to an agent appointed to a place, by role");
+
+/** What `HostActs.register` throws: an act that breaks the rules of an offer, with every reason. */
+export class HostActError extends Error {}
+
+/**
+ * The registry of host acts, kept in memory by whoever provides `HOST_ACTS`: acts are registered as modules start and
+ * read at each call. An act is refused when it is registered twice for a role, when it breaks the rules of an offer
+ * (`offerProblems`), and when it has a guard it does not declare: a guard may answer laxer than the list, so the offer
+ * must say that the act has one.
+ */
+export function hostActs(): HostActs {
+  const acts: HostAct[] = [];
+  return {
+    register(act) {
+      const problems = offerProblems([...acts.filter((each) => each.role === act.role), act]);
+      if (act.guard && act.guarded === undefined) problems.push(`${act.capability} has a guard and does not say what it checks (guarded)`);
+      if (!act.when.trim()) problems.push(`${act.capability} does not say when the act is the role's to do`);
+      if (problems.length) throw new HostActError(`A host act of the role ${act.role} breaks the rules of its offer: ${problems.join("; ")}.`);
+      acts.push(act);
+    },
+    of: (role) => acts.filter((act) => act.role === role),
+    act: (capability) => acts.filter((act) => act.capability === capability),
+  };
+}
+
+/** What `delegationRuling` reads of whoever keeps the delegations: nothing is kept between two calls. */
+export interface DelegationReads {
+  acts: Pick<HostActs, "act">;
+  /** The delegation with this id in the organization, ended or not. */
+  delegation(workspace: string, id: string): Promise<AgentDelegation | undefined>;
+  /** The delegation a run or a request was bound to, by `appointmentBindingKey`; a binding is kept past its delegation's end. */
+  bound(workspace: string, key: string): Promise<string | undefined>;
+  /** The organization's policy now, where a module provides one. */
+  policy?(): DelegationPolicy | undefined;
+  now(): number;
+}
+
+/** The agent a context names: a person's Workspace Agent on its actor, or an agent's or a service account's own id. */
+export const agentOfContext = (context: Pick<ExecutionContext, "actor">): string | undefined =>
+  context.actor.agent?.id ?? (context.actor.kind === "agent" || context.actor.kind === "service" ? context.actor.id : undefined);
+
+/**
+ * `AgentDelegations.rule`, from what the keeper reads (section 5 of the design): the one place that decides what an
+ * appointment says of a call, for the keeper and for the tests of the pipeline.
+ *
+ * 1. A capability no role is offered: nothing.
+ * 2. Which appointment the run is under: its mark, else the binding of its run, else that of the request it resumes.
+ *    A binding counts only for the delegation's own agent. A run under none: nothing, unless the act is a role's alone.
+ * 3. The run is an appointment's. The delegation must be the context's agent's, in force, of a role that is offered
+ *    the capability, for the place the input names, with the capability on one of its lists; else the call is refused
+ *    as `unappointed`, with why the delegation ended where it did. A request bound to another delegation is refused so too.
+ * 4. Never stays never. Else the act's guard sees the input, and a guard that fails asks. The answer is held to the
+ *    act's `most` and to the organization's policy as it is now (`roleActRuling`).
+ */
+export async function delegationRuling(reads: DelegationReads, context: ExecutionContext, definition: Pick<CapabilityDefinition, "id">,
+  input: Readonly<Record<string, unknown>>, resumes?: { request: string }): Promise<DelegationAnswer | undefined> {
+  const acts = reads.acts.act(definition.id);
+  if (!acts.length) return undefined;
+  const unappointed = (ended?: DelegationEnd): DelegationAnswer => ({ ruling: "never", because: "unappointed", ...(ended && { ended }) });
+  // Outside any appointment the delegations speak only of what nobody but an appointed agent does.
+  const otherwise = acts.some((act) => act.only) ? unappointed() : undefined;
+  const agent = agentOfContext(context);
+  const mark = appointmentMark(context);
+  const call = { mark, run: context.correlationId, request: resumes?.request };
+  const bindings = new Map<string, string>();
+  for (const binding of [call.run !== undefined && { run: call.run }, call.request !== undefined && { request: call.request }]) {
+    const to = binding ? await reads.bound(context.workspace, appointmentBindingKey(binding)) : undefined;
+    if (binding && to !== undefined) bindings.set(appointmentBindingKey(binding), to);
+  }
+  const under = appointmentOf(call, (key) => bindings.get(key));
+  const request = call.request === undefined ? undefined : bindings.get(appointmentBindingKey({ request: call.request }));
+  if (under === undefined) return otherwise;
+  const delegation = await reads.delegation(context.workspace, under);
+  // A binding is taken only for the delegation's own agent: another agent's run by that id is not the appointment's.
+  if (mark === undefined && (!delegation || agent === undefined || delegation.agent.id !== agent)) return otherwise;
+  if (!delegation || agent === undefined || delegation.agent.id !== agent || delegation.workspace !== context.workspace) return unappointed();
+  // An approved act runs under the appointment it was asked under, and under no other.
+  if (request !== undefined && request !== delegation.id) return unappointed();
+  const now = reads.now();
+  if (!delegationInForce(delegation, now)) {
+    return unappointed(delegation.ended ?? (delegation.endedAt === undefined && delegation.expiresAt !== undefined && delegation.expiresAt <= now ? "expired" : undefined));
+  }
+  // An attending agent is offered the acts of its own role, never the host's (AGH-192).
+  const act = acts.find((each) => each.role === delegation.role);
+  if (!act) return unappointed();
+  let place: DelegationPlace | undefined;
+  try { place = await act.placeOf(input, context); } catch { place = undefined; }
+  if (!place) return unappointed();
+  const listed = delegationRules(delegation, { capability: definition.id, place, agent, marked: delegation.id, now });
+  if (listed === "outside") return unappointed();
+  if (listed === "never") return { ruling: "never", delegation, because: "list" };
+  let guard: ListedRuling | undefined;
+  // A guard that cannot answer lets nothing through unasked.
+  if (act.guard) { try { guard = await act.guard(input, context, delegation); } catch { guard = "ask"; } }
+  const held = await reads.policy?.()?.most(delegation.workspace, delegation.appointedBy, delegation.role, definition.id);
+  const own = roleActRuling(act, { listed, appointed: true, ...(guard && { guard }) })!;
+  const ruling = roleActRuling(act, { listed, appointed: true, ...(guard && { guard }), ...(held && { policy: held.ruling }) })!;
+  return {
+    ruling, delegation, because: guard === undefined ? "list" : "guard", ...(ruling === "ask" && { asks: delegation.role === "spaceAgent" ? "managers" as const : "appointer" as const }),
+    ...(held && ruling !== own && { policy: held.rule }),
+  };
+}

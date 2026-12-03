@@ -7,7 +7,7 @@ import { FILE_RESOURCE_TYPE, fileRef } from "@open-workspace/core/files";
 import { knowledgeAnswerUse, type KnowledgeAnswer, type KnowledgeAnswerInput, type KnowledgeSearchInput } from "@open-workspace/core/knowledge";
 import type { SharedFileAccess, SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { ModelService } from "@open-workspace/server-core/models";
-import type { knowledgeService } from "./service.ts";
+import type { workspaceSearch } from "./workspace-search.ts";
 
 /*
  * Answers with their sources (KNO-031). The question is searched as the caller, so the model is handed only passages
@@ -34,13 +34,13 @@ const output: JsonSchema = {
 
 type SharedFiles = Parameters<SharedFileAnswers["answer"]>[2];
 
-async function sharedRead(access: SharedFileAccess, resource: ResourceRef) {
+export async function sharedRead(access: SharedFileAccess, resource: ResourceRef) {
   if (resource.source) return false;
   if (access.passages?.type === resource.type) return access.passages.readable(resource.id);
   return resource.type === FILE_RESOURCE_TYPE && access.readable(resource.id);
 }
 
-export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>, "search" | "get">, models: ModelService | undefined) {
+export function knowledgeAnswers(index: ReturnType<typeof workspaceSearch>, models: ModelService | undefined) {
   async function search(input: KnowledgeSearchInput, context: ExecutionContext, shared?: SharedFiles) {
     const access = await shared?.();
     return index.search(input, context, access && { resources: [...access.files].map(id => fileRef(context.workspace, id)),
@@ -57,16 +57,9 @@ export function knowledgeAnswers(index: Pick<ReturnType<typeof knowledgeService>
       if (!models) return nothing;
       const { question, evidence, limit = PASSAGES, ...filters } = input;
       const requested = evidence?.slice(0, Math.min(limit, 20));
-      const page = await search({ ...filters, query: question, limit: requested ? 20 : limit }, context, shared);
-      let passages = page.passages;
-      if (requested) {
-        const current = new Map(passages.map(source => [source.id, source]));
-        passages = requested.map(ref => {
-          const hit = current.get(ref.id);
-          if (!hit || hit.revision !== ref.revision) throw new WorkspaceError("precondition_failed", "The selected sources changed. Search again.");
-          return hit;
-        });
-      }
+      const passages = requested
+        ? await index.evidence(requested, filters, context, await shared?.())
+        : (await search({ ...filters, query: question, limit }, context, shared)).passages;
       // Nothing the caller may read speaks of it: said without asking a model, which would only guess.
       if (!passages.length) return nothing;
       // Both the model queue and a slow answer may outlive a share, a source revision or the space's agent.

@@ -61,7 +61,7 @@ export interface KnowledgeRepository {
   searchChanges(workspace: string, after: SearchCheckpoint, limit: number): Promise<SearchCheckpoint[]>;
   searchExport(workspace: string, key: string, after: string, limit: number): Promise<SearchExport[]>;
   saveSearchCheckpoint(workspace: string, target: string, previous: SearchCheckpoint, next: SearchCheckpoint): Promise<void>;
-  searchPassages(workspace: string, ids: string[]): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
+  searchPassages(workspace: string, ids: string[], scope?: Pick<IndexQuery, "module" | "type" | "place" | "about">): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
   hiddenContributions(workspace: string, relations: string[]): Promise<string[]>;
   setContribution(workspace: string, person: string, personEntity: string, relation: string, hidden: boolean, onChange: () => Promise<void>): Promise<void>;
   mappingState(workspace: string): Promise<OntologyMappingState>;

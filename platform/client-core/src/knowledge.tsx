@@ -116,6 +116,7 @@ export function WorkspaceSearch({ initial = "", scope, close, name, newTab, zone
     {error && <p role="alert">{error}</p>}
     {answer && <section aria-live="polite"><p>{answer.found ? answer.answer : t("workspace.search.noAnswer")}</p>
       {answer.found && <PassageLinks passages={answer.sources} name={name} newTab={newTab}/>}</section>}
+    {results?.unavailableModules?.length ? <p role="status">{t("workspace.search.partial", { sources: results.unavailableModules.join(", ") })}</p> : null}
     {results && <section aria-label={t("workspace.search.sources")}><h3>{t("workspace.search.sources")}</h3>
       {results.passages.length ? <>{Identity && Mark && <Identity>{identity => identity?.active && <button type="button" className="ws-ask" disabled={Boolean(busy)} onClick={() => void ask()}>
         <Mark size={24} state={busy === "answer" ? "thinking" : answer ? "done" : "idle"}/>{t("workspace.search.ask", { name: identity.name })}</button>}</Identity>}

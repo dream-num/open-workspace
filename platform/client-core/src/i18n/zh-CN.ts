@@ -1,6 +1,7 @@
 // The workspace's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.search.partial": "部分来源暂时不可用（{sources}）。可重新搜索。",
   "workspace.search.title": "搜索工作区内容",
   "workspace.search.close": "关闭",
   "workspace.search.query": "搜索资料中的文字",

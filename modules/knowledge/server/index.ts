@@ -23,7 +23,7 @@ import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
 import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
 import { expertiseCapabilities, knowledgeProfile } from "./expertise.ts";
 import { openSearch } from "./opensearch.ts";
-import { knowledgeAnswers } from "./answer.ts";
+import { knowledgeAnswers, sharedRead } from "./answer.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
 import { indexingControls } from "./controls.ts";
 import { knowledgeGraph } from "./graph.ts";
@@ -125,7 +125,17 @@ export const knowledge: ServerModule = {
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
       await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true);
-    const searchSources = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places));
+    const searchSources = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places),
+      async (ids, { entity, ...filters }, context, shared) => {
+        if (!ids.length) return [];
+        if (entity) await graph.require(entity, context);
+        const rows = await store.searchPassages(context.workspace, ids, { ...filters, about: entity });
+        const passages = rows.map(row => row.passage);
+        const allowed = await index.visible(context, passages, shared?.passages);
+        const result = [];
+        for (const hit of passages) if (allowed.has(hit.id) && (!shared || await sharedRead(shared, hit.resource))) result.push(hit);
+        return result;
+      });
     const answers = knowledgeAnswers(searchSources, services.find(MODELS));
     const sharedAccess = (service: ExecutionContext, shared: NonNullable<Parameters<typeof answers.answer>[3]>) =>
       async (candidates?: readonly string[]) => {

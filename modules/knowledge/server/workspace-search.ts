@@ -1,9 +1,9 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import type { KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import type { KnowledgeAnswerInput, KnowledgeFilters, KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { NativeKnowledgeHit, NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
+import type { NativeKnowledgeHit, NativeKnowledgeSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
 import type { knowledgeService } from "./service.ts";
 
 type Index = Pick<ReturnType<typeof knowledgeService>, "get" | "search">;
@@ -16,7 +16,8 @@ const samePlace = (a: ResourceRef, b: ResourceRef) => a.type === b.type && a.id 
 
 export function workspaceSearch(index: Index, queries: ReadonlyMap<string, NativeKnowledgeSource>, key: () => Buffer,
   disabled: (workspace: string) => Promise<ReadonlySet<string>>,
-  enabled: (workspace: string, module: string, places: readonly ResourceRef[]) => Promise<boolean>): Index {
+  enabled: (workspace: string, module: string, places: readonly ResourceRef[]) => Promise<boolean>,
+  indexedEvidence: (ids: string[], filters: KnowledgeFilters, context: ExecutionContext, shared?: SharedFileAccess) => Promise<KnowledgePassage[]>) {
   // Source identifiers are stable for links. Neither an identifier nor a signed cursor grants read access.
   function signed(label: string, value: unknown) {
     const payload = Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -39,8 +40,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     return hit.resource.workspace === workspace && hit.resource.type === type && hit.key && hit.revision && hit.text &&
       (hit.anchor.kind !== "source" || /^#\/[a-zA-Z0-9]/.test(hit.anchor.href)) && !hit.places?.some(p => p.workspace !== workspace);
   }
-  async function get(id: string, context: ExecutionContext) {
-    if (!id.startsWith("source.")) return index.get(id, context);
+  async function native(id: string, context: ExecutionContext) {
     const [resource, key] = unpack("knowledge.source", id.slice(7), missing) as [ResourceRef, string];
     const provider = queries.get(resource.type);
     if (resource.workspace !== context.workspace || !provider || (await disabled(context.workspace)).has(provider.module) ||
@@ -48,7 +48,32 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     const hit = await provider.get(context, resource, key);
     if (!hit || !valid(hit, context.workspace, resource.type) || hit.key !== key || !samePlace(hit.resource, resource) ||
       !await enabled(context.workspace, provider.module, hit.places ?? [])) throw missing();
-    return { ...passage(hit), id };
+    return { hit, provider };
+  }
+  async function get(id: string, context: ExecutionContext) {
+    if (!id.startsWith("source.")) return index.get(id, context);
+    return { ...passage((await native(id, context)).hit), id };
+  }
+  async function evidence(refs: NonNullable<KnowledgeAnswerInput["evidence"]>, filters: KnowledgeFilters, context: ExecutionContext, shared?: SharedFileAccess) {
+    const changed = () => new WorkspaceError("precondition_failed", "The selected sources changed. Search again.");
+    const localIds = refs.map(r => r.id).filter(id => !id.startsWith("source."));
+    const current = new Map((await indexedEvidence(localIds, filters, context, shared)).map(p => [p.id, p]));
+    for (const ref of refs) {
+      if (!ref.id.startsWith("source.")) continue;
+      if (shared || filters.entity) throw changed();
+      const { hit, provider } = await native(ref.id, context);
+      if (filters.module && provider.module !== filters.module || filters.type && filters.type !== hit.resource.type ||
+        (filters.field ? filters.field !== (hit.field ?? "body") : hit.field === "formula") ||
+        filters.person && !hit.people?.some(p => p.toLowerCase() === filters.person!.toLowerCase()) ||
+        filters.from !== undefined && hit.updatedAt < filters.from || filters.to !== undefined && hit.updatedAt >= filters.to ||
+        filters.place && !hit.places?.some(p => samePlace(p, filters.place!))) throw changed();
+      current.set(ref.id, { ...passage(hit), id: ref.id });
+    }
+    return refs.map(ref => {
+      const hit = current.get(ref.id);
+      if (!hit || hit.revision !== ref.revision) throw changed();
+      return hit;
+    });
   }
   async function search(input: KnowledgeSearchInput, context: ExecutionContext, shared?: Parameters<Index["search"]>[2]): Promise<KnowledgeSearchPage> {
     if (input.from !== undefined && input.to !== undefined && input.from >= input.to)
@@ -78,6 +103,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     else if (cursor) return index.search(input, context);
     else pending = [...(!input.type || !providers.has(input.type) ? [indexed] : []), ...Array.from(providers.keys()).sort()].map(type => [type]);
     const passages: KnowledgePassage[] = [];
+    const unavailable = new Set<string>();
     async function read([type, after]: Position, count: number): Promise<KnowledgeSearchPage> {
       const request = { ...filters, limit: count, cursor: after };
       if (type === indexed) return index.search(request, context);
@@ -96,6 +122,10 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
       } catch (error) {
         // An unconfigured or inaccessible personal source contributes no results. A selected source reports its own error.
         if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled"].includes(error.code)) return { passages: [] };
+        if (!input.type && !input.module && isWorkspaceError(error) && ["unavailable", "rate_limited", "timeout"].includes(error.code)) {
+          unavailable.add(provider.module);
+          return { passages: [] };
+        }
         throw error;
       }
     }
@@ -109,7 +139,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
         for (const page of pages) if (page.passages[row]) passages.push(page.passages[row]);
       pages.forEach((page, i) => { if (page.nextCursor) pending.push([group[i][0], page.nextCursor]); });
     }
-    return { passages, ...(pending.length ? { nextCursor: "sources." + signed(label, pending) } : {}) };
+    return { passages, ...(unavailable.size ? { unavailableModules: [...unavailable].sort() } : {}), ...(pending.length ? { nextCursor: "sources." + signed(label, pending) } : {}) };
   }
-  return { search, get };
+  return { search, get, evidence };
 }

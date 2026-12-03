@@ -251,6 +251,30 @@ const browserTables = (big: string) => `
 `;
 accountsMigrations.push({ id: 193, name: "approved browsers: keys, authenticators, approvals and once-only values", sqlite: browserTables("INTEGER"), postgres: browserTables("BIGINT") });
 
+/*
+ * Session control (BP18, ADP-001 to ADP-003). A session remembers the browser that signed in and when it was last
+ * used, so that an administrator can tell one device's session from another before ending it. A token of an app
+ * remembers when its person approved the sign-in it descends from, carried through every refresh, so that an
+ * organization can ask for a new sign-in after so many hours; a token issued before this step counts from its own
+ * making, the earliest time known of it.
+ */
+const sessionControl = (big: string) => `
+  ALTER TABLE sessions ADD COLUMN user_agent TEXT;
+  ALTER TABLE sessions ADD COLUMN seen_at ${big};
+  ALTER TABLE oauth_tokens ADD COLUMN signed_in_at ${big};
+  UPDATE oauth_tokens SET signed_in_at = created_at WHERE kind IN ('access', 'refresh') AND credential_id IS NULL;
+`;
+accountsMigrations.push({ id: 340, name: "session devices and the sign-in an app's token descends from", sqlite: sessionControl("INTEGER"), postgres: sessionControl("BIGINT") });
+
+/** The columns of a session an administrator is shown, the same on both databases. */
+export const sessionColumns = "id, workspace_id, created_at, expires_at, user_agent, seen_at";
+export interface SessionDbRow { id: string; workspace_id: string | null; created_at: number | string; expires_at: number | string; user_agent: string | null; seen_at: number | string | null }
+export const sessionRow = (row: SessionDbRow) => ({
+  id: row.id, createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
+  ...(row.workspace_id ? { workspace: row.workspace_id } : {}), ...(row.user_agent ? { userAgent: row.user_agent } : {}),
+  ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }),
+});
+
 export interface BrowserKeyDbRow {
   id: string; user_id: string; jwk: string; hardware: number | boolean; name: string; system: string; created_at: number | string; verified_at: number | string;
   proved_at: number | string | null; revoked_at: number | string | null; revoked_by: string | null;

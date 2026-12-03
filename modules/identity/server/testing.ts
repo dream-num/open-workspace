@@ -143,11 +143,33 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     const store = await make();
     await store.putUser(ada, 1, true);
     await store.putSession("s1", ada.id, 10, 100);
-    assert.deepEqual(plain(await store.session("s1", 50)), { user: ada, emailVerified: true, signedInAt: 10 });
+    assert.deepEqual(plain(await store.session("s1", 50)), { user: ada, emailVerified: true, signedInAt: 10, seenAt: 10 });
     await store.setSessionWorkspace("s1", "w-2");
     assert.equal((await store.session("s1", 50))?.workspace, "w-2");
     await store.putUser(ada, 2);
     assert.equal((await store.session("s1", 50))?.emailVerified, false, "a sign-in without a verified address unverifies it");
+  });
+
+  test(`${name}: a person's sessions are listed with their browser and last use until each ends (BP18)`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1);
+    await store.putUser({ id: "grace", name: "Grace" }, 1);
+    await store.putSession("old", ada.id, 10, 100, "Mozilla/5.0 (Macintosh) Chrome/131.0 Safari/537.36");
+    await store.putSession("new", ada.id, 20, 200);
+    await store.putSession("ended", ada.id, 5, 30);
+    await store.putSession("hers", "grace", 15, 200, "curl/8");
+    await store.setSessionWorkspace("new", "w-2");
+    await store.touchSession("old", 40);
+    // The newest first; one that ended and another person's are not among them.
+    assert.deepEqual(plain(await store.sessionsOf(ada.id, 50)), [
+      { id: "new", createdAt: 20, expiresAt: 200, workspace: "w-2", seenAt: 20 },
+      { id: "old", createdAt: 10, expiresAt: 100, userAgent: "Mozilla/5.0 (Macintosh) Chrome/131.0 Safari/537.36", seenAt: 40 },
+    ]);
+    assert.equal((await store.session("old", 50))?.seenAt, 40);
+    await store.removeSession("new");
+    assert.deepEqual((await store.sessionsOf(ada.id, 50)).map((entry) => entry.id), ["old"]);
+    assert.deepEqual(await store.sessionsOf(ada.id, 100), []);
+    assert.deepEqual(await store.sessionsOf("nobody", 50), []);
   });
 
   test(`${name}: a sign-in attempt is handed out once, and old ones are swept`, async () => {
@@ -273,6 +295,16 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     await apps.putToken("t-refresh", grant.id, "refresh", 6, 200);
     await apps.revokeToken("t-refresh", 7);
     assert.equal((await apps.token("t-refresh"))?.revokedAt, 7);
+    // A token says when its person approved the sign-in it descends from, whenever the token itself was made (BP18).
+    await apps.putToken("t-descended", grant.id, "access", 8, 300, undefined, undefined, 3);
+    assert.equal((await apps.token("t-descended"))?.signedInAt, 3);
+    assert.equal((await apps.token("t-refresh"))?.signedInAt, undefined);
+    // Ending a grant's tokens as run out leaves the revoked one as it was, and counts only those that still stood.
+    await apps.putToken("t-standing", grant.id, "refresh", 8, 300);
+    assert.equal(await apps.expireTokensOf(grant.id, 50), 2);
+    assert.deepEqual([(await apps.token("t-descended"))?.expiresAt, (await apps.token("t-standing"))?.expiresAt, (await apps.token("t-standing"))?.revokedAt], [50, 50, undefined]);
+    assert.deepEqual([(await apps.token("t-refresh"))?.expiresAt, (await apps.token("t-refresh"))?.revokedAt], [200, 7]);
+    assert.equal(await apps.expireTokensOf(grant.id, 60), 0);
   });
 
   test(`${name}: a terminal's trust is kept for one device sign-in and carried by the tokens issued for it alone`, async () => {

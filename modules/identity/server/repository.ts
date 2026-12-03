@@ -27,6 +27,19 @@ export interface SessionHolder {
   workspace?: string;
   /** When the session started, which is when its person signed in: an ID token's `auth_time` (K8). */
   signedInAt?: number;
+  /** When the session was last noted as used (BP18): kept to within a few minutes, so that reading costs no write. */
+  seenAt?: number;
+}
+
+/** A session as it is kept, for the list an administrator reads (BP18, ADP-003). `id` is the SHA-256 of its token. */
+export interface StoredSession {
+  id: string;
+  workspace?: string;
+  createdAt: number;
+  expiresAt: number;
+  /** The User-Agent header of the request that signed in, shortened. */
+  userAgent?: string;
+  seenAt?: number;
 }
 
 /** A sign-in that has left for the provider and not come back yet. */
@@ -102,8 +115,12 @@ export interface AccountsRepository {
   /** Says that an identity is this user. */
   link(issuer: string, subject: string, userId: string): Promise<void>;
 
-  /** `id` is the SHA-256 of the session's token, so a copy of the database signs nobody in. */
-  putSession(id: string, userId: string, now: number, expiresAt: number): Promise<void>;
+  /** `id` is the SHA-256 of the session's token, so a copy of the database signs nobody in. `userAgent` names the browser that signed in. */
+  putSession(id: string, userId: string, now: number, expiresAt: number, userAgent?: string): Promise<void>;
+  /** Notes that a session was used at `now`. */
+  touchSession(id: string, now: number): Promise<void>;
+  /** A person's sessions that have not ended, the newest first. */
+  sessionsOf(userId: string, now: number): Promise<StoredSession[]>;
   /** Whose session this is, unless it has ended, and the organization it chose to work in. */
   session(id: string, now: number): Promise<SessionHolder | undefined>;
   /** The organization a session works in from now on. */

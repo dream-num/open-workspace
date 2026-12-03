@@ -104,6 +104,8 @@ export interface TokenHolder {
   trust?: TerminalTrust;
   expiresAt: number;
   revokedAt?: number;
+  /** When the person approved the sign-in this token descends from (BP18, ADP-002). Absent for a token that is no person's sign-in. */
+  signedInAt?: number;
   grant: AppGrant;
   client: AppClient;
   user: User;
@@ -268,7 +270,8 @@ export interface AppsRepository {
 
   /** `credentialId` ties a service account's token to the credential it was asked with, so that revoking the credential ends it. */
   /** `trust` is the terminal trust the token is issued under: a device sign-in's, carried on by its refreshes. */
-  putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string, trust?: string): Promise<void>;
+  /** `signedInAt` is when the person approved the sign-in the token descends from, carried on by its refreshes (BP18, ADP-002); a service account's token has none. */
+  putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string, trust?: string, signedInAt?: number): Promise<void>;
   taskDecision(workspace: string, task: string): Promise<"approved" | "ended" | undefined>;
   approveTaskOnce(workspace: string, task: string): Promise<boolean>;
   /** Return the nonce of the standing dispatch, renewing only an expired, unspent reference. Use inside atomically. */
@@ -308,6 +311,12 @@ export interface AppsRepository {
   touchServiceCredential(id: string, now: number): Promise<void>;
   /** Ends every token of a grant without ending the grant, as disabling a service account does. */
   revokeTokensOf(grantId: string, now: number): Promise<void>;
+  /**
+   * Ends a grant's tokens as if their time had run out, and answers how many it ended (BP18, ADP-003). Unlike a
+   * revocation, a refresh token ended this way is not taken for a copied one when its app presents it: the app is told
+   * to sign in again and the grant stands.
+   */
+  expireTokensOf(grantId: string, now: number): Promise<number>;
 
   /** The failed attempts counted under a key. */
   credentialAttempts(key: string): Promise<CredentialAttempts | undefined>;

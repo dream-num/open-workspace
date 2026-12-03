@@ -94,9 +94,9 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     moveCode: async (on, id, from, to, grantId) => (await on.query("UPDATE oauth_codes SET state = $1, grant_id = COALESCE($2, grant_id) WHERE id = $3 AND state = $4",
       [to, grantId ?? null, id, from])).rowCount! > 0,
     async pollCode(on, id, now) { await on.query("UPDATE oauth_codes SET polled_at = $1 WHERE id = $2", [now, id]); },
-    async putToken(on, id, grantId, kind, now, expiresAt, credentialId, trust) {
-      await on.query("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id, trust_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        [id, grantId, kind, now, expiresAt, credentialId ?? null, trust ?? null]);
+    async putToken(on, id, grantId, kind, now, expiresAt, credentialId, trust, signedInAt) {
+      await on.query("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id, trust_id, signed_in_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [id, grantId, kind, now, expiresAt, credentialId ?? null, trust ?? null, signedInAt ?? null]);
     },
     async token(on, id) { const [row] = (await on.query(tokenQuery("$1"), [id])).rows as TokenRow[]; return row && holderOf(row); },
     async taskDecision(on, workspace, task) {
@@ -166,6 +166,7 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("UPDATE service_account_credentials SET used_at = $1 WHERE id = $2 AND (used_at IS NULL OR used_at < $3)", [now, id, now - 60_000]);
     },
     async revokeTokensOf(on, grantId, now) { await on.query("UPDATE oauth_tokens SET revoked_at = $1 WHERE grant_id = $2 AND revoked_at IS NULL", [now, grantId]); },
+    expireTokensOf: async (on, grantId, now) => (await on.query("UPDATE oauth_tokens SET expires_at = $1 WHERE grant_id = $2 AND revoked_at IS NULL AND expires_at > $1", [now, grantId])).rowCount ?? 0,
     async credentialAttempts(on, key) {
       const [row] = (await on.query<AttemptsRow>("SELECT failures, last_at, blocked_until FROM credential_attempts WHERE key = $1", [key])).rows;
       return row && attemptsOf(row);

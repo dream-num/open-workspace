@@ -1,6 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SessionHolder, SignInAttempt, StoredLink, StoredPasskey } from "@open-workspace/identity-server/repository";
-import { administratorSignIn, agentAccountRow, agentAccountSelect, type AgentAccountRow } from "../schema/accounts.ts";
+import { administratorSignIn, agentAccountRow, agentAccountSelect, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -32,9 +32,11 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture, email_verified = excluded.email_verified
   `);
   const link = database.prepare("INSERT INTO user_identities (issuer, subject, user_id) VALUES (?, ?, ?)");
-  const putSession = database.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)");
+  const putSession = database.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at) VALUES (?, ?, ?, ?, ?, ?)");
+  const touchSession = database.prepare("UPDATE sessions SET seen_at = ? WHERE id = ?");
+  const sessionsOf = database.prepare(`SELECT ${sessionColumns} FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC, id`);
   const session = database.prepare(`
-    SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at FROM sessions
+    SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at FROM sessions
     JOIN users ON users.id = sessions.user_id WHERE sessions.id = ? AND sessions.expires_at > ?
   `);
   const setSessionWorkspace = database.prepare("UPDATE sessions SET workspace_id = ? WHERE id = ?");
@@ -169,10 +171,13 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       return found;
     },
     link: (issuer, subject, userId) => void link.run(issuer, subject, userId),
-    putSession: (id, userId, now, expiresAt) => void putSession.run(id, userId, now, expiresAt),
+    putSession: (id, userId, now, expiresAt, userAgent) => void putSession.run(id, userId, now, expiresAt, userAgent ?? null, now),
+    touchSession: (id, now) => void touchSession.run(now, id),
+    sessionsOf: (userId, now) => (sessionsOf.all(userId, now) as unknown as SessionDbRow[]).map(sessionRow),
     session(id, now): SessionHolder | undefined {
-      const row = session.get(id, now) as (UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number }) | undefined;
-      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at) };
+      const row = session.get(id, now) as (UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | null }) | undefined;
+      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at),
+        ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }) };
     },
     setSessionWorkspace: (id, workspace) => void setSessionWorkspace.run(workspace, id),
     removeSession: (id) => void removeSession.run(id),

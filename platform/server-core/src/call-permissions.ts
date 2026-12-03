@@ -109,6 +109,8 @@ export interface RecordedMeeting {
   microphones: RecordedMicrophone[];
   /** Verified, bounded continuous objects that can replace their own parts before the worker commits any of them. */
   joinedMicrophones?: RecordedMicrophone[];
+  /** A complete historical microphone needs the configured private recorder before speech can read its windows. */
+  needsPreparation?: boolean;
   speechWindows?: RecordedMicrophone[];
 }
 export interface RecordingSpeechSource {
@@ -128,6 +130,8 @@ export interface RecordingSpeechSource {
   describe(context: ExecutionContext, recording: string): Promise<RecordedMeeting>;
   /** Revalidates the worker's exact delegation and the revision before any model transfer. */
   authorize(context: ExecutionContext, recording: string, revision: number): Promise<void>;
+  /** Prepare any missing historical windows under the running task's exact grant. Keeps the recording revision. */
+  prepare?(context: ExecutionContext, recording: string, revision: number, signal: AbortSignal): Promise<void>;
   /** Returns only a recorded, verified microphone's Opus bytes, checked against the same delegation and revision. */
   read(context: ExecutionContext, recording: string, revision: number, track: string, signal: AbortSignal, part?: number | { window: number }): Promise<Uint8Array>;
 }

@@ -1,5 +1,5 @@
 import type { CallPolicy } from "@open-workspace/core/call";
-import type { CallRecord, EndpointRecord, InvitationRecord, MediaObjectRecord, ParticipantRecord, RoomBindingRecord } from "@open-workspace/rtc-server/repository";
+import type { CallAgentRecord, CallRecord, EndpointRecord, InvitationRecord, MediaObjectRecord, ParticipantRecord, RoomBindingRecord, VoiceSessionRecord } from "@open-workspace/rtc-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -169,13 +169,67 @@ const attendance = (big: string) => `
   CREATE INDEX rtc_attendance_people ON rtc_attendance_intervals(workspace_id,call_id,user_id,started_at);
 `;
 
+/*
+ * The agent in a call (MA1; docs/design/agent-host.md, sections 2 and 8). A participant says whether it is a person or
+ * an agent, and an agent's says whose it is and by which appointment. Its place in the call, the endpoint the server
+ * holds for it, its state and whether a host took over are one row per appointment, since a call may later hold a
+ * hosting agent and attending ones.
+ */
+const agents = (big: string) => `
+  ALTER TABLE rtc_participants ADD COLUMN kind TEXT NOT NULL DEFAULT 'person';
+  ALTER TABLE rtc_participants ADD COLUMN agent TEXT;
+  CREATE TABLE rtc_call_agents (
+    workspace_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    delegation_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    endpoint_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    state TEXT NOT NULL,
+    blocked TEXT,
+    utterance TEXT,
+    held INTEGER NOT NULL,
+    held_by TEXT,
+    held_at ${big},
+    joined_at ${big} NOT NULL,
+    left_at ${big},
+    revision INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, call_id, delegation_id),
+    FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_calls (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX rtc_call_agents_open ON rtc_call_agents (workspace_id, call_id) WHERE left_at IS NULL;
+`;
+/*
+ * A call's voice session (MA1; section 4): which worker process holds it, under which fence of its lease, and where
+ * it stands. The lease itself is the cluster's; this row is what a holder's writes are fenced by, and what tells every
+ * process that a holder was lost, so that the agent's endpoint shows as reconnecting until another takes it.
+ */
+const sessions = (big: string) => `
+  CREATE TABLE rtc_voice_sessions (
+    workspace_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    holder TEXT,
+    fence ${big} NOT NULL,
+    taken_at ${big},
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, call_id),
+    FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_calls (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX rtc_voice_sessions_open ON rtc_voice_sessions (updated_at, workspace_id, call_id) WHERE state <> 'ended';
+`;
+
 export const rtcMigrations: Migration[] = [
   { id: 287, name: "organizer-enabled attendance in one meeting call", sqlite: attendance("INTEGER"), postgres: attendance("BIGINT") },
   { id: 120, name: "calls, invitations, participants and device publishing seats", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 122, name: "recover and index empty call deadlines", sqlite: emptyCalls, postgres: emptyCalls },
   { id: 123, name: "where a call's media is, and the media objects of its endpoints", sqlite: media("INTEGER"), postgres: media("BIGINT") },
+  { id: 330, name: "a participant's kind, and an agent's place and endpoint in a call", sqlite: agents("INTEGER"), postgres: agents("BIGINT") },
+  { id: 331, name: "a call's voice session: its holder, fence and state", sqlite: sessions("INTEGER"), postgres: sessions("BIGINT") },
 ];
-export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects", "rtc_attendance", "rtc_attendance_intervals"] as const;
+export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects", "rtc_attendance", "rtc_attendance_intervals", "rtc_call_agents", "rtc_voice_sessions"] as const;
 
 const optional = <T>(value: T | null) => value === null ? undefined : value;
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
@@ -217,18 +271,49 @@ export const invitationRow = (row: InvitationRow): InvitationRecord => ({
 
 export interface ParticipantRow {
   workspace_id: string; id: string; call_id: string; user_id: string; name: string; role: string; admission: string; source: string; reason: string;
-  joined_at: number | string | null; left_at: number | string | null; hand: number | string | null; stopped: string; revision: number;
+  joined_at: number | string | null; left_at: number | string | null; hand: number | string | null; stopped: string; revision: number; kind: string; agent: string | null;
 }
-export const participantColumns = "workspace_id, id, call_id, user_id, name, role, admission, source, reason, joined_at, left_at, hand, stopped, revision";
-export const participantUpdate = "call_id = excluded.call_id, user_id = excluded.user_id, name = excluded.name, role = excluded.role, admission = excluded.admission, source = excluded.source, reason = excluded.reason, joined_at = excluded.joined_at, left_at = excluded.left_at, hand = excluded.hand, stopped = excluded.stopped, revision = excluded.revision";
+export const participantColumns = "workspace_id, id, call_id, user_id, name, role, admission, source, reason, joined_at, left_at, hand, stopped, revision, kind, agent";
+export const participantUpdate = "call_id = excluded.call_id, user_id = excluded.user_id, name = excluded.name, role = excluded.role, admission = excluded.admission, source = excluded.source, reason = excluded.reason, joined_at = excluded.joined_at, left_at = excluded.left_at, hand = excluded.hand, stopped = excluded.stopped, revision = excluded.revision, kind = excluded.kind, agent = excluded.agent";
 export const participantValues = (entry: ParticipantRecord) => [
   entry.workspace, entry.id, entry.call, entry.user, entry.name, entry.role, entry.admission, entry.source, entry.reason, entry.joinedAt ?? null, entry.leftAt ?? null,
-  entry.hand ?? null, JSON.stringify(entry.stopped), entry.revision,
+  entry.hand ?? null, JSON.stringify(entry.stopped), entry.revision, entry.kind ?? "person", entry.agent ? JSON.stringify(entry.agent) : null,
 ];
 export const participantRow = (row: ParticipantRow): ParticipantRecord => ({
   id: row.id, workspace: row.workspace_id, call: row.call_id, user: row.user_id, name: row.name, role: row.role as ParticipantRecord["role"],
   admission: row.admission as ParticipantRecord["admission"], source: row.source, reason: row.reason, ...set("joinedAt", number(row.joined_at)),
   ...set("leftAt", number(row.left_at)), ...set("hand", number(row.hand)), stopped: JSON.parse(row.stopped) as ParticipantRecord["stopped"], revision: Number(row.revision),
+  // A participant is an agent only with both: the kind and whose agent it is.
+  ...(row.kind === "agent" && row.agent ? { kind: "agent" as const, agent: JSON.parse(row.agent) as NonNullable<ParticipantRecord["agent"]> } : {}),
+});
+
+export interface CallAgentRow {
+  workspace_id: string; call_id: string; delegation_id: string; participant_id: string; endpoint_id: string; agent_id: string; person_id: string; role: string;
+  state: string; blocked: string | null; utterance: string | null; held: number; held_by: string | null; held_at: number | string | null;
+  joined_at: number | string; left_at: number | string | null; revision: number;
+}
+export const callAgentColumns = "workspace_id, call_id, delegation_id, participant_id, endpoint_id, agent_id, person_id, role, state, blocked, utterance, held, held_by, held_at, joined_at, left_at, revision";
+export const callAgentUpdate = "participant_id = excluded.participant_id, endpoint_id = excluded.endpoint_id, state = excluded.state, blocked = excluded.blocked, utterance = excluded.utterance, held = excluded.held, held_by = excluded.held_by, held_at = excluded.held_at, joined_at = excluded.joined_at, left_at = excluded.left_at, revision = excluded.revision";
+export const callAgentValues = (entry: CallAgentRecord) => [
+  entry.workspace, entry.call, entry.delegation, entry.participant, entry.endpoint, entry.agent, entry.person, entry.role, entry.state, entry.blocked ?? null,
+  entry.utterance ?? null, entry.held ? 1 : 0, entry.heldBy ?? null, entry.heldAt ?? null, entry.joinedAt, entry.leftAt ?? null, entry.revision,
+];
+export const callAgentRow = (row: CallAgentRow): CallAgentRecord => ({
+  workspace: row.workspace_id, call: row.call_id, delegation: row.delegation_id, participant: row.participant_id, endpoint: row.endpoint_id, agent: row.agent_id,
+  person: row.person_id, role: row.role as CallAgentRecord["role"], state: row.state as CallAgentRecord["state"],
+  ...set("blocked", optional(row.blocked) as CallAgentRecord["blocked"]), ...set("utterance", optional(row.utterance)), held: Number(row.held) === 1,
+  ...set("heldBy", optional(row.held_by)), ...set("heldAt", number(row.held_at)), joinedAt: Number(row.joined_at), ...set("leftAt", number(row.left_at)), revision: Number(row.revision),
+});
+
+export interface VoiceSessionRow {
+  workspace_id: string; call_id: string; state: string; holder: string | null; fence: number | string; taken_at: number | string | null; updated_at: number | string;
+}
+export const voiceSessionColumns = "workspace_id, call_id, state, holder, fence, taken_at, updated_at";
+export const voiceSessionUpdate = "state = excluded.state, holder = excluded.holder, fence = excluded.fence, taken_at = excluded.taken_at, updated_at = excluded.updated_at";
+export const voiceSessionValues = (entry: VoiceSessionRecord) => [entry.workspace, entry.call, entry.state, entry.holder ?? null, entry.fence, entry.takenAt ?? null, entry.updatedAt];
+export const voiceSessionRow = (row: VoiceSessionRow): VoiceSessionRecord => ({
+  workspace: row.workspace_id, call: row.call_id, state: row.state as VoiceSessionRecord["state"], ...set("holder", optional(row.holder)), fence: Number(row.fence),
+  ...set("takenAt", number(row.taken_at)), updatedAt: Number(row.updated_at),
 });
 
 export interface EndpointRow {
